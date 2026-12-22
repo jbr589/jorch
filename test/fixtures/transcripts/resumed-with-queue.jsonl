@@ -1,0 +1,8 @@
+{"type":"mode","mode":"normal"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:00.000Z","content":"<task-notification>\n<task-id>b1</task-id>\n<status>killed</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:02.000Z","content":"<task-notification>\n<task-id>b1</task-id>\n<status>stopped</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2000-01-01T10:00:02.050Z"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:02.051Z"}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2000-01-01T10:00:02.060Z"}
+{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>stopped</status>\n</task-notification>"},"origin":{"kind":"task-notification"},"timestamp":"2000-01-01T10:00:02.052Z","sentAtMs":946720802000}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:00:02.080Z","sentAtMs":946720802050}

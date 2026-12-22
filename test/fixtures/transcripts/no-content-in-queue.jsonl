@@ -1,0 +1,6 @@
+{"type":"mode","mode":"normal"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:02.051Z"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:02.052Z","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2000-01-01T10:00:02.060Z"}
+{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"},"origin":{"kind":"task-notification"},"timestamp":"2000-01-01T10:00:02.061Z","sentAtMs":946720802052}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:00:09.000Z","sentAtMs":946720809000}

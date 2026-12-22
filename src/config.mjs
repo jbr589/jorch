@@ -1,0 +1,91 @@
+// What every other module needs before it can work: refusals, constants, folders, environment, project file.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// The rules said no: exit code 3. Anything else thrown is a usage error (2) or a defect (1).
+export class Refusal extends Error {
+  constructor(code, reason) {
+    super(reason);
+    this.code = code;
+  }
+}
+export class UsageError extends Error {}
+export const refuse = (code, reason) => { throw new Refusal(code, reason); };
+
+// The result of `act`; its failure is a refusal, which gives the reason.
+export function orRefuse(code, what, act) {
+  try {
+    return act();
+  } catch (error) {
+    return refuse(code, `${what}: ${error.message}`);
+  }
+}
+
+// The same, where the reason does not matter.
+export function tryOr(act, otherwise) {
+  try {
+    return act();
+  } catch {
+    return otherwise;
+  }
+}
+
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+// How long a reservation holds when its process lives but gives no result, in milliseconds.
+export const START_DELAY = 2 * 60_000;
+export const CHECK_DELAY = 30 * 60_000;
+export const INTEGRATION_DELAY = 60 * 60_000;
+
+export function stateDir(env = process.env) {
+  const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
+}
+
+const KEPT = new Set(['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'XDG_RUNTIME_DIR']);
+
+// The whole environment of a harness, a criterion or a test run: what the caller has beyond this list never leaks into it.
+export function cleanEnv(extra = {}) {
+  const kept = Object.entries(process.env).filter(([name]) => KEPT.has(name) || name.startsWith('LC_'));
+  return { ...Object.fromEntries(kept), ...extra };
+}
+
+// The only call to git, with a clean environment: a GIT_DIR of the caller would silently send it elsewhere. Any other status than
+// the `expected` ones throws. GIT_OPTIONAL_LOCKS: looking at a worktree must not make a commit of its session fail.
+export function runGit(target, args, expected = [0], input = '') {
+  const env = cleanEnv({ GIT_OPTIONAL_LOCKS: '0' });
+  const done = spawnSync('git', ['-C', target, ...args], { env, encoding: 'utf8', input, maxBuffer: 2 ** 28 });
+  if (expected.includes(done.status)) return done;
+  throw new Error(`git ${args.join(' ')} failed in ${target}: ${done.error?.message ?? done.stderr.trim()}`);
+}
+
+// The output of a command that must succeed, without its last line feed. `target` is an absolute path.
+export const git = (target, args, input) => runGit(target, args, [0], input).stdout.replace(/\n$/, '');
+
+// The harness, the window and the process group. Imported on demand: most verbs need none of them.
+export function loadAdapters() {
+  const file = process.env.JORCH_ADAPTERS;
+  return import(file ? pathToFileURL(resolve(file)).href : new URL('./adapters.mjs', import.meta.url).href);
+}
+
+const isWords = (value) => Array.isArray(value) && value.every((word) => typeof word === 'string' && word !== '');
+export const isList = (value) => isWords(value) && value.length > 0;
+const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords };
+
+// Read at a commit, never in a worktree: a run must not be able to change what judges it.
+export function readProject(repo, commit) {
+  const where = `jorch.json at ${commit}`;
+  const read = () => git(repo, ['cat-file', 'blob', `${commit}:jorch.json`]);
+  const text = orRefuse('no-project-file', `cannot read ${where}`, read);
+  const project = orRefuse('bad-project-file', `${where} is not JSON`, () => JSON.parse(text));
+  const { test, ...flat } = Object(project);
+  for (const [key, value] of Object.entries(Object(test))) flat[`test.${key}`] = value;
+  const unknown = Object.keys(flat).find((key) => !Object.hasOwn(PROJECT, key) || (key in project && key.includes('.')));
+  if (unknown !== undefined) refuse('bad-project-file', `${where}: unknown key ${unknown}`);
+  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]));
+  if (wrong) refuse('bad-project-file', `${where}: ${wrong} must be a list of non-empty strings`);
+  return project;
+}

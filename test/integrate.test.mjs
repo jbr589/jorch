@@ -1,0 +1,648 @@
+import { PROJECT, makeRepo } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { git as gitIn } from '../src/config.mjs';
+import { answer, ask } from '../src/gates.mjs';
+import { commitOf, createWorktree } from '../src/git.mjs';
+import { readJunit } from '../src/integrate.mjs';
+import { TOOL } from '../src/registry.mjs';
+
+const planText = (criterion = ['true']) => `---
+id: hello
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+## Definition of done
+
+- D1: it says hello
+
+## Task
+
+- role: implement
+- scope: ["**"]
+- criterion: ${JSON.stringify(criterion)}
+
+Say hello.
+`;
+const GREEN = "import { test } from 'node:test';\ntest('fine', () => {});\n";
+const RED = "import { test } from 'node:test';\ntest('broken', () => { throw new Error('no'); });\n";
+const SKIPPED = "import { test } from 'node:test';\ntest.skip('later', () => {});\ntest.todo('one day', () => {});\n";
+const NONE = "console.log('nothing here');\n";
+const project = (changes) => JSON.stringify({ ...PROJECT, ...changes });
+
+async function until(what, check) {
+  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  assert.fail(`never seen: ${what}`);
+}
+
+// The run S1 of the plan `hello`, active, its worktree on `S1`; `ready` commits there, and has the commit checked and reviewed.
+function setUp(t, files = {}, criterion) {
+  const made = makeRepo(t, { 'p.md': planText(criterion), 'code.js': '1\n', 'test/old.test.mjs': GREEN, ...files });
+  const { git, repo, state, root } = made;
+  const registry = made.registry();
+  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const base = git('rev-parse', 'dev');
+  const revision = git('rev-parse', 'dev:p.md');
+  mkdirSync(join(state, 'worktrees'));
+  const path = join(realpathSync(state), 'worktrees', 'S1');
+  createWorktree(repo, { path, branch: 'S1', base });
+  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", repo, revision);
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S1', 'HELLO', ?, 'run', 'active', 1)", repo);
+  fixture("INSERT INTO run (plan, session, revision, version) VALUES (1, 'S1', ?, '0.0.0')", revision);
+  fixture('INSERT INTO task (run) VALUES (1)');
+  fixture("INSERT INTO worktree (session, path, branch, base, state) VALUES ('S1', ?, 'S1', ?, 'owned')", path, base);
+
+  const review = join(root, 'review.md');
+  const write = (changes) => {
+    for (const [name, text] of Object.entries(changes)) {
+      const file = join(path, name);
+      mkdirSync(dirname(file), { recursive: true });
+      if (text === null) rmSync(file);
+      else writeFileSync(file, text);
+    }
+  };
+  const work = (changes) => {
+    write(changes);
+    gitIn(path, ['add', '-A']);
+    gitIn(path, ['commit', '-q', '--allow-empty', '-m', 'work']);
+    return commitOf(path, 'HEAD');
+  };
+  const check = (commit) => fixture("UPDATE task SET state = 'done', checked_commit = ?", commit);
+  const judge = (commit) => writeFileSync(review, `minor code.js:1 - a name\n\nVerdict: 1 findings, commit ${commit}\n`);
+  const count = (range) => Number(git('rev-list', '--merges', '--count', range ?? 'dev'));
+  return {
+    ...{ ...made, registry, fixture, base, path, review, write, work, check, judge },
+    ready(changes) {
+      const head = work(changes);
+      check(head);
+      judge(head);
+      return head;
+    },
+    integrate: (env = {}) => made.jorch(['integrate', '--review', review], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', ...env } }),
+    rows: () => registry.all('SELECT * FROM integration ORDER BY id').map((row) => ({ ...row, evidence: JSON.parse(row.evidence) })),
+    notices: () => registry.all("SELECT recipient, object, text FROM notice WHERE kind = 'integration-blocked'"),
+    dev: () => git('rev-parse', 'dev'),
+    // Merges made since the start: one per integration that landed.
+    merges: () => count(`${base}..dev`),
+  };
+}
+
+const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
+function refused(result, code) {
+  assert.equal(result.code, 3, result.stderr || result.stdout);
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+}
+const last = (made) => made.rows().at(-1);
+
+// A test file that says it has been reached, then waits for `free`, or for the end of this test. The real runner runs it.
+function slowTest({ root }) {
+  const [reached, freed] = ['reached', 'freed'].map((name) => join(root, name));
+  const text = `import { existsSync, appendFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('slow', async () => {
+  appendFileSync('${reached}', 'x');
+  while (existsSync('${reached}') && !existsSync('${freed}')) await new Promise((resolve) => setTimeout(resolve, 20));
+});
+`;
+  const runs = () => (existsSync(reached) ? readFileSync(reached, 'utf8').length : 0);
+  return { text, runs, reached: (n = 1) => until('the tests', () => runs() >= n), free: () => writeFileSync(freed, '') };
+}
+
+// A `git` first in PATH, which runs `lines` when its arguments hold `words`, then the real one. $PPID is jorch.
+function fakeGit({ root }, words, lines) {
+  const bin = join(root, `bin-${words.replace(/\W/g, '')}`);
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  mkdirSync(bin, { recursive: true });
+  const script = `#!/bin/sh\ncase "$*" in *"${words}"*)\n${lines.replaceAll('GIT', `'${real}' "$@"`)}\n;; esac\nexec '${real}' "$@"\n`;
+  writeFileSync(join(bin, 'git'), script, { mode: 0o700 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
+test('the work lands as the merge that was tested, with its evidence; asked again, the answer is the same', async (t) => {
+  const made = setUp(t);
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const first = ok(await made.integrate());
+  const { merge, evidence, ...row } = last(made);
+  assert.equal(first.stdout, `${head} is integrated: ${made.base}..${merge}\n`);
+  assert.deepEqual(row, { id: 1, run: 1, state: 'integrated', holder: null, deadline: null, head, expected: made.base });
+  assert.deepEqual(evidence, {
+    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` },
+    tests: { files: ['test/new.test.mjs'], ran: 1 },
+  });
+  assert.equal(made.dev(), merge);
+  assert.equal(made.git('show', '-s', '--format=%P', merge), `${made.base} ${head}`);
+  assert.match(made.git('show', '-s', '--format=%B', merge), /Jorch-Run: 1\nJorch-Attempt: 1$/);
+  assert.equal(ok(await made.integrate()).stdout, first.stdout);
+  assert.deepEqual([made.rows().length, made.dev()], [1, merge]);
+  assert.deepEqual(made.notices(), []);
+});
+
+test('killed before or after the landing, asked again: one merge, same range, recorded once with its evidence', async (t) => {
+  for (const [when, lines, landed] of [['before', 'kill -9 $PPID; exit 1', 0], ['after', 'GIT; kill -9 $PPID; exit 0', 1]]) {
+    await t.test(when, async (t) => {
+      const made = setUp(t);
+      const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+      assert.equal((await made.integrate(fakeGit(made, 'update-ref', lines))).signal, 'SIGKILL');
+      const { state, merge } = last(made);
+      assert.deepEqual([state, made.merges()], ['prepared', landed]);
+      const answer = ok(await made.integrate()).stdout;
+      assert.equal(answer, `${head} is integrated: ${made.base}..${merge}\n`);
+      assert.deepEqual([made.merges(), made.dev(), made.rows().length], [1, merge, 1]);
+      assert.equal(last(made).evidence.tests.ran, 1);
+      assert.equal(ok(await made.integrate()).stdout, answer);
+      const events = made.registry.get("SELECT count(*) AS n FROM event WHERE act = 'integrated'");
+      assert.equal(events.n, 1);
+    });
+  }
+});
+
+test('killed after the landing, then a new commit: refused until checked and reviewed, then a second merge holds it', async (t) => {
+  const made = setUp(t);
+  const first = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  await made.integrate(fakeGit(made, 'update-ref', 'GIT; kill -9 $PPID; exit 0'));
+  const middle = made.dev();
+  const head = made.work({ 'code.js': '3\n', 'test/more.test.mjs': GREEN });
+  refused(await made.integrate(), 'not-checked');
+  assert.deepEqual(made.rows().map((row) => [row.state, row.head]), [['integrated', first], ['refused', head]]);
+  made.check(head);
+  refused(await made.integrate(), 'not-reviewed'); // the review is the one of the first commit
+  made.judge(head);
+  ok(await made.integrate());
+  const { expected, merge, evidence } = last(made);
+  assert.deepEqual([expected, merge, made.merges()], [middle, made.dev(), 2]);
+  assert.deepEqual(evidence.tests.files, ['test/more.test.mjs']);
+  assert.equal(made.git('show', 'dev:code.js'), '3');
+});
+
+test('killed before the landing, then a new commit: the old request is over, one merge holds everything', async (t) => {
+  const made = setUp(t);
+  const old = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  await made.integrate(fakeGit(made, 'update-ref', 'kill -9 $PPID; exit 1'));
+  const head = made.ready({ 'code.js': '3\n' });
+  ok(await made.integrate());
+  assert.deepEqual(made.rows().map((row) => [row.state, row.head]), [['refused', old], ['integrated', head]]);
+  assert.equal(made.rows()[0].evidence.code, 'head-moved');
+  assert.equal(made.merges(), 1);
+});
+
+test('a git that outlives its killed call lands during the next one: still one merge, the recorded one', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  slow.free();
+  const [late, over] = ['late', 'over'].map((name) => join(made.root, name));
+  const lines = `kill -9 $PPID; while [ -e '${made.root}' ] && [ ! -e '${late}' ]; do sleep 0.02; done; GIT; touch '${over}'; exit 0`;
+  // Not awaited: its output stays open as long as this git lives.
+  const killed = made.integrate(fakeGit(made, 'update-ref', lines));
+  await until('the end of the first call', () => killed.child.signalCode === 'SIGKILL');
+  const { merge } = last(made);
+  rmSync(join(made.root, 'freed'));
+  const second = made.integrate();
+  await slow.reached(2);
+  writeFileSync(late, '');
+  await until('the late landing', () => existsSync(over));
+  slow.free();
+  ok(await second);
+  await killed;
+  assert.deepEqual([made.dev(), made.merges(), last(made).state, made.rows().length], [merge, 1, 'integrated', 1]);
+  assert.deepEqual(made.notices(), []);
+});
+
+test('two simultaneous calls: one merge, one refusal', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  const second = made.integrate();
+  await until('the end of the second call, or its tests', () => second.child.exitCode !== null || slow.runs() > 1);
+  slow.free();
+  refused(await second, 'in-progress');
+  ok(await first);
+  assert.deepEqual([made.merges(), slow.runs(), made.rows().length], [1, 1, 1]);
+});
+
+test('a second call after the deadline of the first, paused: one merge, and the first one lands nothing', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  first.child.kill('SIGSTOP');
+  made.fixture('UPDATE integration SET deadline = 0');
+  slow.free();
+  const answer = ok(await made.integrate()).stdout;
+  const after = [made.dev(), made.rows()];
+  first.child.kill('SIGCONT');
+  refused(await first, 'reservation-lost');
+  assert.deepEqual([made.dev(), made.rows()], after);
+  assert.equal(made.merges(), 1);
+  assert.equal(ok(await made.integrate()).stdout, answer);
+});
+
+test('killed during its tests: its place is free at once', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  first.child.kill('SIGKILL');
+  slow.free();
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('only a review of that very head is accepted', async (t) => {
+  const made = setUp(t);
+  const old = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const head = made.work({ 'code.js': '3\n' });
+  made.check(head);
+  refused(await made.integrate(), 'not-reviewed');
+  const verdict = (commit) => `Verdict: no finding, commit ${commit}\n`;
+  for (const text of [`The head is ${head}.\n${verdict(old)}`, verdict(old) + verdict(head), verdict(head.slice(0, 12)), head]) {
+    writeFileSync(made.review, text);
+    refused(await made.integrate(), 'not-reviewed');
+  }
+  rmSync(made.review);
+  refused(await made.integrate(), 'not-reviewed');
+  mkdirSync(made.review); // a folder is no review either
+  refused(await made.integrate(), 'not-reviewed');
+  rmSync(made.review, { recursive: true });
+  assert.equal((await made.jorch(['integrate'], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } })).code, 2);
+  assert.equal(made.dev(), made.base);
+  assert.ok(made.rows().every((row) => row.state === 'refused' && row.evidence.code === 'not-reviewed' && !row.holder));
+  writeFileSync(made.review, `\`${verdict(head).trim()}\``);
+  ok(await made.integrate());
+});
+
+test('a plan that deletes a test: what is left is run, and nothing when it leaves no code to test', async (t) => {
+  await t.test('with code, tests named by the criterion', async (t) => {
+    const named = ['node', '--test', './test/old.test.mjs', 'test/gone.test.mjs'];
+    const made = setUp(t, { 'test/gone.test.mjs': GREEN }, named);
+    made.ready({ 'code.js': '2\n', 'test/gone.test.mjs': null });
+    ok(await made.integrate());
+    assert.deepEqual(last(made).evidence.tests, { files: ['test/old.test.mjs'], ran: 1 });
+  });
+  await t.test('without code', async (t) => {
+    const made = setUp(t, { 'docs/a.md': 'a\n' });
+    made.ready({ 'docs/a.md': 'b\n', 'test/old.test.mjs': null });
+    ok(await made.integrate());
+    assert.deepEqual(last(made).evidence.tests, { files: [], ran: 0 });
+  });
+  await t.test('with code, and no other test', async (t) => {
+    const made = setUp(t);
+    made.ready({ 'code.js': '2\n', 'test/old.test.mjs': null });
+    refused(await made.integrate(), 'no-tests');
+  });
+});
+
+test('a word of the criterion that names no file here costs nothing: a range, a script', async (t) => {
+  const words = ['node', '-e', `/* ${'x'.repeat(70_000)} */`, 'echo {1..200000}', 'test/{1..200000}.mjs', `x${'{a,b}'.repeat(20)}`, 'test/old.test.mjs'];
+  const made = setUp(t, {}, words);
+  made.ready({ 'code.js': '2\n' });
+  const running = made.integrate();
+  const result = await Promise.race([running, pause(20_000, 'late', { ref: false })]);
+  assert.notEqual(result, 'late', 'the criterion is still being compared');
+  ok(result);
+  assert.deepEqual(last(made).evidence.tests, { files: ['test/old.test.mjs'], ran: 1 });
+});
+
+test('a test still to do that fails is not red, beside one that passes', async (t) => {
+  const made = setUp(t);
+  const todo = "import { test } from 'node:test';\ntest('fine', () => {});\ntest('later', { todo: true }, () => { throw new Error('no'); });\n";
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': todo });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests, { files: ['test/new.test.mjs'], ran: 1 });
+});
+
+test('a session that has reported merges nothing more until it is sent back; what is merged already is still said', async (t) => {
+  const made = setUp(t);
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  made.fixture("UPDATE session SET state = 'reported'");
+  assert.match(ok(await made.integrate()).stdout, new RegExp(`^${head} `));
+  made.ready({ 'code.js': '3\n', 'test/new.test.mjs': `${GREEN}\n` });
+  refused(await made.integrate(), 'reported');
+  assert.equal(made.merges(), 1);
+  made.fixture("UPDATE session SET state = 'active'");
+  ok(await made.integrate());
+  assert.equal(made.merges(), 2);
+});
+
+test('the work reached the trunk by another commit: O is told once, no second merge', async (t) => {
+  const ways = {
+    merge: ['conflict', (git) => ['merge', '-q', '--no-ff', '-m', 'by hand', 'S1']],
+    'fast-forward': ['conflict', () => ['merge', '-q', '--ff-only', 'S1']],
+    'cherry-pick': ['nothing-to-merge', () => ['cherry-pick', 'S1']],
+  };
+  for (const [way, [code, command]] of Object.entries(ways)) {
+    await t.test(way, async (t) => {
+      const made = setUp(t);
+      made.commit({ 'other.txt': 'x\n' });
+      if (way === 'fast-forward') made.git('branch', '-f', 'dev', made.base);
+      const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+      made.git('checkout', '-q', 'dev');
+      made.git(...command());
+      made.git('checkout', '-q', 'main');
+      const trunk = made.dev();
+      refused(await made.integrate(), code);
+      refused(await made.integrate(), code);
+      assert.equal(made.dev(), trunk);
+      assert.deepEqual(made.rows().map((row) => [row.state, row.evidence.code]), [['refused', code], ['refused', code]]);
+      const [notice, ...others] = made.notices();
+      assert.deepEqual([notice.recipient, notice.object, others], ['S0', 'S1', []]);
+      assert.ok(notice.text.includes(head));
+      assert.match(notice.text, /\nNext: .*blocked report/);
+    });
+  }
+});
+
+test('merged by hand during the tests: seen as a conflict, not merged twice', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  made.git('branch', '-f', 'dev', 'S1');
+  slow.free();
+  refused(await first, 'conflict');
+  assert.deepEqual([made.merges(), made.notices().length], [0, 1]);
+});
+
+test('when nobody can tell what is on the trunk, the request stays open and O is told', async (t) => {
+  const made = setUp(t);
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  await made.integrate(fakeGit(made, 'update-ref', 'GIT; kill -9 $PPID; exit 0'));
+  refused(await made.integrate(fakeGit(made, 'merge-base', 'exit 128')), 'unknown');
+  assert.deepEqual([last(made).state, last(made).holder, made.notices().length], ['prepared', null, 1]);
+  ok(await made.integrate());
+  assert.deepEqual([made.merges(), made.rows().length], [1, 1]);
+});
+
+test('no proof, no merge: each refusal lands nothing, is recorded, and blocks no later request', async (t) => {
+  const code = { 'code.js': '2\n' };
+  const command = (...words) => ({ 'jorch.json': project({ test: { ...PROJECT.test, command: words } }) });
+  const junit = (text) => command('node', '-e', `console.log(${JSON.stringify(text)})`);
+  const cases = [
+    ['code without a test', 'no-tests', code],
+    ['red', 'tests-red', { ...code, 'test/new.test.mjs': RED }],
+    ['red beside a green one', 'tests-red', { ...code, 'test/new.test.mjs': GREEN, 'test/red.test.mjs': RED }],
+    ['a file that cannot load', 'tests-red', { ...code, 'test/new.test.mjs': "import './nowhere.mjs';\n" }],
+    ['only skipped tests', 'tests-not-run', { ...code, 'test/new.test.mjs': SKIPPED }],
+    ['a file without tests', 'tests-not-run', { ...code, 'test/new.test.mjs': NONE }],
+    ['an empty suite alone', 'tests-not-run',
+      { ...code, 'test/new.test.mjs': "import { describe } from 'node:test';\ndescribe('nothing', () => {});\n" }],
+    ['a red result with a green exit code', 'tests-red', { ...code, 'test/new.test.mjs': GREEN },
+      junit('<testsuite file="test/new.test.mjs"><testcase name="a"><failure/></testcase></testsuite>')],
+    ['a green result with a red exit code', 'tests-red', { ...code, 'test/new.test.mjs': GREEN },
+      command('node', '-e', `console.log('<testcase name="a" file="test/new.test.mjs"/>'); process.exitCode = 1`)],
+    ['not a JUnit result', 'tests-unreadable', { ...code, 'test/new.test.mjs': GREEN }, command('echo', 'ok')],
+    ['a result cut in the middle', 'tests-unreadable', { ...code, 'test/new.test.mjs': GREEN },
+      junit('<testsuites><testcase name="a" file="test/new.test.mjs"/>')],
+    ['a command that does not exist', 'tests-unreadable', { ...code, 'test/new.test.mjs': GREEN }, command('no-such-command')],
+    ['a selected file that the result ignores', 'tests-not-run', { ...code, 'test/new.test.mjs': GREEN, 'test/b.test.mjs': GREEN },
+      junit('<testcase name="a" file="test/new.test.mjs"/>')],
+    ['a checkout that cannot be prepared', 'prepare-failed', { ...code, 'test/new.test.mjs': GREEN },
+      { 'jorch.json': project({ prepare: ['false'] }) }],
+  ];
+  for (const [name, expected, changes, files] of cases) {
+    await t.test(name, async (t) => {
+      const made = setUp(t, files);
+      made.ready(changes);
+      // The variable of an outer test run must not turn a red file green.
+      refused(await made.integrate({ NODE_TEST_CONTEXT: 'child-v8' }), expected);
+      assert.equal(made.dev(), made.base);
+      const row = last(made);
+      assert.deepEqual([row.state, row.holder, row.evidence.code], ['refused', null, expected]);
+      assert.ok(row.evidence.reason);
+      assert.deepEqual(made.notices(), []);
+      // Corrected, on the trunk or in the work, the next request is accepted.
+      if (files) made.commit({ 'jorch.json': JSON.stringify(PROJECT) });
+      made.ready({ 'code.js': '3\n', 'test/new.test.mjs': GREEN, ...(changes['test/red.test.mjs'] && { 'test/red.test.mjs': GREEN }) });
+      ok(await made.integrate());
+      assert.equal(made.merges(), 1);
+    });
+  }
+});
+
+test('the work does not choose what judges it: the project file is the one of the trunk, the criterion the authorized one', async (t) => {
+  const made = setUp(t, {}, ['node', '--test', 'test/*.test.mjs']);
+  const easy = { prepare: ['true'], test: { command: ['echo', '<testcase name="a" file="test/old.test.mjs"/>'], match: ['x'] }, notCode: ['**'] };
+  made.ready({ 'code.js': '2\n', 'jorch.json': JSON.stringify(easy), 'p.md': planText(['true']), 'test/old.test.mjs': RED });
+  refused(await made.integrate(), 'tests-red');
+  // The criterion of the plan names the test: it is run even if the work has not touched it.
+  made.ready({ 'jorch.json': JSON.stringify(PROJECT), 'p.md': planText(['node', '--test', 'test/*.test.mjs']), 'test/old.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests.files, ['test/old.test.mjs']);
+});
+
+test('the tests see the merge, not the branch alone', async (t) => {
+  const made = setUp(t);
+  const text = `import { existsSync } from 'node:fs';
+import { test } from 'node:test';
+test('not both', () => { if (existsSync('other.js')) throw new Error('both'); });
+`;
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': text });
+  const trunk = made.commit({ 'other.js': 'x\n' });
+  refused(await made.integrate(), 'tests-red');
+  assert.equal(made.dev(), trunk);
+});
+
+test('dirty, on another branch, in conflict, with the trunk checked out, or not checked: refused', async (t) => {
+  const made = setUp(t);
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  made.write({ 'left.txt': 'x' });
+  refused(await made.integrate(), 'dirty-worktree');
+  rmSync(join(made.path, 'left.txt'));
+  made.fixture("UPDATE task SET state = 'failed'");
+  refused(await made.integrate(), 'not-checked');
+  made.check(head);
+  made.git('worktree', 'add', '-q', join(made.root, 'trunk'), 'dev');
+  refused(await made.integrate(), 'trunk-checked-out');
+  made.git('worktree', 'remove', join(made.root, 'trunk'));
+  gitIn(made.path, ['checkout', '-q', '-b', 'elsewhere']);
+  refused(await made.integrate(), 'not-owned');
+  gitIn(made.path, ['checkout', '-q', 'S1']);
+  assert.equal(made.dev(), made.base);
+  made.commit({ 'code.js': '9\n' });
+  refused(await made.integrate(), 'merge-conflict');
+  assert.deepEqual(made.notices(), []);
+  assert.equal(made.merges(), 0);
+});
+
+test('only the live session, at its current attempt, integrates', async (t) => {
+  const made = setUp(t);
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  refused(await made.jorch(['integrate', '--review', made.review]), 'no-session');
+  refused(await made.integrate({ JORCH_ATTEMPT: '7' }), 'old-attempt');
+  refused(await made.integrate({ JORCH_SESSION: 'S9' }), 'no-run');
+  assert.deepEqual([made.rows(), made.dev()], [[], made.base]);
+});
+
+test('the trunk moves during the tests: the merge is made and tested again on the new trunk', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  const moved = made.commit({ 'other.txt': 'x\n' });
+  slow.free();
+  ok(await first);
+  const { state, expected, merge } = last(made);
+  assert.deepEqual([state, expected, merge, slow.runs()], ['integrated', moved, made.dev(), 2]);
+  assert.deepEqual([made.merges(), made.rows().length], [1, 1]);
+  assert.equal(made.git('show', 'dev:other.txt'), 'x');
+});
+
+test('a trunk that never stops moving is followed three times, then refused', async (t) => {
+  const made = setUp(t);
+  const moving = join(made.root, 'moving');
+  writeFileSync(moving, '');
+  // It stops by itself in the end: a call that never gives up must fail this test, not hang it.
+  const text = `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+test('moves the trunk', () => {
+  if (!existsSync('${moving}') || readFileSync('${moving}', 'utf8').length > 5) return;
+  appendFileSync('${moving}', 'x');
+  git('update-ref', 'refs/heads/dev', git('commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'move'));
+});
+`;
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': text });
+  refused(await made.integrate(), 'trunk-moved');
+  assert.equal(readFileSync(moving, 'utf8'), 'xxx');
+  assert.deepEqual([made.merges(), last(made).holder], [0, null]);
+  rmSync(moving);
+  ok(await made.integrate());
+  assert.deepEqual([made.merges(), made.dev()], [1, last(made).merge]);
+});
+
+test('the go withdrawn, or the plan changed, before or during the tests: nothing lands', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  ok(await made.jorch(['gate', 'withdraw', 'hello']));
+  slow.free();
+  refused(await first, 'no-go');
+  refused(await made.integrate(), 'no-go');
+  assert.equal(slow.runs(), 1);
+  made.fixture("UPDATE plan SET state = 'running'"); // a new go on the same revision, the run still live
+  const trunk = made.commit({ 'p.md': planText(['false']) });
+  refused(await made.integrate(), 'revision-changed');
+  assert.equal(made.dev(), trunk);
+  made.commit({ 'p.md': planText() });
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('"Not now" during the run: its session is told, keeps its attempt, and lands nothing before a new go', async (t) => {
+  const made = setUp(t);
+  const { registry, fixture, repo } = made;
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S2', 'MAIN', ?, 'orchestrator', 'active', 1)", repo);
+  fixture("INSERT INTO lease (session) VALUES ('S2')");
+  const main = { session: 'S2', attempt: 1 };
+  const reply = (rank) => {
+    const asked = ask(registry, main, 'go', 'p.md');
+    const [{ question, options }] = asked.questions;
+    answer(registry, main, { tool_input: asked, tool_response: { answers: { [question]: options[rank].label }, annotations: {} } });
+    return registry.get('SELECT state FROM plan').state;
+  };
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  assert.equal(reply(1), 'no go');
+  const told = registry.all("SELECT recipient, object, text FROM notice WHERE kind = 'go-withdrawn' ORDER BY id");
+  assert.deepEqual(told.map(({ recipient, object }) => [recipient, object]), [['S0', `hello in ${repo}`], ['S1', `hello in ${repo}`]]);
+  assert.equal(registry.get("SELECT attempt FROM session WHERE address = 'S1'").attempt, 1);
+  refused(await made.integrate(), 'no-go');
+  assert.deepEqual([made.merges(), commitOf(made.path, 'HEAD')], [0, head]);
+  assert.equal(reply(0), 'running');
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('the session resumed during the tests: the old attempt lands nothing, the new one does', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  made.fixture('UPDATE session SET attempt = 2');
+  slow.free();
+  refused(await first, 'old-attempt');
+  assert.equal(made.dev(), made.base);
+  ok(await made.integrate({ JORCH_ATTEMPT: '2' }));
+  assert.equal(made.merges(), 1);
+});
+
+test('a report filed during the tests: nothing lands', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  made.fixture("UPDATE session SET state = 'reported'");
+  slow.free();
+  refused(await first, 'reported');
+  assert.equal(made.dev(), made.base);
+});
+
+test('a commit made during the tests is not in the merge; on a plan already done, it needs a new plan', async (t) => {
+  const made = setUp(t);
+  const slow = slowTest(made);
+  const head = made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  const first = made.integrate();
+  await slow.reached();
+  const later = made.work({ 'code.js': '3\n' });
+  slow.free();
+  assert.match(ok(await first).stdout, new RegExp(`^${head} `));
+  assert.equal(made.git('show', 'dev:code.js'), '2');
+  made.fixture("UPDATE plan SET state = 'done'");
+  made.check(later);
+  made.judge(later);
+  refused(await made.integrate(), 'plan-done');
+  gitIn(made.path, ['reset', '-q', '--hard', head]);
+  assert.match(ok(await made.integrate()).stdout, new RegExp(`^${head} `));
+  assert.equal(made.merges(), 1);
+});
+
+test('the reader of JUnit takes the forms of several tools, and nothing that is cut or badly formed', () => {
+  const suite = `npm noise > here
+<?xml version="1.0"?><!-- <testcase name="no"> --><testsuites><testsuite name='s' file="a&amp;b.js" skipped="1">
+<testcase name="x > y" classname="c"/><testcase name="two" file="c.js"><system-out><![CDATA[<failure>]]></system-out></testcase>
+<testcase name="three"><skipped/></testcase><testcase name="four"><error message="&lt;">text</error></testcase>
+</testsuite></testsuites>`;
+  assert.deepEqual(readJunit(suite), [
+    { tag: 'testcase', file: 'a&b.js', name: 'x > y' },
+    { tag: 'testcase', file: 'c.js', name: 'two' },
+    { tag: 'testcase', file: 'a&b.js', name: 'three', skipped: true },
+    { tag: 'testcase', file: 'a&b.js', name: 'four', error: true },
+  ]);
+  const bad = [
+    '', 'ok 1 - fine', '<testsuites></testsuites>', '<testsuites><testcase name="a"/>', '<testcase name="a"/></testsuites>',
+    '<testsuite><testcase name="a"></testsuite></testcase>', '<testcase name="a"/><testcase name="b', '<testcase name="a"/> 1 < 2',
+    '<testsuite><testcase name="a"/><error/></testsuite>', '<testcase name=a/>',
+  ];
+  for (const text of bad) assert.equal(readJunit(text), null, text);
+});
+
+test('tests that never end are killed while the reservation holds: refused, and nothing lands', async (t) => {
+  const made = setUp(t);
+  const never = "import { test } from 'node:test';\ntest('never', () => new Promise((resolve) => setTimeout(resolve, 40_000)));\n";
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': never });
+  const hurry = new URL('./helpers/hurry.mjs', import.meta.url).href;
+  const result = await made.integrate({ NODE_OPTIONS: `--import=${hurry}`, DELAYS: join(made.root, 'delays') });
+  refused(result, 'tests-unreadable');
+  assert.match(result.stderr, /\(SIGKILL, out of time\)/);
+  assert.equal(made.dev(), made.base);
+  assert.deepEqual([last(made).state, last(made).holder], ['refused', null]);
+});

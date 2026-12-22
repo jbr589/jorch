@@ -1,0 +1,5 @@
+# magcc emits for Claude Code only: the one harness of this increment.
+[emit]
+targets = ["claude-code"]
+# Written by hand: it names the plugin that `--plugin-dir` loads, hence `jorch:reviewer`.
+keep = [".claude/.claude-plugin/plugin.json"]

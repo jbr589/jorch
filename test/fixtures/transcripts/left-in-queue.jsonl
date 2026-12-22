@@ -1,0 +1,8 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"dequeue"}
+{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"},"origin":{"kind":"task-notification"}}
+{"type":"queue-operation","operation":"enqueue","content":"Wait!"}

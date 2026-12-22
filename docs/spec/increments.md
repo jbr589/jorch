@@ -1,0 +1,459 @@
+# Increments
+
+The [model](model.md) is designed top-down and built bottom-up, in increments. Each increment ends on a **released version**
+(increment 2 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
+has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session, `T` the tool.
+
+| # | Increment | Job delivered | Model concepts | Refused (outside the profile, refused without leftovers) | Exit criterion | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | One run end to end | Sessions: H gives a go, O launches, the session runs and integrates, O reads the report and closes | Registry, size-S plan (one task), Task, one-entry Queue, `run` Session, Report, gates `go`, `closure` and `arbitration` (second task failure only), `interactive`, `local` Integration up to `integrated`, O lease without handover, Guard 1 | multi-task plan, `requires`, acceptance, publication, second run, talk/framing, MR, push, other harness, handover | scenarios A, B, D, red criterion, resume, out-of-profile green in CI; one real brief run by the released version | L |
+| 2 | Speech: gates, talk, requests | Sessions where the human speaks; their decisions are neither lost nor relayed | Gate (closed list, log, recording free decisions with their target, comparison with a known decision before asking, asked again once, undecided signalled), `talk` and `framing` Sessions, reopening, silence signals, Message (request closed by its answer, note), Instruction (adds refusals only, scope confirmed by H, acknowledged; `push` declared not enforced until increment 6), pending items at each command, `wait` armed by a background hook and extended (Guard 2: no secret in a text), Idea (capture) | multi-plan queue, handover, prerequisites, request between two live runs (tested with increment 5) | F2, F3, F5, F6, F11, F12 full, F13 declared partial, and scenarios I to N in CI; an answer given while the sender works still reaches it; a request whose revision changed lapses; no instruction makes T accept an act it would refuse without it; delays published and tested at the deadline; host check replayed and recorded on the released version: a `wait` is armed from the start, wakes an idle session, starts no turn without an item but one a day, is signalled when killed, survives a registry error | L |
+| 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | state copied into the note, relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
+| 4 | Plans and prerequisites | Order of work: multi-task plans, prerequisites checked at start | Plan (drafting, execution, authorized revision), Task (dependencies, serialized writes), `requires`, orphans, Epic (generated view + goal/DoD), `acceptance` gate, Idea `framed` | reverting a `done` plan (increment 6), multi-plan queue | F7, F8 and scenarios E, F, H in CI; one real size-M plan run end to end | L |
+| 5 | Queue and slots | Execution queues: O launches alone below the thresholds; H keeps only the green-light | Queue (priority, hard limits, indicative thresholds), heavy-command tokens, `green-light` gate, Cost (7-day quota, O share) | prediction of a short quota | F15 in CI (stock respected, children included); measure validity tested just before and at the deadline; two real queued plans launched by O without an act of H; a request between two live runs, answered and noted on both plans | M |
+| 6 | Push, red, revert | Safe rollback after integration | Integration `pushed` (verified SHA), red (first merge of the series, owner O), `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute), Guard 2 (secret scan before any push) | rewriting the remote trunk | F14 full and scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones; push refused on a detected secret | M |
+| 7 | Publication and MR | Towards a public: release sequence, third-party repositories | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
+
+**Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
+carries, with published coverage (partial is not green); list of core files and total line count published (criterion 6); a public
+command of jorch replaced by the increment is removed in the same increment (no second path); code taken from an earlier project
+is named, justified and tested in the plan of the increment, otherwise it is refused at review; the release of the increment is
+distinct from its example run; `fix` rate followed for 28 days (criterion 7). From increment 1 on, the following increments are
+built as much as possible with the latest released version (a series of one-task size-S plans, one go each); what it cannot do yet
+stays with the previous tooling, and the gap is recorded as a friction of the increment.
+
+## Order
+
+1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a
+   criterion, checked integration, report read, attested closure). Without reservation, resume or end check, the human would have
+   to inspect the session themselves.
+2. **Speech next**: the costliest failures are closures without the human, relayed decisions and lost messages (F1–F6, F12–F13).
+   A talk or a framing on the new system depends on it.
+3. **Handover**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
+4. **Plans and prerequisites**: the "order" job; it needs Speech (`arbitration` gate, orphans). C4 is not needed yet as long as
+   no revert is managed.
+5. **Queue**: the "queues" job only makes sense with several launchable plans (increment 4).
+6. **Push, red, revert**: adds none of the four jobs, hence after them; it frees daily use from any previous integration tooling
+   and carries C4.
+7. **Publication and MR**: replaceable until then by the human's final act and a written procedure.
+
+## Increment 1 in detail
+
+### Scope
+
+- One git target repository, one **local trunk** (default `dev`, configurable) checked out in no worktree, one local
+  **registry** outside the repository (SQLite database written by T only, with an export command). One harness: Claude Code, in a
+  tmux window, inside a systemd user scope; a machine without a systemd user manager is refused at launch. One run at a time (the
+  queue has one entry).
+- A small **project file** on the trunk names what T cannot guess: the command that prepares a checkout, the test command and its
+  machine-readable result, which files are tests and which are not code.
+- Input: **one `ready` size-S plan**, integrated on the trunk, with a DoD and **one** task (prompt, role, executable end criterion,
+  scope), empty `requires`, `acceptance: no`, `publication: no`. Its **revision** is the fingerprint of the file on the trunk.
+- Gates: `go` (bound to the revision, asked by O), `closure` and `arbitration` (on the second task failure only: withdraw the go
+  and rewrite the size-S plan, or abandon), asked as closed questions in the session and recorded by T from the answer log; no
+  other. `interactive` is kept from increment 1 on (any write of H that is not a gate answer).
+- Orchestrator: one lease, one session named `MAIN` by default, started by H; dead holder or saturated session: H invalidates the
+  lease and restarts the role through T (no automatic handover); the former session is closed and the notices go to the new one.
+- Waiting: S and O learn of a decision, a send-back or a report by a `wait` command that they run in the background. T never types
+  into a window. These are not the requests of increment 2: it reads the state, it carries no text between sessions except the
+  reason of a send-back.
+- Integration: local merge on the trunk up to `integrated`; the push stays an explicit git act of O, outside the tool. The
+  move from `dev` to `main` (release merge request) stays the current procedure until increment 7.
+
+### Full path
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H starts the orchestrator | H | sets the lease; refuses a second active lease |
+| 2 | O asks the `go` gate on the plan (revision quoted); H answers | H | records the decided gate, bound to the revision; plan `no go → queued` |
+| 3 | O launches | O (or H directly) | re-checks go, revision, profile, no holder; **reserves** (uniqueness of the registry), gives the attempt number, creates worktree and branch from the trunk, starts the harness, which runs only if its window can still claim the reservation; `launched → active`. Failed start: `closed`, reservation released, nothing left; at the ceiling of attempts, the go is withdrawn |
+| 4 | S starts the task; a fresh typed agent runs it and commits | S | task `todo → running` |
+| 5 | S asks for the task check | S | runs the criterion of the authorized revision on the commit, in a temporary checkout: `done` or `failed` (one result per commit; S declares a stop without commit, which counts as a failure); one retry with a fresh agent; on the second failure S asks the `arbitration` gate and reports `blocked`; once decided, O executes it and the slot comes back |
+| 6 | Review by a fresh reviewer; S fixes if needed | S | after a fix, the criterion again on the new head, then a fresh review of that head |
+| 7 | S asks for integration | S | exact candidate (expected trunk, reviewed head), clean worktree, review cited; prepares the merge commit and records it, runs the targeted tests on it (code without a test, or no test really run = refusal), moves the trunk if it is still the expected one: `integrated` with the range. After a crash: observes whether the recorded commit is on the trunk (A); commits made after the merge are a new request. A second call during the first is refused |
+| 8 | S files the report | S | fixed format and evidence; refuses `done` without a `done` task, the DoD proven item by item, deviations filled in (or `none`) and an integration of this run whose head is still the branch head, in a clean worktree (D); pre-check `OK | ANOMALY`; plan `done` in the same act |
+| 9 | O reads the `ANOMALY` reports (T acknowledges the `OK` ones); acknowledges or sends back | O | send-back: stale report, `reported → active`; once the plan is `done`, only the report is corrected |
+| 10 | Closure | O if not interactive; H (`closure` gate) otherwise | attests current `done` report, plan `done`, no open gate, **nothing in flight**; stops the process groups, observes that they are gone, attests again and writes `closed` (the slot is free), then deletes the integrated worktree and branch |
+| ↺ | The window dies at any time | T, then O | observed `interrupted`, never during a start; resume, by the same rule as a launch: reservation and new attempt number, old process groups stopped, same address, same worktree, uncommitted files kept |
+| ✕ | Abandon | H | takes the rights away, stops the process groups, closes the session, which ends the run; keeps branch and worktree, withdraws the go; a new go queues the plan again |
+
+At the context limit, S stops at a safe point (commit of the current task, or nothing) and reports `blocked`.
+
+### Exit criteria
+
+Criteria 1 to 11: tests in CI on a temporary git repository, with a scriptable fake harness and a fake process group. The real
+adapters (Claude Code, tmux, systemd scope) are tested separately, by a host check run on a workstation and recorded:
+
+1. **Nominal path** 1 → 10 scripted; final registry state compared with the expected one.
+2. **Scenario A**: crash before and after the trunk moves, S asks again ⇒ one merge, same range; a commit made after the merge
+   ⇒ checked, reviewed and merged in its turn, never lost under a `done`; the work already on the trunk through another commit ⇒
+   block reported to O, no second merge; two simultaneous requests ⇒ one merge.
+3. **Scenario B**: H and O launch the same plan at the same time (two processes) ⇒ one reservation, one worktree, one holder;
+   if the winner fails before creation, the slot comes back and nothing is left; if it dies just after opening the window, the late
+   window starts no harness; at the ceiling of attempts the go is withdrawn.
+4. **Scenario D**: `done` on an empty branch, task still to do ⇒ refusal, S stays `active`, O cannot close; `done` without the
+   evidence of a DoD item, without deviations filled in or with a commit that is not integrated ⇒ refusal.
+5. **Red criterion**: negative criterion or declared stop without commit ⇒ `failed`, one retry, then the `arbitration` gate and
+   `blocked`; red targeted tests, no test selected for code, none really run, unreadable result, dirty worktree ⇒ integration
+   refused. A run that rewrites its own criterion or the project file is still judged by the authorized ones.
+6. **Premature report**: a report before integration ⇒ refusal (variant of D).
+7. **Resume**: window killed with uncommitted files ⇒ `interrupted`, resume with the same address and worktree, files intact, the
+   old process, detached children included, can no longer write; an act with the old attempt number is refused; two simultaneous
+   resumes ⇒ one harness; a resume whose harness never reports ⇒ `interrupted` again, files intact (F2 partly, F16).
+8. **Closure**: a message asking to close closes nothing; a session that became interactive (a message typed during a turn or a
+   free answer to a question included) closes only on H's `closure` gate, given on its last report; a crash at any point of a
+   closure is finished by the next one; after a closure another plan can start; the return of a background agent, a message of
+   another session and the start prompt do not make it interactive; an unknown origin forbids O to close; "nothing in flight"
+   ignores other branches (F1, F17; F5 partial: the `talk` type comes with increment 2).
+9. **Out of profile**: each case refused (several tasks, `requires`, acceptance, publication, second run, other type) ⇒ no
+   worktree, no reservation.
+10. **Guard**: a managed mutation targeting a checkout the session does not own ⇒ refused before HEAD changes (F18).
+11. Failure-class coverage table published (increment 1: F1, F17, F18; partial: F2, F5, F14, F16).
+
+Outside CI (recorded findings):
+
+12. Core files and total line count published, at most **2,100 lines** (code and hooks, comments included, tests and
+    documentation excluded; above it CI fails and only H raises the ceiling); this spec up to date for the increment.
+13. **Real use**: one real size-S brief on jorch itself, with a local trunk `dev`, run by the released version, where H only gives
+    the go (and the closure if interactive); trace in the registry.
+
+### Tasks
+
+The executable breakdown (files, prompts, criteria, parallel groups, code taken from earlier projects) is in the plan of the
+increment, a working document that is not published.
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T0 | Repository setup: CI, secret and private-content scans, compiler check, line budget | implement | — | CI green; each scan proven red on a planted case |
+| T1 | Registry: SQLite state tables, event table, uniqueness, attempt number, versions, export | implement | — | two-process and refused-version tests green |
+| T2 | Size-S plan and gates `go`, `arbitration`, `closure`: format, profile validation, revision, answers bound to the target | implement | T0, T1 | out-of-profile refusals tested |
+| T3 | Launch: harness, window and process group; O lease, reservation, attempt ceiling, worktree ownership (Guard 1) | implement | T2, git part of T5 | scenario B and criterion 10 green |
+| T4 | Task: start, criterion of the authorized revision, single retry, `arbitration` gate on the second failure | implement | T3 | red criterion green |
+| T5 | Local integration: checkout at a commit, prepared merge, test evidence, landing, observation | implement | T0, T1; then T3 | scenario A green |
+| T6 | Report (DoD, deviations), pre-check, acknowledgement, send-back, `wait`, `done` | implement | T4, T5 | scenario D and premature report green |
+| T7 | Closure, `interactive`, abandon, resume, on observations only | implement | T6 | criteria 7 and 8 green |
+| T8 | Commands and session sheets, getting-started guide for the increment | edit | T7 | `magcc check` at zero drift; guide followed on a dry run |
+| T9 | End-to-end scenarios and coverage table | test | T7 | criteria 1–11 green in CI |
+| T10 | Fresh review, core size, release notes (no tag) | review | T8, T9 | review with no open critical finding; criterion 12 recorded |
+| T11 | Real use after the release (final act by H): one real size-S brief on jorch run by O with the released version | orchestrator | T10 and release | criterion 13: trace in the registry |
+
+**If the increment slips**, cut in this order, each cut recorded here: the public release (the version stays on the private
+forge); the `arbitration` gate (a second failure becomes a `blocked` report); the restart of the orchestrator role by the tool (a
+written procedure). Never cut: resume after a crash, the prepared merge, attested closure.
+
+## Increment 2 in detail
+
+### Two versions
+
+The increment is delivered in two released versions. Each is usable alone and has its own exit criteria.
+
+| Version | What daily use gains | What stays with the previous tooling until the next one |
+| --- | --- | --- |
+| **2a** Speech | The human opens a talk or a framing with one command, answers any choice in the session, and finds every decision again; no session is deaf or silent without a signal | requests between agents, instructions for several sessions |
+| **2b** Requests | A question from one agent to another stays open until answered; "nothing starts tonight" is said once and enforced; ideas are captured | — |
+
+2a comes first because 2b is delivered by its mechanism (pending items, `wait`), and because increment 3 needs 2a but not 2b.
+When 2b is built beside or after increment 3, the test of a handover with open requests (scenario C) belongs to the later one.
+
+### Scope
+
+- Same frame as increment 1: one repository, one local trunk, one harness, **one run at a time**. Talks and framings live beside
+  the run and take no slot.
+- **Sessions.** `talk` and `framing`, started directly by H, or by O on a decided `go` gate whose target is the stated need. Each
+  owns a worktree and a branch. A framing lands only files that the project file declares to be documents (a list of its own, apart
+  from the files that need no test), never the rules that every session reads (`CLAUDE.md`), and never a plan that is queued, running
+  or done or that a live run carries: a framing lands its plan, a change of code or of those rules is a plan.
+- **Gates.** Added: `arbitration` with options written by S, `go` for a framing or a talk, `closure` of any session (2a);
+  `instruction` (2b). `green-light`, `acceptance` and `publication` are still refused.
+- **Decisions.** A free sentence of H is recorded by S with its target and the exact words, which T finds again in what the harness
+  recorded as human. An `arbitration` that H has already answered as a question, for the same target, subject and revision, is
+  answered by the log, not asked again. A sentence recorded by S never has this effect: it is shown with the question, which is
+  asked. A `go` and a `closure` can always be asked again.
+- **Delivery.** One table of items per recipient. Everything that a session must learn goes through it: decided gate, send-back,
+  signal, then request, answer and instruction.
+- **Refused**, without leftovers: multi-plan queue, handover, prerequisites, a request between two live runs (there is only one;
+  tested with increment 5), anything landed by a talk, code or rules landed by a framing, an instruction that authorizes.
+
+### Delays
+
+Published constants, compared with times kept in the registry, tested just before and at the deadline.
+
+| Delay | Value | Reason |
+| --- | --- | --- |
+| Deadline of a request | 60 minutes | An addressee that is reachable answers within seconds; what can hold it back longest is one reserved act, and the longest reservation (an integration) is 60 minutes. Beyond, something is wrong. |
+| Second delivery of an item; signal of an item never delivered | 10 minutes | Counted once: from the end of the turn that received the item, or from its creation (or the end of the turn running then) if nothing delivered it. Neither happens to a delivered item while a turn runs, however long. A session that has read an item acts in the same turn (20 seconds at most in the trials), and a live `wait` delivers within a second: 10 minutes without either is a failure, not a slow agent. |
+| Signal of an idle session without a `wait` | 10 minutes | From the moment T first sees it so. A `wait` that ends to wake its session is replaced in less than a second (0.1 and 0.4 seconds in the trials). |
+| Signal of an item delivered and still pending | 20 minutes | Two deliveries, each with its 10 minutes: never less than 10 after the second, or after the last sign of a session that did not take it. For a session at rest it comes before the deadline of a request, so O can act in time. |
+| Silence (no turn, no command) of an `active` session other than `MAIN`; turn whose end was never recorded; gate not answered | 2 hours | Twice the longest reserved act. Neither closes anything: one line for O, or at the top of the status for H. |
+
+### Full path
+
+| # | Version | Act | Decides | T checks and writes |
+| --- | --- | --- | --- | --- |
+| 1 | 2a | H opens a talk, or a framing from a need in one sentence; or O asks the `go` of that need and starts it | H | reserves, creates worktree and branch from the trunk, starts the harness by the one rule of increment 1; a failed start leaves nothing; the `go` of a need is used once, and a later one on the same need, or H, takes it back |
+| 2 | 2a | S works; items reach it at work, at the end of a turn and when idle | T | marks each item with the attempt; second delivery, then signal, at the published delays |
+| 3 | 2a | S asks an `arbitration` gate with two to four options, recommendation first | S | target and revision named; refused with the known answer when H has already answered the same question; a sentence recorded on it is shown with it |
+| 4 | 2a | H answers, or decides in a free sentence that S records | H | the answer comes from the human and not from a hook; the words quoted are found in a human entry of the conversation |
+| 5 | 2a | No answer | S | asked again once at the next turn, then listed for H |
+| 6 | 2a | A framing lands its `ready` plan | S | fresh review cited, documents only, prepared merge as in increment 1; the plan can be read on the trunk |
+| 7 | 2a | Report, then the `closure` gate | H | the agreement holds for this report only; O executes; T closes only what is landed and clean, otherwise keeps worktree and branch and says so |
+| 8 | 2a | H reopens a closed session | H | same address, report stale, branch recreated from its merge or its base, no right on a plan restored; what becomes of the session later changes no plan |
+| 9 | 2b | S or O sends a request | S, O | sender identified, addressee reachable, no secret, deadline set |
+| 10 | 2b | The addressee answers by quoting the id; the sender acknowledges | S, O | a changed revision or a closed addressee makes the request `lapsed`; past its deadline it stays `open` and is signalled |
+| 11 | 2b | S or O attaches a note to a plan | S, O | given to the run at start, resume and next command |
+| 12 | 2b | H restricts work in several sessions; later H lifts it | H | `instruction` gate; checked in the transaction of each act it blocks; acknowledged by each session in the scope |
+| 13 | 2b | H or S captures an idea | H, S | one file added on the trunk, by one commit, without any checkout |
+
+### Exit criteria
+
+Criteria 1 to 16 are tests in CI with the fake harness, as in increment 1. Version **2a**:
+
+1. **Delivery**: an item created while the session works, is idle, is stopped, or has just been compacted or cleared reaches it;
+   an item marked by an old attempt is delivered again; second delivery and both signals tested just before and at their deadline;
+   an item is never delivered a third time to the same attempt and conversation; neither second delivery nor signal while a turn
+   runs, even one that starts between the mark and the delivery; a harness killed during a turn, or a turn whose end was lost, does
+   not stop the signals; a cause is signalled once, even acknowledged (scenarios J, K and L; I for the items of 2a).
+2. **Talk and framing** (F11): a stated need is enough; each refusal and each failed start leaves no worktree, no branch and no
+   reservation; a talk lives beside a run and changes neither its slot nor its closure; it is resumed and abandoned like a run.
+3. **Gates**: an `arbitration` with its own options is decided, lapses with its target, and is refused after that; an answer given
+   by a hook of the harness decides nothing; an unanswered gate is asked again once, then signalled at 2 hours. The `go` of a need
+   starts one session; "Not now" to a later one, or its withdrawal by H, leaves it without effect; it outlives a change of `MAIN`.
+4. **Free decisions** (F13, partial): recorded with target, exact words and their time; refused when the words are not in a human
+   entry, or without a target; a "yes" said about something else and recorded on a subject does not prevent the question on that
+   subject, which shows it. The question that H has answered is refused with the answer on the same revision; on another it is asked.
+5. **Landing of a framing**: a `ready` plan lands and a `go` can be asked for it; a range with one file that is not a document (a test
+   or a script that needs no test included), with a `CLAUDE.md`, or with the plan of a live run, go withdrawn or not, is refused; a
+   `done` report is refused while the plan it landed is not readable on the trunk.
+6. **Closure** (F1, F5): neither a report, a send-back nor any act of O closes a talk or a framing without the `closure` gate of H;
+   words written after it, a new report or a reopening cancel it; unlanded commits keep worktree and branch, named in the answer.
+7. **Reopening** (F2): one window, same address, able to act; the old attempt can no longer act; an act that comes from a
+   conversation resumed by hand is refused and names the command that reopens it. A reopened run reports and closes like a talk;
+   while another session carries its plan, neither its failed start, its closure nor its abandon changes that plan or its go.
+8. **Signals** (F3, first half): an `active` session without a turn, the turn of a run ended by the human or by an error of the
+   harness, and a session that waits for a permission or a free answer all show in the status, with the time since when; O gets the
+   first two. An idle session whose `wait` was killed is signalled after 10 minutes; a normal wake-up, even after hours of rest,
+   never.
+9. **Status**: the machine-readable status gives stored and observed states; every gate, task step, integration, report and
+   closure has its time; the published lists of event and item names equal those the code writes.
+10. **Upgrade**: a registry of increment 1 with closed runs is upgraded without losing a row; refused while a run is live; an
+    orchestrator started before the upgrade is refused until H replaces it.
+
+Version **2b**:
+
+11. **Requests** (F3 and F6 full, scenario I full): open until answered, whatever was delivered; answer given while the sender works
+    reaches it; revision changed or addressee closed ⇒ `lapsed`, sender told; overdue ⇒ signalled to O, or to H for O.
+12. **Nothing pending at the end** (scenario N): `done` refused with an item to acknowledge or an open `question`; the answer to an
+    `act` outlives the run and goes to `MAIN`.
+13. **No authority in a text** (F5, F12): with any request, answer, note or instruction present, T accepts no act that it refuses
+    without it; tested by replaying the refusals of increment 1.
+14. **Instructions** (scenario M): the table `blocks` × act is tested cell by cell, claim and landing included; H is reminded, never
+    blocked; `MAIN` can always start; lifting restores nothing else; the end is signalled to those it refused; `push` is
+    declared not enforced.
+15. **No secret in a text** (Guard 2): a planted secret of each known form is refused in every kind of text, and the refusal does not
+    repeat it.
+16. **Ideas and notes**: an idea lands during a run without breaking its integration; a note reaches the next run of its plan, wakes
+    nobody and holds no closure.
+
+Outside CI, for **each** version (recorded findings):
+
+17. **Coverage table** published. 2a: F11 full; F2, F3, F5, F6 and F13 partial. 2b: F2, F3, F5, F6 and F12 full too.
+18. **Host check** on a workstation, with the real harness: `wait` armed from the start, an idle session woken, a request sent during
+    a resume, a compaction and a cleared conversation, a killed `wait` signalled, a registry error survived, no
+    automatic turn without an item but one a day, no answer of a hook taken for the human; replayed on the released version.
+19. **Size**: core files and total published, under the ceiling set by H (2b built after increment 3: the size at that time + 700
+    lines).
+20. **Real use.** 2a: one real talk, and one real framing whose plan is then run by jorch. 2b: one real request between `MAIN` and a
+    run, and one real instruction given then lifted.
+
+### Tasks
+
+The executable breakdown is in the [plan of the increment](../plans/plan-increment-2.agent.md).
+
+| # | Version | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 2a | Registry: second schema, times, published names | implement | increment 1 | criterion 10 |
+| T2 | 2a | Delivery: items, `wait`, hooks, signals | implement | T1 | criterion 1 |
+| T3 | 2a | Gates with free options, free decisions, known decisions | implement | T2 | criteria 3 and 4 |
+| T4 | 2a | Talk and framing: start, resume, abandon | implement | T3 | criterion 2 |
+| T5 | 2a | Landing of a framing, report of a talk or a framing | implement | T4 | criterion 5 |
+| T6 | 2a | Closure, reopening, silence, status | implement | T5 | criteria 6 to 9 |
+| T7 | 2a | End-to-end scenarios, host check, coverage | test | T6 | criteria 1 to 10, 17, 18 |
+| T8 | 2a | Session sheets and guide | edit | T6 | guide followed on a dry run |
+| T9 | 2a | Fresh review, release notes | review | T7, T8 | no open critical finding; criterion 19 |
+| T10 | 2b | Requests and notes | implement | T9 | criteria 11, 12 and the notes of 16 |
+| T11 | 2b | Instructions | implement | T10 | criterion 14 |
+| T12 | 2b | Secrets in texts, ideas | implement | T11 | criterion 15 and the ideas of 16 |
+| T13 | 2b | Scenarios, sheets, fresh review, release notes | test, edit, review | T12 | criteria 11 to 19 |
+
+**If the increment slips**, cut in this order, each cut recorded here: version 2b as a whole moves after increment 3; then, inside
+2b, ideas, then notes; inside 2a, the command that shows a window, then the refusal that names the reopening after a
+resume by hand (F2 stays partial). Never cut: second delivery and signals, the human origin of a decision, the `closure` gate of a
+talk, an instruction that only refuses.
+
+## Increment 3 in detail
+
+### Scope
+
+- Same frame as version 2a: one repository, one local trunk, one harness, one run at a time. It needs 2a (items, armed `wait`, gates
+  with a target, status) and **nothing of 2b**: see "With or without 2b" in the [plan](../plans/plan-increment-3.agent.md).
+- **Who is relieved.** The orchestrator, and a `run` that is `active` with a go. Not a talk nor a framing: T signals the threshold to
+  them too, they report where they stand, and H opens another one.
+- **When.** T reads the context size and leaves the session an item at 200,000 tokens, then at every 50,000 above. The session
+  chooses the moment. H may ask for a handover earlier, by words in the window: it is an act of the session, not a gate.
+- **How.** One command of the outgoing session, `jorch handover --note <file>`; one of the incoming session, `jorch takeover`, its
+  first act. Between the two, the outgoing session keeps every right and the incoming one has none.
+- **Refused**, without leftovers: a note that is too long or that gives a state; a handover of a session that is not `active`, that
+  holds neither the lease nor a live run, whose task check or integration is under way, or whose `arbitration` is decided and not
+  carried out; a second handover of a session that has one open (`MAIN` and the run may each have theirs); reopening or resuming a
+  session that has been relieved, or the incoming one of a handover given up.
+
+### The note
+
+At most **40 lines and 4,000 characters**, kept in the registry with the handover. It holds only what the registry does not know:
+
+| In the note | Not in the note, because T shows it at the transfer |
+| --- | --- |
+| what the session meant to do next, and why | sessions, their states, their reports |
+| leads and doubts: what looked wrong, what was tried and did not work | plans, queue, go, attempts |
+| for a run, what is half done in the files, and the approach chosen | task, failures, commits, files not committed |
+| a date or an outside fact to remember | gates open, decided, to ask again; items pending |
+| | what the human decided: it is recorded (`jorch decide`) before the handover, never told again in a note |
+
+Three checks, from the strongest to the weakest:
+
+1. **A note decides nothing.** No act of T reads it. A plan that the note calls `queued` and whose go was withdrawn is not launched.
+2. **The state comes first.** `jorch takeover` prints the state, read in the registry at that moment, then the note, under a title
+   that says which session wrote it and when.
+3. **A line that gives a state is refused** (`state-in-note`): a line that names an object of the registry (address, gate, plan, branch,
+   commit) together with a word of a closed list of states. All such lines are quoted at once. The name alone is allowed: "S5 found the
+   parser slow" is a lead, "S5 is closed" is a state. An intention is written without the state: "after S5, look at the parser again".
+   T cannot see every sentence, and does not claim to.
+
+### Who decides
+
+| Act | T alone | S | H |
+| --- | --- | --- | --- |
+| Signal the threshold | yes | acknowledges it, or hands over | sees the size in the status, and a signal that stays ignored |
+| Start the handover | never | the outgoing session, at its moment | may ask for it by words |
+| Transfer | yes, once the incoming session confirms and the outgoing one is at rest | the incoming one confirms | — |
+| Give up | yes, at the deadline or when the incoming session is lost | — | — |
+| Ask again a gate that lapsed | lists it | the incoming session asks: a run at once, the orchestrator once the human writes in its window | answers, in the new window |
+| Close the outgoing **orchestrator** | never | the new holder asks the `closure` gate once the human writes in its window, and executes | **decides**, there or by the command |
+| Close the outgoing session of a **run** | yes, at the transfer | — | — |
+| Restore a dead orchestrator | — | — | one command, `jorch resume` |
+
+No handover waits for the human. A question that shows holds the turn of the session that asks it, so the new orchestrator asks
+nothing while nobody is there, neither a gate that lapsed nor the closure of the former one: it would read no report until the
+answer. It asks when the human first writes in its window. Until then the status shows the former one, with the command that closes
+it. A run asks its lapsed gates at once, since it cannot go on without them.
+
+### Delays
+
+| Delay | Value | Reason |
+| --- | --- | --- |
+| Deadline of a handover, from its command to the transfer | 10 minutes | In the trial, an incoming session took over in 2 seconds once the outgoing one was at rest. A start may last 2 minutes and the last turn of the outgoing session a few more. Beyond, something is wrong, and giving up costs one start: the outgoing session has kept the job. Once every check has passed and T begins to stop the former session of a run, the deadline is moved one minute away. |
+
+### Full path
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | The context reaches the threshold | T | one item for the session, one more at every 50,000 tokens above; pending, it is signalled like any item |
+| 2 | S ends its step, records the decisions of the human said freely, waits for its agents, writes the note | S | — |
+| 3 | S runs `jorch handover --note <file>`, then ends its turn | S | checks the note and the profile; records the handover; the lease becomes `handing-over`; starts the incoming session by the one rule of every start, in the folder of the outgoing one; a failed start leaves nothing |
+| 4 | The incoming session runs `jorch takeover` | S | any other act of it is refused; waits until the outgoing session is at rest |
+| 5 | Transfer | T | run: checks everything, then stops the processes of the outgoing session; then one transaction: lease, or run and worktree; items, `interactive`, gates that lapse; the outgoing session is `relieved`, and `closed` for a run |
+| 6 | The incoming session reads the state, then the note, and goes on | S | prints the state read at that moment, the gates to ask again, the files not committed, whether the human wrote after the note, the items, the note |
+| 7 | The human writes in the new window; the new orchestrator asks whether to close the former one | H | `closure` gate whose target is the former one; "Keep it open" or no answer changes nothing, and `jorch close <address>` stays possible |
+| ↺ | The incoming session fails before the transfer | T | given up: the incoming session is stopped and closed, the outgoing one is told why and keeps the job |
+| ↺ | The holder dies, handover or not | H for the orchestrator, O for a run | `jorch resume`: same address, same conversation; a relieved session is never resumed |
+
+### Hard cases
+
+Each has one rule and one test, named by its criterion.
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| The holder dies in the middle of the handover | Dead, it is at rest, whatever it had in the background: its note is already recorded, the transfer goes on. If the incoming one is dead too, the handover is given up at the deadline by whoever still lives, the death is signalled as usual, and the outgoing one is resumed. | 4 |
+| The holder is stuck in its turn | No transfer over a turn that runs. Given up at the deadline; H replaces or abandons the stuck session, as before. | 4 |
+| Two orchestrators for a moment | Two windows, one lease. Before the transfer the incoming one can only confirm; after it the outgoing one can do nothing. | 5 |
+| Gates open at the transfer | They lapse, and T does not have them asked again by the outgoing session meanwhile; `takeover` prints each question with its options, and the new session asks again those that still matter: a run at once, the orchestrator when the human writes there. A dialog that shows is a turn that runs: the transfer waits for its answer. | 6 |
+| Items and requests pending | Items of the role or of the session go to the new holder with their marks erased, so they are delivered again. Requests (2b) are addressed to a role or a plan, and follow. | 7 |
+| Agreement given to the former holder | An answer to a gate is in the registry: the new holder carries it out. Words not recorded give nothing: T says that the human wrote after the note, and the gate is asked again. | 6 |
+| Agent or background command still alive | Orchestrator: allowed, since every act goes through T, which refuses it. Run: the transfer waits; at the deadline, given up, and the item names what still runs. | 8 |
+| Run relieved in the middle of its task, files not committed | Same worktree, same branch, files untouched, no failure counted, no attempt of the go used. The processes of the former session are gone before the new one gets the right to write. | 8 |
+| The incoming session fails to start, or its agent never acts | Given up: nothing is left of it, the outgoing session is woken with the reason. After a second failure in a row, H is told too. | 9 |
+
+### Exit criteria
+
+Criteria 1 to 13 are tests in CI with the fake harness, as in the former increments:
+
+1. **Threshold**: an item at 200,000 tokens and none at one token less; one more at 250,000; acknowledged, none before the next
+   step; ignored, signalled to O, or to H for O; the size falls after a compaction, is read again, and a new climb to 200,000 gives
+   an item; unreadable, it is `unknown` in the status and signals nothing; subagents do not count.
+2. **Orchestrator, nominal path** 1 → 7 scripted, with a run alive all along: the run reports to the new holder, which closes it. The
+   run was neither stopped nor told.
+3. **Run, nominal path** 1 → 6 scripted: the incoming session ends the task, integrates and reports; the report counts the merges of
+   both sessions; the plan is `done`; the go has used one attempt.
+4. **Interruptions** (scenarios C and P): `handover` killed before the start, after the reservation, after the start; `takeover`
+   killed before the stop, between the stop and the transaction, after it; the outgoing session, the incoming one, then both, killed
+   at each of these points ⇒ one holder, always the outgoing one before the transfer and the incoming one after it, and one command
+   that goes on from there. A stuck turn ⇒ given up at the deadline, at one second less not yet. Both sessions of a run dead ⇒ `MAIN`
+   is told, by its own `wait`, once the deadline has passed. A go withdrawn while `takeover` waits ⇒ the outgoing session is not stopped.
+5. **One holder**: at each step of the path, every act of the published list is tried by both sessions ⇒ never accepted from both,
+   except what gives no right: the claim of a start, the events of the hooks and `wait`. The registry refuses two leases held, whatever
+   their states. `MAIN` and a run hand over at the same time ⇒ two transfers.
+   An outgoing session killed and resumed by hand after the transfer is refused. Two handovers at once ⇒ one.
+6. **Gates** (scenario O): a `go` answered before the transfer is launched by the new holder; the same question left open lapses, is
+   printed and asked again; answered afterwards in the old window, it decides nothing; words written in the old window after the note
+   are signalled; an `arbitration` decided and not carried out refuses the handover.
+7. **Items**: a report, a decided gate and a signal, delivered or not to the outgoing holder, reach the new one; an acknowledged item
+   does not; an item that arrives during the handover is not lost; the item of the threshold does not follow.
+8. **Run in full task**: files modified, untracked and staged are identical, byte for byte, after the transfer; the state of the task
+   and its failures too; a detached child of the former session writes nothing after it; a background task that goes on ⇒ no transfer;
+   a run where the human wrote stays `interactive`, and so does one where nobody can tell.
+9. **Failed start** (scenario Q): no window, a harness that exits, one that never reports, an agent that never confirms ⇒ incoming
+   session closed, also when the giving up is killed at any point, never resumed, no process, no worktree touched, outgoing session
+   told once and still able to act; a second failure in a row ⇒ an item for H.
+10. **Note** (F9): each limit just before and at it; a line with a state refused and quoted, a line with only a name accepted; a note that
+    slips through and says that a plan is `queued` launches nothing once its go is withdrawn; the state printed is the one of the
+    transfer, not of the command.
+11. **Closing** (F4): a yes given to a holder relieved since is carried out by the next one; the outgoing orchestrator stays open
+    and visible after the transfer, after a resume and after a second handover; `close` by the new holder without the gate is
+    refused; "Keep it open" closes nothing; the closure stops only its own processes.
+12. **Dead holder**: `resume` of a dead orchestrator gives the same address, the same conversation and its pending items; refused from a
+    session, on a live holder and on a relieved one; two at once ⇒ one harness.
+13. **Out of profile and upgrade**: every refusal of the scope leaves no session, no window and no handover; a registry of the former
+    version is upgraded without losing a row.
+
+Outside CI (recorded findings):
+
+14. **Coverage table** published: F4 and F9 full; scenario C full, or partial as long as 2b does not exist (no request to follow).
+15. **Host check** on a workstation, with the real harness: a handover of an orchestrator and one of a run with files not committed; the
+    former orchestrator wakes for nothing once relieved and refuses to act; a pane opened beside the window of a run survives its
+    stop; the size read is the one the harness shows. Replayed on the released version.
+16. **Size**: core files and total published, under the ceiling set by H (the size when the increment starts + 450 lines; + 350 if the
+    handover of a run is cut).
+17. **Real use**: one real handover of `MAIN`, at the signal of T, with a run alive; then the former one closed at the word of H. A real
+    handover of a run is recorded when one occurs.
+
+### Tasks
+
+The executable breakdown is in the [plan of the increment](../plans/plan-increment-3.agent.md).
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | Registry: next schema, context size, signal of the threshold | implement | version 2a | criterion 1, and the upgrade of 13 |
+| T2 | Handover of the orchestrator: note, start, transfer | implement | T1 | criteria 2 (steps 1 to 6), 7 and 10; 6 and 13 for the orchestrator |
+| T3 | Failures: giving up, dead holder, one holder | implement | T2 | criteria 4, 5, 9 and 12 for the orchestrator |
+| T4 | Closing the former orchestrator | implement | T3 | criterion 11, step 7 of criterion 2 |
+| T5 | Handover of a run | implement | T4 | criteria 3 and 8; 4, 5, 6 and 13 for a run |
+| T6 | End-to-end scenarios, host check, coverage | test | T5 | criteria 1 to 15 |
+| T7 | Session sheets and guide | edit | T5 | guide followed on a dry run |
+| T8 | Fresh review, release notes | review | T6, T7 | no open critical finding; criterion 16 |
+| T9 | Real use after the release (final act by H) | orchestrator | T8 and release | criterion 17 |
+
+**If the increment slips**, cut in this order, each cut recorded here: the handover of a run (T5) moves to increment 4, whose
+multi-task plans are the ones that need it, and until then the item of the threshold tells a run to report `blocked`, as today;
+then the repeated signals above the threshold; then the check of states in the note, its length limit staying. Never cut: the
+outgoing session that keeps the job until the transfer, the confirmation by the incoming agent, the gates asked again, the closing
+of the former orchestrator by H, the resume of a dead orchestrator.

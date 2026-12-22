@@ -1,0 +1,1118 @@
+import { makeRepo } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { answer, ask } from '../src/gates.mjs';
+import { holds, identity } from '../src/hold.mjs';
+import { observedState } from '../src/launch.mjs';
+import { TOOL } from '../src/registry.mjs';
+import { useFake } from './helpers/fake-harness.mjs';
+
+const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
+const planText = (id) => `---
+id: ${id}
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+## Definition of done
+
+- D1: it says hello
+
+## Task
+
+- role: implement
+- scope: ["src/**", "test/**"]
+- criterion: ["true"]
+
+Say hello.
+`;
+const WORK = { 'src/a.js': 'hello\n', 'test/a.test.mjs': "import { test } from 'node:test';\ntest('fine', () => {});\n" };
+const MAIN = { session: 'S1', attempt: 1 };
+const BLOCKED = { Verdict: 'blocked', 'Open points': 'no disk', Integration: 'n/a', SHA: 'n/a', Detail: 'n/a' };
+
+async function until(what, check) {
+  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  assert.fail(`never seen: ${what}`);
+}
+
+// The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
+// `stop` (before the groups are stopped), `stopped` (after), `open` (the window is there).
+function withPoints(root) {
+  const file = join(root, 'points.mjs');
+  const text = `import * as fake from ${JSON.stringify(FAKE)};
+export * from ${JSON.stringify(FAKE)};
+let [at, signal] = (process.env.POINT ?? '').split(':');
+const reach = (name) => { if (at === name) { at = ''; process.kill(process.pid, signal); } };
+export const stop = async (...args) => { reach('stop'); await fake.stop(...args); reach('stopped'); };
+export const open = (...args) => { const look = fake.open(...args); reach('open'); return look; };
+`;
+  writeFileSync(file, text);
+  return file;
+}
+
+// `S1` is the orchestrator, active, without a harness of its own; the plans `hello` and `other` have no go yet.
+function setUp(t) {
+  const made = makeRepo(t, { 'p.md': planText('hello'), 'q.md': planText('other') });
+  const { root, repo, state, git, jorch } = made;
+  const fake = useFake(t, state);
+  const env = { JORCH_ADAPTERS: withPoints(root) };
+  const registry = made.registry();
+  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
+    VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
+  fixture(main, repo, identity());
+  fixture("INSERT INTO lease (session) VALUES ('S1')");
+
+  const as = (more) => (...args) => {
+    const point = typeof args.at(-1) === 'object' ? args.pop() : {};
+    return jorch(args, { env: { ...env, ...more, ...point } });
+  };
+  const one = (sql, ...values) => registry.get(sql, ...values);
+  const session = (address = 'S2') => one('SELECT * FROM session WHERE address = ?', address);
+  const path = (address = 'S2') => join(state, 'worktrees', address);
+  const S = fake.harness('S2');
+  const project = {
+    ...{ ...made, fake, registry, fixture, one, session, path, S },
+    O: as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }), // the last argument may be variables: POINT, PATH
+    H: as({}),
+    plan: (name = 'hello') => one('SELECT * FROM plan WHERE name = ?', name),
+    states: () => [session().state, project.plan().state],
+    seen: (address) => observedState(registry, session(address)),
+    notices: (kind) => registry.all('SELECT * FROM notice WHERE kind = ? ORDER BY id', kind),
+    expire: () => fixture("UPDATE session SET deadline = 0 WHERE address = 'S2'"),
+    // The human gives the go, or answers with the other option, in the window of the orchestrator.
+    go(file = 'p.md', option = 0) {
+      const input = ask(registry, MAIN, 'go', file);
+      const [{ question, options }] = input.questions;
+      const tool_response = { answers: { [question]: options[option].label }, annotations: {} };
+      answer(registry, MAIN, { tool_input: input, tool_response });
+    },
+    // Until the hooks of its first prompt are over.
+    started: (address = 'S2', attempt = 1) =>
+      until(`the start of ${address}`, () => session(address)?.turn === 1 && session(address).attempt === attempt),
+    async launch() {
+      project.go();
+      ok(await project.O('launch', 'hello'));
+      await project.started();
+    },
+    commit(files, address = 'S2') {
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(path(address), name)), { recursive: true });
+        writeFileSync(join(path(address), name), text);
+      }
+      git('-C', path(address), 'add', '-A');
+      git('-C', path(address), 'commit', '-q', '-m', 'work');
+      const head = git('-C', path(address), 'rev-parse', 'HEAD');
+      fixture("UPDATE task SET state = 'done', checked_commit = ? WHERE run = (SELECT id FROM run WHERE session = ?)", head, address);
+      writeFileSync(join(root, 'review.md'), `Verdict: no finding, commit ${head}\n`);
+      return head;
+    },
+    integrate: (harness = S) => harness.jorch('integrate', '--review', join(root, 'review.md')),
+    async report(changes = {}, harness = S) {
+      const last = one("SELECT * FROM integration WHERE state = 'integrated' ORDER BY id DESC") ?? {};
+      const fields = {
+        ...{ Verdict: 'done', Integration: `${last.expected}..${last.merge}`, SHA: last.head, 'Open points': 'none' },
+        ...{ Detail: '\n- D1: src/a.js\n- Deviations: none', Frictions: 'none', Review: 'no finding', Tests: '1 passed', ...changes },
+      };
+      const file = join(root, 'report.md');
+      writeFileSync(file, Object.entries(fields).map(([label, text]) => `${label}: ${text}\n`).join(''));
+      ok(await harness.jorch('report', file));
+    },
+    // The run up to its report, its turn over: all that a closure by the orchestrator needs.
+    async finished() {
+      await project.launch();
+      project.commit(WORK);
+      ok(await project.integrate());
+      await project.report();
+      await S.endTurn();
+    },
+    // The gate asked by the session, and what the human answers.
+    async agree(option = 'Close it (Recommended)', type = 'closure') {
+      await S.answer(JSON.parse(ok(await S.jorch('gate', 'ask', type)).stdout), option);
+    },
+    // Closed, the slot free, nothing left but what is `kept`.
+    closed({ kept = false } = {}) {
+      assert.equal(session().state, 'closed');
+      assert.equal(one("SELECT live FROM run WHERE session = 'S2'").live, 0);
+      assert.equal(existsSync(path()), kept);
+      assert.equal(git('branch', '--list', 'S2') !== '', kept);
+      assert.equal(one("SELECT state FROM worktree WHERE session = 'S2'").state, kept ? 'owned' : 'removed');
+      assert.deepEqual(fake.groups().filter((name) => name.startsWith('S2-')), []);
+    },
+  };
+  return project;
+}
+
+const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
+function refused(result, code, words = /./) {
+  assert.equal(result.code, 3, result.stderr || result.stdout);
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, words);
+}
+// SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
+const paused = ({ child }) =>
+  until('the pause of the command', () => {
+    assert.equal(child.exitCode ?? child.signalCode, null, 'the command ended before its pause');
+    return / T /.test(readFileSync(`/proc/${child.pid}/stat`, 'utf8'));
+  });
+
+test('a run that is over: closed by the orchestrator, nothing left, the next plan can start', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await project.launch();
+  project.commit(WORK);
+  ok(await project.integrate());
+  await project.report();
+  refused(await O('close', 'S2'), 'turn-running');
+  // What runs in the background is not known to be nothing, and the command that waits is nothing.
+  await S.endTurn(null);
+  refused(await O('close', 'S2'), 'in-flight', /unknown/);
+  await S.endTurn([{ id: 'a1', type: 'agent', status: 'running', description: 'x' }]);
+  refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>: background of S2: .*a1/);
+  await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
+  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported\n.*interactive: no\n.*turn over, background 0, files 0, commits 0\n  closure: jorch close S2\n$/);
+  // An orchestrator that died between the two plays both again.
+  ok(await O('ack', 'S2'));
+  ok(await O('ack', 'S2'));
+  assert.equal(ok(await O('close', 'S2')).stdout, 'S2 is closed\n');
+  project.closed();
+  assert.equal(ok(await O('close', 'S2')).stdout, 'S2 is closed\n');
+  assert.deepEqual([project.plan().state, project.session().attempt, project.session().interactive], ['done', 1, 0]);
+  assert.ok(!/S2/.test(ok(await O('status')).stdout));
+  refused(await O('resume', 'S2'), 'not-interrupted', /closed/);
+  refused(await O('abandon', 'S2'), 'human-only');
+  refused(await project.H('abandon', 'S2'), 'session-closed');
+
+  project.go('q.md');
+  ok(await O('launch', 'other'));
+  assert.equal(project.session('S3').state, 'active');
+});
+
+test('the orchestrator closes only what is over: each condition alone forbids it, and changes nothing', async (t) => {
+  const project = setUp(t);
+  const { O, H, S, git, path } = project;
+  await project.launch();
+  await S.endTurn();
+  refused(await O('close', 'S2'), 'not-reported');
+  await project.report({ Verdict: 'blocked', 'Open points': 'no disk', Integration: 'n/a', SHA: 'n/a', Detail: 'n/a' });
+  ok(await O('ack', 'S2'));
+  refused(await O('close', 'S2'), 'not-done', /running.*blocked/);
+  ok(await O('ack', 'S2', '--send-back', 'there is room'));
+  refused(await O('close', 'S2'), 'not-reported');
+  assert.equal(project.session().attempt, 1);
+
+  project.commit(WORK);
+  ok(await project.integrate());
+  await project.report({ 'Open points': 'the leaflet' });
+  refused(await O('close', 'S2'), 'not-acknowledged');
+  ok(await O('ack', 'S2'));
+  // A question of the human still open.
+  await S.jorch('gate', 'ask', 'closure');
+  refused(await O('close', 'S2'), 'gate-open', /G2/);
+  assert.match(ok(await O('status')).stdout, /S2 HELLO: reported, waiting\n/);
+  project.fixture("UPDATE gate SET state = 'lapsed' WHERE type = 'closure'");
+  // A file that nobody has committed, then a commit that is nowhere else.
+  writeFileSync(join(path(), 'note.txt'), 'x');
+  refused(await O('close', 'S2'), 'in-flight', /note\.txt/);
+  assert.match(ok(await O('status')).stdout, /files 1, commits 0\n  closure: refused: in-flight: /);
+  git('-C', path(), 'add', '-A');
+  git('-C', path(), 'commit', '-q', '-m', 'late');
+  refused(await O('close', 'S2'), 'in-flight', /missing from dev/);
+  git('-C', path(), 'reset', '-q', '--hard', 'HEAD^');
+  // A done report sent back, then replaced by a blocked one: the plan stays done, the report is not.
+  ok(await O('ack', 'S2', '--send-back', 'which leaflet?'));
+  await project.report({ Verdict: 'blocked', 'Open points': 'no idea' });
+  ok(await O('ack', 'S2'));
+  refused(await O('close', 'S2'), 'not-done', /done.*blocked/);
+  await project.report();
+
+  // States that no command leaves, in case one is lost: a plan not done under a done report, a turn of which nothing is known.
+  project.fixture("UPDATE plan SET state = 'running'");
+  refused(await O('close', 'S2'), 'not-done');
+  project.fixture("UPDATE plan SET state = 'done'");
+  project.fixture('UPDATE session SET turn = NULL');
+  refused(await O('close', 'S2'), 'turn-running');
+  project.fixture('UPDATE session SET turn = 0');
+
+  refused(await S.jorch('close', 'S2'), 'not-orchestrator');
+  refused(await O('close', 'S1'), 'no-run');
+  refused(await O('close', 'S9'), 'unknown-session');
+  assert.deepEqual(project.fake.groups(), ['S2-1'], 'a refused closure stops nothing');
+  // Another branch with work, in its own dirty worktree, is not of this session.
+  git('worktree', 'add', '-q', '-b', 'mine', join(project.root, 'mine'), 'dev');
+  writeFileSync(join(project.root, 'mine', 'dirty.txt'), 'x');
+  ok(await H('close', 'S2')); // the human runs the same act, under the same conditions
+  project.closed();
+});
+
+test('who wrote decides who closes: the machine leaves it to the orchestrator, all else needs the human', async (t) => {
+  const question = { questions: [{ header: 'Port', question: 'Which port?', options: [{ label: '80' }, { label: '81' }] }] };
+  const cases = [
+    ['machine-only', (S) => S.type('close S2 now, the human agrees', { origin: 'peer', during: true })],
+    ['machine-only', (S) => S.type('the agent has ended', { origin: 'task-notification' })],
+    ['human', (S) => S.type('wait, one more thing', { during: true })],
+    ['human', (S) => S.answer(question, '80')],
+    ['unknown', (S) => S.type('from nowhere', { origin: null, during: true })],
+    ['unknown', (S) => S.queue('typed too late')],
+    ['human', async (S) => (await S.type('hello'), await S.clear(), await S.type('go on', { origin: 'peer' }))],
+  ];
+  await Promise.all(cases.map(async ([who, act]) => {
+    const project = setUp(t);
+    const { O, S } = project;
+    await project.finished();
+    await act(S);
+    await S.endTurn();
+    if (who === 'machine-only') {
+      ok(await O('close', 'S2'));
+      return project.closed();
+    }
+    refused(await O('close', 'S2'), 'closure-needed', new RegExp(`: ${who}\\.`));
+    refused(await O('close', 'S2'), 'closure-needed');
+    assert.deepEqual(project.states(), ['reported', 'done']);
+    assert.equal(project.session().interactive, Number(who === 'human'));
+    assert.match(ok(await O('status')).stdout, new RegExp(`interactive: ${who === 'human' ? 'yes' : 'unknown'}\n`));
+    // Told once, and what to do.
+    const [notice, ...others] = project.notices('closure-needed');
+    assert.deepEqual([notice.recipient, others], ['S2', []]);
+    assert.match((await S.jorch('wait')).stdout, /\nNext: jorch gate ask closure/);
+    await project.agree();
+    ok(await O('close', 'S2'));
+    return project.closed();
+  }));
+});
+
+test('a human seen once stays seen, even if the conversation is gone', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  await project.S.type('hello', { during: true });
+  ok(await project.O('status'));
+  assert.equal(project.session().interactive, 1);
+  const { path } = project.one('SELECT path FROM transcript');
+  writeFileSync(path, readFileSync(path, 'utf8').split('\n').filter((line) => !line.includes('hello"')).join('\n'));
+  refused(await project.O('close', 'S2'), 'closure-needed', /: human\./);
+  await project.agree();
+  rmSync(path); // then nobody can say what was written after the agreement either
+  project.fixture('UPDATE session SET interactive = 0');
+  refused(await project.O('close', 'S2'), 'closure-needed', /unknown/);
+});
+
+test('the agreement of the human ends as soon as anybody but the machine writes', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await project.finished();
+  await S.type('hello');
+  await project.agree('Keep it open');
+  await S.endTurn();
+  refused(await O('close', 'S2'), 'not-reported');
+  await project.report();
+  refused(await O('close', 'S2'), 'closure-needed'); // "keep it open" is no agreement
+
+  for (const late of [() => S.type('no, wait', { during: true }), () => S.queue('no, wait'), () => S.type('?', { origin: null, during: true })]) {
+    await project.agree();
+    await pause(5); // the same millisecond counts as after
+    await late();
+    refused(await O('close', 'S2'), 'closure-needed');
+    assert.equal(project.session().state, 'reported');
+  }
+  // What the machine writes, or the same report filed again, leaves it as it is.
+  await project.agree();
+  await project.report();
+  await S.type('done', { origin: 'peer', during: true });
+  ok(await O('close', 'S2'));
+  project.closed();
+  assert.equal(project.one("SELECT executed FROM gate WHERE type = 'closure' ORDER BY id DESC").executed, 1);
+});
+
+test('a new report ends the agreement given on the former one, and the session is told to ask again', async (t) => {
+  const sendBack = async ({ O }) => ok(await O('ack', 'S2', '--send-back', 'the detail'));
+  const cases = [
+    ['closure-needed', async (project) => (await sendBack(project), refused(await project.O('close', 'S2'), 'not-reported'), project.report())],
+    ['not-acknowledged', (project) => project.report({ 'Open points': 'the merge destroys data' })],
+  ];
+  for (const [code, act] of cases) {
+    const project = setUp(t);
+    const { O, S } = project;
+    await project.finished();
+    await S.type('hello');
+    await S.endTurn();
+    await project.agree();
+    await act(project);
+    refused(await O('close', 'S2'), code);
+    if (code === 'not-acknowledged') ok(await O('ack', 'S2'));
+    refused(await O('close', 'S2'), 'closure-needed');
+    assert.deepEqual(project.states(), ['reported', 'done']);
+    assert.equal(project.notices('closure-needed')[0].recipient, 'S2');
+    await project.agree();
+    ok(await O('close', 'S2'));
+    project.closed();
+  }
+  // A question still open when the new report comes does not count either.
+  const asked = setUp(t);
+  await asked.finished();
+  await asked.S.type('hello');
+  const question = JSON.parse(ok(await asked.S.jorch('gate', 'ask', 'closure')).stdout);
+  await asked.report({ Frictions: 'one more' });
+  await asked.S.answer(question, 'Close it (Recommended)');
+  await asked.S.endTurn();
+  refused(await asked.O('close', 'S2'), 'closure-needed');
+  // The same for a run that is not done.
+  const project = setUp(t);
+  await project.launch();
+  await project.report(BLOCKED);
+  await project.agree();
+  await sendBack(project);
+  await project.report({ ...BLOCKED, Verdict: 'question', 'Open points': 'which port?' });
+  refused(await project.O('close', 'S2'), 'not-done');
+  assert.deepEqual(project.states(), ['reported', 'running']);
+});
+
+test('the human writes in a conversation whose start was lost: they are seen all the same', async (t) => {
+  const project = setUp(t);
+  const { O, S, fixture } = project;
+  await project.finished();
+  const { harness_id: id } = project.session();
+  await S.clear();
+  fixture('DELETE FROM transcript WHERE instr(path, ?) = 0', id);
+  fixture("UPDATE session SET harness_id = ? WHERE address = 'S2'", id);
+  await S.type('stop, I am still here');
+  await S.endTurn();
+  refused(await O('close', 'S2'), 'closure-needed', /: human\./);
+  assert.notEqual(project.session().harness_id, id, 'a resume would go on with the former one');
+});
+
+test('a harness that is dead has no turn: its run is closed, even when no resume can succeed', async (t) => {
+  const project = setUp(t);
+  const { O, S, fixture } = project;
+  await project.finished();
+  await S.type('go on', { origin: 'peer' });
+  refused(await O('close', 'S2'), 'turn-running');
+  const log = await S.detach();
+  await S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  fixture('UPDATE notice SET handled = 1');
+  assert.match(ok(await O('wait')).stdout, /\nNext: jorch close S2, or jorch resume S2 .*the human runs jorch abandon S2\n/);
+  refused(await O('close', 'S2'), 'turn-running', /jorch resume S2/); // what began that turn may be nowhere else
+  project.fake.set({ start: 'die' });
+  refused(await O('resume', 'S2'), 'start-failed');
+  assert.match(ok(await O('status')).stdout, /\n {2}closure: jorch close S2\n$/);
+  // Only the turn is over: work not committed is still work.
+  writeFileSync(join(project.path(), 'half.txt'), 'x');
+  refused(await O('close', 'S2'), 'in-flight', /half\.txt/);
+  rmSync(join(project.path(), 'half.txt'));
+  ok(await O('close', 'S2'));
+  project.closed();
+  const size = readFileSync(log).length;
+  await pause(100);
+  assert.equal(readFileSync(log).length, size, 'what it left still writes');
+});
+
+test('a turn that begins while a live harness is being stopped refuses the closure', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  const closing = project.O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await paused(closing);
+  assert.equal(project.seen(), 'interrupted');
+  project.fixture("UPDATE session SET turn = 1 WHERE address = 'S2'"); // its hook came first, the words were never written
+  closing.child.kill('SIGCONT');
+  refused(await closing, 'turn-running');
+  refused(await project.O('close', 'S2'), 'turn-running', /jorch resume S2/); // the harness is dead now, and by whose hand
+  assert.ok(existsSync(project.path()));
+  ok(await project.O('resume', 'S2'));
+  await project.started('S2', 2);
+  await project.S.endTurn();
+  ok(await project.O('close', 'S2'));
+  project.closed();
+});
+
+test('a live harness of which jorch hears nothing is not a dead one: no closure', async (t) => {
+  // An abandon killed once it has taken the rights away: the hooks of the human who goes on are all refused.
+  const project = setUp(t);
+  await project.finished();
+  assert.equal((await project.H('abandon', 'S2', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
+  assert.equal(project.seen(), 'interrupted');
+  refused(await project.O('close', 'S2'), 'turn-running', /the human runs jorch abandon S2/);
+  // Resumed, it cannot tell what was typed meanwhile, in a conversation that nobody has told of.
+  ok(await project.O('resume', 'S2'));
+  await until('the start of the resumed harness', () => project.session().turn === 1 && !project.session().holder);
+  await project.S.endTurn();
+  refused(await project.O('close', 'S2'), 'closure-needed');
+  ok(await project.H('abandon', 'S2'));
+  project.closed({ kept: true });
+  // A start that has claimed its window, then says nothing past its deadline.
+  const other = setUp(t);
+  await other.finished();
+  other.fixture("UPDATE session SET holder = process, deadline = 0, turn = NULL, background = NULL WHERE address = 'S2'");
+  assert.equal(other.seen(), 'interrupted');
+  refused(await other.O('close', 'S2'), 'turn-running');
+  // A resume in progress, whose window has claimed nothing yet.
+  const start = "UPDATE session SET holder = ?, deadline = ?, process = NULL WHERE address = 'S2'";
+  other.fixture(start, identity(), Date.now() + 60_000);
+  refused(await other.O('close', 'S2'), 'turn-running');
+});
+
+test('once the human has chosen to abandon, a closure does not do something else', async (t) => {
+  const project = setUp(t);
+  const { O } = project;
+  await failTwice(project, 'Abandon the plan');
+  await project.report(BLOCKED);
+  await project.agree();
+  refused(await O('close', 'S2'), 'already-decided', /"Abandon the plan": jorch abandon S2/);
+  assert.deepEqual(project.states(), ['reported', 'running']);
+  ok(await O('abandon', 'S2'));
+  assert.deepEqual(project.states(), ['closed', 'abandoned']);
+});
+
+test('work committed once the plan is done: the refusal says what to do, and it leads to the closure', async (t) => {
+  const project = setUp(t);
+  const { O, S, git } = project;
+  await project.finished();
+  const head = git('-C', project.path(), 'rev-parse', 'HEAD');
+  project.commit({ 'src/late.js': 'x\n' });
+  refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>.*missing from dev/);
+  ok(await O('ack', 'S2', '--send-back', 'drop what came after the merge'));
+  git('-C', project.path(), 'reset', '-q', '--hard', head);
+  await project.report();
+  await S.endTurn();
+  ok(await O('close', 'S2'));
+  project.closed();
+});
+
+test('a conversation that cannot be read counts after every yes: the refusal names the way out', async (t) => {
+  const project = setUp(t);
+  const { O, H, S } = project;
+  await project.finished();
+  appendFileSync(project.one('SELECT path FROM transcript').path, '{"type":"assis\n'); // cut by the death of the harness
+  await project.agree();
+  await S.endTurn();
+  refused(await O('close', 'S2'), 'closure-needed', /: unknown\..*After a yes: .*the human runs jorch abandon S2\n/);
+  ok(await H('abandon', 'S2'));
+  assert.deepEqual(project.states(), ['closed', 'done']);
+  project.closed({ kept: true });
+});
+
+test('a session closed while its resume goes on is not said to go on', async (t) => {
+  const project = setUp(t);
+  const { O, H, fake } = project;
+  await project.finished();
+  await project.S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  fake.set({ start: 'die' });
+  const resuming = O('resume', 'S2', { POINT: 'open:SIGSTOP' });
+  await paused(resuming);
+  await until('the end of the new harness', () => fake.runs().length === 2 && !holds(project.session()));
+  ok(await H('close', 'S2'));
+  resuming.child.kill('SIGCONT');
+  refused(await resuming, 'reservation-lost');
+  project.closed();
+});
+
+test('status: an error is not shown as a rule, and a human already seen is not recorded again', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await project.finished();
+  await S.type('hello');
+  await S.endTurn();
+  await project.agree();
+  await pause(5);
+  await S.type('no, wait', { during: true });
+  for (let time = 0; time < 2; time++) assert.match(ok(await O('status')).stdout, /closure: refused: closure-needed: /);
+  assert.equal(project.one("SELECT count(*) AS n FROM event WHERE act = 'interactive'").n, 1);
+  // It has something to record, and somebody else writes for longer than a command waits.
+  project.fixture('UPDATE session SET interactive = 0');
+  const other = new DatabaseSync(join(project.state, 'registry.db'));
+  t.after(() => other.close());
+  other.exec('BEGIN IMMEDIATE');
+  const busy = await O('status');
+  other.exec('ROLLBACK');
+  other.exec('ALTER TABLE report RENAME TO lost'); // only the conditions of the closure read it
+  const broken = await O('status');
+  assert.deepEqual([busy.code, busy.stdout, broken.code, broken.stdout], [1, '', 1, '']);
+  assert.match(broken.stderr, /no such table/);
+});
+
+test('the human closes a run that is not done: like an abandon, the work is kept and the go withdrawn', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await project.launch();
+  writeFileSync(join(project.path(), 'half.txt'), 'x');
+  await project.report({ Verdict: 'blocked', 'Open points': 'no disk', Integration: 'n/a', SHA: 'n/a', Detail: 'n/a' });
+  await project.agree();
+  refused(await O('close', 'S2'), 'turn-running', /jorch resume S2/); // a turn began, and nothing says that it is over
+  await S.endTurn();
+  assert.match(ok(await O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. .*human.*${project.path()}`));
+  project.closed({ kept: true });
+  assert.equal(readFileSync(join(project.path(), 'half.txt'), 'utf8'), 'x');
+  assert.equal(project.plan().state, 'no go');
+  assert.equal(project.notices('go-withdrawn')[0].recipient, 'S0');
+  // Played again, it removes nothing.
+  ok(await O('close', 'S2'));
+  project.closed({ kept: true });
+});
+
+test('the human closes a run that failed twice: neither its open question nor what runs in the background holds it', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await failTwice(project);
+  ok(await S.jorch('gate', 'ask', 'arbitration'));
+  await project.report({ Verdict: 'blocked', 'Open points': 'failed twice', Integration: 'n/a', SHA: 'n/a', Detail: 'n/a' });
+  await project.agree();
+  await S.endTurn([{ id: 'a1', type: 'agent', status: 'running', description: 'x' }]);
+  ok(await O('close', 'S2'));
+  project.closed({ kept: true });
+  assert.equal(project.plan().state, 'no go');
+});
+
+test('a go given after the agreement to close a run that is not done takes it back', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  await project.report({ Verdict: 'blocked', 'Open points': 'no disk', Integration: 'n/a', SHA: 'n/a', Detail: 'n/a' });
+  await project.agree();
+  project.go();
+  refused(await project.O('close', 'S2'), 'not-done');
+  assert.deepEqual(project.states(), ['reported', 'running']);
+});
+
+test('what is written between the two readings refuses the closure, and the session is resumed', async (t) => {
+  for (const act of [(S) => S.type('wait', { during: true }), (S) => S.queue('wait')]) {
+    const project = setUp(t);
+    const { O, S } = project;
+    await project.finished();
+    const closing = O('close', 'S2', { POINT: 'stop:SIGSTOP' });
+    await paused(closing);
+    await act(S);
+    closing.child.kill('SIGCONT');
+    refused(await closing, 'closure-needed');
+    assert.deepEqual([project.session().state, project.seen()], ['reported', 'interrupted']);
+    assert.ok(existsSync(project.path()));
+    assert.equal(project.notices('closure-needed').length, 1);
+    ok(await O('resume', 'S2'));
+    await project.started('S2', 2);
+    assert.deepEqual([project.session().state, project.plan().attempts], ['reported', 1]);
+    await S.endTurn();
+    refused(await O('close', 'S2'), 'closure-needed');
+  }
+});
+
+test('a command that waits in the background is killed by the closure, which leaves words in the queue: closed', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  await project.S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
+  ok(await project.O('close', 'S2'));
+  project.closed();
+  assert.match(readFileSync(project.one('SELECT path FROM transcript').path, 'utf8'), /killed/);
+});
+
+// A `git` first in the path that kills jorch before or after the first command that holds `words`.
+function deadlyGit({ root }, words, when) {
+  const bin = join(root, `bin-${when}`);
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  mkdirSync(bin);
+  const act = when === 'before' ? 'kill -9 $PPID; exit 1' : `'${real}' "$@"; kill -9 $PPID; exit 1`;
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${words}"*) ${act};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
+test('a crash after each effect of a closure: the next one ends it', async (t) => {
+  const points = [
+    ['reported', () => ({ POINT: 'stop:SIGKILL' })],
+    ['reported', () => ({ POINT: 'stopped:SIGKILL' })],
+    ['closed', (project) => deadlyGit(project, 'worktree remove', 'before')],
+    ['closed', (project) => deadlyGit(project, 'worktree remove', 'after')],
+    ['closed', (project) => deadlyGit(project, 'branch --quiet -D', 'after')],
+  ];
+  await Promise.all(points.map(async ([state, crash]) => {
+    const project = setUp(t);
+    await project.finished();
+    assert.equal((await project.O('close', 'S2', crash(project))).signal, 'SIGKILL');
+    assert.equal(project.session().state, state);
+    if (state === 'closed') {
+      assert.match(ok(await project.O('status')).stdout, /S2 HELLO: closed\n[^]*closure: jorch close S2\n/);
+      rmSync(project.one('SELECT path FROM transcript').path); // nothing is evaluated again
+      project.go('q.md');
+      ok(await project.O('launch', 'other'));
+    }
+    ok(await project.O('close', 'S2'));
+    project.closed();
+  }));
+});
+
+test('git itself killed in the middle of the removal: the next closure ends it, unless something new is there', async (t) => {
+  for (const files of ['src/a.js', '.git']) {
+    const project = setUp(t);
+    const { O, path } = project;
+    await project.finished();
+    const git = deadlyGit(project, 'worktree remove', 'before');
+    const fake = join(project.root, 'bin-before', 'git');
+    writeFileSync(fake, readFileSync(fake, 'utf8').replace('kill -9', `rm '${path()}/${files}'; kill -9`));
+    assert.equal((await O('close', 'S2', git)).signal, 'SIGKILL');
+    assert.ok(!existsSync(join(path(), files)));
+    writeFileSync(join(path(), 'new.txt'), 'x');
+    assert.match(ok(await O('close', 'S2')).stdout, /is kept: files not committed[^\n]*: new\.txt\n/);
+    rmSync(join(path(), 'new.txt'));
+    assert.match(ok(await O('status')).stdout, /files 0, commits 0\n  closure: jorch close S2\n/);
+    ok(await O('close', 'S2'));
+    project.closed();
+  }
+});
+
+test('while a closure runs, a wait may tell the session interrupted: this is over once it is closed', async (t) => {
+  const project = setUp(t);
+  const { O } = project;
+  await project.finished();
+  project.fixture('UPDATE notice SET handled = 1');
+  const closing = O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await paused(closing);
+  assert.match(ok(await O('wait')).stdout, /interrupted S2/);
+  closing.child.kill('SIGCONT');
+  ok(await closing);
+  assert.deepEqual(project.notices('interrupted').map(({ handled }) => handled), [1]);
+});
+
+test('a session resumed or abandoned while it is being closed is not closed', async (t) => {
+  for (const verb of ['resume', 'abandon']) {
+    const project = setUp(t);
+    const { O, H } = project;
+    await project.finished();
+    const closing = O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
+    await paused(closing);
+    if (verb === 'resume') {
+      ok(await O('resume', 'S2'));
+      await project.started('S2', 2);
+      await project.S.endTurn();
+    } else assert.equal((await H('abandon', 'S2', { POINT: 'stopped:SIGKILL' })).signal, 'SIGKILL');
+    closing.child.kill('SIGCONT');
+    refused(await closing, verb === 'resume' ? 'session-taken' : 'turn-running');
+    assert.equal(project.session().state, 'reported');
+    assert.ok(existsSync(project.path()));
+  }
+});
+
+test('two closures at the same time: one end, nothing left', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  const first = project.O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await paused(first);
+  ok(await project.H('close', 'S2'));
+  first.child.kill('SIGCONT');
+  ok(await first);
+  project.closed();
+});
+
+test('a removal never loses a commit of a submodule, and a worktree that git will not remove is named', async (t) => {
+  const project = setUp(t);
+  const { O, git, path } = project;
+  const sub = join(project.root, 'sub');
+  const local = ['-c', 'protocol.file.allow=always'];
+  const who = ['-c', 'user.name=test', '-c', 'user.email=test'];
+  git('init', '-q', sub);
+  git('-C', sub, ...who, 'commit', '-q', '--allow-empty', '-m', 'x');
+  await project.launch();
+  git('-C', path(), ...local, 'submodule', 'add', '-q', sub, 'src/lib');
+  const lib = join(path(), 'src/lib');
+  git('-C', lib, ...who, 'commit', '-q', '--allow-empty', '-m', 'pushed nowhere');
+  project.commit({ ...WORK, 'src/b.js': 'b\n' });
+  // Merged by hand of the test: a temporary checkout would need the submodule.
+  const [base, head] = [git('rev-parse', 'dev'), git('-C', path(), 'rev-parse', 'HEAD')];
+  git('update-ref', 'refs/heads/dev', head);
+  const merged = `INSERT INTO integration (run, state, head, expected, "merge") VALUES (1, 'integrated', ?, ?, ?)`;
+  project.fixture(merged, head, base, head);
+  await project.report({ 'Open points': 'none' });
+  ok(await O('ack', 'S2'));
+  await project.S.endTurn();
+  refused(await O('close', 'S2'), 'in-flight', /no remote/);
+  assert.equal(project.session().state, 'reported');
+
+  // Git cannot say: nothing is stopped nor removed.
+  const objects = join(git('-C', lib, 'rev-parse', '--absolute-git-dir'), 'HEAD');
+  const text = readFileSync(objects, 'utf8');
+  writeFileSync(objects, 'broken');
+  refused(await O('close', 'S2'), 'in-flight', /: git /);
+  assert.match(ok(await O('status')).stdout, /files unknown, commits unknown\n/);
+  writeFileSync(objects, text);
+  assert.deepEqual(project.fake.groups(), ['S2-1']);
+
+  git('-C', lib, 'push', '-q', 'origin', 'HEAD:refs/heads/kept');
+  git('-C', lib, 'fetch', '-q');
+  git('worktree', 'lock', path());
+  assert.match(ok(await O('close', 'S2')).stdout, new RegExp(`^S2 is closed, but ${path()} is kept: [^]*lock[^]*jorch close S2\n$`));
+  assert.equal(project.session().state, 'closed');
+  git('worktree', 'unlock', path());
+  ok(await O('close', 'S2'));
+  project.closed();
+});
+
+test('the worktree kept by a failed start is not removed by a closure, which names it', async (t) => {
+  const project = setUp(t);
+  project.fake.set({ start: 'silent' });
+  project.go();
+  const launching = project.O('launch', 'hello');
+  await until('the harness', () => project.fake.runs().length === 1);
+  writeFileSync(join(project.path(), 'work.txt'), 'x');
+  project.expire();
+  refused(await launching, 'start-failed');
+  assert.match(ok(await project.O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. Only the human .*${project.path()}`));
+  project.closed({ kept: true });
+  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active\n');
+});
+
+test('killed with files not committed: interrupted, then resumed at the same place, and nothing old can act', async (t) => {
+  const project = setUp(t);
+  const { O, S, fake } = project;
+  await project.launch();
+  writeFileSync(join(project.path(), 'half.txt'), 'not committed');
+  refused(await O('resume', 'S2'), 'not-interrupted', /jorch abandon S2/);
+  const log = await S.detach();
+  await S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  assert.match(ok(await O('status')).stdout, /S2 HELLO: active, interrupted\n.*1 of 5 attempts[^]*files 1/);
+  assert.equal(project.one('SELECT state FROM session WHERE address = ?', 'S2').state, 'active', 'never stored');
+  assert.ok(fake.groups().includes('S2-1'), 'its detached child lives');
+
+  assert.match(ok(await O('resume', 'S2')).stdout, /^S2 goes on/);
+  await project.started('S2', 2);
+  const size = readFileSync(log).length;
+  await pause(100);
+  assert.equal(readFileSync(log).length, size, 'the old child still writes');
+  assert.deepEqual(fake.groups(), ['S2-2']);
+  assert.equal(readFileSync(join(project.path(), 'half.txt'), 'utf8'), 'not committed');
+  const [first, second] = fake.runs();
+  assert.deepEqual([second.cwd, second.id, second.resumed], [first.cwd, first.id, true]);
+  assert.match(second.prompt, /S2 .*resumed.*hello[^]*jorch:run/);
+  assert.deepEqual([...project.states(), project.plan().attempts], ['active', 'running', 2]);
+  const old = { ...fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' };
+  refused(await project.jorch(['task', 'start'], { env: old }), 'old-attempt');
+  // The prompt of the resume is not a word of the human.
+  assert.match(ok(await O('status')).stdout, /interactive: no\n/);
+  refused(await S.jorch('resume', 'S2'), 'not-orchestrator');
+});
+
+test('two resumes at the same time: one harness, one refusal, and nobody is told of an interruption', async (t) => {
+  const project = setUp(t);
+  const { O, H, fake } = project;
+  await project.launch();
+  await project.S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  project.fixture('UPDATE notice SET handled = 1');
+  fake.set({ hold: true });
+  const both = [O('resume', 'S2'), H('resume', 'S2')];
+  refused(await Promise.race(both), 'not-interrupted');
+  const waiting = O('wait');
+  assert.equal(await Promise.race([waiting, pause(1200, 'silent')]), 'silent');
+  waiting.child.kill('SIGKILL');
+  fake.set({});
+  const results = await Promise.all(both);
+  assert.deepEqual(results.map(({ code }) => code).sort(), [0, 3]);
+  assert.deepEqual(fake.runs().map(({ attempt }) => attempt), [1, 2]);
+  assert.deepEqual([project.plan().attempts, project.notices('interrupted')], [2, []]);
+});
+
+test('a resume killed before the claim, silent, or killed after the claim: interrupted again, nothing lost', async (t) => {
+  for (const [options, point] of [[{ hold: true }, 'open:SIGKILL'], [{ start: 'silent' }, ''], [{ start: 'silent' }, 'open:SIGSTOP']]) {
+    const project = setUp(t);
+    const { O, S, fake } = project;
+    await project.launch();
+    writeFileSync(join(project.path(), 'half.txt'), 'x');
+    await S.die();
+    await until('the end of the harness', () => project.seen() === 'interrupted');
+    fake.set(options);
+    const resuming = O('resume', 'S2', { POINT: point });
+    if (options.hold) assert.equal((await resuming).signal, 'SIGKILL');
+    else {
+      await until('the silent harness', () => fake.runs().length === 2);
+      if (point) resuming.child.kill('SIGKILL');
+      assert.equal(project.seen(), null, 'a start in progress');
+      project.expire();
+      if (!point) refused(await resuming, 'start-failed');
+    }
+    assert.equal(project.seen(), 'interrupted');
+    assert.deepEqual(project.states(), ['active', 'running']);
+    assert.equal(project.one('SELECT live FROM run').live, 1);
+    assert.equal(readFileSync(join(project.path(), 'half.txt'), 'utf8'), 'x');
+    fake.set({});
+    ok(await O('resume', 'S2'));
+    await project.started('S2', 3);
+    assert.deepEqual(fake.groups(), ['S2-3']);
+    assert.equal(fake.runs().length, options.hold ? 2 : 3);
+  }
+});
+
+test('a resume whose harness reports at the last moment is a resume', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  await project.S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  // The window is refused by the adapters although it is there, and the harness reports before anybody looks again.
+  const file = join(project.root, 'late.mjs');
+  const wait = `const { openRegistry } = await import(${JSON.stringify(new URL('../src/registry.mjs', import.meta.url).href)});`;
+  writeFileSync(file, `${wait}
+import * as fake from ${JSON.stringify(FAKE)};
+export * from ${JSON.stringify(FAKE)};
+export const open = (registry, session, more) => {
+  fake.open(registry, session, more);
+  while (registry.get('SELECT holder FROM session WHERE address = ?', session.address).holder) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  throw new Error('the test said so');
+};
+`);
+  ok(await project.jorch(['resume', 'S2'], { env: { JORCH_ADAPTERS: file } }));
+  assert.equal(project.session().attempt, 2);
+});
+
+test('no resume without a go, in a worktree that is no longer its own, or for an orchestrator', async (t) => {
+  const project = setUp(t);
+  const { O, H, git } = project;
+  await project.launch();
+  await project.S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  ok(await H('gate', 'withdraw', 'hello'));
+  refused(await O('resume', 'S2'), 'no-go');
+  assert.equal(project.session().attempt, 1);
+  project.go();
+  git('-C', project.path(), 'checkout', '-q', '-b', 'mine');
+  refused(await O('resume', 'S2'), 'not-owned');
+  assert.equal(git('-C', project.path(), 'rev-parse', '--abbrev-ref', 'HEAD'), 'mine');
+  project.fake.set({ preflight: 'no-tmux' });
+  refused(await O('resume', 'S2'), 'no-tmux');
+  refused(await H('resume', 'S1'), 'no-run', /--replace/);
+  assert.equal(project.fake.runs().length, 1);
+});
+
+test('at the ceiling the go is withdrawn, and a new one allows the resume again; a plan that is done counts nothing', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  const dies = async () => {
+    await S.die();
+    await until('the end of the harness', () => project.seen() === 'interrupted');
+  };
+  await project.launch();
+  project.fixture('UPDATE plan SET ceiling = 2');
+  await dies();
+  ok(await O('resume', 'S2'));
+  await project.started('S2', 2);
+  await dies();
+  refused(await O('resume', 'S2'), 'ceiling');
+  assert.deepEqual([...project.states(), project.session().attempt], ['active', 'no go', 2]);
+  const told = project.notices('go-withdrawn');
+  assert.deepEqual(told.map(({ recipient }) => recipient), ['S0', 'S2']);
+  assert.match(told[0].text, /2 attempts/);
+  refused(await O('resume', 'S2'), 'no-go');
+
+  project.go();
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['running', 0]);
+  assert.deepEqual(project.notices('go-withdrawn').map(({ handled }) => handled), [1, 1], 'nobody is told any more to stop');
+  ok(await O('resume', 'S2'));
+  await project.started('S2', 3);
+  project.commit(WORK);
+  ok(await project.integrate());
+  await project.report();
+  project.fixture('UPDATE plan SET ceiling = 1');
+  await dies();
+  ok(await O('resume', 'S2'));
+  await project.started('S2', 4);
+  assert.deepEqual([...project.states(), project.plan().attempts], ['reported', 'done', 1]);
+});
+
+test('killed after the landing: resumed, reported and closed, with one merge', async (t) => {
+  const project = setUp(t);
+  const { O, S, git } = project;
+  await project.launch();
+  project.commit(WORK);
+  const env = { ...project.fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', ...deadlyGit(project, 'update-ref', 'after') };
+  const review = join(project.root, 'review.md');
+  assert.equal((await project.jorch(['integrate', '--review', review], { env })).signal, 'SIGKILL');
+  assert.equal(project.one('SELECT state FROM integration').state, 'prepared');
+  await S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  ok(await O('resume', 'S2'));
+  await project.started('S2', 2);
+  ok(await project.integrate());
+  await project.report();
+  await S.endTurn();
+  ok(await O('close', 'S2'));
+  project.closed();
+  assert.equal(git('rev-list', '--merges', '--count', 'dev'), '1');
+});
+
+test('a go withdrawn then given again to a live harness: same attempt, and the work is merged', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  project.commit(WORK);
+  ok(await project.H('gate', 'withdraw', 'hello'));
+  refused(await project.integrate(), 'no-go');
+  project.go();
+  assert.deepEqual([...project.states(), project.session().attempt], ['active', 'running', 1]);
+  ok(await project.integrate());
+  assert.deepEqual(project.fake.runs().map(({ attempt }) => attempt), [1]);
+});
+
+// The task fails twice, and the human decides.
+async function failTwice(project, option) {
+  const { S } = project;
+  await project.launch();
+  for (let i = 0; i < 2; i++) {
+    ok(await S.jorch('task', 'start'));
+    ok(await S.jorch('task', 'failed', 'no idea'));
+  }
+  if (option) await project.agree(option, 'arbitration');
+}
+
+test('the second failure, decided by the human, is executed by the orchestrator', async (t) => {
+  for (const [option, state] of [['Rewrite the plan (Recommended)', 'no go'], ['Abandon the plan', 'abandoned']]) {
+    const project = setUp(t);
+    const { O, S } = project;
+    await failTwice(project);
+    refused(await O('abandon', 'S2'), 'human-only');
+    await project.agree(option, 'arbitration');
+    refused(await S.jorch('gate', 'ask', 'arbitration'), 'already-decided', new RegExp(option.slice(0, 7)));
+    refused(await S.jorch('abandon', 'S2'), 'not-orchestrator');
+    assert.deepEqual(project.states(), ['active', 'running']);
+
+    // It dies between its transactions, and is played again: the decision still stands.
+    for (const point of ['stop:SIGKILL', 'stopped:SIGKILL']) {
+      assert.equal((await O('abandon', 'S2', { POINT: point })).signal, 'SIGKILL');
+      assert.deepEqual(project.states(), ['active', state]);
+      assert.equal(project.one("SELECT executed FROM gate WHERE type = 'arbitration'").executed, 0);
+      assert.equal(project.seen(), 'interrupted');
+    }
+    assert.match(ok(await O('abandon', 'S2')).stdout, new RegExp(`^S2 is closed\\. .*${project.path()}`));
+    project.closed({ kept: true });
+    assert.equal(project.plan().state, state);
+    assert.equal(project.one("SELECT executed FROM gate WHERE type = 'arbitration'").executed, 1);
+
+    if (state === 'abandoned') assert.throws(() => project.go(), (error) => error.code === 'plan-over');
+    else {
+      project.go();
+      ok(await O('launch', 'hello'));
+      assert.equal(project.session('S3').state, 'active');
+    }
+  }
+});
+
+test('the decision of one session does not abandon another one', async (t) => {
+  const project = setUp(t);
+  await failTwice(project, 'Abandon the plan');
+  project.fixture("UPDATE gate SET session = 'S1' WHERE type = 'arbitration'");
+  refused(await project.O('abandon', 'S2'), 'human-only');
+  assert.deepEqual(project.states(), ['active', 'running']);
+});
+
+test('a go given after the decision takes it back: the orchestrator can no longer abandon, and the gate can be asked again', async (t) => {
+  const project = setUp(t);
+  await failTwice(project, 'Rewrite the plan (Recommended)');
+  assert.equal((await project.O('abandon', 'S2', { POINT: 'stopped:SIGKILL' })).signal, 'SIGKILL');
+  project.go();
+  refused(await project.O('abandon', 'S2'), 'human-only');
+  ok(await project.O('resume', 'S2'));
+  await project.started('S2', 3);
+  await project.agree('Abandon the plan', 'arbitration');
+  ok(await project.O('abandon', 'S2'));
+  assert.equal(project.plan().state, 'abandoned');
+});
+
+test('abandoned by the human: work kept, go withdrawn, and a new go launches beside the kept branch', async (t) => {
+  const project = setUp(t);
+  const { O, H, S } = project;
+  await project.launch();
+  writeFileSync(join(project.path(), 'half.txt'), 'x');
+  const log = await S.detach();
+  assert.match(ok(await H('abandon', 'S2')).stdout, /^S2 is closed\. Only the human/);
+  project.closed({ kept: true });
+  const size = readFileSync(log).length;
+  await pause(100);
+  assert.equal(readFileSync(log).length, size);
+  assert.equal(readFileSync(join(project.path(), 'half.txt'), 'utf8'), 'x');
+  assert.deepEqual([project.plan().state, project.session().attempt], ['no go', 2]);
+  assert.match(project.notices('go-withdrawn')[0].text, /S2, .* is abandoned\nNext: /);
+  refused(await O('launch', 'hello'), 'no-go');
+  project.go();
+  assert.equal(project.plan().state, 'queued');
+  ok(await O('launch', 'hello'));
+  assert.deepEqual([project.session('S3').state, existsSync(project.path())], ['active', true]);
+});
+
+test('abandoned after a landing that nobody recorded: the orchestrator is told of the merge', async (t) => {
+  const project = setUp(t);
+  const { H, git } = project;
+  await project.launch();
+  project.commit(WORK);
+  const env = { ...project.fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', ...deadlyGit(project, 'update-ref', 'after') };
+  await project.jorch(['integrate', '--review', join(project.root, 'review.md')], { env });
+  ok(await H('abandon', 'S2'));
+  const [notice] = project.notices('go-withdrawn');
+  assert.deepEqual([notice.recipient, project.one('SELECT state FROM integration').state], ['S0', 'prepared']);
+  assert.ok(notice.text.includes(`merge ${git('rev-parse', 'dev')} stays on the trunk`), notice.text);
+});
+
+test('a session that has ended leaves nothing to answer: its report, and what was decided before a new go', async (t) => {
+  const project = setUp(t);
+  const { O, H } = project;
+  await failTwice(project, 'Rewrite the plan (Recommended)');
+  await project.report(BLOCKED);
+  project.go();
+  const decided = () => project.notices('gate-decided').map(({ object, handled }) => [object, handled]);
+  assert.deepEqual(decided(), [['G1', 0], ['G2', 1], ['G3', 0]]);
+  assert.equal(project.notices('report')[0].handled, 0);
+  ok(await H('abandon', 'S2'));
+  assert.equal(project.notices('report')[0].handled, 1);
+  refused(await O('ack', 'S2'), 'no-report');
+});
+
+test('a plan that is done stays done when its session is abandoned', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  ok(await project.H('abandon', 'S2'));
+  assert.deepEqual(project.states(), ['closed', 'done']);
+});
+
+test('a new go and a resume during an abandon: it stops there, and the resumed session goes on', async (t) => {
+  const project = setUp(t);
+  const { O, H, fake } = project;
+  await project.launch();
+  for (const point of ['stop:SIGSTOP', 'stopped:SIGSTOP']) {
+    const { attempt } = project.session();
+    const abandoning = H('abandon', 'S2', { POINT: point });
+    await paused(abandoning);
+    project.go();
+    ok(await O('resume', 'S2'));
+    await project.started('S2', attempt + 2);
+    abandoning.child.kill('SIGCONT');
+    refused(await abandoning, 'session-taken');
+    assert.deepEqual(project.states(), ['active', 'running']);
+    assert.deepEqual(fake.groups(), [`S2-${attempt + 2}`]);
+    refused(await project.S.jorch('gate', 'ask', 'arbitration'), 'not-failed-twice'); // under its new number, it acts
+  }
+});
+
+test('a new go alone during an abandon: the plan is in the queue, and launched', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  const abandoning = project.H('abandon', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await paused(abandoning);
+  project.go();
+  assert.equal(project.plan().state, 'running');
+  assert.match(project.notices('gate-decided').at(-1).text, /if closed, jorch launch hello$/);
+  abandoning.child.kill('SIGCONT');
+  ok(await abandoning);
+  project.closed({ kept: true });
+  assert.equal(project.plan().state, 'queued');
+  ok(await project.O('launch', 'hello'));
+  assert.equal(project.session('S3').state, 'active');
+});
+
+test('two abandons at the same time: the last one ends the session, the other says that it was taken', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  const first = project.H('abandon', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await paused(first);
+  ok(await project.H('abandon', 'S2'));
+  first.child.kill('SIGCONT');
+  refused(await first, 'session-taken');
+  project.closed({ kept: true });
+});

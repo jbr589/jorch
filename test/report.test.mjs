@@ -1,0 +1,504 @@
+import { breakSubmodule, makeRepo } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { VERSION, git as gitIn } from '../src/config.mjs';
+import { answer } from '../src/gates.mjs';
+import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
+import { identity, takeRights } from '../src/hold.mjs';
+import { TOOL, notify, openRegistry } from '../src/registry.mjs';
+
+const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
+const PLAN = `---
+id: hello
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+## Definition of done
+
+- D1: it says hello
+- D2: a test covers it
+
+## Task
+
+- role: implement
+- scope: ["src/**", "test/**"]
+- criterion: ["true", "test/a.test.mjs"]
+
+Say hello.
+`;
+const GREEN = "import { test } from 'node:test';\ntest('fine', () => {});\n";
+
+// `S1` is the orchestrator; `S2` runs the plan `hello` in its worktree, active, its task still to do. Neither has a harness:
+// the process of the test stands for both.
+function setUp(t) {
+  const made = makeRepo(t, { 'p.md': PLAN });
+  const { repo, state, root, git } = made;
+  const registry = made.registry();
+  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const [base, revision] = [git('rev-parse', 'dev'), git('rev-parse', 'dev:p.md')];
+  const path = join(realpathSync(state), 'S2');
+  createWorktree(repo, { path, branch: 'S2', base });
+  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  const session = "INSERT INTO session (address, name, repo, type, state, attempt, process) VALUES (?, ?, ?, ?, 'active', 1, ?)";
+  fixture(session, 'S1', 'MAIN', repo, 'orchestrator', identity());
+  fixture(session, 'S2', 'HELLO', repo, 'run', identity());
+  fixture("INSERT INTO lease (session) VALUES ('S1')");
+  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", repo, revision);
+  fixture("INSERT INTO run (plan, session, revision, version) VALUES (1, 'S2', ?, ?)", revision, VERSION);
+  fixture('INSERT INTO task (run) VALUES (1)');
+  fixture("INSERT INTO worktree VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
+
+  const as = (address, attempt) => (...args) =>
+    made.jorch(args, { env: address ? { JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) } : {} });
+  const file = join(root, 'report.md');
+  const one = (sql, ...values) => registry.get(sql, ...values);
+  const work = (changes) => {
+    for (const [name, text] of Object.entries(changes)) {
+      mkdirSync(dirname(join(path, name)), { recursive: true });
+      if (text === null) rmSync(join(path, name));
+      else writeFileSync(join(path, name), text);
+    }
+    gitIn(path, ['add', '-A']);
+    gitIn(path, ['commit', '-q', '-m', 'work']);
+    return commitOf(path, 'HEAD');
+  };
+  const checked = () => fixture("UPDATE task SET state = 'done', checked_commit = ?", commitOf(path, 'HEAD'));
+  return {
+    ...{ ...made, registry, fixture, path, file, as, work, checked, one },
+    O: as('S1', 1),
+    S: as('S2', 1),
+    H: as(null),
+    // Work committed, checked, reviewed and merged by the real command, under this attempt number.
+    async merge(changes, attempt = 1, findings = 'no finding') {
+      const head = work(changes);
+      checked();
+      writeFileSync(join(root, 'review.md'), `Verdict: ${findings}, commit ${head}\n`);
+      const { code, stderr } = await as('S2', attempt)('integrate', '--review', join(root, 'review.md'));
+      assert.equal(code, 0, stderr);
+      return head;
+    },
+    // A whole report on what is merged now; `changes` replaces labels, null removes one.
+    write(changes = {}) {
+      const last = one("SELECT * FROM integration WHERE state = 'integrated' ORDER BY id DESC") ?? {};
+      const fields = {
+        Verdict: 'done',
+        Integration: `${last.expected}..${last.merge}`,
+        SHA: last.head,
+        'Open points': 'none',
+        Detail: '\n- D1: src/a.js says it\n- D2: test/a.test.mjs,\n  one test\n- Deviations: none',
+        Frictions: 'none',
+        Review: 'no finding',
+        Tests: '1 passed',
+        ...changes,
+      };
+      const lines = Object.entries(fields).filter(([, text]) => text !== null).map(([label, text]) => `${label}: ${text}\n`);
+      writeFileSync(file, lines.join(''));
+      return file;
+    },
+    reports: () => registry.all('SELECT version, verdict, stale, precheck, acknowledged FROM report ORDER BY id').map((row) => ({ ...row })),
+    current: () => one('SELECT * FROM report WHERE stale = 0'),
+    states: () => [one("SELECT state FROM session WHERE address = 'S2'").state, one('SELECT state FROM plan').state],
+    notices: () => registry.all('SELECT * FROM notice ORDER BY id'),
+  };
+}
+
+const WORK = { 'src/a.js': 'hello\n', 'test/a.test.mjs': GREEN };
+const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result.stdout;
+function refused(result, code, words = /./) {
+  assert.equal(result.code, 3, result.stderr || result.stdout);
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, words);
+}
+
+// The result of a command that must end by itself. A `wait` that nothing wakes up fails the test instead of blocking it.
+async function ends(running) {
+  const result = await Promise.race([running, pause(15_000, 'late', { ref: false })]);
+  assert.notEqual(result, 'late', 'the command did not end');
+  return result;
+}
+// A `wait` that has nothing to say: still there after two polls. It is stopped.
+async function silent(running) {
+  const first = await Promise.race([running, pause(1200, 'silent')]);
+  running.child.kill('SIGKILL');
+  assert.equal(first, 'silent', JSON.stringify(first));
+}
+
+test('a done report with its evidence makes the plan done; filed again, it changes nothing', async (t) => {
+  const made = setUp(t);
+  const head = await made.merge(WORK);
+  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, OK\./);
+  assert.deepEqual(made.states(), ['reported', 'done']);
+  assert.deepEqual(made.reports(), [{ version: 1, verdict: 'done', stale: 0, precheck: 'OK', acknowledged: 1 }]);
+  const { fields, detail, anomalies } = made.current();
+  assert.equal(JSON.parse(fields).SHA, head);
+  assert.match(detail, /D2: test\/a\.test\.mjs,\n {2}one test/);
+  assert.equal(anomalies, '[]');
+  ok(await made.S('report', made.file));
+  assert.equal(made.reports().length, 1);
+  assert.equal(made.notices().length, 1);
+  assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\nS2 reports done \(report 1, OK\)\nNext: jorch close S2\n/);
+});
+
+test('scenario D: done on an empty branch, with the task to do, is refused, and the session stays active', async (t) => {
+  const made = setUp(t);
+  refused(await made.S('report', made.write()), 'task-not-done', /todo/);
+  made.fixture("UPDATE task SET state = 'failed', failures = 2");
+  refused(await made.S('report', made.file), 'task-not-done', /failed/);
+  assert.deepEqual(made.states(), ['active', 'running']);
+  assert.deepEqual([made.reports(), made.notices()], [[], []]);
+});
+
+test('a report before the integration is refused, with the commits that are not merged', async (t) => {
+  const made = setUp(t);
+  const head = made.work(WORK);
+  made.checked();
+  refused(await made.S('report', made.write()), 'not-integrated', new RegExp(`${head}.*jorch integrate`));
+  // Merged by a call that died before it could say so: the next `integrate` records it.
+  made.fixture("INSERT INTO integration (run, head, state) VALUES (1, ?, 'prepared')", head);
+  refused(await made.S('report', made.file), 'not-integrated');
+  assert.deepEqual(made.states(), ['active', 'running']);
+});
+
+test('a report without one of its parts, or that says something else than the registry, is refused', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  const detail = (text) => ({ Detail: `\n${text}` });
+  const cases = [
+    [detail('- D1: yes\n- Deviations: none'), /Missing: D2/],
+    [detail('- D1: yes\n- D2:\n- Deviations: none'), /Missing: D2/],
+    [detail('- D1: yes\n- D2: n/a\n- Deviations: none'), /evidence of D2/],
+    [detail('- D1: yes\n- D2: yes'), /Missing: Deviations/],
+    [detail('- D1: yes\n- D1: yes\n- D2: yes\n- Deviations: none'), /write each once/],
+    [detail('I also changed the rest.\n- D1: yes\n- D2: yes\n- Deviations: none'), /nothing before/],
+    [{ Frictions: null }, /Missing: Frictions/],
+    [{ Tests: '' }, /Missing: Tests/],
+    [{ Tests: '1 passed\nReview: again' }, /write each once/],
+    [{ Verdict: 'finished' }, /Verdict is/],
+    [{ Integration: 'n/a' }, /Integration must give/],
+    [{ SHA: made.git('rev-parse', 'dev') }, /SHA/],
+  ];
+  for (const [changes, words] of cases) refused(await made.S('report', made.write(changes)), 'bad-report', words);
+  refused(await made.S('report', join(made.root, 'nowhere.md')), 'bad-report', /JORCH_OUT/);
+  writeFileSync(join(made.path, 'report.md'), 'Verdict: blocked');
+  refused(await made.S('report', join(made.path, 'report.md')), 'bad-report', /JORCH_OUT/);
+  refused(await made.S('report', made.write()), 'dirty-worktree', /report\.md/);
+  assert.deepEqual([made.reports(), made.states()], [[], ['active', 'running']]);
+  assert.equal((await made.S('report')).code, 2);
+  refused(await made.O('report', made.file), 'no-run');
+  refused(await made.H('report', made.file), 'no-session');
+});
+
+test('each cause of an anomaly is recorded, and the orchestrator is given the report to read', async (t) => {
+  const made = setUp(t);
+  // Outside the scope in the first merge only; then moved inside, which touches both places.
+  await made.merge({ ...WORK, 'other.txt': 'x\n' });
+  const moved = [made.git('rev-parse', 'dev'), made.work({ 'src/other.txt': 'x\n', 'other.txt': null })];
+  assert.deepEqual(changedFiles(made.repo, ...moved), ['other.txt', 'src/other.txt']);
+  gitIn(made.path, ['reset', '-q', '--hard', 'HEAD^']);
+  await made.merge({ 'src/a.js': 'hello again\n' });
+  const seen = async (changes, precheck, anomalies) => {
+    ok(await made.S('report', made.write(changes)));
+    const row = made.current();
+    assert.deepEqual([row.precheck, JSON.parse(row.anomalies), row.acknowledged], [precheck, anomalies, 0]);
+  };
+  const scope = 'outside the scope: other.txt';
+  await seen({}, 'ANOMALY', [scope]);
+  made.fixture("UPDATE integration SET state = 'refused' WHERE id = 1"); // the same run without that first merge
+  const detail = '\nD1: yes\nD2: yes\nDeviations: a second file';
+  await seen({ Detail: detail }, 'ANOMALY', ['deviations: a second file']);
+  await seen({ 'Open points': 'the leaflet' }, 'ANOMALY', ['open points: the leaflet']);
+  await seen({ Verdict: 'question', 'Open points': 'which port?' }, 'ANOMALY', ['verdict: question', 'open points: which port?']);
+  await seen({ Verdict: 'blocked', 'Open points': 'no disk' }, 'ANOMALY', ['verdict: blocked', 'open points: no disk']);
+  // Only the last of the five is still to be read.
+  const text = ok(await ends(made.O('wait')));
+  assert.match(text, /^notice 5: report S2\nS2 reports blocked \(report 5, ANOMALY\)\nverdict: blocked\nopen points: no disk\nNext: read it, /);
+  assert.match(text, /\nFrictions: none\n/);
+  assert.match(ok(await made.O('ack', 'S2')), /^report 5 of S2 is acknowledged: blocked\nverdict: blocked\n/);
+  assert.equal(made.current().acknowledged, 1);
+});
+
+test('blocked and question need a reason, and nothing else: neither a clean worktree nor a go', async (t) => {
+  const made = setUp(t);
+  const empty = { Integration: 'n/a', SHA: 'n/a', Detail: 'n/a', Review: 'n/a', Tests: 'n/a' };
+  for (const Verdict of ['blocked', 'question']) {
+    refused(await made.S('report', made.write({ ...empty, Verdict })), 'bad-report', /Open points must say why/);
+  }
+  writeFileSync(join(made.path, 'draft'), '');
+  ok(await made.H('gate', 'withdraw', 'hello'));
+  ok(await made.S('report', made.write({ ...empty, Verdict: 'blocked', 'Open points': 'no go any more' })));
+  assert.deepEqual(made.states(), ['reported', 'no go']);
+});
+
+test('without a go, a merged work is not done: the plan keeps the state that the human gave it', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  ok(await made.H('gate', 'withdraw', 'hello'));
+  refused(await made.S('report', made.write()), 'no-go', /report blocked/);
+  assert.deepEqual(made.states(), ['active', 'no go']);
+});
+
+test('merged by the first attempt, reported by the second one', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  made.fixture("UPDATE session SET attempt = 2 WHERE address = 'S2'");
+  refused(await made.S('report', made.write()), 'old-attempt');
+  assert.deepEqual(made.states(), ['active', 'running']);
+  ok(await made.as('S2', 2)('report', made.file));
+  assert.deepEqual(made.states(), ['reported', 'done']);
+});
+
+test('a commit after the merge refuses done until it is dropped, or merged too', async (t) => {
+  const made = setUp(t);
+  const head = await made.merge(WORK);
+  made.write();
+  const dropped = made.work({ 'src/a.js': 'dropped\n' });
+  refused(await made.S('report', made.file), 'not-integrated', new RegExp(`${dropped}: .* git reset --hard ${head}`));
+  const later = await made.merge({ 'src/a.js': 'merged\n' });
+  refused(await made.S('report', made.file), 'bad-report', new RegExp(`SHA ${later}`)); // it still tells of the first merge
+  made.work({ 'src/a.js': 'dropped again\n' });
+  refused(await made.S('report', made.write()), 'not-integrated');
+  gitIn(made.path, ['reset', '-q', '--hard', later]);
+  ok(await made.S('report', made.file));
+  assert.deepEqual(made.states(), ['reported', 'done']);
+});
+
+test('a done report sent back is corrected without new code, and new code is refused', async (t) => {
+  const made = setUp(t);
+  const head = await made.merge(WORK);
+  ok(await made.S('report', made.write({ 'Open points': 'maybe' })));
+  assert.match(ok(await made.O('ack', 'S2', '--send-back', 'which point?')), /report 1 is sent back.*correct the report only/);
+  assert.deepEqual(made.states(), ['active', 'done']);
+  assert.deepEqual(made.reports(), [{ version: 1, verdict: 'done', stale: 1, precheck: 'ANOMALY', acknowledged: 0 }]);
+  refused(await made.O('ack', 'S2'), 'no-report');
+  refused(await made.O('ack', 'S2', '--send-back', 'again'), 'no-report');
+  assert.match(ok(await ends(made.S('wait'))), /^notice 2: sent-back S2\n.*report 1: which point\?\nNext: .*correct the report only/);
+
+  made.work({ 'src/a.js': 'more\n' });
+  made.checked();
+  refused(await made.S('report', made.write()), 'not-integrated');
+  refused(await made.S('integrate', '--review', made.file), 'plan-done');
+  gitIn(made.path, ['reset', '-q', '--hard', head]);
+  ok(await made.S('report', made.write()));
+  assert.deepEqual(made.reports().at(-1), { version: 2, verdict: 'done', stale: 0, precheck: 'OK', acknowledged: 1 });
+  assert.deepEqual(made.states(), ['reported', 'done']);
+});
+
+test('a blocked report sent back puts the session to work again, and the same text is then a new report', async (t) => {
+  const made = setUp(t);
+  const blocked = { Verdict: 'blocked', 'Open points': 'no disk', Detail: 'n/a' };
+  ok(await made.S('report', made.write(blocked)));
+  assert.match(ok(await made.O('ack', 'S2', '--send-back', 'there is room now')), /go on with the work/);
+  assert.deepEqual(made.states(), ['active', 'running']);
+  ok(await made.S('report', made.file));
+  assert.deepEqual(made.reports().map(({ version, stale }) => [version, stale]), [[1, 1], [2, 0]]);
+});
+
+test('only the holder of the lease, or the human, accepts a report', async (t) => {
+  const made = setUp(t);
+  ok(await made.S('report', made.write({ Verdict: 'question', 'Open points': 'which port?' })));
+  refused(await made.S('ack', 'S2'), 'not-orchestrator');
+  refused(await made.as('S1', 0)('ack', 'S2'), 'old-attempt');
+  refused(await made.O('ack', 'S9'), 'no-report');
+  assert.equal((await made.O('ack', 'S2', '--send-back', ' ')).code, 2);
+  assert.equal((await made.O('ack')).code, 2);
+  assert.equal(made.current().acknowledged, 0);
+  ok(await made.H('ack', 'S2'));
+  assert.equal(made.current().acknowledged, 1);
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  refused(await made.O('ack', 'S2', '--send-back', 'too late'), 'no-report');
+  assert.equal(made.one("SELECT state FROM session WHERE address = 'S2'").state, 'closed');
+});
+
+const tell = (made, ...notice) => made.registry.write(TOOL, 'fixture', (tx) => void notify(tx, ...notice));
+
+test('a notice is given again until it is handled, each to its recipient, and the role to its new holder', async (t) => {
+  const made = setUp(t);
+  tell(made, 'S2', 'sent-back', 'S2', 'for the run', 'do it');
+  tell(made, 'S0', 'gate-decided', 'G1', 'first', 'x');
+  tell(made, 'S0', 'gate-decided', 'G2', 'second', 'x');
+  for (let time = 0; time < 2; time++) assert.match(ok(await ends(made.O('wait'))), /^notice 2: gate-decided G1\nfirst\n/);
+  assert.match(ok(await ends(made.S('wait'))), /^notice 1: sent-back S2\nfor the run\nNext: do it\n\nOnce this is done.*: jorch wait --handled 1\n$/);
+  refused(await ends(made.S('wait', '--handled', '2')), 'unknown-notice');
+  refused(await ends(made.O('wait', '--handled', '9')), 'unknown-notice');
+  assert.match(ok(await ends(made.O('wait', '--handled', '2'))), /^notice 3: gate-decided G2/);
+
+  await silent(made.O('wait', '--handled', '3'));
+  tell(made, 'S0', 'gate-decided', 'G3', 'third', 'x');
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S1'");
+  const main = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'MAIN', ?, 'orchestrator', 'active', 2)";
+  made.fixture(main, made.repo);
+  made.fixture("INSERT INTO lease (session) VALUES ('S3')");
+  refused(await ends(made.O('wait')), 'old-attempt');
+  assert.match(ok(await ends(made.as('S3', 2)('wait'))), /^notice 4: gate-decided G3/);
+  refused(await ends(made.H('wait')), 'old-attempt');
+  for (const args of [['--handled', 'x'], ['4']]) assert.equal((await ends(made.O('wait', ...args))).code, 2);
+});
+
+test('a withdrawn go tells the orchestrator and the session, each what to do next', async (t) => {
+  const made = setUp(t);
+  ok(await made.H('gate', 'withdraw', 'hello'));
+  assert.match(ok(await ends(made.O('wait'))), /^notice 1: go-withdrawn hello in \/.*\n.*human.*\nNext: .*new go/);
+  assert.match(ok(await ends(made.S('wait'))), /^notice 2: go-withdrawn hello in \/.*\n.*human.*\nNext: .*report blocked/);
+});
+
+// The question tool as the hook sees it, once the human has taken the first option of a go.
+function give(made, question) {
+  const [asked] = question.questions;
+  const response = { answers: { [asked.question]: asked.options[0].label }, annotations: {} };
+  answer(made.registry, { session: 'S1', attempt: 1 }, { tool_input: question, tool_response: response });
+}
+
+test('a go given again to a session that has reported blocked: the orchestrator is told how to make it go on', async (t) => {
+  const made = setUp(t);
+  ok(await made.H('gate', 'withdraw', 'hello'));
+  ok(await made.S('report', made.write({ Verdict: 'blocked', 'Open points': 'no go any more', Detail: 'n/a' })));
+  made.fixture('UPDATE notice SET handled = 1');
+  const waiting = made.S('wait');
+  give(made, JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md'))));
+  const [, address, reason] = /\nNext: run jorch ack (S2) --send-back "([^"]+)"/.exec(ok(await ends(made.O('wait'))));
+  ok(await made.O('ack', address, '--send-back', reason));
+  assert.match(ok(await ends(waiting)), new RegExp(`: sent-back S2\\n.*${reason}\\nNext: go on with the work`));
+  assert.deepEqual(made.states(), ['active', 'running']);
+});
+
+test('a decided gate wakes up an orchestrator that waits, and everybody can write meanwhile', async (t) => {
+  const made = setUp(t);
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  made.fixture("UPDATE plan SET state = 'no go'");
+  const question = JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md')));
+  tell(made, 'S0', 'gate-decided', 'G9', 'over', 'x');
+  const waiting = made.O('wait', '--handled', '1');
+  while (!made.one('SELECT handled FROM notice').handled) await Promise.race([pause(20), waiting.then(assert.fail)]);
+  // It polls from now on. A writer that does not wait at all is refused during the instants when `wait` reads; were anything left
+  // open while it sleeps, it would be refused nearly always. A share, not a number of writes: it holds on a slow machine too.
+  const hasty = openRegistry({ dir: made.state, timeout: 0 });
+  t.after(() => hasty.close());
+  let refusals = 0;
+  for (let i = 0; i < 60; i++) {
+    await pause(25);
+    try {
+      hasty.write(TOOL, 'other', () => {});
+    } catch (error) {
+      assert.equal(error.errcode, 5);
+      refusals++;
+    }
+  }
+  assert.ok(refusals < 30, `${refusals} refusals out of 60`);
+  give(made, question);
+  assert.match(ok(await ends(waiting)), /^notice 2: gate-decided G1\n.*\nNext: run jorch launch hello\n/);
+});
+
+test('a registry that is busy for longer than a command waits does not end a wait', async (t) => {
+  const made = setUp(t);
+  tell(made, 'S0', 'gate-decided', 'G1', 'first', 'x');
+  const other = new DatabaseSync(join(made.state, 'registry.db'), { timeout: 5000 }); // a poll may be reading
+  t.after(() => other.close());
+  const waiting = made.O('wait', '--handled', '1');
+  await pause(700); // it polls
+  other.exec('BEGIN EXCLUSIVE');
+  const late = made.S('wait'); // this one finds it busy from the start
+  const first = await Promise.race([waiting, late, pause(6500, 'both wait')]);
+  other.exec('COMMIT');
+  assert.equal(first, 'both wait', JSON.stringify(first));
+  tell(made, 'S0', 'gate-decided', 'G2', 'second', 'x');
+  tell(made, 'S2', 'sent-back', 'S2', 'yours', 'x');
+  assert.match(ok(await ends(waiting)), /second/);
+  assert.match(ok(await ends(late)), /yours/);
+});
+
+test('an interrupted session is told once per attempt, never during a start, and not without a go', async (t) => {
+  const made = setUp(t);
+  const told = () => made.notices().map(({ recipient, kind, object, attempt }) => [recipient, kind, object, attempt]);
+  const session = (set, ...values) => made.fixture(`UPDATE session SET ${set} WHERE address = 'S2'`, ...values);
+  await silent(made.O('wait')); // its harness lives
+  session('process = ?', DEAD);
+  await silent(made.S('wait')); // only the orchestrator looks
+  assert.deepEqual(told(), []);
+  made.fixture("UPDATE plan SET state = 'no go'");
+  await silent(made.O('wait'));
+  assert.deepEqual(told(), []);
+  made.fixture("UPDATE plan SET state = 'running'"); // the go is given again
+  assert.match(ok(await ends(made.O('wait'))), /^notice 1: interrupted S2\n.*\nNext: jorch resume S2\n/);
+  await silent(made.O('wait', '--handled', '1'));
+  assert.deepEqual(told(), [['S0', 'interrupted', 'S2', 1]]);
+
+  session('attempt = 2, process = NULL, holder = ?, deadline = ?', identity(), Date.now() + 60_000); // a resume in progress
+  const waiting = made.O('wait');
+  assert.equal(await Promise.race([waiting, pause(1200, 'silent')]), 'silent');
+  session('deadline = 0'); // it never reported
+  assert.match(ok(await ends(waiting)), /^notice 2: interrupted S2\n/);
+  assert.deepEqual(told().at(-1), ['S0', 'interrupted', 'S2', 2]);
+  // Two at once tell it once.
+  session("attempt = 3, state = 'reported'");
+  made.fixture("UPDATE plan SET state = 'done'"); // it can still be resumed, to be closed
+  made.fixture('UPDATE notice SET handled = 1');
+  const both = await Promise.all([ends(made.O('wait')), ends(made.O('wait'))]);
+  for (const one of both) assert.match(ok(one), /^notice 3: interrupted S2\n.*\nNext: jorch close S2, or jorch resume S2 if it is refused; if neither works, the human runs jorch abandon S2\n/);
+  assert.equal(told().length, 3);
+});
+
+test('a failed start is told once, also when its release has begun, and never while it goes on', async (t) => {
+  const made = setUp(t);
+  const session = (set, ...values) => made.fixture(`UPDATE session SET ${set} WHERE address = 'S2'`, ...values);
+  session("state = 'launched', process = NULL, holder = ?, deadline = ?", identity(), Date.now() + 60_000);
+  const waiting = made.O('wait');
+  assert.equal(await Promise.race([waiting, pause(1200, 'silent')]), 'silent');
+  session('holder = ?', DEAD);
+  assert.match(ok(await ends(waiting)), /^notice 1: failed-start S2\n.*\nNext: jorch launch hello, /);
+  made.registry.write(TOOL, 'fixture', (tx) => void takeRights(tx, 'S2'));
+  await silent(made.O('wait', '--handled', '1'));
+  assert.equal(made.notices().length, 1);
+});
+
+test('a wait ends once its session no longer acts under its number', async (t) => {
+  const made = setUp(t);
+  const waiting = made.S('wait');
+  assert.equal(await Promise.race([waiting, pause(1000, 'silent')]), 'silent');
+  made.fixture("UPDATE session SET attempt = 2 WHERE address = 'S2'");
+  refused(await ends(waiting), 'old-attempt');
+});
+
+test('a submodule that git cannot read stops neither the integration nor the report: the worktree stays', async (t) => {
+  const made = setUp(t);
+  made.work(WORK);
+  const head = breakSubmodule(made.path);
+  made.checked();
+  const review = join(made.root, 'review.md');
+  writeFileSync(review, `Verdict: no finding, commit ${head}\n`);
+  ok(await made.S('integrate', '--review', review));
+  ok(await made.S('report', made.write()));
+  assert.deepEqual(made.states(), ['reported', 'done']);
+});
+
+test('a review that found anything makes the report an anomaly to be read, whichever merge of the run it judged', async (t) => {
+  const made = setUp(t);
+  const first = await made.merge(WORK, 1, '2 findings');
+  const second = await made.merge({ 'src/b.js': 'b\n' }, 1, 'no finding that blocks, 1 critical');
+  await made.merge({ 'src/c.js': 'c\n' });
+  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY\./);
+  const found = [`Verdict: 2 findings, commit ${first}`, `Verdict: no finding that blocks, 1 critical, commit ${second}`];
+  assert.deepEqual(JSON.parse(made.current().anomalies), [`review: ${found.join('; ')}`]);
+  assert.equal(made.current().acknowledged, 0);
+  assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\n.*ANOMALY\)\nreview: Verdict: 2 findings/);
+  assert.match(ok(await made.O('ack', 'S2')), /\nreview: Verdict: 2 findings/);
+});
+
+test('a done report says what was reviewed and tested: none and n/a are refused there, and only there', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  for (const label of ['Review', 'Tests']) {
+    for (const text of ['none', 'N/A.']) {
+      refused(await made.S('report', made.write({ [label]: text })), 'bad-report', new RegExp(`evidence of ${label}`));
+    }
+  }
+  assert.deepEqual(made.reports(), []);
+  const blocked = { Verdict: 'blocked', 'Open points': 'no disk', Detail: 'n/a', Review: 'n/a', Tests: 'none' };
+  ok(await made.S('report', made.write(blocked)));
+});

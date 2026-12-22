@@ -1,0 +1,5 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"user","message":{"role":"user","content":"Stop there"},"origin":{"kind":"human"}}

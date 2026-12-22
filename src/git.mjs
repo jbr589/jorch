@@ -1,0 +1,227 @@
+// Everything jorch does to a repository. This module knows nothing of the registry: callers pass the values of its rows.
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { CHECK_DELAY, cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
+import { identity, isAlive } from './hold.mjs';
+
+// The commit that a name stands for, null when there is none.
+export const commitOf = (target, name) =>
+  runGit(target, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`], [0, 1]).stdout.trim() || null;
+
+function isAncestor(repo, commit, name) {
+  if (!commit || !commitOf(repo, commit)) return false; // a commit that git has cleaned up was on no branch
+  return runGit(repo, ['merge-base', '--is-ancestor', commit, name], [0, 1]).status === 0;
+}
+
+const worktrees = (repo) =>
+  git(repo, ['worktree', 'list', '--porcelain', '-z'])
+    .split('\0\0')
+    .filter(Boolean)
+    .map((entry) => {
+      const value = (key) => new RegExp(`(?:^|\0)${key} ([^\0]*)`).exec(entry)?.[1];
+      return { path: value('worktree'), head: value('HEAD'), branch: value('branch')?.replace('refs/heads/', '') };
+    });
+
+export const createWorktree = (repo, { path, branch, base }) =>
+  git(repo, ['worktree', 'add', '--quiet', '-b', branch, path, base]);
+
+export function observeWorktree({ repo, path, branch }) {
+  const entry = worktrees(repo).find((one) => one.path === path);
+  if (entry?.branch === branch && existsSync(path)) return 'done';
+  return entry || existsSync(path) || commitOf(repo, `refs/heads/${branch}`) ? 'conflict' : 'absent';
+}
+
+// The root of the checkout around a folder, its git folder, the one of its repository, and what HEAD names. Outside: no root.
+function placeOf(path) {
+  const args = ['--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir', '--symbolic-full-name', 'HEAD'];
+  return runGit(path, ['rev-parse', ...args], [0, 128]).stdout.split('\n');
+}
+
+export function mainCheckout(path) {
+  const [top, own, common] = placeOf(path);
+  return top && own === common ? top : refuse('not-main-checkout', `${path} is not the main checkout of a repository`);
+}
+
+// To be called before every managed mutation of a worktree, with its row. Reads the folder itself, where the mutation will run.
+export function assertOwned({ path, branch, state } = {}) {
+  if (state !== 'owned') refuse('not-owned', `${path ?? 'no worktree'} is not recorded as owned`);
+  const [top, own, common, head] = placeOf(path);
+  if (!top || top !== realpathSync(path)) refuse('not-owned', `${path} is not the root of a checkout`);
+  if (own === common) refuse('not-owned', `${path} is a main checkout, shared by nature`);
+  if (head !== `refs/heads/${branch}`) refuse('not-owned', `${path} is on ${head}, not on ${branch}`);
+}
+
+// The commit that a session is at, in a worktree that is still its own.
+export function headOf(worktree) {
+  assertOwned(worktree);
+  return commitOf(worktree.path, 'HEAD');
+}
+
+export const list = (target, args, end = '\0') => git(target, args).split(end).filter(Boolean);
+const DIFF = ['diff-tree', '-r', '--name-only', '--no-renames', '--ignore-submodules=none', '-z']; // a setting could hide one
+export const changedFiles = (repo, from, to) => list(repo, [...DIFF, from, to]);
+
+// A checkout and those of its initialised submodules, nested ones included. `whole`: one that git cannot read is not left out.
+function checkouts(path, whole) {
+  const links = list(path, ['ls-files', '--stage', '-z']).filter((line) => line.startsWith('160000'));
+  const folders = links.map((line) => join(path, line.slice(line.indexOf('\t') + 1)));
+  const paths = folders.filter((one) => tryOr(() => readdirSync(one), []).length); // empty: not initialised
+  const sound = paths.filter((one) => placeOf(one)[0] === one); // in another one, git would answer for the checkout around it
+  if (whole && sound.length < paths.length) throw new Error(`git cannot read every submodule of ${path}`);
+  return [path, ...sound.flatMap((one) => checkouts(one, whole))];
+}
+
+// The folders, one in fact, that git keeps for a worktree in its repository. They stay when the worktree is gone.
+function keptFolders(repo, path) {
+  const known = join(git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'worktrees');
+  const files = (existsSync(known) ? readdirSync(known) : []).map((name) => join(known, name, 'gitdir')).filter(existsSync);
+  return files.filter((file) => resolve(dirname(file), readFileSync(file, 'utf8').trim()) === join(path, '.git')).map(dirname);
+}
+
+// The repositories of submodules that go away with a worktree: inside its `trees`, or kept by git for it, even after a `deinit`.
+function lostRepositories(repo, path, trees) {
+  const kept = keptFolders(repo, path).map((dir) => join(dir, 'modules'));
+  const places = [...kept, ...trees.slice(1).map((tree) => join(tree, '.git'))];
+  const folders = places.filter((place) => existsSync(`${place}/.`)); // `.git` may be a file, which names one of the first kind
+  const all = folders.flatMap((dir) => [dir, ...readdirSync(dir, { recursive: true }).map((name) => join(dir, name))]);
+  return all.filter((dir) => existsSync(join(dir, 'HEAD')) && existsSync(join(dir, 'objects')));
+}
+
+// What this one worktree and branch would lose: { files, commits }. Either of the two may be gone already. A commit of a submodule
+// is lost unless a remote has it, even when nothing but the reflog names it: the trunk only holds its number. Not `whole`: the
+// worktree stays, so neither these commits nor a submodule that git cannot read matter.
+export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
+  const trees = existsSync(path) ? checkouts(path, whole) : [];
+  // `dirty`: each submodule is asked for its own files. What a removal that was stopped has already deleted is in a commit.
+  const status = ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=dirty'];
+  const lines = (tree) => list(tree, status).filter((line) => state !== 'removing' || !line.startsWith(' D '));
+  const files = trees.flatMap((tree) => lines(tree).map((line) => join(relative(path, tree), line.slice(3))));
+  const entry = worktrees(repo).find((one) => one.path === path);
+  const tips = [`refs/heads/${branch}`, entry?.head].map((name) => name && commitOf(repo, name)).filter(Boolean);
+  const commits = list(repo, ['rev-list', `^refs/heads/${trunk}`, ...tips], '\n');
+  const alone = ['--git-dir=.', '--work-tree=.', 'rev-list', '--all', '--reflog', '--not', '--remotes'];
+  for (const dir of whole && entry ? lostRepositories(repo, path, trees) : []) {
+    commits.push(...list(dir, alone, '\n').map((id) => `${id} in ${dir}`));
+  }
+  return { files, commits };
+}
+
+export function nothingInFlight(repo, row, trunk) {
+  const { files, commits } = inFlight(repo, row, trunk);
+  if (files.length) refuse('in-flight', `files not committed in ${row.path}: ${files.join(', ')}`);
+  if (commits.length) refuse('in-flight', `commits of ${row.branch} missing from ${trunk}, or on no remote: ${commits.join(', ')}`);
+}
+
+// Worktree first, then branch. Called again after a crash, it does what is left. `--force` destroys the repositories of its
+// submodules: git alone refuses any worktree that has one, and the check that allows it is the one made here.
+export function removeWorktree(repo, { path, branch, state }, trunk) {
+  if (state !== 'owned' && state !== 'removing') refuse('not-owned', `${path} is not recorded as owned`);
+  // Git may have been stopped once it had deleted its own file there: put back, it lets git tell what else is left.
+  const [link, [kept]] = [join(path, '.git'), keptFolders(repo, path)];
+  if (state === 'removing' && kept && existsSync(path) && !existsSync(link)) writeFileSync(link, `gitdir: ${kept}\n`);
+  if (existsSync(path)) assertOwned({ path, branch, state: 'owned' });
+  nothingInFlight(repo, { path, branch, state }, trunk);
+  if (worktrees(repo).some((one) => one.path === path)) git(repo, ['worktree', 'remove', '--force', path]);
+  if (commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);
+}
+
+// Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
+// killed: a server would keep the output open for ever. So is the whole group after `limit` ms: a command without an end then
+// gives its answer while the reservation of its caller holds. What left the group is not waited for, and ends with its session.
+const execute = ([command, ...args], cwd, env, limit) =>
+  new Promise((resolve, reject) => {
+    const out = { stdout: '', stderr: '' };
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it.
+    const isLong = (text) => text.length > 2 ** 26;
+    const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));
+    for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
+    child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
+    const kill = () => tryOr(() => process.kill(-child.pid, 'SIGKILL'), null); // it fails when nothing is left
+    // Not the `timeout` of `spawn`, which keeps jorch waiting when the command does not exist.
+    const late = setTimeout(() => { out.signal = 'SIGKILL, out of time'; kill(); }, limit).unref();
+    child.on('exit', () => {
+      clearTimeout(late);
+      kill();
+      setTimeout(() => [child.stdout, child.stderr].forEach((stream) => stream.destroy()), 2000).unref();
+    });
+  }).catch((error) => ({ code: null, signal: null, stdout: '', stderr: error.message }));
+
+// The owner file goes last. What cannot be removed now is left to a later call: it must not hide the result of a check.
+function discard(repo, folder) {
+  try {
+    spawnSync('find', [folder, '-type', 'd', '!', '-perm', '-700', '-exec', 'chmod', '700', '{}', ';']); // else it stays
+    rmSync(join(folder, 'tree'), { recursive: true, force: true });
+    runGit(repo, ['worktree', 'remove', '--force', '--force', join(folder, 'tree')], [0, 128]);
+    rmSync(folder, { recursive: true, force: true });
+  } catch {}
+}
+
+function discardLeftovers(checkouts) {
+  for (const name of readdirSync(checkouts)) {
+    const owner = tryOr(() => JSON.parse(readFileSync(join(checkouts, name, 'owner.json'), 'utf8')), null);
+    // Without an owner, it is being created or removed right now.
+    if (owner && !isAlive(owner.process)) discard(owner.repo, join(checkouts, name));
+  }
+}
+
+// Gives `fn` a temporary checkout of `commit`, prepared: { path, run }. `await run([command, ...args])` runs there and gives
+// { code, signal, stdout, stderr }. `dir` is the state folder. The commands see neither the session nor the real registry.
+export async function atCommit({ repo, dir, commit, prepare }, fn) {
+  const checkouts = join(dir, 'checkouts');
+  mkdirSync(checkouts, { recursive: true, mode: 0o700 });
+  discardLeftovers(checkouts);
+  const folder = join(checkouts, randomBytes(6).toString('hex'));
+  const [path, state] = [join(folder, 'tree'), join(folder, 'state')];
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  writeFileSync(join(folder, 'owner.json'), JSON.stringify({ process: identity(), repo }));
+  // A limit each, so that a slow preparation takes nothing from what judges the work. Both end within the reservation of a check.
+  const run = (command, limit = CHECK_DELAY / 2) => execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit);
+  try {
+    git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
+    const { code, signal, stdout, stderr } = await run(prepare, CHECK_DELAY / 3);
+    const end = (stderr.trim() || stdout.trim()).slice(-500);
+    if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
+    return await fn({ path, run });
+  } finally {
+    discard(repo, folder);
+  }
+}
+
+// Creates the merge commit and returns it. No reference moves and no checkout is touched.
+export function prepareMerge({ repo, expected, head, run, attempt }) {
+  const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', expected, head];
+  const { status, stdout } = runGit(repo, args, [0, 1]);
+  const [tree, ...files] = stdout.split('\0').filter(Boolean);
+  if (status === 1) refuse('merge-conflict', `${head} conflicts with the trunk in: ${files.join(', ')}`);
+  // True of a head without work, already merged, or whose changes came by another commit: git would make an empty merge.
+  if (tree === git(repo, ['rev-parse', `${expected}^{tree}`])) refuse('nothing-to-merge', `${head} brings nothing to the trunk`);
+  const message = `Merge run ${run}\n\nJorch-Run: ${run}\nJorch-Attempt: ${attempt}\n`;
+  return git(repo, ['commit-tree', tree, '-p', expected, '-p', head, '-F', '-'], message);
+}
+
+export function checkTrunkFree(repo, trunk) {
+  const holder = worktrees(repo).find((one) => one.branch === trunk);
+  if (holder) refuse('trunk-checked-out', `${trunk} is checked out in ${holder.path}, which would go stale`);
+}
+
+// Moves the trunk to the prepared commit, or refuses. Synchronous: it runs inside the transaction that checks the rights.
+export function land({ repo, trunk, commit, expected }) {
+  checkTrunkFree(repo, trunk);
+  try {
+    git(repo, ['update-ref', '-m', 'jorch: integrate', `refs/heads/${trunk}`, commit, expected]);
+  } catch (error) {
+    if (commitOf(repo, `refs/heads/${trunk}`) !== expected) refuse('trunk-moved', `${trunk} is no longer at ${expected}`);
+    throw error;
+  }
+}
+
+// `merge`: the commit recorded before landing, or null. A head still at the base of its worktree has no work to find.
+// `unknown`: git cannot say, which is none of the others.
+export const observeMerge = ({ repo, trunk, base, head, merge }) =>
+  tryOr(() => {
+    if (isAncestor(repo, merge, `refs/heads/${trunk}`)) return 'done';
+    return head !== base && isAncestor(repo, head, `refs/heads/${trunk}`) ? 'conflict' : 'absent';
+  }, 'unknown');

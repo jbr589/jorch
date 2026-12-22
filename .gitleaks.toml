@@ -1,0 +1,5 @@
+title = "jorch"
+
+# The default rules, without any exception.
+[extend]
+useDefault = true

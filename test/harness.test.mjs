@@ -1,0 +1,417 @@
+import { makeRepo, run, tempDir } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import * as real from '../src/adapters.mjs';
+import { CHECK_DELAY, VERSION } from '../src/config.mjs';
+import { launchArgs } from '../src/harness/claude-code.mjs';
+import { isAlive, take, takeRights } from '../src/hold.mjs';
+import { TOOL, newAddress } from '../src/registry.mjs';
+import * as scope from '../src/runner/scope.mjs';
+import * as tmux from '../src/runner/tmux.mjs';
+import * as fakeAdapters from './helpers/fake-harness.mjs';
+
+const { useFake } = fakeAdapters;
+const refused = (code) => (error) => error.code === code;
+const row = (registry, address = 'S1') => registry.get('SELECT * FROM session WHERE address = ?', address);
+
+async function until(what, check) {
+  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  assert.fail(`never seen: ${what}`);
+}
+
+// A run reserved as a launch does it, by this process.
+function setup(t) {
+  const project = makeRepo(t);
+  const fake = useFake(t, project.state);
+  const registry = project.registry();
+  const reserve = (address) =>
+    registry.write(TOOL, 'fixture', (tx) => {
+      let key = address;
+      if (!key) {
+        tx.run("INSERT INTO repo VALUES (?, 'dev') ON CONFLICT DO NOTHING", project.repo);
+        tx.run("INSERT INTO plan (repo, name, path, state) VALUES (?, 'P', 'p.md', 'running') ON CONFLICT DO NOTHING", project.repo);
+        key = newAddress(tx);
+        tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES (?, 'P', ?, 'run', 'manual')", key, project.repo);
+        if (key === 'S1') tx.run("INSERT INTO run (plan, session, revision, version) VALUES (1, 'S1', 'r1', ?)", VERSION);
+      }
+      return take(tx, 'session', key, CHECK_DELAY);
+    });
+  const open = (session, prompt = 'Follow the plan.') => fakeAdapters.open(registry, session, { cwd: project.repo, prompt });
+  const active = async () => {
+    open(reserve());
+    await until('the start', () => row(registry).turn === 1);
+    return fake.harness('S1');
+  };
+  return { ...project, fake, registry, reserve, open, active };
+}
+
+test('the arguments of a start and of a resume', (t) => {
+  const dir = tempDir(t);
+  const session = { address: 'S1', name: 'P', permission_mode: 'plan', harness_id: null };
+  const cases = [
+    [session, 'Follow the plan.', []],
+    [session, '--version', []],
+    [{ ...session, harness_id: 'abc' }, 'Go on.', ['--resume', 'abc']],
+  ];
+  for (const [who, prompt, more] of cases) {
+    const [command, ...args] = launchArgs(who, dir, prompt);
+    assert.equal(command, 'claude');
+    const plugin = args[args.indexOf('--plugin-dir') + 1];
+    assert.deepEqual(args, [
+      ...['--name', 'S1 P', '--permission-mode', 'plan', '--settings', join(dir, 'settings.json'), '--plugin-dir', plugin],
+      ...more,
+      ...['--', prompt],
+    ]);
+    assert.equal(JSON.parse(readFileSync(join(plugin, '.claude-plugin/plugin.json'), 'utf8')).name, 'jorch');
+  }
+  const { hooks } = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
+  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse']);
+  assert.equal(hooks.PostToolUse[0].matcher, 'AskUserQuestion');
+  for (const mode of ['bypassPermissions', 'dontAsk', undefined]) {
+    assert.throws(() => launchArgs({ ...session, permission_mode: mode }, dir, 'x'), refused('permission-mode'));
+  }
+});
+
+test('preflight says what is missing', (t) => {
+  const { HOME, PATH } = process.env;
+  t.after(() => Object.assign(process.env, { HOME, PATH }));
+  const home = tempDir(t);
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  Object.assign(process.env, { HOME: home, PATH: bin });
+  const tool = (name, code) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexit ${code}\n`);
+    chmodSync(join(bin, name), 0o700);
+  };
+  const trust = (path, value) =>
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [path]: { hasTrustDialogAccepted: value } } }));
+  const repo = join(home, 'work', 'repo');
+  mkdirSync(repo, { recursive: true });
+
+  assert.throws(() => real.preflight(repo, 'bypassPermissions'), refused('permission-mode'));
+  tool('systemctl', 1);
+  assert.throws(() => real.preflight(repo, 'manual'), refused('no-user-manager'));
+  tool('systemctl', 0);
+  assert.throws(() => real.preflight(repo, 'manual'), refused('no-tmux'));
+  tool('tmux', 0);
+  assert.throws(() => real.preflight(repo, 'manual'), refused('not-trusted'));
+  trust(repo, false);
+  assert.throws(() => real.preflight(repo, 'manual'), refused('not-trusted'));
+  trust(join(home, 'work'), true);
+  assert.throws(() => real.preflight(repo, 'manual'), refused('not-trusted'));
+  trust(repo, true);
+  real.preflight(repo, 'manual');
+  symlinkSync(repo, join(home, 'link'));
+  real.preflight(join(home, 'link'), 'manual');
+});
+
+// `systemctl` replaced by a script: a unit is a file of `units`, and nothing answers while `silent` is there.
+test('the real stop waits for systemd to see the groups gone, and leaves the newer attempts alone', async (t) => {
+  const { PATH } = process.env;
+  t.after(() => Object.assign(process.env, { PATH }));
+  const dir = tempDir(t);
+  const [units, silent] = [join(dir, 'units'), join(dir, 'silent')];
+  mkdirSync(units);
+  const script = `#!/bin/sh
+[ -e '${silent}' ] && exit 1
+cd '${units}' || exit 1
+[ "$2" = stop ] && { shift 2; rm "$@"; exit; }
+for pattern; do :; done
+for unit in $pattern; do [ ! -e "$unit" ] || echo "$unit loaded active running x"; done
+`;
+  writeFileSync(join(dir, 'systemctl'), script, { mode: 0o700 });
+  process.env.PATH = `${dir}:${PATH}`;
+  const names = ['ab-S1-2', 'ab-S1-9', 'ab-S1-10', 'ab-S10-1', 'cd-S1-1'].map((name) => `jorch-${name}.scope`);
+  for (const name of [...names, 'silent']) writeFileSync(name === 'silent' ? silent : join(units, name), '');
+  let over = false;
+  const stopped = real.stop({ id: 'ab' }, { address: 'S1', attempt: 9 }).then(() => (over = true));
+  await pause(200);
+  assert.equal(over, false, 'no answer does not mean gone');
+  rmSync(silent);
+  await stopped;
+  assert.deepEqual(readdirSync(units).sort(), names.slice(2).sort());
+});
+
+test('the launch file is private and holds a clean environment, with the identity of the session', (t) => {
+  const { registry, state } = setup(t);
+  t.after(() => delete process.env.JORCH_ADAPTERS);
+  process.env.JORCH_ADAPTERS = 'some/adapters.mjs';
+  process.env.JORCH_LEAK = 'x';
+  t.after(() => delete process.env.JORCH_LEAK);
+  const file = tmux.launchFile(registry, { address: 'S1', attempt: 3 }, { cwd: '/', command: ['true'] });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const { env } = JSON.parse(readFileSync(file, 'utf8'));
+  const identity = Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith('JORCH_')));
+  assert.deepEqual(identity, {
+    JORCH_SESSION: 'S1', JORCH_ATTEMPT: '3', JORCH_STATE_DIR: state, JORCH_OUT: join(state, 'out', 'S1'),
+    JORCH_ADAPTERS: join(process.cwd(), 'some/adapters.mjs'),
+  });
+  assert.equal(env.PATH, process.env.PATH);
+  assert.equal(statSync(env.JORCH_OUT).mode & 0o777, 0o700);
+});
+
+test('the fake adapters export what the real ones do', () => {
+  for (const [name, value] of Object.entries(real)) {
+    assert.equal(typeof fakeAdapters[name], typeof value, name);
+    assert.equal(fakeAdapters[name].length, value.length, name);
+  }
+  assert.equal(scope.groupName({ id: 'ab' }, { address: 'S1', attempt: 2 }), 'jorch-ab-S1-2');
+});
+
+test('a start: claimed by the window, reported by the harness, its launch file gone', async (t) => {
+  const { fake, registry, state, repo, active } = setup(t);
+  await active();
+  const [only, ...others] = fake.runs();
+  assert.equal(others.length, 0);
+  const { process: pane, harness_id: id, ...session } = row(registry);
+  assert.equal(session.state, 'active');
+  assert.equal(session.holder, null);
+  assert.deepEqual([only.address, only.attempt, only.cwd, only.resumed, only.id], ['S1', 1, repo, false, id]);
+  assert.ok(isAlive(pane));
+  assert.notEqual(JSON.parse(pane).pid, only.pid);
+  assert.deepEqual(readdirSync(join(state, 'out', 'S1')), []);
+  assert.deepEqual(fake.groups(), ['S1-1']);
+});
+
+test('a window whose claim is refused runs no harness', async (t) => {
+  const { fake, registry, reserve, open } = setup(t);
+  fake.set({ hold: true });
+  open(reserve());
+  await until('the window', () => fake.groups().length === 1);
+  registry.write(TOOL, 'fixture', (tx) => takeRights(tx, 'S1'));
+  fake.set({});
+  await until('the end of the window', () => fake.groups().length === 0);
+  assert.deepEqual(fake.runs(), []);
+  assert.equal(row(registry).process, null);
+});
+
+test('the window ends with its harness, and a detached child stays until its group is stopped', async (t) => {
+  const { fake, registry, active } = setup(t);
+  const harness = await active();
+  const file = await harness.detach();
+  const size = () => statSync(file).size;
+  await harness.die();
+  await until('the end of the window', () => !isAlive(row(registry).process));
+  const before = size();
+  await until('the child still writes', () => size() > before);
+  assert.deepEqual(fake.groups(), ['S1-1']);
+  await fakeAdapters.stop(registry, { address: 'S1', attempt: 1 });
+  assert.deepEqual(fake.groups(), []);
+  const after = size();
+  await pause(150);
+  assert.equal(size(), after);
+});
+
+test('stop reaches every attempt of the session up to its own, and neither another session nor another registry', async (t) => {
+  const { fake, registry, reserve, open } = setup(t);
+  fake.set({ hold: true });
+  for (let n = 0; n < 10; n++) reserve();
+  const session = row(registry);
+  const foreign = { id: 'ffffffff', dir: registry.dir };
+  open(session);
+  for (const attempt of [2, 9, 10]) open({ ...session, attempt });
+  open(row(registry, 'S10'));
+  fakeAdapters.open(foreign, { ...session, attempt: 3 }, { cwd: '/', prompt: 'x' });
+  const [mine, others] = [['S1-1', 'S1-2', 'S1-9'], ['S1-10', 'S1-3', 'S10-1']];
+  await until('the windows', () => fake.groups().length === 6);
+  assert.deepEqual(fake.groups(), [...mine, ...others].sort());
+  await fakeAdapters.stop(registry, { address: 'S1', attempt: 9 });
+  assert.deepEqual(fake.groups(), others);
+});
+
+// The witness says whether the folder is still there when the end of its test stops it: it is of the group that `useFake` kills.
+// The command stops itself, so only the end of the test ends it; started before `useFake`, it is the last one stopped, and the
+// removal follows at once.
+test('a test folder goes once what the test started has stopped, though it was made before the helpers that stop it', { timeout: 30_000 }, async (t) => {
+  let witness, command;
+  t.after(() => [witness, command].forEach((running) => running?.child.kill('SIGKILL')));
+  await t.test('leaves a command and a process', async (sub) => {
+    const { state, jorch } = makeRepo(sub);
+    command = jorch(['export'], { env: { NODE_OPTIONS: "--import=data:text/javascript,process.kill(process.pid,'SIGSTOP')" } });
+    useFake(sub, state);
+    const script = `trap 'trap "" TERM; test -d "$0" && echo there; exit' TERM; echo ready; while :; do sleep 0.02; done`;
+    witness = run('sh', ['-c', script, state], { env: { FAKE_GROUP: `S1-1@${state}` } });
+    await once(witness.child.stdout, 'data');
+  });
+  assert.equal(command.child.signalCode, 'SIGKILL');
+  assert.equal((await witness).stdout, 'ready\nthere\n');
+});
+
+test('the hooks record the turn and what runs in the background, the waiting command excepted', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  assert.deepEqual([row(registry).turn, row(registry).background], [1, null]);
+  const task = (command) => ({ id: 'b1', type: 'shell', status: 'running', description: 'x', command });
+  const waiting = [task('jorch wait'), task('/opt/bin/jorch wait --handled 4')];
+  await harness.endTurn([...waiting, task('jorch wait; sleep 9'), { id: 'a', type: 'subagent' }]);
+  const { turn, background } = row(registry);
+  assert.equal(turn, 0);
+  assert.deepEqual(JSON.parse(background).map(({ command }) => command), ['jorch wait; sleep 9', undefined]);
+  await harness.type('Go on', { origin: 'peer' });
+  assert.equal(row(registry).turn, 1);
+  await harness.endTurn(null);
+  assert.equal(row(registry).background, null); // the harness did not say: unknown
+});
+
+test('a turn that ends on an error is over, what runs in the background is unknown, and the orchestrator is told', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  await harness.endTurn([]);
+  await harness.type('Go on', { origin: 'peer' });
+  await harness.failTurn('server_error');
+  assert.deepEqual([row(registry).turn, row(registry).background, row(registry).state], [0, null, 'active']);
+  const [{ text, ...notice }, ...others] = registry.all('SELECT recipient, kind, object, text FROM notice');
+  assert.deepEqual([{ ...notice }, others], [{ recipient: 'S0', kind: 'turn-failed', object: 'S1' }, []]);
+  assert.match(text, /server_error.*\nNext: tell the human/);
+});
+
+test('a hook waits for a registry that is busy longer than a command would', async (t) => {
+  const { registry, state, active } = setup(t);
+  const harness = await active();
+  await harness.endTurn([]);
+  const other = new DatabaseSync(join(state, 'registry.db'));
+  t.after(() => other.close());
+  other.exec('BEGIN IMMEDIATE');
+  const typed = harness.type('Go on', { origin: 'peer' });
+  await pause(6000);
+  other.exec('ROLLBACK');
+  await typed;
+  assert.equal(row(registry).turn, 1);
+});
+
+test('a turn of the orchestrator that ends on an error sends it no notice: it would only wake itself up', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  registry.write(TOOL, 'fixture', (tx) => tx.run('DELETE FROM run'));
+  await harness.failTurn('server_error');
+  assert.deepEqual([row(registry).turn, registry.all('SELECT kind FROM notice')], [0, []]);
+});
+
+test('a cleared conversation adds a transcript, and a resume goes on with the last one', async (t) => {
+  const { fake, registry, reserve, open, active } = setup(t);
+  const harness = await active();
+  const first = row(registry).harness_id;
+  await harness.clear();
+  const second = row(registry).harness_id;
+  assert.notEqual(second, first);
+  registry.write(TOOL, 'fixture', (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
+  await harness.die();
+  await fakeAdapters.stop(registry, row(registry));
+  open(reserve('S1'), 'Go on.');
+  await until('the resume', () => row(registry).turn === 1);
+  assert.equal(row(registry).state, 'reported');
+  const last = fake.runs().at(-1);
+  assert.deepEqual([last.id, last.attempt, last.resumed], [second, 2, true]);
+  const paths = registry.all("SELECT * FROM transcript WHERE session = 'S1'").map(({ path }) => path);
+  assert.equal(paths.length, 2);
+  const sent = ['Follow the plan.', 'Go on.'].map(real.fingerprint);
+  assert.equal(real.whoWrote(paths, sent, []), 'machine-only');
+  await fake.harness('S1').type('Wait', { during: true });
+  assert.equal(real.whoWrote(paths, sent, []), 'human');
+});
+
+test('stopped with a command in the background, a session still reads as the machine; with words left in its queue, it does not', async (t) => {
+  const { registry, reserve, open, active, fake } = setup(t);
+  let harness = await active();
+  await harness.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
+  await fakeAdapters.stop(registry, row(registry));
+  const [{ path }] = registry.all('SELECT path FROM transcript');
+  const who = () => real.whoWrote([path], ['Follow the plan.', 'Go on.'].map(real.fingerprint), []);
+  assert.match(readFileSync(path, 'utf8').trim().split('\n').at(-1), /"enqueue".*<task-notification>.*killed/);
+  assert.equal(who(), 'machine-only');
+  open(reserve('S1'), 'Go on.');
+  await until('the resume', () => row(registry).turn === 1);
+  harness = fake.harness('S1');
+  await harness.type('Done', { origin: 'peer', during: true });
+  assert.equal(who(), 'machine-only');
+  await harness.queue('Wait');
+  await fakeAdapters.stop(registry, row(registry));
+  assert.equal(who(), 'unknown');
+});
+
+test('an answer decides the gate through the hook, a free text does not', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  registry.write(TOOL, 'fixture', (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
+  const { stdout, stderr } = await harness.jorch('gate', 'ask', 'closure');
+  assert.equal(stderr, '');
+  const input = JSON.parse(stdout);
+  const paths = registry.all('SELECT path FROM transcript').map(({ path }) => path);
+  const gates = () => registry.get('SELECT * FROM gate ORDER BY id DESC');
+  const ids = () => registry.all('SELECT tool_use FROM gate WHERE tool_use IS NOT NULL').map(({ tool_use: id }) => id);
+  const who = (since) => real.whoWrote(paths, [real.fingerprint('Follow the plan.')], ids(), since);
+  const { label } = input.questions[0].options[0];
+  await harness.answer(input);
+  assert.deepEqual([gates().state, who()], ['asked', 'machine-only']);
+  await harness.answer(input, label);
+  assert.deepEqual([gates().state, who()], ['decided', 'machine-only']);
+  await harness.answer(input, 'Later');
+  assert.equal(who(), 'human');
+  await pause(5);
+
+  // A note joined to the answer that decides is newer than the decision: the human has said something since.
+  const again = JSON.parse((await harness.jorch('gate', 'ask', 'closure')).stdout);
+  await harness.answer(again, label, 'After the tests');
+  assert.partialDeepStrictEqual(gates(), { id: 2, state: 'decided', decision: 'close', tool_use: null });
+  assert.equal(who(gates().decided_at), 'human');
+  const pure = JSON.parse((await harness.jorch('gate', 'ask', 'closure')).stdout);
+  await harness.answer(pure, label);
+  assert.deepEqual([gates().id, who(gates().decided_at), who()], [3, 'machine-only', 'human']);
+});
+
+test('any event tells of its conversation: one whose start was lost is known at the next event', async (t) => {
+  const { registry, jorch, active } = setup(t);
+  await active();
+  const events = ['UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse'];
+  for (const event of events) {
+    const input = JSON.stringify({ hook_event_name: event, session_id: `after-${event}`, transcript_path: `/${event}` });
+    await jorch(['hook'], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }, input });
+    assert.equal(row(registry).harness_id, `after-${event}`);
+  }
+  const paths = registry.all('SELECT path FROM transcript').map(({ path }) => path);
+  assert.deepEqual(paths.slice(1).sort(), events.map((event) => `/${event}`).sort());
+});
+
+test('a hook exits 0 and prints nothing, whatever happens', async (t) => {
+  const { registry, jorch, active } = setup(t);
+  await active();
+  const { harness_id: id } = row(registry);
+  const [{ path }] = registry.all('SELECT path FROM transcript');
+  const payload = JSON.stringify({ hook_event_name: 'Stop', session_id: id, transcript_path: path, background_tasks: [] });
+  const silent = { code: 0, signal: null, stdout: '', stderr: '' };
+  const S1 = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const cases = [
+    [{ ...S1, JORCH_ATTEMPT: '0' }, payload],
+    [{}, payload],
+    [S1, 'not json'],
+    [S1, '{"hook_event_name":"Other"}'],
+    [S1, '{"hook_event_name":"PostToolUse"}'],
+    [{ ...S1, JORCH_STATE_DIR: '/dev/null' }, payload],
+  ];
+  for (const [env, input] of cases) {
+    assert.deepEqual({ ...(await jorch(['hook'], { env, input })) }, silent);
+    assert.equal(row(registry).turn, 1);
+  }
+  assert.deepEqual({ ...(await jorch(['hook'], { env: S1, input: payload })) }, silent);
+  assert.equal(row(registry).turn, 0);
+  // The same conversation, its file moved: the last path given is the one to read.
+  const moved = { hook_event_name: 'SessionStart', session_id: id, transcript_path: '/moved' };
+  assert.deepEqual({ ...(await jorch(['hook'], { env: S1, input: JSON.stringify(moved) })) }, silent);
+  assert.deepEqual(registry.all('SELECT path FROM transcript').map(({ path }) => path), ['/moved']);
+});
+
+test('the pane gives the exit code of its harness and starts it where it is told', async (t) => {
+  const { registry, reserve, repo } = setup(t);
+  const command = ['sh', '-c', 'pwd > "$JORCH_OUT/seen"; exit 7'];
+  const file = tmux.launchFile(registry, reserve(), { cwd: repo, command });
+  const pane = fileURLToPath(new URL('../src/runner/pane.mjs', import.meta.url));
+  assert.equal((await run(process.execPath, [pane, file])).code, 7);
+  assert.equal(readFileSync(join(registry.dir, 'out/S1/seen'), 'utf8').trim(), repo);
+  assert.equal(existsSync(file), false);
+});

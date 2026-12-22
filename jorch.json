@@ -1,0 +1,8 @@
+{
+  "prepare": ["npm", "ci"],
+  "test": {
+    "command": ["node", "--test", "--test-reporter=junit"],
+    "match": ["test/*.test.mjs", "test/e2e/*.test.mjs"]
+  },
+  "notCode": ["docs/**", "*.md", "LICENSE", "test/host/**", "test/fixtures/**"]
+}
