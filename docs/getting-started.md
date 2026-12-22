@@ -188,7 +188,8 @@ Run plans/greet-by-name.md
 ```
 
 It asks you a question with two choices. **Give the go** allows this plan, at this exact version of the file, to be launched and then merged
-into `dev` once it is green. Only an answer in this dialog counts: words typed beside it decide nothing.
+into `dev` once it is green. Only an answer in this dialog counts, in the terminal or by Remote Control: words typed beside it decide nothing,
+and what a hook answers in your place is refused.
 
 The orchestrator then launches the run, `S2`, in a new window.
 

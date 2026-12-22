@@ -35,7 +35,9 @@ test('killed with files not committed: resumed at the same address and place, no
   project.kept();
   const [first, second] = project.startedIn('S2');
   assert.deepEqual([second.attempt, second.cwd, second.id, second.resumed], [2, first.cwd, first.id, true]);
-  assert.deepEqual([await seen(project), (await project.plan()).attempts], ['active', 2]);
+  // Its wait may not listen yet: the status says it for an instant.
+  await until('the resumed session waits again', async () => (await seen(project)) === 'active');
+  assert.equal((await project.plan()).attempts, 2);
   assert.deepEqual(fake.groups(), ['S1-1', 'S2-2']);
 
   // An act that comes from before is refused, whichever it is, and the present session goes on to the end.

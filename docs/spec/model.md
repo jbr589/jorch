@@ -344,8 +344,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 - **States.** `asked` → `decided` | `lapsed`.
   - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan, `green-light`,
     orphans, epic acceptance, `closure` of the orchestrator it has relieved).
-  - `asked → decided`: **H**, in the session that asked it, by the dialog of the harness. T decides nothing without the proof that
-    the dialog was shown: a hook of the user or of the repository can answer in the place of H, and the gate then stays `asked`.
+  - `asked → decided`: **H**, in the session that asked it, by the dialog of the harness, shown in its terminal or by Remote
+    Control. A hook of the user or of the repository can answer in the place of H: T decides nothing before the conversation
+    says who answered, and when it was a hook the gate stays `asked`. When nothing there can be read about it, the answer is
+    counted and H is told, in the status and in the report of the session.
     T also compares the question and its options with what it recorded: the session must have changed nothing.
   - `asked → lapsed`: **T**, on closure, handover, abandonment or change of target. T refuses a late answer. A negative answer
     never authorizes the act, and the one to a `go` withdraws a go already given (see Plan). Every answer stays bound to the

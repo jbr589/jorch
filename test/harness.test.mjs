@@ -411,21 +411,23 @@ test('an answer decides the gate through the hook, a free text does not', async 
   const ids = () => registry.all('SELECT tool_use FROM gate WHERE tool_use IS NOT NULL').map(({ tool_use: id }) => id);
   const who = (since) => real.whoWrote(paths, [real.fingerprint('Follow the plan.')], ids(), since);
   const { label } = input.questions[0].options[0];
-  await harness.answer(input);
+  // The row of the answer comes after the hook: the next command of the session judges it.
+  const answers = async (...args) => (await harness.answer(...args), harness.jorch('gate', 'list'));
+  await answers(input);
   assert.deepEqual([gates().state, who()], ['asked', 'machine-only']);
-  await harness.answer(input, label);
+  await answers(input, label);
   assert.deepEqual([gates().state, who()], ['decided', 'machine-only']);
-  await harness.answer(input, 'Later');
+  await answers(input, 'Later');
   assert.equal(who(), 'human');
   await pause(5);
 
   // A note joined to the answer that decides is newer than the decision: the human has said something since.
   const again = JSON.parse((await harness.jorch('gate', 'ask', 'closure')).stdout);
-  await harness.answer(again, label, 'After the tests');
+  await answers(again, label, 'After the tests');
   assert.partialDeepStrictEqual(gates(), { id: 2, state: 'decided', decision: 'close', tool_use: null });
   assert.equal(who(gates().decided_at), 'human');
   const pure = JSON.parse((await harness.jorch('gate', 'ask', 'closure')).stdout);
-  await harness.answer(pure, label);
+  await answers(pure, label);
   assert.deepEqual([gates().id, who(gates().decided_at), who()], [3, 'machine-only', 'human']);
 });
 

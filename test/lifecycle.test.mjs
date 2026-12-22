@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answer, ask } from '../src/gates.mjs';
+import { ask } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { holds, identity } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
 import { KEPT, NOTHING, startProject } from './helpers/e2e.mjs';
@@ -137,6 +138,7 @@ function setUp(t) {
     // The gate asked by the session, and what the human answers.
     async agree(option = 'Close it (Recommended)', type = 'closure') {
       await S.answer(JSON.parse(ok(await S.jorch('gate', 'ask', type)).stdout), option);
+      ok(await project.H('gate', 'list')); // any command of jorch judges what has been answered
     },
     // Closed, the slot free, nothing left but what is `kept`.
     closed({ kept = false } = {}) {
@@ -897,7 +899,11 @@ test('at the ceiling the go is withdrawn, and a new one allows the resume again;
   ok(await O('resume', 'S2'));
   await project.started('S2', 2);
   await dies();
+  ok(await O('gate', 'ask', 'go', 'p.md'));
+  answered(project);
   refused(await O('resume', 'S2'), 'ceiling');
+  assert.equal(lastGo(project), 'asked', 'what the ceiling takes back leaves the go the human has just given');
+  project.fixture("UPDATE gate SET answer = NULL, tool_use = NULL WHERE type = 'go' AND state = 'asked'");
   assert.deepEqual([...project.states(), project.session().attempt], ['active', 'no go', 2]);
   const told = project.notices('go-withdrawn');
   assert.deepEqual(told.map(({ recipient }) => recipient), ['S0', 'S2']);
@@ -962,6 +968,39 @@ async function failTwice(project, option) {
   }
   if (option) await project.agree(option, 'arbitration');
 }
+
+// A go answered, its row still to come: what the hook leaves in the gate that was just asked.
+function answered(project) {
+  const sql = "UPDATE gate SET answer = 'Give the go (Recommended)', tool_use = 'later', decided_at = ?";
+  project.fixture(`${sql} WHERE type = 'go' AND state = 'asked'`, Date.now());
+}
+const lastGo = (project) => project.one("SELECT state FROM gate WHERE type = 'go' ORDER BY id DESC").state;
+
+test('a go given after the arbitration holds back the abandon of the orchestrator, not the one of the human', async (t) => {
+  for (const option of ['Rewrite the plan (Recommended)', 'Abandon the plan']) {
+    const project = setUp(t);
+    await failTwice(project, option);
+    ok(await project.O('gate', 'ask', 'go', 'p.md'));
+    answered(project);
+    refused(await project.O('abandon', 'S2'), 'answered', /not judged yet: try later/);
+    assert.deepEqual([project.plan().state, project.session().state, lastGo(project)], ['running', 'active', 'asked']);
+    ok(await project.H('abandon', 'S2'));
+    assert.equal(lastGo(project), 'lapsed');
+  }
+});
+
+test('a go given after the yes to an early closure holds back that closure', async (t) => {
+  const project = setUp(t);
+  const { O, S } = project;
+  await project.launch();
+  await project.report({ Verdict: 'blocked', 'Open points': 'no disk', Detail: 'n/a', Review: 'n/a', Tests: 'none' });
+  await S.endTurn();
+  await project.agree();
+  ok(await O('gate', 'ask', 'go', 'p.md'));
+  answered(project);
+  refused(await O('close', 'S2'), 'answered', /not judged yet: try later/);
+  assert.deepEqual([project.plan().state, lastGo(project)], ['running', 'asked']);
+});
 
 test('the second failure, decided by the human, is executed by the orchestrator', async (t) => {
   for (const [option, state] of [['Rewrite the plan (Recommended)', 'no go'], ['Abandon the plan', 'abandoned']]) {

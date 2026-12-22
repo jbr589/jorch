@@ -128,6 +128,8 @@ export function ask(registry, actor, type, file, { need, kind, again } = {}) {
     const open = "session = ? AND type = ? AND target = ? AND subject = ? AND state = 'asked'";
     const key = [session, type, target, subject];
     tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND revision IS NOT ?`, ...key, revision);
+    const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
+    if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
     const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
     const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? END : TYPES[type];
     const [question, ...options] = own ? [() => own.question + added, ...own.options] : fixed;
@@ -145,6 +147,20 @@ export function ask(registry, actor, type, file, { need, kind, again } = {}) {
   });
 }
 
+// A go answered and not judged yet must not give afterwards what is taken back now: its gate lapses, for those answered up to
+// `until`, the time of what takes it back. Returns how many there were.
+function drop(tx, column, value, why, until = Number.MAX_SAFE_INTEGER) {
+  const sql = `SELECT * FROM gate WHERE type = 'go' AND state = 'asked' AND tool_use IS NOT NULL AND decided_at <= ? AND ${column} = ?`;
+  return tx.all(sql, until, value).map((gate) => lapse(tx, gate, why)).length;
+}
+
+// What `gate` asks for undoes a go. One given after it and not judged yet has to be read first: it may forbid it.
+export function checkNewerGo(tx, plan, { decided_at: at }) {
+  const sql = "SELECT id FROM gate WHERE type = 'go' AND state = 'asked' AND tool_use IS NOT NULL AND plan = ? AND decided_at > ?";
+  const newer = tx.get(sql, plan.id, at);
+  if (newer) refuse('answered', `G${newer.id} is a go given since, and not judged yet: try later`);
+}
+
 // The go of a need that is taken back: the answer stays in the log and allows nothing more.
 function takeBack(tx, id) {
   tx.run('UPDATE gate SET decision = NULL WHERE id = ?', id);
@@ -152,8 +168,9 @@ function takeBack(tx, id) {
 }
 
 // Withdraws the go of a plan, if there is one. The attempt number stays: the session may still report, and be closed.
-export function withdrawGo(tx, { id, repo, name, state }, why = `the human has withdrawn the go of plan ${name}`) {
-  if (!['queued', 'running'].includes(state)) return false;
+export function withdrawGo(tx, { id, repo, name, state }, why = `the human has withdrawn the go of plan ${name}`, until) {
+  const dropped = drop(tx, 'plan', id, why, until);
+  if (!['queued', 'running'].includes(state)) return dropped > 0;
   tx.run("UPDATE plan SET state = 'no go' WHERE id = ?", id);
   const wait = 'nothing starts before a new go (jorch gate ask go <plan file>); only the human abandons its live run';
   const [run, object] = [liveRun(tx, id), `${name} in ${repo}`]; // two repositories may have a plan of this name
@@ -167,7 +184,8 @@ export function withdrawGo(tx, { id, repo, name, state }, why = `the human has w
 }
 
 // Applies a decision, and says what is left to do.
-function apply(tx, { id, type, session, plan, revision, target }, decision) {
+function apply(tx, { id, type, session, plan, revision, target, decided_at: at, executed }, decision) {
+  if (executed) return 'nothing to do: a go given since has taken it back'; // judged after that go
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
     // Whatever the answer, it replaces the ones given before on the same need.
@@ -181,19 +199,22 @@ function apply(tx, { id, type, session, plan, revision, target }, decision) {
     const next = run ? 'running' : 'queued';
     tx.run('UPDATE plan SET state = ?, revision = ?, attempts = 0 WHERE id = ?', next, revision, plan);
     // It takes back what was decided or told before it: the live run must be neither abandoned nor closed, nor stop by itself.
-    const taken = "(type = 'closure' OR type = 'arbitration' AND decision IS NOT NULL)"; // not a choice of design
-    tx.run(`UPDATE gate SET executed = 1 WHERE ${taken} AND state = 'decided' AND plan = ?`, plan);
-    const told = `SELECT 'G' || id FROM gate WHERE type <> 'go' AND (type <> 'arbitration' OR subject = '') AND plan = ?
-      UNION SELECT name || ' in ' || repo FROM plan WHERE id = ?`;
-    tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('gate-decided', 'go-withdrawn') AND object IN (${told})`, plan, plan);
+    const taken = "(type = 'closure' OR type = 'arbitration' AND subject = '')"; // not a choice of design
+    // Answered before this go, judged or not yet: what the human has said after it stays, whenever it was judged.
+    const before = "(state = 'decided' OR tool_use IS NOT NULL) AND ifnull(decided_at, 0) <= ?";
+    tx.run(`UPDATE gate SET executed = 1 WHERE ${taken} AND ${before} AND plan = ?`, at, plan);
+    const told = `SELECT 'G' || id FROM gate WHERE type <> 'go' AND (type <> 'arbitration' OR subject = '')
+      AND ifnull(decided_at, 0) <= ? AND plan = ? UNION SELECT name || ' in ' || repo FROM plan WHERE id = ?`;
+    tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('gate-decided', 'go-withdrawn') AND object IN (${told})`, at, plan, plan);
     const { name } = planOf(tx, plan);
     if (!run) return `run jorch launch ${name}`;
     const { state } = tx.get('SELECT state FROM session WHERE address = ?', run.session);
     const act = `run jorch ack ${run.session} --send-back "the go is given again", or it stays on its report. Then `;
     // Closed: an abandon had begun before this go, and leaves the plan in the queue.
-    return `${state === 'reported' ? act : ''}${run.session} may go on, resume it if interrupted; if closed, jorch launch ${name}`;
+    const later = "SELECT 1 FROM gate WHERE session = ? AND decision IN ('close', 'abandon') AND decided_at > ?";
+    return `${state === 'reported' && !tx.get(later, run.session, at) ? act : ''}${run.session} may go on, resume it if interrupted; if closed, jorch launch ${name}`;
   }
-  if (type === 'go') withdrawGo(tx, planOf(tx, plan));
+  if (type === 'go') withdrawGo(tx, planOf(tx, plan), undefined, at);
   if (type === 'closure') {
     // Refused, it sends the session back to work.
     tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
@@ -202,7 +223,44 @@ function apply(tx, { id, type, session, plan, revision, target }, decision) {
   return 'nothing to do';
 }
 
-function settle(tx, session, { header, question, options }, text) {
+function lapse(tx, gate, reason) {
+  const id = `G${gate.id}`;
+  tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
+  const [to, what] = [gate.type === 'go' ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
+  notify(tx, to, 'gate-lapsed', id, what, 'if the question still stands, ask it again with jorch gate ask');
+}
+
+// Decides an answer received, once the conversation is read: `said` is what it says of the call, undefined when no row of it can
+// be found. A hook that has answered leaves `hook` as `source`, whatever it has written in the answer: refused. The human in the
+// dialog, in a terminal or by Remote Control, leaves `user_temporary`. Anything else is counted, and the human is told that
+// nothing proves it.
+export function judge(tx, found, said) {
+  const gate = tx.get("SELECT * FROM gate WHERE id = ? AND state = 'asked' AND tool_use = ?", found.id, found.tool_use);
+  if (!gate) return; // judged, taken back or lapsed meanwhile
+  const { source, questions, noted } = said ?? {};
+  const [id, to] = [`G${gate.id}`, gate.type === 'go' ? 'S0' : gate.session];
+  const set = (columns, ...values) => tx.run(`UPDATE gate SET ${columns} WHERE id = ?`, ...values, gate.id);
+  const given = `the answer "${gate.answer}" to ${id} (${gate.type}, ${gate.session})`;
+  if (source === 'hook') {
+    set('answer = NULL, tool_use = NULL, decided_at = NULL, executed = 0');
+    const next = `tell the human to remove the hook that answers AskUserQuestion, and end your turn: ${id} is asked again after that`;
+    return notify(tx, to, 'gate-unanswered', id, `${given} comes from a hook, not from the human: it is not counted`, next);
+  }
+  const why = obstacle(tx, gate);
+  if (why) return lapse(tx, gate, why[1]);
+  const [, decision] = JSON.parse(gate.options).find(([label]) => label === gate.answer);
+  // The id of the call tells the reader of the transcript that the human only answered gates: not so with a text or a note.
+  // Without a row nothing tells it, and the answer is counted as it is.
+  const alone = !said || !noted && tx.get('SELECT count(*) AS n FROM gate WHERE tool_use = ?', gate.tool_use).n === questions;
+  set("state = 'decided', decision = ?, tool_use = ?", decision, alone ? gate.tool_use : null);
+  notify(tx, 'S0', 'gate-decided', id, `${id} (${gate.type}, ${gate.session}): "${gate.answer}"`, apply(tx, gate, decision));
+  if (source === 'user_temporary') return;
+  const doubt = `${given} is counted, but nothing proves that you gave it (source: ${source ?? 'not read'})`;
+  const back = gate.type === 'go' ? '; jorch gate withdraw takes the go back, as long as its plan is not done' : '';
+  notify(tx, 'H', 'gate-unproven', id, doubt, `if it was not you, remove the hook that answers AskUserQuestion${back}`);
+}
+
+function settle(tx, session, { header, question, options }, text, call) {
   const gate = tx.get('SELECT * FROM gate WHERE id = ? AND session = ?', Number(header.slice(1)), session);
   const refused = (...why) => ({ gate: header, refused: why });
   const same = gate?.question === question && isDeepStrictEqual(options, shown(gate));
@@ -213,39 +271,28 @@ function settle(tx, session, { header, question, options }, text) {
   // It may lapse with its target while the dialog is shown.
   const why = gate.state === 'lapsed' ? ['gate-over', 'what it was about ended before the answer'] : obstacle(tx, gate);
   if (why) {
-    tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
-    const [to, what] = [gate.type === 'go' ? 'S0' : session, `${header} (${gate.type}) has lapsed: ${why[1]}`];
-    notify(tx, to, 'gate-lapsed', header, what, 'if the question still stands, ask it again with jorch gate ask');
+    lapse(tx, gate, why[1]);
     return refused(...why);
   }
-  const option = JSON.parse(gate.options).find(([label]) => label === text);
-  if (!option) {
+  if (!JSON.parse(gate.options).some(([label]) => label === text)) {
     tx.run("UPDATE gate SET note = iif(note IS NULL, '', note || char(10)) || ? WHERE id = ?", text, gate.id);
     return { gate: header, note: text };
   }
-  const sql = "UPDATE gate SET state = 'decided', answer = ?, decision = ?, decided_at = ? WHERE id = ?";
-  tx.run(sql, text, option[1], Date.now(), gate.id);
-  notify(tx, 'S0', 'gate-decided', header, `${header} (${gate.type}, ${session}): "${text}"`, apply(tx, gate, option[1]));
-  return { gate: header, decided: text };
+  // Who chose is said by the conversation only, once this hook has ended: until `judge`, nothing is decided.
+  tx.run('UPDATE gate SET answer = ?, tool_use = ?, decided_at = ? WHERE id = ?', text, call ?? '', Date.now(), gate.id);
+  return { gate: header, answered: text };
 }
 
-// `payload` is what the harness gives to the hook after its question tool. Returns one outcome per gate found in it: `decided`,
-// `note` (free text, the gate stays open), or neither when there was no choice. A refusal is thrown once all are recorded.
+// `payload` is what the harness gives to the hook after its question tool. Returns one outcome per gate found in it: `answered`,
+// `note` (free text), or neither when there was no choice: the gate stays open. A refusal is thrown once all are recorded.
 export function answer(registry, actor, payload) {
   const questions = payload.tool_input?.questions ?? [];
   const gates = questions.filter(({ header }) => /^G[1-9]\d*$/.test(header));
   if (!gates.length) return [];
   const outcomes = registry.write(actor, 'gate-answer', (tx, event) => {
-    // Only what the tool returns is the answer: its input was written by the agent. And only the dialog adds `annotations`, even
-    // empty: without them, a hook has answered in the place of the human.
-    const { answers, annotations } = Object(payload.tool_response);
-    const found = gates.map((asked) => settle(tx, actor.session, asked, annotations && answers?.[asked.question]));
-    // This id tells the reader of the transcript that the human only answered gates: not true with a text elsewhere, or a note.
-    const noted = Object.values(annotations ?? {}).some((annotation) => annotation?.notes);
-    if (!noted && found.length === questions.length && found.every(({ decided }) => decided)) {
-      const sql = 'UPDATE gate SET tool_use = ? WHERE id = ?';
-      for (const { gate } of found) tx.run(sql, payload.tool_use_id ?? null, Number(gate.slice(1)));
-    }
+    // Only what the tool returns is the answer: its input was written by the agent.
+    const { answers } = Object(payload.tool_response);
+    const found = gates.map((asked) => settle(tx, actor.session, asked, answers?.[asked.question], payload.tool_use_id));
     Object.assign(event, { object: found.map(({ gate }) => gate).join(' '), detail: found });
     return found;
   });
@@ -265,7 +312,7 @@ export function withdraw(registry, actor, name) {
     }
     const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL";
     const gate = tx.get(sql, Number(name.slice(1))) ?? refuse('unknown-gate', `${name} is not the go of a need: jorch gate list`);
-    if (!gate.decision) refuse('no-go', `${name} allows nothing`);
+    if (!drop(tx, 'id', gate.id, 'the human has withdrawn it') && !gate.decision) refuse('no-go', `${name} allows nothing`);
     takeBack(tx, gate.id);
     event.object = name;
     // Once its session is reserved, a start that goes on is not stopped.

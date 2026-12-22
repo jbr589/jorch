@@ -193,7 +193,7 @@ export const ACTS = [
 ];
 export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
-  'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf',
+  'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.

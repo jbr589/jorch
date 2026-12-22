@@ -1,12 +1,13 @@
 // The items that wait for somebody (rows of `notice`): what is due for each, how it reaches its session, what T says when not.
 import { DELIVERY_DELAY, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr } from './config.mjs';
+import { judge } from './gates.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { looked, observedState } from './launch.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf'];
-const { dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
+const { answeredBy, dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
 
 // What is due at `now` for an item, among `deliver`, `again` and `signal`; `session` is the one of its recipient, as `seen`
 // gives it, or undefined when nobody holds the role. Pure.
@@ -98,7 +99,7 @@ function late(tx, now) {
 
 // A gate that nobody answers is shown to the human, once.
 function waiting(tx, now) {
-  const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND asked_at <= ?
+  const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND tool_use IS NULL AND asked_at <= ?
     AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
   return tx.all(sql, now - SILENCE_DELAY).map(({ id, type, session }) => (own) => {
     const what = `G${id} (${type}) waits for your answer in ${session}`;
@@ -132,7 +133,7 @@ function quiet(tx, now) {
 // What T closes itself: a signal whose cause is over, an item about a gate that is no longer open.
 function over(tx) {
   const cause = `SELECT 1 FROM notice WHERE handled = 0 AND signalled = 1 AND ${ADDRESS} = signal.object`;
-  const open = "SELECT 1 FROM gate WHERE state = 'asked' AND 'G' || gate.id = signal.object";
+  const open = "SELECT 1 FROM gate WHERE state = 'asked' AND tool_use IS NULL AND 'G' || gate.id = signal.object";
   const same = 'SELECT 1 FROM session WHERE address = signal.object';
   const sql = `SELECT id FROM notice AS signal WHERE handled = 0 AND (kind = 'late' AND NOT EXISTS (${cause})
     OR kind = 'silent' AND NOT EXISTS (${same} AND turn_at <= signal.at)
@@ -143,11 +144,29 @@ function over(tx) {
   return tx.all(sql).map(({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id));
 }
 
+// Judges what has been answered: before a command acts, at a hook and at each look of a `wait`. An answer whose row cannot be
+// found waits for the end of a turn of the session that asked, `ended`: only then is it sure that no row comes.
+export function prove(registry, ended = null) {
+  tryOr(() => {
+    const own = registry ?? openRegistry();
+    const open = "SELECT * FROM gate WHERE state = 'asked' AND tool_use IS NOT NULL ORDER BY decided_at, id"; // as answered
+    for (const gate of own.all(open)) {
+      // One write each: a gate that cannot be judged, its repository gone for instance, holds up no other.
+      tryOr(() => {
+        const paths = own.all('SELECT path FROM transcript WHERE session = ?', gate.session).map(({ path }) => path);
+        const said = answeredBy(paths, gate.tool_use);
+        if (said || gate.session === ended) own.write(TOOL, 'observed', (tx) => judge(tx, gate, said));
+      });
+    }
+  });
+}
+
 // Each case reads, and returns what T has to write: nothing when nothing is due.
 const CASES = [unseen, late, waiting, quiet, over];
 
 // Writes as T, never as the session that calls: the signals are no sign of its life.
 export function evaluate(registry, now = Date.now()) {
+  prove(registry); // first: the other cases look at what it has decided
   const found = (tx) => CASES.flatMap((look) => look(tx, now));
   if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
 }

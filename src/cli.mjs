@@ -31,6 +31,7 @@ try {
   const { positionals, values } = parseArgs({ args, options, allowPositionals: true });
   if (!valid(positionals, values)) throw new UsageError(usage);
   if (verb !== 'hook') await checkConversation();
+  if (!['hook', 'export', 'wait'].includes(verb)) (await import('./pending.mjs')).prove();
   const text = await run(positionals, values);
   if (text !== undefined) console.log(text);
 } catch (error) {

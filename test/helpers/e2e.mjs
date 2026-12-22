@@ -127,6 +127,7 @@ export async function startProject(t, files = { 'p.md': planText() }) {
     // The question asked by `jorch gate ask`, answered in the window of the session that asked it.
     async gate(harness, option, ...ask) {
       await harness.answer(JSON.parse(ok(await harness.jorch('gate', 'ask', ...ask)).stdout), option);
+      ok(await project.H('gate', 'list')); // any command of jorch judges what has been answered
     },
     go: (file = 'p.md', option = 'Give the go (Recommended)') => project.gate(project.O, option, 'go', file),
     async launch(file = 'p.md', name = 'hello') {

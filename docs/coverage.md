@@ -44,7 +44,23 @@ None of these merges work twice. Two of them can lose work: they say so.
   stays silent.
 - A permission or a question that still waits may be hidden by what a call made in parallel writes in the conversation: it is
   then no longer shown as waiting.
-- A hook of the user that answers a question of jorch and writes the field `annotations` itself passes for the human.
+
+**Gates**
+
+An answer to a gate is judged on the source that the conversation gives it, in the row written after the answer. Only a source
+`hook` refuses it, in the terminal as by Remote Control: this was a choice of the human, so that no go is lost for want of a
+proof.
+
+- The answer of a hook would be counted when the conversation cannot say who answered: a Claude Code that writes no source, a
+  conversation file that is gone or unreadable, or one that holds no row of the answer once a turn of the session that asked is
+  over. The same holds for a source that is neither `hook` nor `user_temporary`. `jorch status` then shows the answer as not
+  proven, and the report of the session has to be read. A closure answered after that report is shown in the status only.
+- An answer takes effect once its row is read: at the next command or hook of jorch, or within a second while a `jorch wait`
+  lives. When no row can be found, that is at the end of the turn: until then a command that needs the decision is refused.
+- A closure counted without proof closes nothing when the conversation itself cannot be read: the conversation then reads as
+  newer than every yes, so no yes is enough, as said under **Closure**.
+- An orchestrator that dies between an answer and its row, or whose conversation cannot be read and that is replaced before the
+  end of its turn, loses that answer: the gate lapses with it, and the go is asked again.
 
 **Task**
 

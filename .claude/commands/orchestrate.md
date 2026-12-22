@@ -49,7 +49,7 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 | --- | --- |
 | `gate-decided` | run the command it gives, unless you have already done so |
 | `gate-lapsed` | ask the go again, if the human still wants it |
-| `gate-unanswered` | ask that gate again, once, with the same command |
+| `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
 | `report`, `OK` | a run: close it. A talk or a framing: nothing, its closure is the human's |
 | `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
@@ -77,6 +77,8 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 An `ANOMALY` is a file outside the scope, a deviation, an open point, a review that found something, or a verdict other than `done`. The
 notice holds the whole report.
 
+- `answers without proof:` jorch could not read who answered these gates: tell the human which, before anything else. A go that was
+  not theirs is taken back by them with `jorch gate withdraw`, as long as its plan is not done.
 - `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
   was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
   acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.

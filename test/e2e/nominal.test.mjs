@@ -159,7 +159,7 @@ const expected = {
 // Who, under which attempt number, did what, to what.
 const EVENTS = [
   ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1', 'S1 1 UserPromptSubmit S1'],
-  ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","decided":"Give the go (Recommended)"}]'],
+  ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","answered":"Give the go (Recommended)"}]'],
   ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
   ...['S2 1 task-start BASE', 'S2 1 task-check FIRST', 'S2 1 task-checked FIRST {"green":true}'],
   ...['S2 1 task-check HEAD', 'S2 1 task-checked HEAD {"green":true}', 'S2 1 integrate S2'],

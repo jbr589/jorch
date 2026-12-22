@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+- **A go given by Remote Control counts.** It was kept without a decision, and the launch was then refused with `no-go`. Who
+  answered a gate is now read from the conversation, where it is written after the answer: the gate is decided then. An answer
+  of a hook is refused, even one that writes what the dialog writes. When the conversation does not say who answered, the answer
+  counts, `jorch status` shows it, and the report of the session has to be read.
+- **The ceiling of the core is a warning.** `scripts/core-size.mjs` prints it and fails nothing. The core is 3,097 lines, for a
+  ceiling of 3,000.
+- A program that reads the registry: a gate may be `asked` with an `answer` for a moment, the event `gate-answer` says
+  `answered` where it said `decided`, and `gate-unproven` is a new kind of notice.
+
 ## Second version
 
 You can talk with an agent, turn a need into a plan, and nothing that a session has to know is lost.

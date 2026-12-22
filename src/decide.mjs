@@ -63,7 +63,7 @@ function described({ id, type, state, source, session, target, subject, plan, re
   return [
     `G${id} ${type} ${state}, source ${source}, ${session}, about ${on}${use ? `: ${use}` : ''}`,
     question && `  question: ${JSON.stringify(question)}`,
-    answer && `  answer: ${JSON.stringify(answer)}, ${when(at)}`,
+    answer && `  answer: ${JSON.stringify(answer)}, ${when(at)}${state === 'asked' ? ', not counted yet' : ''}`,
     entry && `  entry: ${JSON.stringify(entry)}`,
   ].filter(Boolean).join('\n');
 }

@@ -103,8 +103,8 @@ test('started, stopped, resumed, then a human types during a turn', async (t) =>
   }
 });
 
-// Only the fields of a question tool that has shown its dialog tell the answer of the human from the one of a hook: undocumented,
-// so measured here. The transcript says it better (`permissionDecision.source`), but its row comes after our own hook.
+// Only the transcript tells the answer of the human from the one of a hook (`permissionDecision.source`), in a row written after
+// our own hook: undocumented, so measured here.
 test('a hook that answers a gate decides nothing, the human in the dialog does; a turn that fails is over', async (t) => {
   const plan = `---
 id: hello
@@ -130,7 +130,7 @@ Say hello.
   const script = `import { readFileSync } from 'node:fs';
 const { tool_input: input } = JSON.parse(readFileSync(0, 'utf8'));
 const answers = Object.fromEntries(input.questions.map(({ question, options }) => [question, options[0].label]));
-const output = { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...input, answers } };
+const output = { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...input, answers, annotations: {} } };
 console.log(JSON.stringify({ hookSpecificOutput: output }));
 `;
   const project = setUp(t, {}, { 'p.md': plan });
@@ -153,6 +153,8 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
     start(prompt);
     await until('the answer of the hook', () => /"source":"hook"/.test(text()), screen);
     await over('the end of the turn of the hook');
+    const refused = () => registry.get("SELECT 1 FROM notice WHERE kind = 'gate-unanswered' AND instr(text, 'from a hook')");
+    await until('its refusal', refused, screen);
     assert.deepEqual(state(), ['asked', 'no go']);
     await adapters.stop(registry, row());
 

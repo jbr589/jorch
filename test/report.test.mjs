@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
-import { answer } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 import { TOOL, notify, openRegistry } from '../src/registry.mjs';
@@ -164,6 +164,44 @@ test('a done report with its evidence makes the plan done; filed again, it chang
   assert.equal(made.reports().length, 1);
   assert.equal(made.notices().length, 1);
   assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\nS2 reports done \(report 1, OK\)\nNext: jorch close S2\n/);
+});
+
+// A go of the plan of `setUp`, answered in a row without a source.
+async function unproven(made) {
+  ok(await made.H('gate', 'withdraw', 'hello'));
+  const question = JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md')));
+  const [asked] = question.questions;
+  const tool_response = { answers: { [asked.question]: asked.options[0].label } };
+  answer(made.registry, { session: 'S1', attempt: 1 }, { tool_input: question, tool_response }, null);
+  assert.deepEqual(made.states(), ['active', 'running']);
+}
+
+test('a run whose go nothing proves says so in its report, which has to be read', async (t) => {
+  const made = setUp(t);
+  await unproven(made);
+  await made.merge(WORK);
+  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY\./);
+  assert.deepEqual(JSON.parse(made.current().anomalies), ['answers without proof: G1']);
+  assert.equal(made.current().acknowledged, 0);
+});
+
+test('a former go that nothing proves says nothing once a later go is proven', async (t) => {
+  const made = setUp(t);
+  await unproven(made);
+  give(made, JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md'))));
+  await made.merge(WORK);
+  ok(await made.S('report', made.write()));
+  assert.equal(made.current().precheck, 'OK', made.current().anomalies);
+});
+
+test('a talk started on a go that nothing proves says so in its report', async (t) => {
+  const made = beside(t, 'talk');
+  made.fixture(`INSERT INTO gate (id, session, type, target, question, options, state)
+    VALUES (7, 'S1', 'go', 'x', '', '[]', 'decided')`);
+  made.fixture("UPDATE session SET gate = 7 WHERE address = 'S3'");
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'gate-unproven', 'G7', '')");
+  ok(await made.F('report', made.write({ Verdict: 'blocked', 'Open points': 'no disk', Detail: 'n/a' })));
+  assert.match(made.current().anomalies, /answers without proof: G7/);
 });
 
 test('scenario D: done on an empty branch, with the task to do, is refused, and the session stays active', async (t) => {

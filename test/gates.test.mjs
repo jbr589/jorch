@@ -1,13 +1,16 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
-import { answer, ask, pendingArbitration, withdraw } from '../src/gates.mjs';
+import { ask, pendingArbitration, withdraw, withdrawGo } from '../src/gates.mjs';
+import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
 import { caller } from '../src/registry.mjs';
+import { answer } from './helpers/answer.mjs';
 
 const HUMAN = caller({});
 const as = (session, attempt = 1) => caller({ JORCH_SESSION: session, JORCH_ATTEMPT: String(attempt) });
@@ -118,7 +121,7 @@ test('a go without a live run queues the plan for its revision, with new attempt
   const { registry, plan: row, gate, revision, notices, fixture } = setUp(t);
   const question = ask(registry, MAIN, 'go', 'p.md');
   fixture('UPDATE plan SET attempts = 5');
-  assert.deepEqual(answer(registry, MAIN, reply(question, 0)), [{ gate: 'G1', decided: 'Give the go (Recommended)' }]);
+  assert.deepEqual(answer(registry, MAIN, reply(question, 0)), [{ gate: 'G1', answered: 'Give the go (Recommended)' }]);
   assert.partialDeepStrictEqual(row(), { state: 'queued', revision: revision(), attempts: 0 });
   assert.partialDeepStrictEqual(gate(), { state: 'decided', decision: 'go', executed: 0, tool_use: 'toolu_1' });
   assert.ok(Math.abs(Date.now() - gate().decided_at) < 60_000);
@@ -260,9 +263,6 @@ test('an answer that does not match the gate decides nothing', (t) => {
   const softened = edited((_, asked) => (asked.options[0].description = 'Only reads the plan.'));
   assert.throws(() => answer(registry, MAIN, softened), refused('unknown-gate'));
   same('another description of an option');
-  const hooked = edited((payload) => delete payload.tool_response.annotations);
-  assert.deepEqual(answer(registry, MAIN, hooked), [{ gate: 'G2' }]);
-  same('an answer given by a hook, without the dialog');
   answer(registry, MAIN, reply(question, 0));
   assert.equal(gate(2).state, 'decided', 'the right one still decides');
 });
@@ -401,16 +401,15 @@ function choice(root, change = {}) {
 }
 
 test('an arbitration with its own options is decided, the first one marked, and allows no act', (t) => {
-  const { root, registry, launch, gate, plan: row, notices, revision } = setUp(t);
+  const { root, registry, launch, fixture, gate, plan: row, notices, revision } = setUp(t);
   launch();
   const question = ask(registry, RUN, 'arbitration', choice(root));
   assert.deepEqual(question.questions[0].options.map(({ label }) => label), ['Red (Recommended)', 'Blue']);
   assert.equal(question.questions[0].question, 'Which colour?');
   assert.partialDeepStrictEqual(gate(2), { target: 'hello', subject: 'colour', plan: 1, revision: revision(), state: 'asked' });
-  const hooked = reply(question, 1);
-  delete hooked.tool_response.annotations;
-  answer(registry, RUN, hooked);
+  answer(registry, RUN, reply(question, 1), 'hook');
   assert.equal(gate(2).state, 'asked', 'an answer given by a hook decides nothing');
+  fixture('DELETE FROM notice');
   answer(registry, RUN, reply(question, 1));
   assert.partialDeepStrictEqual(gate(2), { state: 'decided', answer: 'Blue', decision: null, source: 'question' });
   assert.match(notices()[0].text, /Next: nothing to do$/);
@@ -625,4 +624,284 @@ test('the gate commands and their shapes', async (t) => {
   const { code, stdout } = await jorch(['gate', 'ask', 'go', '--type', 'talk', '--need', ' Talk. '], { env });
   assert.equal(code, 0);
   assert.equal(JSON.parse(stdout).questions[0].question, 'Give the go to start a talk for this need?\nTalk.');
+});
+
+// The rows of the three answers of the real harness, with none of its text. The dialog of the terminal adds `annotations`, the one
+// of Remote Control does not, and a hook writes what it likes: only `permissionDecision.source` tells who answered.
+const HUMAN_SAID = { decision: 'accept', source: 'user_temporary', grantScope: 'once' };
+const HOOK_SAID = { decision: 'accept', source: 'hook', reasonType: 'hook' };
+const WHERE = { terminal: {}, 'Remote Control': undefined };
+
+// The answer as it happens: the hook of jorch receives it, and only then does the conversation of the session hold its row.
+function conversation({ jorch, root }, session, registry) {
+  const path = join(root, `${session}.jsonl`);
+  const env = { JORCH_SESSION: session, JORCH_ATTEMPT: '1' };
+  writeFileSync(path, '');
+  const hook = async (more) => {
+    const input = JSON.stringify({ session_id: `TALK-${session}`, transcript_path: path, ...more });
+    assert.equal((await jorch(['hook'], { env, input })).code, 0);
+  };
+  return {
+    path,
+    env,
+    // `id`: of the call, null when the harness gives none.
+    hook: async (question, choice, annotations, id = 'toolu_1') => {
+      const payload = reply(question, choice, id ?? undefined);
+      payload.tool_response.annotations = annotations;
+      const call = { hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', ...payload };
+      await hook(id === null ? { ...call, tool_use_id: undefined } : call);
+      return (permissionDecision) => {
+        const content = [{ type: 'tool_result', tool_use_id: payload.tool_use_id, content: 'answered' }];
+        const row = { type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content } };
+        appendFileSync(path, `${JSON.stringify({ ...row, toolUseResult: payload.tool_response, permissionDecision })}\n`);
+      };
+    },
+    event: (name, more) => hook({ hook_event_name: name, ...more }),
+    endTurn: () => hook({ hook_event_name: 'Stop', background_tasks: [] }),
+    command: (...args) => jorch(args, { env }), // any command of the session
+    goOn: async () => assert.equal((await jorch(['gate', 'list'], { env })).code, 0),
+    told: (kind) => registry.all('SELECT recipient, text FROM notice WHERE kind = ?', kind),
+  };
+}
+
+test('a go given in the terminal or by Remote Control is counted, and can be launched', async (t) => {
+  for (const [where, annotations] of Object.entries(WHERE)) {
+    const made = setUp(t);
+    const talk = conversation(made, 'S1', made.registry);
+    const row = await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, annotations);
+    row(HUMAN_SAID);
+    await talk.goOn();
+    assert.equal(made.plan().state, 'queued', where);
+    assert.partialDeepStrictEqual(made.gate(), { state: 'decided', decision: 'go', tool_use: 'toolu_1' });
+    assert.deepEqual(talk.told('gate-unproven'), [], where);
+  }
+});
+
+test('an answer that a hook gave is refused, annotations or not, and nothing of it happens', async (t) => {
+  for (const [where, annotations] of Object.entries(WHERE)) {
+    const made = setUp(t);
+    const talk = conversation(made, 'S1', made.registry);
+    const question = ask(made.registry, MAIN, 'go', 'p.md');
+    (await talk.hook(question, 0, annotations))(HOOK_SAID);
+    await talk.goOn();
+    assert.equal(made.plan().state, 'no go', where);
+    assert.partialDeepStrictEqual(made.gate(), { state: 'asked', answer: null, decision: null, tool_use: null });
+    assert.deepEqual(talk.told('gate-decided'), []);
+    const [{ recipient, text }, ...others] = talk.told('gate-unanswered');
+    assert.deepEqual([recipient, others], ['S0', []]);
+    assert.match(text, /comes from a hook[^]*\nNext: tell the human to remove the hook .*end your turn: G1 is asked again/);
+    await talk.endTurn();
+    assert.equal(talk.told('gate-unanswered').length, 1, 'one item for the gate, not two');
+
+    // The same gate asked again is the human's to answer, and a hook cannot take their go back.
+    assert.deepEqual(ask(made.registry, MAIN, 'go', 'p.md'), question);
+    (await talk.hook(question, 0, annotations, 'toolu_2'))(HUMAN_SAID);
+    await talk.goOn();
+    assert.equal(made.plan().state, 'queued');
+    (await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 1, annotations, 'toolu_3'))(HOOK_SAID);
+    await talk.goOn();
+    assert.equal(made.plan().state, 'queued', 'a "Not now" of a hook withdraws nothing');
+  }
+});
+
+test('a hook that answers the gate of a run is told to that session', async (t) => {
+  const made = setUp(t);
+  made.launch();
+  made.fixture("UPDATE task SET state = 'failed', failures = 2");
+  const run = conversation(made, 'S2', made.registry);
+  (await run.hook(ask(made.registry, RUN, 'arbitration'), 1, {}))(HOOK_SAID);
+  await run.goOn();
+  assert.partialDeepStrictEqual(made.gate(2), { state: 'asked', decision: null });
+  assert.partialDeepStrictEqual(run.told('gate-unanswered'), [{ recipient: 'S2' }]);
+});
+
+test('an answer whose proof is missing or unreadable is counted, and shown to the human as not proven', async (t) => {
+  const cases = {
+    'a row without a source': [(row) => row(), /source: not read/],
+    'another source': [(row) => row({ decision: 'accept', source: 'config' }), /source: config/],
+    'no row': [() => {}, /source: not read/],
+    'a conversation that cannot be read': [(_, path) => rmSync(path), /source: not read/],
+    'a call without an id': [() => {}, /source: not read/, null],
+  };
+  for (const [what, [leave, source, id]] of Object.entries(cases)) {
+    for (const annotations of Object.values(WHERE)) {
+      const made = setUp(t);
+      const talk = conversation(made, 'S1', made.registry);
+      leave(await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, annotations, id), talk.path);
+      await talk.endTurn();
+      assert.equal(made.plan().state, 'queued', what);
+      assert.deepEqual(talk.told('gate-unanswered'), [], what);
+      const [{ recipient, text }] = talk.told('gate-unproven');
+      assert.equal(recipient, 'H', what);
+      assert.match(text, source, what);
+      const { stdout } = await made.jorch(['status']);
+      assert.match(stdout, /^waits for you, G1: notice \d+: the answer .* nothing proves that you gave it/m, what);
+    }
+  }
+});
+
+test('nothing of an answer happens before its row, and no row is missing before the end of the turn', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const question = ask(made.registry, MAIN, 'go', 'p.md');
+  const row = await talk.hook(question, 0, {});
+  const nothing = () => {
+    assert.deepEqual([made.gate().state, made.gate().decision, made.plan().state], ['asked', null, 'no go']);
+    assert.deepEqual(made.notices(), []);
+  };
+  nothing();
+  // A command of the session that asked too: it may run in the background while the hooks of the question have not ended.
+  assert.equal((await made.jorch(['status'])).code, 0);
+  await talk.goOn();
+  // The hooks that may come while a turn goes on, and the one of its interruption.
+  await talk.event('PostToolUse', { tool_name: 'Bash', tool_input: {}, tool_response: {} });
+  await talk.event('PermissionRequest', { tool_name: 'Bash' });
+  await talk.event('UserPromptSubmit', {});
+  await talk.event('SessionStart', { source: 'compact' });
+  await talk.event('Interrupt', { reason: 'user' });
+  evaluate(made.registry); // what each look of a `wait` does
+  nothing();
+  assert.match((await talk.command('gate', 'list')).stdout, /answer: "Give the go \(Recommended\)", [^,]+, not counted yet$/m);
+  assert.match((await made.jorch(['status'])).stdout, /G1 \(go\) is answered, not counted yet/);
+  assert.match((await talk.command('gate', 'ask', 'go', 'p.md')).stderr, /^refused: answered: G1 /);
+  row(HUMAN_SAID);
+  assert.equal((await made.jorch(['status'])).code, 0);
+  assert.equal(made.plan().state, 'queued');
+});
+
+test('every end of a turn concludes that no row comes', async (t) => {
+  const ends = [['Stop', { background_tasks: [] }], ['StopFailure', { error: 'rate_limit' }], ['SessionStart', { source: 'resume' }]];
+  for (const [name, more] of ends) {
+    const made = setUp(t);
+    const talk = conversation(made, 'S1', made.registry);
+    await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, {});
+    await talk.event(name, more);
+    assert.equal(made.plan().state, 'queued', name);
+  }
+});
+
+test('a row read as written by the human marks no session while its answer is not judged', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  (await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, {}))(HUMAN_SAID);
+  const main = () => made.registry.get("SELECT * FROM session WHERE address = 'S1'");
+  assert.equal(wrote(made.registry, main()), 'human');
+  assert.equal(main().interactive, 0);
+  await talk.goOn();
+  assert.equal(wrote(made.registry, main()), 'machine-only');
+
+  // Judged without its row, the call is still the one of an answer: a row that shows up afterwards is not words of the human.
+  const late = await talk.hook(need(made.registry, MAIN), 0, {}, 'toolu_2');
+  await talk.endTurn();
+  late();
+  assert.equal(wrote(made.registry, main()), 'machine-only');
+});
+
+test('a wait wakes the orchestrator once the row is there, without any other command', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const row = await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, undefined);
+  const waiting = made.jorch(['wait'], { env: talk.env });
+  t.after(() => waiting.child.kill('SIGKILL'));
+  assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent', 'a wait does not conclude that no row comes');
+  row(HUMAN_SAID);
+  const woken = await Promise.race([waiting, pause(15_000, {}, { ref: false })]);
+  assert.match(woken.stdout ?? '', /^notice 1: gate-decided G1\n[^]*Next: run jorch launch hello/);
+});
+
+test('a go taken back takes with it the answer that is still to be judged', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const plan = await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, {});
+  assert.equal(withdraw(made.registry, HUMAN, 'hello'), undefined);
+  const wanted = await talk.hook(need(made.registry, MAIN), 0, {}, 'toolu_2');
+  assert.equal(withdraw(made.registry, HUMAN, 'G2'), 'G2 is withdrawn');
+  plan(HUMAN_SAID);
+  wanted(HUMAN_SAID);
+  assert.match((await made.jorch(['status'])).stdout, /^(?!.*waits for your answer)/s);
+  await talk.endTurn();
+  assert.deepEqual([made.plan().state, made.gate(1).decision, made.gate(2).decision], ['no go', null, null]);
+  assert.deepEqual(talk.told('gate-decided'), []);
+  // The orchestrator is told why, and is not asked to ask again what the human has just taken back.
+  assert.deepEqual(talk.told('gate-unanswered'), []);
+  assert.deepEqual(talk.told('gate-lapsed').map(({ recipient }) => recipient), ['S0', 'S0']);
+});
+
+test('answers are judged in the order they were given, and one that cannot be judged holds up no other', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const [first, second] = [need(made.registry, MAIN, 'Tidy.', 'talk'), need(made.registry, MAIN, 'Tidy.', 'framing')];
+  const broken = need(made.registry, MAIN, 'Sweep.');
+  const rows = [await talk.hook(broken, 0, {}, 'toolu_0')];
+  await pause(5);
+  rows.push(await talk.hook(second, 0, {}, 'toolu_1')); // the other way round than the gates were opened
+  await pause(5);
+  rows.push(await talk.hook(first, 1, {}, 'toolu_2'));
+  made.fixture("UPDATE gate SET options = '[]' WHERE id = 3"); // judging it throws
+  for (const row of rows) row(HUMAN_SAID);
+  await talk.goOn();
+  assert.deepEqual([made.gate(3).state, made.gate(1).state, made.gate(2).state], ['asked', 'decided', 'decided']);
+  assert.equal(made.gate(2).decision, null, 'the later "Not now" leaves the former go without effect');
+});
+
+test('a go takes back what was answered before it, judged or not, and nothing answered after it', async (t) => {
+  for (const goFirst of [false, true]) {
+    const made = setUp(t);
+    made.launch();
+    made.fixture("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S2', 1, 'done', '{}', '', 'OK')");
+    made.fixture("UPDATE session SET state = 'reported' WHERE address = 'S2'");
+    const [main, run] = [conversation(made, 'S1', made.registry), conversation(made, 'S2', made.registry)];
+    const [closure, go] = [ask(made.registry, RUN, 'closure'), ask(made.registry, MAIN, 'go', 'p.md')];
+    const rows = [];
+    if (goFirst) rows.push([main, await main.hook(go, 0, {}, 'toolu_2')]);
+    await pause(5);
+    rows.push([run, await run.hook(closure, 0, {})]);
+    await pause(5);
+    if (!goFirst) rows.push([main, await main.hook(go, 0, {}, 'toolu_2')]);
+    // The row of the later answer is read first: that of the former one is still to come.
+    for (const [talk, row] of rows.reverse()) {
+      row(HUMAN_SAID);
+      await talk.goOn();
+    }
+    assert.partialDeepStrictEqual(made.gate(2), { type: 'closure', decision: 'close', executed: Number(!goFirst) });
+    const told = made.notices().filter(({ object }) => object === 'G2');
+    const next = goFirst ? /Next: run jorch close S2$/ : /Next: nothing to do: a go given since has taken it back$/;
+    assert.match(told[0].text, next);
+    const handled = made.registry.get("SELECT handled FROM notice WHERE kind = 'gate-decided' AND object = 'G2'");
+    assert.deepEqual({ ...handled }, { handled: 0 }, 'a later yes is still to be acted on');
+    // What is told of the go never voids a yes given after it.
+    const [{ text }] = made.notices().filter(({ kind, object }) => kind === 'gate-decided' && object === 'G3');
+    assert.equal(text.includes('--send-back'), !goFirst, text);
+  }
+});
+
+test('a go takes back nothing of a gate whose hook answer is refused afterwards', async (t) => {
+  const made = setUp(t);
+  made.launch();
+  made.fixture("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S2', 1, 'done', '{}', '', 'OK')");
+  made.fixture("UPDATE session SET state = 'reported' WHERE address = 'S2'");
+  const [main, run] = [conversation(made, 'S1', made.registry), conversation(made, 'S2', made.registry)];
+  const closure = ask(made.registry, RUN, 'closure');
+  const forged = await run.hook(closure, 0, {});
+  await pause(5);
+  (await main.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, {}, 'toolu_2'))(HUMAN_SAID);
+  await main.goOn();
+  forged(HOOK_SAID);
+  await run.goOn();
+  (await run.hook(ask(made.registry, RUN, 'closure'), 0, {}, 'toolu_3'))(HUMAN_SAID);
+  await run.goOn();
+  assert.partialDeepStrictEqual(made.gate(2), { type: 'closure', decision: 'close', executed: 0 });
+});
+
+test('only an act of the human takes back a go they give after it', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const row = await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, {});
+  const plan = () => made.registry.get('SELECT * FROM plan');
+  made.registry.write(MAIN, 'ceiling', (tx) => withdrawGo(tx, plan(), 'the attempts are used', 0));
+  made.registry.write(MAIN, 'ceiling', (tx) => withdrawGo(tx, plan(), 'an older decision', 1));
+  assert.equal(made.gate().state, 'asked');
+  row(HUMAN_SAID);
+  await talk.goOn();
+  assert.equal(made.plan().state, 'queued');
 });

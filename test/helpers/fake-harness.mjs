@@ -20,7 +20,7 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 
 // ---- The interface of src/adapters.mjs ----
 
-export { callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
+export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode) {
   checkMode(permissionMode);

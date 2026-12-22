@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { git as gitIn } from '../src/config.mjs';
-import { answer, ask } from '../src/gates.mjs';
+import { ask } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { readJunit } from '../src/integrate.mjs';
 

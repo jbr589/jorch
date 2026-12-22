@@ -125,6 +125,15 @@ test('nothing but the words of the human: no machine, no prompt of jorch, no que
   assert.equal(said(t, [user(0, 'anything')], ''), null);
 });
 
+test('a question that a hook has answered is the machine writing, not the human', (t) => {
+  const who = (source) => {
+    const path = join(tempDir(t), 'c.jsonl');
+    writeFileSync(path, JSON.stringify(answer(1, 'drop it', source)));
+    return whoWrote([path], [], []);
+  };
+  assert.deepEqual(['hook', 'user_temporary', 'unheard-of'].map(who), ['machine-only', 'human', 'human']);
+});
+
 test('the whole latest entry that holds the words comes back, with its time', (t) => {
   const time = (minute) => Date.parse(at(minute));
   assert.deepEqual(said(t, [user(1, 'do not drop it')]), { text: 'do not drop it', at: time(1) });

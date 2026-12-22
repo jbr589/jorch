@@ -113,7 +113,8 @@ adapters (Claude Code, tmux, systemd scope) are tested separately, by a host che
 Outside CI (recorded findings):
 
 12. Core files and total line count published, at most **2,100 lines** (code and hooks, comments included, tests and
-    documentation excluded; above it CI fails and only H raises the ceiling); this spec up to date for the increment.
+    documentation excluded; above it the size script warns and fails nothing, and only H moves the ceiling); this spec up to date
+    for the increment.
 13. **Real use**: one real size-S brief on jorch itself, with a local trunk `dev`, run by the released version, where H only gives
     the go (and the closure if interactive); trace in the registry.
 

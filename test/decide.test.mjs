@@ -5,7 +5,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decide } from '../src/decide.mjs';
-import { answer, ask, pendingArbitration } from '../src/gates.mjs';
+import { ask, pendingArbitration } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { fingerprint } from '../src/harness/claude-code.mjs';
 
 const MAIN = { session: 'S1', attempt: 1 };

@@ -76,7 +76,8 @@ function whoWroteRow(row, rows, sent, gateAnswers) {
   if (result) {
     const { questions, answers, annotations } = Object(row.toolUseResult);
     const answered = questions && Object.keys({ ...answers, ...annotations }).length; // it may close without anybody
-    if (answered) return gateAnswers.includes(result.tool_use_id) ? 'machine' : 'human';
+    const hook = row.permissionDecision?.source === 'hook'; // a hook has answered in the place of the human
+    if (answered) return hook || gateAnswers.includes(result.tool_use_id) ? 'machine' : 'human';
     // Words added to a refusal are in a field of their own; those added to an approval are a text beside the result.
     if (row.userFeedback || (text && /^user/.test(row.permissionDecision?.source))) return 'human';
     return text || (result.is_error && /the user said:/.test(JSON.stringify(result.content))) ? 'unknown' : 'machine';
@@ -105,6 +106,17 @@ export function whoWrote(transcripts, sentPrompts, gateAnswers, since = 0) {
     if (!(Date.parse(row.timestamp) < since)) seen.add(who);
   }
   return seen.has('human') ? 'human' : seen.has('unknown') ? 'unknown' : 'machine-only';
+}
+
+// What the conversation says of a call of the question tool, once its row is written, which is after the `PostToolUse` hooks have
+// ended; undefined until then, or when it cannot be read. `source` says who answered.
+export function answeredBy(transcripts, call) {
+  for (const line of transcripts.flatMap((path) => tryOr(() => readFileSync(path, 'utf8').split('\n'), []))) {
+    const row = line.includes(call) ? tryOr(() => Object(JSON.parse(line)), {}) : {};
+    if (!tryOr(() => row.message.content.some((block) => block.type === 'tool_result' && block.tool_use_id === call))) continue;
+    const noted = Object.values(Object(row.toolUseResult?.annotations)).some((annotation) => annotation?.notes);
+    return { source: row.permissionDecision?.source, questions: row.toolUseResult?.questions?.length, noted };
+  }
 }
 
 // The dialog shown at `since` still waits: none of the last lines is more than 2 s after it, queued inputs apart. Unread: waits.

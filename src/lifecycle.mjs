@@ -1,7 +1,7 @@
 // How a run ends (closure, abandon) or goes on (resume), and what stands in the way: one verb each, which bears being run again.
 import { existsSync } from 'node:fs';
 import { Refusal, loadAdapters, orRefuse, refuse, tryOr } from './config.mjs';
-import { pendingArbitration, planOf, withdrawGo } from './gates.mjs';
+import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
 import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
@@ -27,9 +27,12 @@ export function wrote(tx, { address, interactive }, since = 0) {
   if (interactive && !since) return 'human';
   const all = (column, table) =>
     tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ? AND ${column} IS NOT NULL`, address).map(({ it }) => it);
-  const who = whoWrote(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), all('tool_use', 'gate'), since);
+  const decided = all("iif(state = 'decided', tool_use, NULL)", 'gate'); // not the call of an answer still to be judged
+  const who = whoWrote(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), decided, since);
   const sql = 'UPDATE session SET interactive = 1 WHERE address = ?';
-  if (who === 'human' && !interactive) tx.write?.(TOOL, 'interactive', (own, event) => own.run(sql, (event.object = address)));
+  // Nothing is kept while an answer is to be judged: its row reads as written by the human until then.
+  const open = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NOT NULL", address);
+  if (who === 'human' && !interactive && !open) tx.write?.(TOOL, 'interactive', (own, event) => own.run(sql, (event.object = address)));
   return who;
 }
 
@@ -47,6 +50,7 @@ function checkClosure(tx, address) {
   const last = tx.get("SELECT * FROM gate WHERE session = ? AND type = 'closure' ORDER BY id DESC", address);
   const gate = last?.decision === 'close' && !last.executed && wrote(tx, session, last.decided_at) === 'machine-only' && last;
   const early = plan && gate && plan.state !== 'done';
+  if (early) checkNewerGo(tx, plan, gate);
   const done = !plan || early || (plan.state === 'done' && (gate || report.verdict === 'done'));
   if (!done) refuse('not-done', `plan "${plan.state}", report "${report.verdict}": send it back, or the human abandons ${address}`);
   if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', `read its anomalies, then jorch ack ${address}`);
@@ -135,6 +139,7 @@ export async function abandon([address]) {
     // Its worktree is being made, or removed after a failed start: no window has claimed it.
     const by = session.state === 'launched' && !session.process && holds(session) && JSON.parse(session.holder).pid;
     if (by) refuse('in-progress', `process ${by} makes or removes the worktree of ${address}: try later, or stop it if it hangs`);
+    if (plan && actor.session) checkNewerGo(tx, plan, gate); // the human who abandons takes it back with the rest
     if (plan) withdrawGo(tx, plan, `${address}, which runs plan ${plan.name}, is abandoned`);
     if (gate?.decision === 'abandon') tx.run("UPDATE plan SET state = 'abandoned' WHERE id = ? AND state <> 'done'", plan.id);
     return takeRights(tx, address);
@@ -166,7 +171,7 @@ Load the session sheet jorch:run with the Skill tool, then go on from there.`;
   });
   const { session, look, failure } = await start.catch((error) => {
     // A refused start writes nothing: the go is withdrawn apart, unless the human has given it again since.
-    const spent = (tx, { plan }) => plan.attempts >= plan.ceiling && withdrawGo(tx, plan, error.message);
+    const spent = (tx, { plan }) => plan.attempts >= plan.ceiling && withdrawGo(tx, plan, error.message, 0);
     if (error.code === 'ceiling') registry.write(TOOL, 'ceiling', (tx, event) => spent(tx, rowsOf(tx, (event.object = address))));
     throw error;
   });
@@ -254,7 +259,7 @@ export async function status(words, { json } = {}) {
   const problems = await releaseFailed(registry);
   observe(registry); // before the reading, which shows what is due now
   const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
-    'G' || id || ' (' || type || ') waits for your answer' AS text FROM gate WHERE state = 'asked'
+    'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text FROM gate WHERE state = 'asked'
     UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text FROM notice
     WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')
     UNION ALL SELECT 'orchestrator', address, NULL, 'the orchestrator is gone: jorch start ' || repo || ' --permission-mode '

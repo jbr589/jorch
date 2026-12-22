@@ -114,7 +114,7 @@ export function endSession(tx, address, attempt) {
   tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, address);
   if (!plan) return true;
   if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
-  else withdrawGo(tx, plan, `plan ${plan.name} has used its ${plan.ceiling} attempts`);
+  else withdrawGo(tx, plan, `plan ${plan.name} has used its ${plan.ceiling} attempts`, 0); // no act of the human
   return true;
 }
 

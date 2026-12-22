@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, START_DELAY } from '../src/config.mjs';
-import { answer, ask } from '../src/gates.mjs';
+import { ask } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';
 import { TOOL } from '../src/registry.mjs';
@@ -528,8 +529,12 @@ test('at the ceiling of attempts the go is withdrawn and the orchestrator warned
   project.fixture('UPDATE plan SET ceiling = 2');
   refused(await project.launch(), 'start-failed');
   assert.deepEqual([project.plan().state, project.notices()], ['queued', []]);
+  // A go answered and not judged yet: the ceiling takes back the former one only.
+  project.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, answer, tool_use, decided_at)
+    VALUES ('S1', 'go', 1, 'r', 'hello', '', '[]', 'a', 'later', ?)`, Date.now());
   refused(await project.launch(), 'start-failed');
   assert.equal(project.plan().state, 'no go');
+  assert.equal(project.registry.get("SELECT state FROM gate WHERE tool_use = 'later'").state, 'asked');
   const [{ text, ...notice }, ...rest] = project.notices();
   assert.deepEqual([notice, rest], [{ recipient: 'S0', kind: 'go-withdrawn', object: `hello in ${project.repo}` }, []]);
   assert.match(text, /2 attempts\nNext: .*new go/);

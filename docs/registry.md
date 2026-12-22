@@ -56,7 +56,7 @@ address of a session. A refused act usually leaves none.
 | `PermissionRequest` | the agent shows the human a permission or a question |
 | `PostToolUse` | the question tool has been used |
 | `gate-ask` | a gate is asked, or asked again |
-| `gate-answer` | the human has answered or closed the question; `detail` says what came of each gate |
+| `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it |
 | `decide` | a session records a decision that the human wrote freely |
 | `task-start` | a try of the task begins |
 | `task-check` | a check is asked on a commit |
@@ -70,7 +70,7 @@ address of a session. A refused act usually leaves none.
 | `report` | a report is filed |
 | `ack` | a report is acknowledged, or sent back when `detail.reason` is there |
 | `handled` | a session, or the human, has dealt with a notice |
-| `observed` | T has seen what somebody has to be told, a run that no longer runs, a late notice, a gate that waits, a session that is silent or deaf, or the end of one of these |
+| `observed` | T has judged an answer, or has seen what somebody has to be told, a run that no longer runs, a late notice, a gate that waits, a session that is silent or deaf, or the end of one of these |
 | `interactive` | the human is seen to have written in a session |
 | `closure-needed` | a closure is refused because only the human can agree to it |
 | `listen` | a `jorch wait` of the session is now the one that listens |
@@ -86,7 +86,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
 | `gate-decided` | orchestrator | the human has decided a gate |
-| `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, and decides nothing |
+| `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go |
 | `closure-needed` | the run | it must ask the human to close it |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
@@ -95,7 +95,8 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `interrupted` | orchestrator | the agent of a session is gone |
 | `failed-start` | orchestrator | a start was cut before its agent had started |
 | `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long |
-| `gate-unanswered` | the session that asked | a turn has ended on an open gate: it is to be asked again, once |
+| `gate-unanswered` | the session that asked | a turn has ended on an open gate, or a hook has answered it: it is to be asked again |
+| `gate-unproven` | human | an answer is counted, and nothing in the conversation proves who gave it |
 | `gate-waiting` | human | a gate has waited for the silence delay |
 | `silent` | orchestrator | an active session has given no sign of life for the silence delay |
 | `deaf` | orchestrator, the human when the orchestrator is deaf | an idle session has had no live `jorch wait` for the delivery delay |

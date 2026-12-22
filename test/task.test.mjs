@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
-import { answer } from '../src/gates.mjs';
+import { answer } from './helpers/answer.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 

@@ -12,7 +12,7 @@ function ended(tx, session, running = null) {
   tx.run('UPDATE session SET turn = 0, background = ?, dialog = NULL WHERE address = ?', running, session);
   tx.run(`UPDATE notice SET since = ? WHERE since IS NULL AND handled = 0 AND ${MINE}`, Date.now(), session, session);
   // A question left open is asked again once: `asks` counts, and the item is written once whatever the number of turns.
-  const open = `SELECT 'G' || id AS gate, type FROM gate WHERE session = ? AND state = 'asked' AND asks = 1
+  const open = `SELECT 'G' || id AS gate, type FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NULL AND asks = 1
     AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-unanswered' AND object = 'G' || gate.id)`;
   for (const { gate, type } of tx.all(open, session)) {
     const next = `ask ${gate} again, once: the same jorch gate ask, then pass what it prints to the question tool, unchanged`;
@@ -45,6 +45,10 @@ const EVENTS = {
   PostToolUse: (tx, session) => tx.run('UPDATE session SET dialog = NULL WHERE address = ?', session), // the question tool only
 };
 
+// The events that come once a turn is over, or before the next one: what its calls have written is there. Not at a compaction,
+// which may come in the middle of one.
+const turnOver = (event, source) => ['Stop', 'StopFailure'].includes(event) || event === 'SessionStart' && source !== 'compact';
+
 export const valid = () => true;
 export async function run() {
   try {
@@ -52,7 +56,9 @@ export async function run() {
     if (!actor.session) return;
     const payload = JSON.parse(readFileSync(0, 'utf8'));
     const registry = openRegistry({ timeout: 25_000 }); // the harness gives some of its hooks 30 seconds
-    const { hook_event_name: event, session_id: id, transcript_path: path } = payload;
+    const { hook_event_name: event, session_id: id, transcript_path: path, source } = payload;
+    // Before the event: it looks at which gates are still open.
+    (await import('../pending.mjs')).prove(registry, turnOver(event, source) ? actor.session : null);
     registry.write(actor, event, (tx, trace) => {
       trace.object = actor.session;
       // The conversation to resume, and one more to read once the human has cleared the former. Every event gives it: were only its
