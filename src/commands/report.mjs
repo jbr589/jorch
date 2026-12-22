@@ -5,5 +5,5 @@ import { report } from '../report.mjs';
 export const usage = 'jorch report <file>';
 export function run([file]) {
   const { version, verdict, precheck } = report(openRegistry(), caller(), file);
-  return `report ${version} is filed: ${verdict}, ${precheck}. What becomes of it reaches your jorch wait, in the background`;
+  return `report ${version} is filed: ${verdict}, ${precheck}. What becomes of it will be handed to you`;
 }

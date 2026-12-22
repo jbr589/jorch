@@ -1,12 +1,15 @@
-// The work of a run goes to the trunk: merge prepared, tested as it will land, then landed in the transaction that checks the
-// rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
+// The work of a run, or the documents of a framing, go to the trunk: merge prepared, tested as it will land, then landed in the
+// transaction that checks the rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
 import { readFileSync, realpathSync } from 'node:fs';
 import { matchesGlob, normalize, relative, resolve } from 'node:path';
-import { INTEGRATION_DELAY, Refusal, readProject, refuse, tryOr } from './config.mjs';
+import { INTEGRATION_DELAY, Refusal, loadAdapters, readProject, refuse, tryOr } from './config.mjs';
 import { atCommit, changedFiles, commitOf, headOf, inFlight, land, list, observeMerge, prepareMerge } from './git.mjs';
 import { checkMine, finish, isMine, take } from './hold.mjs';
+import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
-import { TOOL, notify, ownRun } from './registry.mjs';
+import { TOOL, notify, ownWork } from './registry.mjs';
+
+const { isRules } = await loadAdapters();
 
 const ROUNDS = 3; // how many times it is prepared and tested, when the trunk moves meanwhile
 const FOR_O = ['conflict', 'unknown', 'nothing-to-merge']; // S cannot settle these alone
@@ -18,7 +21,41 @@ function checkGo(tx, { session, plan, name, repo, trunk, file, revision }) {
   if (state !== 'running') refuse('no-go', `plan ${name} has no go: it is ${state}`);
   const same = authorized === revision && revisionOf(repo, trunk, file) === revision;
   if (!same) refuse('revision-changed', `${file} is no longer on ${trunk} as this run was authorized`);
-  if (now === 'reported') refuse('reported', `${session} has reported: nothing more is merged before its report is sent back`);
+  if (now === 'reported') hasReported(session);
+}
+
+const hasReported = (session) =>
+  refuse('reported', `${session} has reported: nothing more is merged before its report is sent back`);
+
+// A framing has no go and no test. It lands documents only, by the list of the expected trunk, and neither the rules that every
+// session reads nor a plan that somebody relies on.
+function checkFraming(tx, { session, repo }, { expected, merge }) {
+  if (tx.get('SELECT state FROM session WHERE address = ?', session).state === 'reported') hasReported(session);
+  const { documents } = readProject(repo, expected);
+  if (!documents) refuse('no-documents', 'jorch.json on the trunk has no documents key: a framing lands nothing');
+  const sql = `SELECT path, name, state FROM plan WHERE repo = ? AND (state IN ('queued', 'running', 'done')
+    OR EXISTS (SELECT 1 FROM run WHERE plan = plan.id AND live = 1))`;
+  const held = new Map(tx.all(sql, repo).map((plan) => [plan.path, plan]));
+  for (const file of changedFiles(repo, expected, merge)) { // both names of a rename are there
+    if (file === 'jorch.json' || isRules(file)) refuse('rules-file', `a framing never lands ${file}: a plan changes it`);
+    const { name, state } = held.get(file) ?? {};
+    const way = 'the human withdraws its go and its run ends first; a done plan is never rewritten';
+    if (name) refuse('plan-held', `${file} is the plan ${name}, which is ${state}: ${way}`);
+    const listed = documents.some((glob) => matchesGlob(file, glob));
+    if (!listed) refuse('not-a-document', `${file} matches no pattern of documents in jorch.json on the trunk`);
+  }
+}
+
+// The words of the human since the report of a framing, or since its closure was answered, send it back to work.
+function goOn(tx, { session }) {
+  const sql = `SELECT session.*, report.at AS since FROM session JOIN report ON report.session = address AND stale = 0
+    WHERE address = ? AND state = 'reported'`;
+  const own = tx.get(sql, session);
+  const closure = "SELECT max(decided_at) AS at FROM gate WHERE session = ? AND type = 'closure'";
+  if (!own || wrote(tx, own, Math.max(own.since, tx.get(closure, session).at)) !== 'human') return;
+  tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session);
+  tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
 }
 
 // The review is the answer of the reviewer, whose last line names the commit it judges.
@@ -89,10 +126,10 @@ async function runTests({ dir }, repo, { expected, merge }, criterion) {
 // One request under its reservation, from the observation to the landing. True once it has landed the merge itself; false when
 // the merge was already there: the branch may have moved on since.
 async function work(registry, actor, row, now, review) {
-  const { id: run, repo, trunk, revision, worktree, head } = now;
+  const { id: run, type, repo, trunk, revision, worktree, head } = now;
   // `move` comes last: if it refuses, nothing is written; if this process dies right after it, the next call sees the merge.
-  const save = (state, values, move) =>
-    registry.write(actor, state, (tx, event) => {
+  const save = (state, values, move, act = state) =>
+    registry.write(actor, act, (tx, event) => {
       checkMine(tx, 'integration', row);
       if (state === 'integrated') finish(tx, 'integration', row);
       const { expected, merge, evidence } = Object.assign(row, values);
@@ -102,24 +139,29 @@ async function work(registry, actor, row, now, review) {
       move?.(tx);
     });
   const seen = observeMerge({ repo, trunk, base: worktree.base, head: row.head, merge: row.merge });
-  if (seen === 'done') return save('integrated') ?? false;
+  if (seen === 'done') return save('integrated', {}, undefined, 'merge-found') ?? false;
   if (seen !== 'absent') refuse(seen, `${row.head} of ${actor.session} is on ${trunk} by another commit, or nobody can tell`);
   if (row.head !== head) refuse('head-moved', `${actor.session} is now at ${head}`);
-  checkGo(registry, now);
-  const checked = registry.get("SELECT checked_commit AS at FROM task WHERE run = ? AND state = 'done'", run)?.at;
-  if (checked !== head) refuse('not-checked', `the task is not checked green at ${head}`);
+  if (!type) {
+    checkGo(registry, now);
+    const checked = registry.get("SELECT checked_commit AS at FROM task WHERE run = ? AND state = 'done'", run)?.at;
+    if (checked !== head) refuse('not-checked', `the task is not checked green at ${head}`);
+  }
   const { files } = inFlight(repo, worktree, trunk, false);
   if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
   const evidence = { review: readReview(review, head) };
   const expected = commitOf(repo, `refs/heads/${trunk}`);
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
   const kept = row.expected === expected && commitOf(repo, row.merge);
-  const merge = kept || prepareMerge({ repo, expected, head, run, attempt: actor.attempt });
+  const merge = kept || prepareMerge({ repo, expected, head, run, session: actor.session, attempt: actor.attempt });
   save('prepared', { expected, merge, evidence: JSON.stringify(evidence) });
-  const tests = await runTests(registry, repo, row, planAt(repo, revision).criterion);
-  save('prepared', { evidence: JSON.stringify({ ...evidence, tests }) }); // now, or a crash at the landing would lose it
+  if (!type) {
+    const tests = await runTests(registry, repo, row, planAt(repo, revision).criterion);
+    save('prepared', { evidence: JSON.stringify({ ...evidence, tests }) }); // now, or a crash at the landing would lose it
+  }
   save('integrated', {}, (tx) => {
-    checkGo(tx, now);
+    if (type) checkFraming(tx, now, row);
+    else checkGo(tx, now);
     land({ repo, trunk, commit: merge, expected });
   });
   return true;
@@ -143,17 +185,21 @@ function end(registry, row, session, { code, message }) {
 // Returns the row of the merge that holds the head of the session: its range is `expected..merge`.
 export async function integrate(registry, actor, review) {
   for (let round = 1; ; ) {
-    const run = ownRun(registry, actor);
+    const run = ownWork(registry, actor);
+    if (run.type === 'talk') refuse('talk-lands-nothing', 'a talk lands nothing: ask for a framing, which lands documents');
+    if (run.type === 'run') refuse('no-run', `${actor.session} has no live run: reopened, it lands nothing`);
     const now = { ...run, head: headOf(run.worktree) };
     const row = registry.write(actor, 'integrate', (tx, event) => {
       event.object = actor.session;
       const last = (where, ...values) =>
-        tx.get(`SELECT * FROM integration WHERE run = ? AND ${where} ORDER BY id DESC`, run.id, ...values);
+        tx.get(`SELECT * FROM integration WHERE session = ? AND ${where} ORDER BY id DESC`, actor.session, ...values);
       const open = last("state IN ('requested', 'prepared')");
       const answer = !open && last("state = 'integrated' AND head = ?", now.head);
       if (answer) return answer;
-      const sql = 'INSERT INTO integration (run, head) VALUES (?, ?)';
-      return take(tx, 'integration', open?.id ?? tx.run(sql, run.id, now.head).lastInsertRowid, INTEGRATION_DELAY);
+      if (run.type) goOn(tx, run);
+      const sql = 'INSERT INTO integration (session, run, head) VALUES (?, ?, ?)';
+      const id = open?.id ?? tx.run(sql, actor.session, run.id ?? null, now.head).lastInsertRowid;
+      return take(tx, 'integration', id, INTEGRATION_DELAY);
     });
     if (row.state === 'integrated') return row;
     try {

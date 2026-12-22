@@ -62,6 +62,14 @@ test('a project file that is missing or wrong is refused', (t) => {
   }
 });
 
+test('documents, what a framing may land, is a list that may be left out', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const at = (documents) => commit({ 'jorch.json': JSON.stringify({ ...PROJECT, documents }) }, JSON.stringify(documents));
+  assert.deepEqual(readProject(repo, at(['docs/**/*.md'])).documents, ['docs/**/*.md']);
+  assert.deepEqual(readProject(repo, at([])).documents, []);
+  for (const wrong of ['docs/**', [1], [''], null]) assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'));
+});
+
 test('looking at a checkout takes no lock: a commit of its session must not fail meanwhile', (t) => {
   const { repo, git } = makeRepo(t);
   // git writes the index by renaming index.lock over it: a new inode. Its time would not do, a file clock is coarse.

@@ -1,4 +1,4 @@
-import { PROJECT, breakSubmodule, makeRepo } from './helpers/repo.mjs';
+import { PROJECT, breakSubmodule, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +8,6 @@ import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
 import { answer } from '../src/gates.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
-import { TOOL } from '../src/registry.mjs';
 
 const HURRY = new URL('./helpers/hurry.mjs', import.meta.url).href;
 const planText = (criterion) => `---
@@ -50,7 +49,7 @@ function setUp(t, { criterion, prepare } = {}) {
   const registry = made.registry();
   const path = join(realpathSync(made.state), 'S1');
   createWorktree(made.repo, { path, branch: 'S1', base });
-  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
   fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", made.repo, revision);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process)
@@ -99,7 +98,7 @@ const says = (result, pattern) => {
 };
 const refused = (result, code) => {
   assert.equal(result.code, 3, result.stdout + result.stderr);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
 };
 const question = (text) => JSON.parse(text.slice(text.indexOf('\n{\n')));
 const alive = { holder: null };
@@ -271,7 +270,7 @@ test('the result of an old attempt is refused, and the new one checks again', as
   writeFileSync(file('hold'), '');
   const old = task(1, 'check');
   await until('the criterion', () => judged() === 1);
-  registry.write(TOOL, 'fixture', (tx) => void takeRights(tx, 'S1'));
+  seed(registry, (tx) => void takeRights(tx, 'S1'));
   rmSync(file('hold'));
   refused(await old, 'old-attempt');
   assert.deepEqual(results(), {});

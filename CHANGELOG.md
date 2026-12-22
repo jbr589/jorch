@@ -1,5 +1,53 @@
 # Changes
 
+## Second version
+
+You can talk with an agent, turn a need into a plan, and nothing that a session has to know is lost.
+
+### What is new
+
+- **Talk and framing**: `jorch talk` and `jorch frame`, or the go of a need asked by the orchestrator. Each has its own worktree and
+  lives beside a run. A talk lands nothing. A framing lands its plan and documents after a fresh review, with no go: only the files that
+  `documents` of `jorch.json` lists, never `jorch.json`, `CLAUDE.md`, `AGENTS.md` or `.claude/**`, nor a plan that is queued, running,
+  done or carried by a run.
+- **Notices reach their session by themselves.** A hook of Claude Code waits for them: a session is woken when it is idle, and told on
+  the error stream after its next `jorch` command otherwise. A notice not dealt with is given a second time, then signalled. A session
+  that stays silent, or that nothing can reach, is signalled too.
+- **Questions of their own.** A session asks a choice with two to four answers. A decision that you write in your own words is recorded
+  with those words, and grants no right. `jorch gate list` shows what is decided, and an answered question is not asked again without a
+  reason.
+- **Closure of any session, on your answer.** A new report cancels the agreement already given.
+- **`jorch reopen`** opens a closed session again, `jorch show` shows its window, and `jorch status` lists first what waits for you.
+  `jorch status --json` gives the same facts to a program.
+- Two more session sheets, `talk` and `frame`.
+
+### For a registry made by the first version
+
+- **Close the live run before you install this version**, with `jorch close` or `jorch abandon` of the former one. The new version
+  refuses to upgrade a registry while a run is live, so every command of it that would upgrade, `jorch status` included, is refused with
+  `live-run`.
+- The registry is then upgraded in place, on the first command. The former version can no longer use it.
+- The orchestrator started before is refused (`old-hooks`) until you run
+  `jorch start <repository> --permission-mode <mode> --replace`.
+- A program that reads the registry must follow schema 2: see [the registry](docs/registry.md).
+- Add `documents` to `jorch.json` only once this version is installed: the former one refuses a key that it does not know. Without it, a
+  framing lands nothing.
+
+### What it refuses
+
+Still: plans of several tasks, prerequisites, acceptance and publication; a second run at the same time; push, merge requests and
+releases; another agent than Claude Code; the handover of a session whose context is full. Also: requests between sessions and
+instructions for several of them.
+
+### Known limits
+
+- A framing is kept from the rules by their paths only. A file that `CLAUDE.md` imports, or that `CLAUDE.md` or a link in `.claude`
+  points to, is landed like any document when `documents` lists it.
+
+### Size
+
+The core (`src/`, comments included) is 3,000 lines, for a ceiling of 3,000. The first version had 2,100.
+
 ## First version
 
 One run, end to end: a plan of one task, launched with your go, checked, reviewed, merged into a local trunk, reported and closed.

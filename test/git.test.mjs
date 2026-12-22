@@ -1,6 +1,6 @@
 import { makeRepo, run } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { git as gitIn } from '../src/config.mjs';
@@ -450,6 +450,19 @@ test('a checkout without its owner file is being made by another call: left alon
   mkdirSync(join(checkouts, 'mine', 'tree'), { recursive: true });
   await at(dev(), ['true'], () => {});
   assert.deepEqual(readdirSync(join(checkouts, 'mine')), ['tree']);
+});
+
+test('a checkout left without its owner file by a killed call goes after one hour, not before', async (t) => {
+  const { at, dev, checkouts } = setUp(t);
+  const aged = (name, minutes) => {
+    mkdirSync(join(checkouts, name, 'state'), { recursive: true });
+    const then = new Date(Date.now() - minutes * 60_000);
+    utimesSync(join(checkouts, name), then, then);
+  };
+  aged('young', 59);
+  aged('old', 61);
+  await at(dev(), ['true'], () => {});
+  assert.deepEqual(readdirSync(checkouts), ['young']);
 });
 
 test('what a command leaves behind neither blocks its result nor survives it', async (t) => {

@@ -3,13 +3,14 @@
 An orchestrator for coding agents: it manages the sessions, their context, the order of the work and the execution queue.
 The human keeps only the gates.
 
-**Status: first version, one run at a time.** You write a plan of one task and give the go. jorch starts a session of
-[Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the session once its
-report holds. The rest of the model (several plans, prerequisites, handover, push) is specified and not built yet.
+**Status: second version, one run at a time.** You write a plan of one task, or have a framing write it, and give the go. jorch starts a
+session of [Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the
+session once its report holds. Beside the run, you can open talks and framings. The rest of the model (several plans, prerequisites,
+requests between sessions, handover, push) is specified and not built yet.
 
 ## Read first
 
-- [Getting started](docs/getting-started.md): from an empty machine to a first closed run.
+- [Getting started](docs/getting-started.md): from an empty machine to a first closed run, talk and framing.
 - [Concepts](docs/concepts/README.md): the ideas, explained one page at a time.
 - [Plan format](docs/plan-format.md): the file that says what a run has to do.
 - [Events and notices](docs/events-and-notices.md): what the registry records, and what the sessions are told.

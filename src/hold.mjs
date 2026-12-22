@@ -1,7 +1,7 @@
 // The reservation of the model, once for starts, checks and integrations. A row holds the process that works on it and a
 // deadline. A session also carries its attempt number, which every start increases.
 import { readFileSync } from 'node:fs';
-import { refuse } from './config.mjs';
+import { HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
 
 const KEY = { session: 'address', task: 'run', integration: 'id' };
 const read = (tx, table, key) => tx.get(`SELECT * FROM ${table} WHERE ${KEY[table]} = ?`, key);
@@ -24,11 +24,32 @@ export function identity(pid = process.pid) {
 export const isAlive = (known) => known !== null && identity(JSON.parse(known).pid) === known;
 export const holds = (row) => isAlive(row.holder) && Date.now() < row.deadline;
 
+// A session row with what only the system tells: whether its harness lives.
+export const seen = (session) => session && { ...session, alive: isAlive(session.process) };
+// A dialog still waits: `awaits` is what the transcript says, when read. `turnRuns`, of a `seen` row, is for delays and signals
+// only: the end of a turn can be lost, and a killed harness records none.
+export const asks = (session) => session.awaits ?? Boolean(session.dialog);
+export const turnRuns = (session, now) =>
+  session.turn === 1 && session.alive && (now < session.turn_at + SILENCE_DELAY || Boolean(session.dialog));
+
+// The items of a session: its own, and those of the orchestrator while it holds the lease. Takes its address twice.
+export const MINE = "recipient IN (?, (SELECT 'S0' FROM lease WHERE state = 'active' AND session = ?))";
+
+// Compacted, cleared or started again, it no longer knows what it was told: the marks go, and the delays start as at a creation.
+export function forget(tx, address) {
+  const since = turnRuns(seen(read(tx, 'session', address)), Date.now()) ? null : Date.now();
+  const erased = 'marks = 0, marked_at = NULL, mark_attempt = NULL, signalled = 0, since = ?';
+  tx.run(`UPDATE notice SET ${erased} WHERE handled = 0 AND ${MINE}`, since, address, address);
+}
+
 // To be called in a transaction. For a session it is the start of a harness: what the former process said no longer counts.
 export function take(tx, table, key, delay) {
   if (holds(read(tx, table, key))) refuse('in-progress', `${table} ${key} is being worked on by another call`);
-  const start = table === 'session' ? ', attempt = attempt + 1, process = NULL, turn = NULL, background = NULL' : '';
+  const former = 'process = NULL, turn = NULL, background = NULL, listener = NULL, deaf_since = NULL, dialog = NULL';
+  const fresh = `attempt = attempt + 1, hooks = ${HOOKS}, ${former}`;
+  const start = table === 'session' ? `, ${fresh}` : '';
   tx.run(`UPDATE ${table} SET holder = ?, deadline = ?${start} WHERE ${KEY[table]} = ?`, identity(), Date.now() + delay, key);
+  if (table === 'session') forget(tx, key);
   return read(tx, table, key);
 }
 

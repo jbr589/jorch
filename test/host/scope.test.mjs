@@ -1,6 +1,6 @@
 // Real tmux and real systemd scopes, on a workstation only: npm run check:host. The registry of the test names the tmux server
 // and the scopes, so nothing here reaches another session.
-import { makeRepo, run } from '../helpers/repo.mjs';
+import { makeRepo, run, seed } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,6 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { isAlive, take, takeRights } from '../../src/hold.mjs';
-import { TOOL } from '../../src/registry.mjs';
 import * as scope from '../../src/runner/scope.mjs';
 import * as tmux from '../../src/runner/tmux.mjs';
 
@@ -34,7 +33,7 @@ async function until(what, check) {
 async function onHost(t, fn) {
   const { state, repo, ...project } = makeRepo(t);
   const registry = project.registry();
-  const sessions = registry.write(TOOL, 'fixture', (tx) => {
+  const sessions = seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
     return ['S1', 'S2'].map((address) => {
       tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'P', ?, 'run')", address, repo);
@@ -127,7 +126,7 @@ test('every window stays in its own group', async (t) => {
 
 test('a window whose claim is refused runs nothing', async (t) => {
   await onHost(t, async ({ registry, sessions: [session, second], open, live, state }) => {
-    registry.write(TOOL, 'fixture', (tx) => takeRights(tx, 'S1'));
+    seed(registry, (tx) => takeRights(tx, 'S1'));
     open(session, 'touch "$JORCH_OUT/ran"; sleep 600');
     open(second, 'touch "$JORCH_OUT/ran"; sleep 600');
     await until('the other window', () => existsSync(join(state, 'out/S2/ran')));

@@ -1,4 +1,4 @@
-import { makeRepo } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { answer, ask } from '../src/gates.mjs';
 import { holds, identity } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
-import { TOOL } from '../src/registry.mjs';
+import { KEPT, NOTHING, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
@@ -64,7 +64,7 @@ function setUp(t) {
   const fake = useFake(t, state);
   const env = { JORCH_ADAPTERS: withPoints(root) };
   const registry = made.registry();
-  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
   const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
     VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
@@ -154,7 +154,7 @@ function setUp(t) {
 const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
 function refused(result, code, words = /./) {
   assert.equal(result.code, 3, result.stderr || result.stdout);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
   assert.match(result.stderr, words);
 }
 // SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
@@ -178,7 +178,7 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   await S.endTurn([{ id: 'a1', type: 'agent', status: 'running', description: 'x' }]);
   refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>: background of S2: .*a1/);
   await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
-  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported\n.*interactive: no\n.*turn over, background 0, files 0, commits 0\n  closure: jorch close S2\n$/);
+  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported, no wait\n.*interactive: no\n.*turn over since [^,]+, background 0, files 0, commits 0\n  closure: jorch close S2\n$/);
   // An orchestrator that died between the two plays both again.
   ok(await O('ack', 'S2'));
   ok(await O('ack', 'S2'));
@@ -188,7 +188,7 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   assert.deepEqual([project.plan().state, project.session().attempt, project.session().interactive], ['done', 1, 0]);
   assert.ok(!/S2/.test(ok(await O('status')).stdout));
   refused(await O('resume', 'S2'), 'not-interrupted', /closed/);
-  refused(await O('abandon', 'S2'), 'human-only');
+  refused(await O('abandon', 'S2'), 'session-closed'); // run again by O, it does not send it to the human
   refused(await project.H('abandon', 'S2'), 'session-closed');
 
   project.go('q.md');
@@ -217,7 +217,7 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   // A question of the human still open.
   await S.jorch('gate', 'ask', 'closure');
   refused(await O('close', 'S2'), 'gate-open', /G2/);
-  assert.match(ok(await O('status')).stdout, /S2 HELLO: reported, waiting\n/);
+  assert.match(ok(await O('status')).stdout, /S2 HELLO: reported, waiting since [^,\n]+, no wait\n/);
   project.fixture("UPDATE gate SET state = 'lapsed' WHERE type = 'closure'");
   // A file that nobody has committed, then a commit that is nowhere else.
   writeFileSync(join(path(), 'note.txt'), 'x');
@@ -722,7 +722,7 @@ test('a removal never loses a commit of a submodule, and a worktree that git wil
   // Merged by hand of the test: a temporary checkout would need the submodule.
   const [base, head] = [git('rev-parse', 'dev'), git('-C', path(), 'rev-parse', 'HEAD')];
   git('update-ref', 'refs/heads/dev', head);
-  const merged = `INSERT INTO integration (run, state, head, expected, "merge") VALUES (1, 'integrated', ?, ?, ?)`;
+  const merged = `INSERT INTO integration (session, run, state, head, expected, "merge") VALUES ('S2', 1, 'integrated', ?, ?, ?)`;
   project.fixture(merged, head, base, head);
   await project.report({ 'Open points': 'none' });
   ok(await O('ack', 'S2'));
@@ -760,7 +760,7 @@ test('the worktree kept by a failed start is not removed by a closure, which nam
   refused(await launching, 'start-failed');
   assert.match(ok(await project.O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. Only the human .*${project.path()}`));
   project.closed({ kept: true });
-  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active\n');
+  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\nplan hello has its go and waits: jorch launch hello\n');
 });
 
 test('killed with files not committed: interrupted, then resumed at the same place, and nothing old can act', async (t) => {
@@ -1115,4 +1115,247 @@ test('two abandons at the same time: the last one ends the session, the other sa
   first.child.kill('SIGCONT');
   refused(await first, 'session-taken');
   project.closed({ kept: true });
+});
+
+// ---- Sessions without a live run, and reopening ----
+
+// What a talk or a framing reports, its turn over: it has nothing to land.
+async function says(project, address = 'S2', changes = {}) {
+  const framing = (await project.session(address)).type === 'framing';
+  const fields = {
+    ...{ Verdict: 'blocked', Integration: 'n/a', SHA: 'n/a', 'Open points': 'to go on tomorrow', Detail: 'n/a', Frictions: 'none' },
+    ...{ Review: 'n/a', Tests: 'n/a', ...(framing && { Plan: 'n/a' }), ...changes },
+  };
+  const file = project.out('report.md', address);
+  writeFileSync(file, Object.entries(fields).map(([label, text]) => `${label}: ${text}\n`).join(''));
+  ok(await project.harness(address).jorch('report', file));
+  await project.harness(address).endTurn();
+}
+const agree = (project, address = 'S2') => project.gate(project.harness(address), 'Close it (Recommended)', 'closure');
+const heard = (project, address = 'S2') =>
+  until(`the start of ${address}`, async () => (await project.session(address)).turn === 1);
+const close = (project, address = 'S2') => project.O.jorch('close', address);
+async function reopen(project, address = 'S2') {
+  ok(await project.H('reopen', address));
+  await heard(project, address);
+}
+const stored = async (project, address = 'S2') => (await project.session(address)).state;
+
+test('a talk or a framing closes on its closure gate only, given on its current report', async (t) => {
+  const documents = JSON.stringify({ ...PROJECT, documents: ['docs/**'] }); // without them, a framing does not start
+  const project = await startProject(t, { 'jorch.json': documents });
+  const { H } = project;
+  ok(await H('talk', 'CHAT'));
+  ok(await H('frame', 'IDEA', 'say goodbye'));
+  for (const address of ['S2', 'S3']) {
+    await heard(project, address);
+    await says(project, address);
+    const before = await project.session(address);
+    refused(await close(project, address), 'closure-needed', /only its closure gate|closure gate closes it/);
+    assert.equal((await project.session(address)).state, before.state);
+    assert.equal(project.left(address).folder, true);
+    await agree(project, address);
+    await project.harness(address).endTurn();
+    // A second report, which the human has not read.
+    await says(project, address, { Verdict: 'question', 'Open points': 'which word?' });
+    refused(await close(project, address), 'closure-needed');
+    await agree(project, address);
+    await project.harness(address).endTurn();
+    ok(await close(project, address));
+    assert.deepEqual(project.left(address), NOTHING);
+  }
+});
+
+test('a talk with work that is not landed closes, and keeps it; reopened, it reports and closes again', async (t) => {
+  const project = await startProject(t);
+  ok(await project.H('talk', 'CHAT'));
+  await heard(project);
+  project.commit({ 'notes.md': 'kept\n' });
+  project.write({ 'draft.md': 'not committed\n' });
+  await says(project);
+  await agree(project);
+  await project.harness('S2').endTurn();
+  assert.match(ok(await close(project)).stdout, /^S2 is closed\. Only the human removes what is kept: .*S2 and its branch/);
+  assert.deepEqual(project.left(), KEPT);
+
+  // Two at once: one harness.
+  const both = await Promise.all([project.H('reopen', 'S2'), project.H('reopen', 'S2')]);
+  assert.deepEqual(both.map(({ code }) => code).sort(), [0, 3], both.map(({ stderr }) => stderr).join());
+  await heard(project);
+  assert.equal(project.startedIn('S2').length, 2);
+  assert.partialDeepStrictEqual(project.startedIn('S2')[1], { resumed: true, id: project.startedIn('S2')[0].id });
+  refused(await project.H('reopen', 'S2'), 'not-closed');
+  refused(await project.O.jorch('reopen', 'S2'), 'human-only');
+  refused(await project.H('reopen', 'S1'), 'no-run', /jorch start/);
+  refused(await close(project), 'not-reported'); // the former report no longer counts
+  await says(project);
+  await agree(project);
+  await project.harness('S2').endTurn();
+  ok(await close(project));
+  assert.equal(project.read('draft.md'), 'not committed\n');
+  assert.equal(await stored(project), 'closed');
+});
+
+test('an agreement not carried out before a reopening closes nothing after it', async (t) => {
+  const project = await startProject(t);
+  ok(await project.H('talk', 'CHAT'));
+  await heard(project);
+  await says(project);
+  await agree(project);
+  ok(await project.H('abandon', 'S2'));
+  const agreed = async () => (await project.rows('gate')).at(-1);
+  assert.partialDeepStrictEqual(await agreed(), { decision: 'close', executed: 0 });
+  await reopen(project);
+  assert.partialDeepStrictEqual(await agreed(), { executed: 1 });
+  await says(project);
+  refused(await close(project), 'closure-needed');
+});
+
+test('a reopening killed or failing leaves the session closed, and removes only what it recreated', async (t) => {
+  const project = await startProject(t);
+  const { H, git, fake, path } = project;
+  ok(await H('talk', 'CHAT'));
+  await heard(project);
+  project.commit({ 'notes.md': 'kept\n' });
+  ok(await H('abandon', 'S2'));
+  // A clean worktree kept from before stays too: nothing of it was made by the reopening that fails.
+  fake.set({ start: 'die' });
+  refused(await H('reopen', 'S2'), 'start-failed');
+  assert.deepEqual([project.left(), await stored(project)], [KEPT, 'closed']);
+  assert.ok(!(await project.rows('notice')).some((row) => row.kind === 'worktree-kept'));
+  fake.set({});
+  project.write({ 'draft.md': 'not committed\n' });
+  const intact = async () => {
+    ok(await H('status'));
+    assert.equal(await stored(project), 'closed');
+    assert.equal(project.read('draft.md'), 'not committed\n');
+  };
+  // Before the claim, then after it.
+  assert.equal((await H('reopen', 'S2', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
+  assert.equal(await stored(project), 'launched');
+  await intact();
+  fake.set({ start: 'silent' });
+  const before = project.startedIn('S2').length;
+  const reopening = H('reopen', 'S2');
+  await until('the claim', () => project.startedIn('S2').length > before); // the window claims before its harness runs
+  reopening.child.kill('SIGKILL');
+  await reopening;
+  process.kill(project.startedIn('S2').at(-1).pid, 'SIGKILL');
+  await until('the end of the harness', () => !project.left().groups);
+  await intact();
+  fake.set({ start: 'die' });
+
+  // The branch without its worktree is used as it is, and stays when the reopening fails.
+  const head = git('rev-parse', 'S2');
+  git('worktree', 'remove', '--force', path());
+  refused(await H('reopen', 'S2'), 'start-failed');
+  assert.deepEqual([project.left().folder, git('rev-parse', 'S2'), await stored(project)], [false, head, 'closed']);
+  fake.set({});
+  await reopen(project);
+  assert.deepEqual([project.inTree('S2', 'rev-parse', 'HEAD'), project.read('notes.md')], [head, 'kept\n']);
+
+  // Neither: both are made again, and both go when that fails.
+  ok(await H('abandon', 'S2'));
+  git('worktree', 'remove', '--force', path());
+  git('branch', '-D', 'S2');
+  fake.set({ start: 'die' });
+  refused(await H('reopen', 'S2'), 'start-failed');
+  assert.deepEqual(project.left(), NOTHING);
+});
+
+test('a reopened run has no plan: nothing done to it touches the one that carries it now', async (t) => {
+  const project = await startProject(t);
+  const { H, git, fake } = project;
+  const [former, carrier] = [project.harness('S2'), project.harness('S3')];
+  await project.launch();
+  project.commit({ 'notes.md': 'first try\n' });
+  ok(await H('abandon', 'S2'));
+  await project.go();
+  ok(await project.O.jorch('launch', 'hello'));
+  const carried = async () => ({ ...(await project.plan()), runs: (await project.rows('run')).map((row) => row.live) });
+  const before = await carried();
+  assert.partialDeepStrictEqual(before, { state: 'running', attempts: 1, runs: [0, 1] });
+  const same = async (what) => assert.deepEqual(await carried(), before, what);
+
+  fake.set({ start: 'die' });
+  git('worktree', 'remove', '--force', project.path());
+  refused(await H('reopen', 'S2'), 'start-failed');
+  await same('a reopening that fails');
+  fake.set({});
+  await reopen(project);
+  await same('a reopening');
+  assert.match(project.startedIn('S2').at(-1).prompt, /run is over.*\n.*jorch:run/);
+  await former.failTurn('overloaded');
+  assert.ok(!(await project.rows('notice')).some((row) => row.kind === 'turn-failed'), 'the human is there');
+  refused(await former.jorch('task', 'start'), 'no-run');
+  writeFileSync(project.out('review.md'), 'Verdict: no finding, commit 0\n');
+  refused(await project.integrate(), 'no-run', /lands nothing/);
+
+  await former.die();
+  await until('the end of the harness', () => !project.left().groups);
+  ok(await project.O.jorch('resume', 'S2'));
+  await heard(project);
+  await same('a resume, without a go of its own');
+  await says(project, 'S2', { Verdict: 'done', 'Open points': 'none', Review: 'n/a' });
+  assert.match(ok(await project.O.jorch('ack', 'S2')).stdout, /moves the session on/);
+  refused(await close(project), 'closure-needed');
+  await agree(project);
+  await former.endTurn();
+  await says(project, 'S2', { Verdict: 'question', 'Open points': 'which word?' }); // the human has not read this one
+  refused(await close(project), 'closure-needed');
+  await agree(project);
+  await former.endTurn();
+  ok(await close(project));
+  await same('its closure');
+  assert.equal((await stored(project, 'S3')), 'active');
+
+  await reopen(project);
+  ok(await H('abandon', 'S2'));
+  await same('its abandon');
+  await project.ready(undefined, 'S3');
+  ok(await project.integrate('S3'));
+  ok(await project.report({}, 'S3'));
+  await carrier.endTurn();
+  ok(await close(project, 'S3'));
+  assert.equal((await project.plan()).state, 'done');
+});
+
+test('a worktree made again for a run that was merged starts from its last merge', async (t) => {
+  const project = await startProject(t);
+  await project.launch();
+  await project.finish();
+  ok(await close(project));
+  assert.deepEqual(project.left(), NOTHING);
+  const [{ merge }] = (await project.rows('integration')).filter((row) => row.state === 'integrated');
+  await reopen(project);
+  assert.equal(project.inTree('S2', 'rev-parse', 'HEAD'), merge);
+});
+
+test('a session reopened after a removal that was stopped has its whole worktree', async (t) => {
+  const project = await startProject(t);
+  await project.launch();
+  await project.finish();
+  const git = deadlyGit(project, 'worktree remove', 'before');
+  const fake = join(project.root, 'bin-before', 'git');
+  writeFileSync(fake, readFileSync(fake, 'utf8').replace('kill -9', `rm '${project.path()}/.git'; kill -9`));
+  assert.equal((await project.as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' })('close', 'S2', git)).signal, 'SIGKILL');
+  assert.equal(await stored(project), 'closed');
+  await reopen(project);
+  assert.equal(project.inTree('S2', 'status', '--porcelain'), '');
+  assert.equal(project.inTree('S2', 'rev-parse', '--abbrev-ref', 'HEAD'), 'S2');
+});
+
+test('a session that cannot be released stays shown as failed, and stops neither status nor another start', async (t) => {
+  const project = await startProject(t);
+  const { H, fake } = project;
+  assert.equal((await H('talk', 'CHAT', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
+  fake.set({ stuck: 'S2' });
+  const shown = ok(await H('status')).stdout;
+  assert.match(shown, /S2 CHAT: launched, failed-start\n[^]*S2 cannot be released: the group of S2 does not stop/);
+  ok(await H('talk', 'MORE'));
+  ok(await H('start', project.repo, '--permission-mode', 'manual', '--replace'));
+  assert.equal(await stored(project), 'launched');
+  fake.set({});
+  ok(await H('status'));
+  assert.equal(await stored(project), 'closed');
 });

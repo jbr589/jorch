@@ -1,10 +1,10 @@
-// The report of a run: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
+// The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import { refuse } from './config.mjs';
 import { changedFiles, headOf, inFlight } from './git.mjs';
-import { planAt } from './plan.mjs';
-import { checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { planAt, readPlan } from './plan.mjs';
+import { checkOrchestrator, notify, ownWork } from './registry.mjs';
 
 const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
 const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
@@ -17,7 +17,7 @@ function sections(text, labels) {
   for (let i = 0; i < parts.length; i += 2) found[parts[i]] = parts[i + 1].trim();
   const missing = labels.filter((label) => !found[label]).join(', ') || 'none';
   const wrong = missing !== 'none' || before.trim() || parts.length > 2 * labels.length;
-  if (wrong) bad(`write each once, nothing before, none or n/a where nothing applies: ${labels.join(', ')}. Missing: ${missing}`);
+  if (wrong) bad(`write each once, nothing before, n/a where a done needs no proof: ${labels.join(', ')}. Missing: ${missing}`);
   return found;
 }
 
@@ -26,25 +26,33 @@ export const currentReport = (tx, address) => tx.get('SELECT * FROM report WHERE
 
 // Returns the row of the report. The same one filed again changes nothing.
 export function report(registry, actor, file) {
-  const { session, worktree, ...run } = ownRun(registry, actor);
+  const { session, type, worktree, ...run } = ownWork(registry, actor); // `type`: of a talk or a framing only
   const misplaced = !existsSync(file) || realpathSync(file).startsWith(`${worktree.path}/`);
   if (misplaced) bad(`${file} must be a file of the folder JORCH_OUT`);
   const text = readFileSync(file, 'utf8').trim();
-  const { Detail: detail, ...fields } = sections(text, LABELS);
+  const { Detail: detail, ...fields } = sections(text, type === 'framing' ? [...LABELS, 'Plan'] : LABELS);
   const { Verdict: verdict, 'Open points': open, Review, Tests } = fields;
   const done = verdict === 'done';
   if (!['done', 'blocked', 'question'].includes(verdict)) bad('Verdict is done, blocked or question');
   if (!done && isNone(open)) bad(`Open points must say why it is ${verdict}, and what is expected next`);
-  const { dod, scope } = planAt(run.repo, run.revision);
-  const { Deviations: deviations = 'none', ...items } = done ? sections(detail, [...dod.map(({ id }) => id), 'Deviations']) : {};
-  for (const [id, it] of Object.entries(done ? { ...items, Review, Tests } : {})) if (isNone(it)) bad(`give the evidence of ${id}`);
-  const head = done && headOf(worktree);
-  const { files, commits } = done ? inFlight(run.repo, worktree, run.trunk, false) : {};
+  const { dod, scope } = type ? {} : planAt(run.repo, run.revision);
+  const proven = done && !type; // the done of a run, with the evidence of its plan
+  const { Deviations: deviations = 'none', ...items } = proven ? sections(detail, [...dod.map(({ id }) => id), 'Deviations']) : {};
+  const evidence = proven ? { ...items, Review, Tests } : {};
+  for (const [id, it] of Object.entries(evidence)) if (isNone(it)) bad(`give the evidence of ${id}`);
+  const head = proven && headOf(worktree);
+  const { files, commits } = done && (!type || type === 'framing') ? inFlight(run.repo, worktree, run.trunk, false) : {};
 
   return registry.write(actor, 'report', (tx, event) => {
-    // Of the run, whatever the attempt: an earlier one may have merged before a crash.
-    const merges = tx.all("SELECT * FROM integration WHERE run = ? AND state = 'integrated' ORDER BY id", run.id);
-    if (done) {
+    // Of the session, whatever the attempt: an earlier one may have merged before a crash.
+    const merges = tx.all("SELECT * FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id", session);
+    const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));
+    if (done && type === 'framing') {
+      const { path } = readPlan(run.repo, run.trunk, fields.Plan);
+      if (commits.length) refuse('not-integrated', `${commits.join(', ')} not landed: jorch integrate`);
+      if (!changed.includes(path)) refuse('plan-not-landed', `nothing that ${session} has landed touches ${path}`);
+    }
+    if (proven) {
       const states = 'SELECT plan.state AS plan, task.state AS task FROM plan, task WHERE plan.id = ? AND run = ?';
       const { plan, task } = tx.get(states, run.plan, run.id);
       if (!['running', 'done'].includes(plan)) refuse('no-go', `the plan is "${plan}" and cannot become done: report blocked`);
@@ -59,8 +67,7 @@ export function report(registry, actor, file) {
     }
     const former = currentReport(tx, session);
     if (former?.fields === JSON.stringify(fields) && former.detail === detail) return former;
-    const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));
-    const others = [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
+    const others = type ? [] : [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
     const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
     const [outside, review] = [others.join(', ') || 'none', doubts.join('; ') || 'none'];
@@ -74,12 +81,15 @@ export function report(registry, actor, file) {
     tx.run(`UPDATE gate SET ${over} WHERE type = 'closure' AND session = ?`, session);
     const { version } = tx.get('SELECT count(*) + 1 AS version FROM report WHERE session = ?', session);
     const texts = [verdict, JSON.stringify(fields), detail, precheck, JSON.stringify(anomalies)];
-    tx.run('INSERT INTO report VALUES (NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?)', session, version, ...texts, Number(!anomalies.length));
+    const columns = 'session, version, verdict, fields, detail, precheck, anomalies, acknowledged';
+    const sql = `INSERT INTO report (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+    tx.run(sql, session, version, ...texts, Number(!anomalies.length));
     tx.run("UPDATE session SET state = 'reported' WHERE address = ?", session);
     Object.assign(event, { object: session, detail: { version, verdict, precheck } });
     const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
     const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>\n\n${text}`;
-    notify(tx, 'S0', 'report', session, [title, ...anomalies].join('\n'), anomalies.length ? read : `jorch close ${session}`);
+    const ok = type ? 'nothing: the session asks the human for its closure' : `jorch close ${session}`;
+    notify(tx, 'S0', 'report', session, [title, ...anomalies].join('\n'), anomalies.length ? read : ok);
     return currentReport(tx, session);
   });
 }
@@ -89,20 +99,23 @@ export function ack(registry, actor, address, reason) {
   return registry.write(actor, 'ack', (tx, event) => {
     Object.assign(event, { object: address, detail: { reason } });
     checkOrchestrator(tx, actor);
-    const sql = `SELECT report.*, plan.state AS plan FROM report JOIN run USING (session) JOIN plan ON plan.id = run.plan
-      WHERE session = ? AND stale = 0 AND live = 1`;
-    const { id, version, verdict, anomalies, plan } =
+    const sql = `SELECT report.*, type, plan.state AS plan FROM report JOIN session ON address = report.session
+      LEFT JOIN run ON run.session = address AND live = 1 LEFT JOIN plan ON plan.id = run.plan
+      WHERE address = ? AND stale = 0 AND session.state <> 'closed'`;
+    const { id, version, verdict, anomalies, type, plan } =
       tx.get(sql, address) ?? refuse('no-report', `${address} has no current report: not filed, sent back, or closed`);
     if (!reason) {
       tx.run('UPDATE report SET acknowledged = 1 WHERE id = ?', id);
-      const next = verdict === 'done' ? `Next: jorch close ${address}` : 'Only a send-back, or the human, moves the session on';
+      const over = verdict === 'done' && type === 'run' && plan; // without a live run, only its gate closes it
+      const next = over ? `Next: jorch close ${address}` : 'Only a send-back, or the human, moves the session on';
       return [`report ${version} of ${address} is acknowledged: ${verdict}`, ...JSON.parse(anomalies), next].join('\n');
     }
     tx.run('UPDATE report SET stale = 1 WHERE id = ?', id);
-    tx.run("UPDATE session SET state = 'active' WHERE address = ?", address);
     const over = 'the plan is done, so correct the report only (a change of code is a new plan)';
     const next = `${plan === 'done' ? over : 'go on with the work'}, then jorch report <file>`;
     notify(tx, address, 'sent-back', address, `the orchestrator sends back report ${version}: ${reason}`, next);
+    // After the notice, whose delay starts now even if the end of the last turn was lost.
+    tx.run("UPDATE session SET state = 'active', turn_at = ? WHERE address = ?", Date.now(), address);
     return `report ${version} is sent back. ${address} is told: ${next}`;
   });
 }

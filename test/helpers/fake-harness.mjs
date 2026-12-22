@@ -20,7 +20,7 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 
 // ---- The interface of src/adapters.mjs ----
 
-export { fingerprint, whoWrote } from '../../src/harness/claude-code.mjs';
+export { callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode) {
   checkMode(permissionMode);
@@ -37,7 +37,11 @@ export function open(registry, session, { cwd, prompt }) {
   return 'no window to look at';
 }
 
+// The tmux of the fake: it only says what it would show.
+export const show = (registry, session) => console.log(`window of ${session.address}-${session.attempt}`);
+
 export function stop(registry, { address, attempt }) {
+  if (options(registry.dir).stuck === address) throw new Error(`the group of ${address} does not stop`);
   const prefix = `jorch-${registry.id}-${address}-`;
   return killAll((name) => name.startsWith(prefix) && !(parseInt(name.slice(prefix.length)) > attempt));
 }
@@ -90,11 +94,15 @@ export function useFake(t, state) {
     // Replaces the options, read when they are needed; `set({})` goes back to a harness that starts at once.
     // `claimDelay` (ms) or `hold` (until it is no longer set): before the window claims. `startDelay` (ms): before the harness
     // reports its start. `start`: `silent` never reports it, `die` ends at once. `preflight`: the code of a refusal.
+    // `stuck`: the address whose group does not stop.
     // Renamed into place: a window that waits reads the file all the time, and would die on one half written.
     set(values) {
       writeFileSync(join(dir, 'options.new'), JSON.stringify(values));
       renameSync(join(dir, 'options.new'), join(dir, 'options.json'));
     },
+    // From now on, the harness of each session starts a `wait` as the background hook does; `timeout`, in seconds, is the one of
+    // the hook: it is given to `wait`, and the harness kills it then. Without this call, no hook starts any.
+    listen: (timeout = 86_400) => writeFileSync(join(dir, 'listen'), String(timeout)),
     // Every harness that ever ran, in order: { address, attempt, pid, cwd, resumed, id, prompt }.
     runs() {
       const file = join(dir, 'runs.jsonl');
@@ -130,7 +138,9 @@ async function send(socket, order) {
 
 // ---- The harness ----
 
-const me = { tasks: [] }; // conversation: { id, path }; `tasks`: what runs in the background
+// The conversation is { id, path }; `tasks`: what runs in the background; `busy`: a turn runs; `queued`: what a `wait` has said
+// during it; `woken`: every text that a `wait` has given.
+const me = { tasks: [], waits: new Set(), busy: false, queued: [], woken: [] };
 
 // Same payloads and same form of rows as Claude Code, as far as jorch reads them.
 const write = (row) => {
@@ -145,8 +155,35 @@ function command(args, { input = '' } = {}) {
   const closed = new Promise((resolve) => child.on('close', resolve));
   return Promise.all([closed, text(child.stdout), text(child.stderr)]).then(([code, stdout, stderr]) => ({ code, stdout, stderr }));
 }
-const hook = (event, rest) =>
-  command(['hook'], { input: JSON.stringify({ session_id: me.id, transcript_path: me.path, hook_event_name: event, ...rest }) });
+const ARMING = ['SessionStart', 'UserPromptSubmit', 'Stop'];
+async function hook(event, rest) {
+  const input = JSON.stringify({ session_id: me.id, transcript_path: me.path, hook_event_name: event, ...rest });
+  await command(['hook'], { input });
+  const file = join(process.env.JORCH_STATE_DIR, 'fake', 'listen');
+  if (ARMING.includes(event) && existsSync(file)) listen(Number(readFileSync(file, 'utf8')));
+}
+
+// The background hook: a child, so that the end of the group ends it, and killed with the harness. Its exit code 2 wakes the
+// session with what it said; at its timeout it is killed, and nothing is said.
+function listen(timeout) {
+  const args = [src('cli.mjs'), 'wait', '--hook', String(timeout)];
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'], timeout: Math.min(timeout * 1000, 2 ** 31 - 1) });
+  me.waits.add(child);
+  const said = text(child.stderr);
+  child.on('close', async (code) => {
+    me.waits.delete(child);
+    if (code !== 2) return;
+    me.queued.push((await said).trim());
+    me.woken.push(me.queued.at(-1));
+    if (!me.busy) await wake();
+  });
+}
+process.on('exit', () => me.waits.forEach((child) => child.kill()));
+
+// What was said during a turn starts one as soon as that one is over, however it ends.
+async function wake() {
+  if (me.queued.length) await ACTS.type(me.queued.splice(0).join('\n\n'), { origin: 'task-notification' });
+}
 
 // The harness marks what a machine queues, and nothing else tells it from the words of the human there.
 const MARKS = { peer: 'agent-message', 'task-notification': 'task-notification' };
@@ -169,6 +206,7 @@ function converse(id) {
 const ACTS = {
   // The start reported, and the first turn begun: done alone, unless the option `start` is `silent`.
   async report(prompt = me.prompt) {
+    me.busy = true; // what a `wait` says now comes after the prompt
     await hook('SessionStart', { source: me.resumed ? 'resume' : 'startup' });
     // Resumed after `stopped`, it goes through its queue first, and the prompt with it: queued without its text.
     const queued = me.resumed && readFileSync(me.path, 'utf8').includes('<status>killed') ? { sentAtMs: Date.now() } : undefined;
@@ -182,6 +220,7 @@ const ACTS = {
     const content = marked(words, origin);
     const signed = origin ? { origin: { kind: origin } } : {};
     if (!during) {
+      me.busy = true;
       user(content, { ...signed, ...rest });
       await hook('UserPromptSubmit', { prompt: content });
       return;
@@ -197,9 +236,29 @@ const ACTS = {
   async endTurn(tasks = []) {
     me.tasks = tasks ?? [];
     await hook('Stop', { background_tasks: tasks });
+    me.busy = false;
+    await wake();
   },
   // The turn ends on an error of the model: the harness says so instead of `Stop`, and nothing of what runs in the background.
-  failTurn: (error) => hook('StopFailure', { error }),
+  async failTurn(error) {
+    await hook('StopFailure', { error });
+    me.busy = false;
+    await wake();
+  },
+  // The human stops the turn.
+  async interrupt(reason = 'stop') {
+    await hook('Interrupt', { source: 'user', reason });
+    me.busy = false;
+    await wake();
+  },
+  // The harness shows the human a permission, or a question.
+  permission: (tool = 'Bash') => hook('PermissionRequest', { tool_name: tool }),
+  async compact() {
+    user('A summary of what was said.', { isCompactSummary: true });
+    await hook('SessionStart', { source: 'compact' });
+  },
+  // Every text that a `wait` has given to the session, in order.
+  woken: async () => me.woken,
   // The question tool. `input` is what `jorch gate ask` printed, parsed: { questions: [{ header, question, options }] }; `answer`,
   // given to each question, is the label of an option or a free text; without it, the question closes and nobody answered. `notes`:
   // a free note joined to each answer. The row comes after the hook, as in the real one.
@@ -208,7 +267,8 @@ const ACTS = {
     const each = (value) => Object.fromEntries(value ? input.questions.map(({ question }) => [question, value]) : []);
     const result = { ...input, answers: each(answer), annotations: each(notes && { notes }) };
     await hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_input: input, tool_response: result, tool_use_id: id });
-    user([{ type: 'tool_result', tool_use_id: id, content: 'answered' }], { toolUseResult: result });
+    const permissionDecision = { decision: 'accept', source: 'user_temporary' }; // the human, in the dialog
+    user([{ type: 'tool_result', tool_use_id: id, content: 'answered' }], { toolUseResult: result, permissionDecision });
   },
   // `jorch <args>` run by the session, with its rights: { code, stdout, stderr }.
   jorch: (...args) => command(args),

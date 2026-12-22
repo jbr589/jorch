@@ -28,7 +28,7 @@ test('a launcher that dies before it creates anything: the orchestrator is told,
   await project.go();
   assert.equal((await H('launch', 'hello', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
   assert.equal((await project.session()).state, 'launched');
-  assert.match(ok(await O.jorch('wait', '--handled', '1')).stdout, /failed-start S2\n[^]*\nNext: jorch launch hello/);
+  assert.match(ok(await O.jorch('wait')).stdout, /failed-start S2\n[^]*\nNext: jorch launch hello/);
   assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs hello/);
   assert.equal((await project.session()).state, 'closed');
   assert.deepEqual(project.left(), NOTHING);
@@ -57,14 +57,17 @@ test('at the ceiling of attempts the go is withdrawn, and a new go starts again'
   await project.go();
   fake.set({ start: 'die' });
   const { ceiling } = await project.plan();
+  let last;
   for (let n = 1; n <= ceiling; n += 1) {
     assert.equal((await project.plan()).state, 'queued');
-    refused(await O.jorch('launch', 'hello'), 'start-failed');
+    last = await O.jorch('launch', 'hello');
+    refused(last, 'start-failed');
     assert.deepEqual(project.left(`S${n + 1}`), NOTHING);
   }
   fake.set({});
   assert.deepEqual([(await project.plan()).state, (await project.plan()).attempts], ['no go', ceiling]);
   refused(await O.jorch('launch', 'hello'), 'no-go');
-  assert.match(ok(await O.jorch('wait', '--handled', '1')).stdout, /go-withdrawn hello in .*\n.*has used its 5 attempts/);
+  // The refused launch itself hands over what it wrote.
+  assert.match(last.stderr, /go-withdrawn hello in .*\n.*has used its 5 attempts/);
   assert.match(await project.launch(), new RegExp(`^S${ceiling + 2} runs hello`));
 });

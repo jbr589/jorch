@@ -4,8 +4,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv } from '../../src/config.mjs';
+import { HOOKS, cleanEnv } from '../../src/config.mjs';
 import { openRegistry } from '../../src/registry.mjs';
 import { killAtEnd, removeAtEnd } from './cleanup.mjs';
 
@@ -24,6 +25,22 @@ export function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jorch-test-'));
   removeAtEnd(t, dir);
   return dir;
+}
+
+// Puts in the registry what no act writes: `fn(tx)` writes to the file, outside `write`. A session made so is one that this
+// version has started, unless it says otherwise.
+export function seed(registry, fn) {
+  const db = new DatabaseSync(join(registry.dir, 'registry.db'), { timeout: 5000 });
+  const call = (method) => (sql, ...values) => db.prepare(sql)[method](...values);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const result = fn({ get: call('get'), all: call('all'), run: call('run') });
+    db.prepare('UPDATE session SET hooks = ? WHERE hooks IS NULL').run(HOOKS);
+    db.exec('COMMIT');
+    return result;
+  } finally {
+    db.close();
+  }
 }
 
 // Runs a command in a clean environment. Resolves to { code, signal, stdout, stderr }; `.child` is there at once, to pause or

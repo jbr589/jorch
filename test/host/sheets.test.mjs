@@ -1,6 +1,6 @@
 // The real Claude Code, started as jorch starts it: does a session see the sheets and the typed agents of the plugin folder, and can
 // it load the sheets with its Skill tool? npm run check:host, on a workstation only. One short turn of a small model.
-import { makeRepo } from '../helpers/repo.mjs';
+import { makeRepo, seed } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,15 +10,14 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
-import { TOOL } from '../../src/registry.mjs';
 
-const SHEETS = ['orchestrate', 'run'];
+const SHEETS = ['orchestrate', 'run', 'talk', 'frame'];
 const AGENTS = ['edit', 'implement', 'reviewer', 'test'];
 // The words of the start prompts of src/launch.mjs, but for the last ones: here nobody follows a sheet.
-const PROMPT = `Load the session sheet jorch:orchestrate with the Skill tool, then load the session sheet jorch:run with the Skill tool.
+const PROMPT = `${SHEETS.map((name) => `Load the session sheet jorch:${name} with the Skill tool.`).join('\n')}
 This is a test of the loading alone: do nothing of what they say, use no other tool, then answer with the single word ok.`;
 
-test('a session started by jorch sees both sheets and the four typed agents, and loads the sheets', async (t) => {
+test('a session started by jorch sees the four sheets and the four typed agents, and loads the sheets', async (t) => {
   const { repo, registry: open } = makeRepo(t);
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku' }));
@@ -36,7 +35,7 @@ test('a session started by jorch sees both sheets and the four typed agents, and
   }
 
   try {
-    const session = registry.write(TOOL, 'fixture', (tx) => {
+    const session = seed(registry, (tx) => {
       tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
       tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
       return take(tx, 'session', 'S1', CHECK_DELAY);

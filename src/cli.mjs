@@ -3,10 +3,23 @@
 // what the command line must be: `usage`, `options` as parseArgs wants them, and `valid(words, options)`, by default one word.
 import { existsSync, readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Refusal, UsageError } from './config.mjs';
+import { Refusal, UsageError, loadAdapters, refuse, stateDir } from './config.mjs';
 
 const folder = new URL('./commands/', import.meta.url);
 const [verb = '', ...args] = process.argv.slice(2);
+
+// A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
+async function checkConversation() {
+  if (process.env.JORCH_SESSION || !existsSync(`${stateDir()}/registry.db`)) return;
+  const id = (await loadAdapters()).callerConversation();
+  const sql = 'SELECT session.* FROM transcript JOIN session ON address = session WHERE transcript.harness_id = ?';
+  const found = id && (await import('./registry.mjs')).openRegistry({ readOnly: true }).get(sql, id);
+  if (!found) return;
+  const { address, type, state, repo, permission_mode: mode } = found;
+  const own = `${state === 'closed' ? 'reopen' : 'resume'} ${address}`;
+  const act = type === 'orchestrator' ? `start ${repo} --permission-mode ${mode} --replace` : own;
+  refuse('resumed-by-hand', `this conversation is one of ${address}: leave it, and run from a terminal: jorch ${act}`);
+}
 
 try {
   const file = new URL(`${verb}.mjs`, folder);
@@ -17,6 +30,7 @@ try {
   const { run, usage, options = {}, valid = (words) => words.length === 1 } = await import(file);
   const { positionals, values } = parseArgs({ args, options, allowPositionals: true });
   if (!valid(positionals, values)) throw new UsageError(usage);
+  if (verb !== 'hook') await checkConversation();
   const text = await run(positionals, values);
   if (text !== undefined) console.log(text);
 } catch (error) {
@@ -27,4 +41,8 @@ try {
   if (refused) console.error(`refused: ${error.code}: ${error.message.replace(/\s+/g, ' ')}`);
   else console.error(usage ? `usage: ${error.message}` : error);
   process.exitCode = refused ? 3 : usage ? 2 : 1;
+}
+// Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
+if ([undefined, 3].includes(process.exitCode) && !['hook', 'export', 'wait'].includes(verb)) {
+  await (await import('./pending.mjs')).handOver();
 }

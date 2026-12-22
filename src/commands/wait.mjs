@@ -1,49 +1,48 @@
-// Run in the background by a session: ends with the first notice that it has not handled, and gives it again until it is.
+// Waits for something to give to a session, in the background: started by a hook of the harness, which its exit code 2 wakes
+// with what it says. One per session.
 import { setTimeout as pause } from 'node:timers/promises';
-import { refuse } from '../config.mjs';
-import { observedState } from '../launch.mjs';
-import { TOOL, caller, notify, openRegistry } from '../registry.mjs';
+import { Refusal, refuse } from '../config.mjs';
+import { identity, isAlive } from '../hold.mjs';
+import { evaluate, render, take } from '../pending.mjs';
+import { caller, openRegistry } from '../registry.mjs';
 
-const HOLDER = "SELECT 'S0' FROM lease WHERE state = 'active' AND session = ?";
-const MINE = `recipient IN (?, (${HOLDER}))`;
+const MARGIN = 60 * 60_000; // ends by itself this long before the harness would end it in silence
 
-// What nobody else can write: the harness of the live run is gone, or its start was lost. Once per attempt, and once for a
-// launch, whose release changes the number. Without a go neither can be acted on: the next go says to resume.
-function unseen(tx) {
-  const session = tx.get(`SELECT session.*, plan.name AS plan, plan.state = 'done' AS over FROM run
-    JOIN session ON address = session JOIN plan ON plan.id = plan WHERE live = 1 AND plan.state IN ('running', 'done')`);
-  const { address, attempt, plan, over } = session ?? {};
-  const kind = session && observedState(tx, session);
-  if (!['interrupted', 'failed-start'].includes(kind)) return null;
-  const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
-  if (tx.get(told, kind, address, attempt)) return null;
-  const stuck = `if neither works, the human runs jorch abandon ${address}`;
-  const on = over ? `close ${address}, or jorch resume ${address} if it is refused; ${stuck}` : `resume ${address}`;
-  const next = kind === 'interrupted' ? on : `launch ${plan}, which clears what is left of this start`;
-  return ['S0', kind, address, `${address} no longer runs, or never started`, `jorch ${next}`, attempt];
+// Refused while another one lives. A start erases the former one, so what is recorded is of the present attempt.
+function listen(registry, actor) {
+  registry.write(actor, 'listen', (tx, event) => {
+    event.object = actor.session;
+    const { listener } = tx.get('SELECT listener FROM session WHERE address = ?', actor.session);
+    if (isAlive(listener)) refuse('listening', 'another wait lives');
+    tx.run('UPDATE session SET listener = ?, deaf_since = NULL WHERE address = ?', identity(), actor.session);
+  });
 }
 
-export const usage = 'jorch wait [--handled <notice>]';
-export const options = { handled: { type: 'string' } };
-export const valid = (words, { handled = '0' }) => !words.length && /^\d+$/.test(handled);
-export async function run(words, { handled }) {
-  const { session = null, attempt = null } = caller();
-  const registry = openRegistry({ timeout: 10 * 60_000 }); // nobody is kept waiting: it bears a registry that is busy for long
-  if (handled) {
-    const sql = `UPDATE notice SET handled = 1 WHERE id = ? AND ${MINE}`;
-    const { changes } = registry.write(caller(), 'handled', (tx) => tx.run(sql, Number(handled), session, session));
-    if (!changes) refuse('unknown-notice', `${session} has no notice ${handled}`);
-  }
-  for (;; await pause(500)) { // no statement is open meanwhile: the others can write
-    const me = "SELECT 1 FROM session WHERE address = ? AND attempt = ? AND state <> 'closed'";
-    if (!registry.get(me, session, attempt)) refuse('old-attempt', 'only a session waits, under its present attempt number');
-    // Looked at again where nothing can move: a start may have begun since, or another call may have told it.
-    if (registry.get(HOLDER, session) && unseen(registry)) {
-      registry.write(TOOL, 'observed', (tx) => unseen(tx) && notify(tx, ...unseen(tx)));
+export const usage = 'jorch wait [--hook <timeout in seconds>]';
+export const options = { hook: { type: 'string' } };
+export const valid = (words, { hook = '0' }) => !words.length && /^\d+$/.test(hook);
+export async function run(words, { hook }) {
+  const actor = caller();
+  const end = hook ? Date.now() + Number(hook) * 1000 - MARGIN : Infinity;
+  // For a hook, the text goes to the error stream, with the exit code that wakes the session.
+  const give = (text) => (hook ? void (console.error(text), (process.exitCode = 2)) : text);
+  let [registry, listening] = [undefined, false];
+  for (;; await pause(1000)) { // no statement is open meanwhile: the others can write
+    try {
+      registry ??= openRegistry();
+      const me = "SELECT 1 FROM session WHERE address = ? AND attempt = ? AND state <> 'closed'";
+      const mine = registry.get(me, actor.session ?? null, actor.attempt ?? null);
+      if (!mine) refuse('old-attempt', 'only a session waits, under its present attempt number');
+      listening ||= (listen(registry, actor), true);
+      evaluate(registry);
+      const items = take(registry, actor);
+      if (items.length) return give(render(items));
+      if (Date.now() >= end) return give('nothing is pending, end your turn');
+    } catch (error) {
+      // An error of the registry is retried: were it to end, the session would be deaf. A rule ends it, silently for a hook.
+      if (!(error instanceof Refusal)) continue;
+      if (hook || error.code === 'listening') return;
+      throw error;
     }
-    const notice = registry.get(`SELECT * FROM notice WHERE handled = 0 AND ${MINE} ORDER BY id`, session, session);
-    if (!notice) continue;
-    const { id, kind, object, text } = notice;
-    return `notice ${id}: ${kind} ${object}\n${text}\n\nOnce this is done, run in the background: jorch wait --handled ${id}`;
   }
 }

@@ -2,24 +2,28 @@
 import { existsSync } from 'node:fs';
 import { Refusal, loadAdapters, orRefuse, refuse, tryOr } from './config.mjs';
 import { pendingArbitration, planOf, withdrawGo } from './gates.mjs';
-import { inFlight, nothingInFlight, removeWorktree } from './git.mjs';
-import { holds, isAlive, takeRights } from './hold.mjs';
-import { endSession, observedState, startHarness } from './launch.mjs';
+import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
+import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
+import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
+import { observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { currentReport } from './report.mjs';
 
-const { preflight, stop, whoWrote } = await loadAdapters();
+const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
 
 function rowsOf(tx, address) {
   const row = (table, key) => tx.get(`SELECT * FROM ${table} WHERE ${key} = ?`, address);
   const session = row('session', 'address') ?? refuse('unknown-session', `there is no session ${address}`);
-  const run = row('run', 'session') ?? refuse('no-run', `${address} runs no plan (for an orchestrator: jorch start --replace)`);
-  return { session, plan: planOf(tx, run.plan), worktree: row('worktree', 'session') };
+  if (session.type === 'orchestrator') refuse('no-run', `${address} runs no plan (for an orchestrator: jorch start --replace)`);
+  // None for a talk, a framing, and a run that was reopened: whatever its type, it has no plan any more.
+  const run = tx.get('SELECT * FROM run WHERE session = ? AND live = 1', address);
+  const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', session.repo);
+  return { session, trunk, plan: run && planOf(tx, run.plan), worktree: row('worktree', 'session') };
 }
 
 // `human`, `machine-only` or `unknown`, over every conversation. A human seen once is the only thing observed that is kept, since
 // a conversation may disappear: at once, unless this reading is itself in a transaction.
-function wrote(tx, { address, interactive }, since = 0) {
+export function wrote(tx, { address, interactive }, since = 0) {
   if (interactive && !since) return 'human';
   const all = (column, table) =>
     tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ? AND ${column} IS NOT NULL`, address).map(({ it }) => it);
@@ -30,9 +34,10 @@ function wrote(tx, { address, interactive }, since = 0) {
 }
 
 // Throws what forbids the closure. Else: `closed`, only the removal is left; `gate`, the agreement of the human when there is one;
-// `early`, they close a run whose plan is not done: like an abandon, it keeps the worktree and withdraws the go.
+// `early`, they close a run whose plan is not done: like an abandon, it keeps the worktree and withdraws the go. `keep`, for a
+// session without a live run, which only the gate closes: work that is not landed stays in its worktree.
 function checkClosure(tx, address) {
-  const { session, plan, worktree } = rowsOf(tx, address);
+  const { session, trunk, plan, worktree } = rowsOf(tx, address);
   if (session.state === 'closed') return { closed: true };
   const decided = pendingArbitration(tx, address);
   if (decided) refuse('already-decided', `the human has decided "${decided.answer}": jorch abandon ${address}`);
@@ -41,11 +46,11 @@ function checkClosure(tx, address) {
   const who = wrote(tx, session);
   const last = tx.get("SELECT * FROM gate WHERE session = ? AND type = 'closure' ORDER BY id DESC", address);
   const gate = last?.decision === 'close' && !last.executed && wrote(tx, session, last.decided_at) === 'machine-only' && last;
-  const early = gate && plan.state !== 'done';
-  const done = early || (plan.state === 'done' && (gate || report.verdict === 'done'));
+  const early = plan && gate && plan.state !== 'done';
+  const done = !plan || early || (plan.state === 'done' && (gate || report.verdict === 'done'));
   if (!done) refuse('not-done', `plan "${plan.state}", report "${report.verdict}": send it back, or the human abandons ${address}`);
-  if (!gate && !report.acknowledged) refuse('not-acknowledged', `read its anomalies, then jorch ack ${address}`);
-  const open = !early && tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
+  if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', `read its anomalies, then jorch ack ${address}`);
+  const open = !early && !gate && tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
   if (open) refuse('gate-open', `G${open.id} waits for the human in ${address}`);
   // A turn that began is not over because its harness is dead: a closure may have stopped it before the words were written. When
   // nothing is known since the start of a dead harness, there is none, and what it left running goes with its group.
@@ -55,30 +60,39 @@ function checkClosure(tx, address) {
   if (early) return { gate, early };
   const [back, running] = [`jorch ack ${address} --send-back <reason>`, session.background ?? 'unknown'];
   if (!gone && running !== '[]') refuse('in-flight', `${back}: background of ${address}: ${running}`);
-  orRefuse('in-flight', back, () => nothingInFlight(plan.repo, worktree, plan.trunk));
+  const landed = () => nothingInFlight(session.repo, worktree, trunk);
+  if (plan) orRefuse('in-flight', back, landed);
   // Last: when only this forbids the closure, the session is told to ask for it.
-  if (!gate && who !== 'machine-only') refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}`);
-  return { gate };
+  const needs = !gate && (!plan || who !== 'machine-only');
+  if (needs) refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}`);
+  return { gate, keep: !plan && !tryOr(() => (landed(), true), false) }; // what cannot be told is kept
 }
 
-// The last transaction of a closure and of an abandon. What was told of the open session is over.
+// The last transaction of a closure and of an abandon.
 function end(tx, address, attempt, gate) {
+  // A start never reported has used no go of a need.
+  tx.run("UPDATE gate SET executed = 0 WHERE id = (SELECT gate FROM session WHERE address = ? AND state = 'launched')", address);
   if (!endSession(tx, address, attempt)) refuse('session-taken', `another call has resumed or ended ${address} meanwhile`);
-  tx.run("UPDATE notice SET handled = 1 WHERE kind IN ('interrupted', 'failed-start', 'report') AND object = ?", address);
   tx.run('UPDATE gate SET executed = 1 WHERE id = ?', gate?.id ?? null);
 }
 
 // What is left of a closed session: removed if its closure has decided so, else kept and named.
 function removeRest(registry, address) {
-  const { plan, worktree, worktree: { path, state } } = rowsOf(registry, address);
-  if (state === 'removing') {
+  const { session: { repo }, trunk, worktree, worktree: { path, state } } = rowsOf(registry, address);
+  // Reserved while it goes, without a deadline: however long it takes, only the end of this process frees the session.
+  const claimed = state === 'removing' && registry.write(TOOL, 'removing', (tx, event) => {
+    const { session, worktree: now } = rowsOf(tx, (event.object = address));
+    if (isAlive(session.holder)) refuse('in-progress', `the worktree of ${address} is being removed: try again later`);
+    return now.state === 'removing' && tx.run('UPDATE session SET holder = ? WHERE address = ?', identity(), address);
+  });
+  if (claimed) {
     try {
-      removeWorktree(plan.repo, worktree, plan.trunk);
+      removeWorktree(repo, worktree, trunk);
     } catch (error) {
       return `${address} is closed, but ${path} is kept: ${error.message}\nOnce this is settled: jorch close ${address}`;
     }
-    const sql = "UPDATE worktree SET state = 'removed' WHERE session = ?";
-    registry.write(TOOL, 'removed', (tx, event) => tx.run(sql, (event.object = address)));
+    const sql = ["UPDATE worktree SET state = 'removed' WHERE session = ?", 'UPDATE session SET holder = NULL WHERE address = ?'];
+    registry.write(TOOL, 'removed', (tx, event) => sql.forEach((one) => tx.run(one, (event.object = address))));
   }
   return `${address} is closed${existsSync(path) ? `. Only the human removes what is kept: ${path} and its branch` : ''}`;
 }
@@ -92,17 +106,17 @@ export async function close([address]) {
     checkClosure(registry, address);
     await stop(registry, session);
     registry.write(actor, 'close', (tx, event) => {
-      const { closed, gate, early } = checkClosure(tx, (event.object = address));
+      const { closed, gate, early, keep } = checkClosure(tx, (event.object = address));
       if (closed) return;
       if (early) withdrawGo(tx, rowsOf(tx, address).plan, `the human has closed ${address} before its plan was done`);
-      else tx.run("UPDATE worktree SET state = 'removing' WHERE session = ?", address);
+      else if (!keep) tx.run("UPDATE worktree SET state = 'removing' WHERE session = ?", address);
       end(tx, address, session.attempt, gate);
     });
   } catch (error) {
     const told = "SELECT 1 FROM notice WHERE kind = 'closure-needed' AND object = ? AND handled = 0";
     const next = 'jorch gate ask closure, then ask the human what it prints, unchanged, with the question tool';
-    const tell = (tx) => void (tx.get(told, address) ?? notify(tx, address, error.code, address, error.message, next));
-    if (error.code === 'closure-needed') registry.write(TOOL, error.code, tell);
+    const tell = (tx) => void (tx.get(told, address) ?? notify(tx, address, 'closure-needed', address, error.message, next));
+    if (error.code === 'closure-needed') registry.write(TOOL, 'closure-needed', tell);
     throw error;
   }
   return removeRest(registry, address);
@@ -111,12 +125,17 @@ export async function close([address]) {
 // By the human, or by the orchestrator when the arbitration gate of this very session says so, and what becomes of the plan.
 export async function abandon([address]) {
   const [registry, actor] = [openRegistry(), caller()];
+  // Before the rights: a command run again after it was done must not send its caller to the human.
+  if (rowsOf(registry, address).session.state === 'closed') refuse('session-closed', `${address} is already closed`);
   const gate = pendingArbitration(registry, address);
   const begin = (tx, event) => {
     checkOrchestrator(tx, actor);
     const { session, plan } = rowsOf(tx, (event.object = address));
     if (session.state === 'closed') refuse('session-closed', `${address} is already closed`);
-    withdrawGo(tx, plan, `${address}, which runs plan ${plan.name}, is abandoned`);
+    // Its worktree is being made, or removed after a failed start: no window has claimed it.
+    const by = session.state === 'launched' && !session.process && holds(session) && JSON.parse(session.holder).pid;
+    if (by) refuse('in-progress', `process ${by} makes or removes the worktree of ${address}: try later, or stop it if it hangs`);
+    if (plan) withdrawGo(tx, plan, `${address}, which runs plan ${plan.name}, is abandoned`);
     if (gate?.decision === 'abandon') tx.run("UPDATE plan SET state = 'abandoned' WHERE id = ? AND state <> 'done'", plan.id);
     return takeRights(tx, address);
   };
@@ -133,14 +152,15 @@ export async function resume([address]) {
   const { repo, permission_mode: mode } = rowsOf(registry, address).session;
   preflight(repo, mode);
   const start = startHarness(registry, actor, 'resume', (tx) => {
-    const { session, plan, plan: { id, name, state, revision, attempts, ceiling } } = rowsOf(tx, address);
+    const { session, plan, worktree } = rowsOf(tx, address);
     const stuck = `it runs, is being started, or is over. If it is stuck, the human ends it: jorch abandon ${address}`;
     if (observedState(tx, session) !== 'interrupted') refuse('not-interrupted', `${address} is "${session.state}": ${stuck}`);
+    if (!plan) return { address, prompt: ownPrompt(session, worktree.path, 'resumed') };
+    const { id, name, state, revision, attempts, ceiling } = plan;
     if (!['running', 'done'].includes(state)) refuse('no-go', `plan ${name} is "${state}": nothing goes on without a go`);
     if (state === 'running' && attempts >= ceiling) refuse('ceiling', `plan ${name} has used the ${ceiling} attempts of its go`);
     tx.run("UPDATE plan SET attempts = attempts + 1 WHERE id = ? AND state = 'running'", id);
-    const prompt = `You are session ${address} of jorch, resumed. You run the plan ${name} (revision ${revision}).
-What ran before is stopped, in the background too; your files are as they were. Look at git status and jorch status.
+    const prompt = `You are session ${address} of jorch, resumed. You run the plan ${name} (revision ${revision}).\n${RESUMED}
 Load the session sheet jorch:run with the Skill tool, then go on from there.`;
     return { address, prompt };
   });
@@ -155,25 +175,100 @@ Load the session sheet jorch:run with the Skill tool, then go on from there.`;
   return `${address} goes on. See it with: ${look}`;
 }
 
-// The sessions that are open, or closed with a removal to finish: always the same lines.
-export async function status() {
+// By the human: the same address, conversation and worktree. Its run, if it had one, stays over.
+export async function reopen([address]) {
+  const [registry, actor] = [openRegistry(), caller()];
+  const { repo, permission_mode: mode } = rowsOf(registry, address).session;
+  preflight(repo, mode);
+  removeRest(registry, address); // a removal that was stopped left only a part of the worktree
+  const { look } = await startOrRelease(registry, actor, 'reopen', (tx) => {
+    const { session, worktree: { path, branch } } = rowsOf(tx, address);
+    if (session.state !== 'closed') refuse('not-closed', `${address} is "${session.state}": only a closed session is reopened`);
+    const other = session.holder !== identity() && isAlive(session.holder); // not the removal that this call has just made
+    if (other) refuse('in-progress', `the worktree of ${address} is being removed: try again later`);
+    if (isMaking(repo, path)) refuse('in-progress', `git still makes it: try later, or if none runs, git worktree remove -f -f ${path}`);
+    // What is there stays, should this start fail; what is missing is made again, from what was landed.
+    const kept = existsSync(path) ? 'all' : commitOf(repo, `refs/heads/${branch}`) ? 'branch' : null;
+    const landed = `SELECT "merge" AS it FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id DESC`;
+    const sql = 'UPDATE worktree SET state = ?, base = ifnull(?, base) WHERE session = ?';
+    tx.run(sql, kept === 'all' ? 'owned' : 'wanted', tx.get(landed, address)?.it ?? null, address);
+    // Nothing said before counts: neither the report, nor a closure or an arbitration that was not carried out.
+    tx.run('UPDATE report SET stale = 1 WHERE session = ?', address);
+    tx.run("UPDATE gate SET executed = 1 WHERE session = ? AND state = 'decided' AND decision IS NOT NULL", address);
+    tx.run("UPDATE session SET state = 'launched', gate = NULL, kept = ? WHERE address = ?", kept, address);
+    return { address, prompt: ownPrompt(session, path, 'reopened') };
+  });
+  return `${address} is reopened. See it with: ${look}`;
+}
+
+export function show([address]) {
   const registry = openRegistry();
-  const lines = [];
-  const open = "session.state <> 'closed' OR worktree.state = 'removing' ORDER BY session.rowid";
-  for (const row of registry.all(`SELECT session.* FROM session LEFT JOIN worktree ON session = address WHERE ${open}`)) {
-    const { address, name, type, state, turn, background } = row;
-    const seen = observedState(registry, row);
-    lines.push(`${address} ${name}: ${[state, seen].filter(Boolean).join(', ')}`);
-    if (type !== 'run') continue;
-    const { plan, worktree } = rowsOf(registry, address);
-    const interactive = { human: 'yes', 'machine-only': 'no' }[wrote(registry, row)] ?? 'unknown';
-    lines.push(`  plan ${plan.name}: ${plan.state}, ${plan.attempts} of ${plan.ceiling} attempts; interactive: ${interactive}`);
-    const { files, commits } = tryOr(() => inFlight(plan.repo, worktree, plan.trunk), {}); // git may not know
-    const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? 'unknown');
-    lines.push(`  in flight: turn ${['over', 'running'][turn] ?? 'unknown'}, background ${tasks}, files ${changed}, commits ${ahead}`);
-    const refused = (error) => (error instanceof Refusal ? `refused: ${error.code}: ${error.message}` : Promise.reject(error));
-    const closure = Promise.try(checkClosure, registry, address);
-    lines.push(`  closure: ${await closure.then(() => `jorch close ${address}`, refused)}`);
-  }
-  return lines.join('\n') || 'no session is open';
+  const session = registry.get("SELECT * FROM session WHERE address = ? AND state <> 'closed'", address);
+  attach(registry, session ?? refuse('unknown-session', `there is no open session ${address}: jorch status`));
+}
+
+// A refusal is what the status says of the closure; anything else is a defect.
+const closureOf = (registry, address) => Promise.try(checkClosure, registry, address).then(() => `jorch close ${address}`,
+  (error) => (error instanceof Refusal ? `refused: ${error.code}: ${error.message}` : Promise.reject(error)));
+
+// One session of the status. What it has for the human is added to `human`.
+async function facts(registry, row, human) {
+  const { address, name, type, state, repo, turn, background, permission_mode: mode } = row;
+  const session = looked(registry, row, dialogWaits);
+  const observed = observedState(registry, session);
+  const dialog = observed === 'waiting' && asks(session) && JSON.parse(row.dialog);
+  if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since });
+  const gated = () => registry.get("SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked'", address).at;
+  const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
+  const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
+  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener) };
+  const gone = type === 'orchestrator' && ['interrupted', 'failed-start'].includes(observed);
+  const text = `the orchestrator is gone: jorch start ${repo} --permission-mode ${mode} --replace`;
+  if (gone) human.push({ kind: 'orchestrator', about: address, text, since: null });
+  if (type === 'orchestrator') return found;
+  const { trunk, plan, worktree } = rowsOf(registry, address);
+  const run = plan ? { plan: plan.name, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling } : null;
+  const interactive = { human: 'yes', 'machine-only': 'no' }[wrote(registry, row)] ?? 'unknown';
+  const { files, commits } = tryOr(() => inFlight(repo, worktree, trunk), {}); // git may not know
+  const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? null);
+  const last = { turn: row.failed ? 'failed' : ['over', 'running'][turn] ?? null, lastSign: row.turn_at };
+  const flight = { ...last, background: tasks, files: changed, commits: ahead };
+  return { ...found, run, interactive, ...flight, closure: await closureOf(registry, address) };
+}
+
+const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
+function shown({ address, name, type, state, observed, since, noWait, run, ...it }) {
+  const marks = [state, observed && `${observed}${when(since)}`, noWait && 'no wait'];
+  const head = `${address} ${name}: ${marks.filter(Boolean).join(', ')}`;
+  if (type === 'orchestrator') return [head];
+  const plan = run ? `plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts; ` : '';
+  const [turn, tasks, files, commits] = [it.turn, it.background, it.files, it.commits].map((value) => value ?? 'unknown');
+  const sign = it.turn === 'running' ? '' : when(it.lastSign);
+  const flight = `  in flight: turn ${turn}${sign}, background ${tasks}, files ${files}, commits ${commits}`;
+  return [head, `  ${plan}interactive: ${it.interactive}`, flight, `  closure: ${it.closure}`];
+}
+
+// The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
+export async function status(words, { json } = {}) {
+  const registry = openRegistry();
+  const problems = await releaseFailed(registry);
+  observe(registry); // before the reading, which shows what is due now
+  const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
+    'G' || id || ' (' || type || ') waits for your answer' AS text FROM gate WHERE state = 'asked'
+    UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text FROM notice
+    WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')
+    UNION ALL SELECT 'orchestrator', address, NULL, 'the orchestrator is gone: jorch start ' || repo || ' --permission-mode '
+      || permission_mode || ' --replace' FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
+      AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
+  const rows = registry.all(`SELECT session.*, EXISTS (SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = address
+    AND handled = 0) AS failed FROM session LEFT JOIN worktree ON session = address
+    WHERE session.state <> 'closed' OR worktree.state = 'removing' ORDER BY session.rowid`);
+  const sessions = await Promise.all(rows.map((row) => facts(registry, row, human)));
+  // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.
+  const plans = registry.all("SELECT name, 'jorch launch ' || name AS next FROM plan WHERE state = 'queued' ORDER BY id");
+  if (json) return JSON.stringify({ human, sessions, plans, problems });
+  return [
+    ...human.map(({ about, text, since }) => `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}`),
+    ...sessions.flatMap(shown), ...plans.map(({ name, next }) => `plan ${name} has its go and waits: ${next}`), ...problems,
+  ].join('\n') || 'no session is open';
 }

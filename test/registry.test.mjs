@@ -1,4 +1,4 @@
-import { makeRepo, run } from './helpers/repo.mjs';
+import { makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mock, test } from 'node:test';
 import { START_DELAY, VERSION, refuse } from '../src/config.mjs';
 import { claim, finish, holds, identity, isAlive, isMine, take, takeRights } from '../src/hold.mjs';
-import { TOOL, caller, newAddress, openRegistry } from '../src/registry.mjs';
+import { TOOL, caller, newAddress, notify, openRegistry } from '../src/registry.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
 const HUMAN = caller({});
@@ -19,7 +19,7 @@ const src = new URL('../src/', import.meta.url).href;
 
 // A run as a launch reserves it, by this process: plan P, session S1, attempt 1.
 function reserve(registry, delay = START_DELAY) {
-  return registry.write(TOOL, 'fixture', (tx) => {
+  return seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES ('/r', 'dev')");
     tx.run("INSERT INTO plan (id, repo, name, path, revision, state) VALUES (1, '/r', 'P', 'p.md', 'r1', 'running')");
     const address = newAddress(tx);
@@ -110,7 +110,7 @@ test('the folder and the file are for their owner only', (t) => {
 test('an accepted act leaves one event, a refused or failed one leaves nothing', (t) => {
   const registry = makeRepo(t).registry();
   const add = (tx) => tx.run("INSERT INTO repo VALUES ('/r', 'dev')");
-  const done = registry.write(HUMAN, 'add', (tx, event) => {
+  const done = registry.write(HUMAN, 'ack', (tx, event) => {
     add(tx);
     Object.assign(event, { object: 'repo', detail: { why: 'test' } });
     return 42;
@@ -121,15 +121,15 @@ test('an accepted act leaves one event, a refused or failed one leaves nothing',
     [(tx) => tx.run("UPDATE repo SET trunk = 'x'") && null.x, TypeError],
     [(tx) => tx.run("UPDATE repo SET trunk = 'x'") && add(tx), refused('taken')],
     [async (tx) => tx.run("UPDATE repo SET trunk = 'x'"), /cannot wait/],
-    [(tx) => tx.run("UPDATE repo SET trunk = 'x'") && registry.write(TOOL, 'inner', add), /within a transaction/],
+    [(tx) => tx.run("UPDATE repo SET trunk = 'x'") && registry.write(TOOL, 'opening', add), /within a transaction/],
   ];
   for (const [fn, expected] of failures) {
-    assert.throws(() => registry.write(HUMAN, 'fail', fn), expected);
+    assert.throws(() => registry.write(HUMAN, 'ack', fn), expected);
     assert.equal(registry.get('SELECT trunk FROM repo').trunk, 'dev');
   }
   const [event, ...others] = events(registry);
   assert.equal(others.length, 0);
-  assert.deepEqual([event.actor, event.act, event.object, event.detail], ['H', 'add', 'repo', '{"why":"test"}']);
+  assert.deepEqual([event.actor, event.act, event.object, event.detail], ['H', 'ack', 'repo', '{"why":"test"}']);
   assert.ok(Math.abs(Date.now() - event.at) < 60_000);
 });
 
@@ -137,7 +137,7 @@ test('nothing writes outside `write`', (t) => {
   const registry = makeRepo(t).registry();
   const insert = "INSERT INTO repo VALUES ('/r', 'dev') RETURNING path";
   assert.throws(() => registry.get(insert), /readonly/);
-  registry.write(TOOL, 'add', (tx) => tx.get(insert));
+  registry.write(TOOL, 'opening', (tx) => tx.get(insert));
   assert.throws(() => registry.all("DELETE FROM repo RETURNING path"), /readonly/);
 });
 
@@ -146,7 +146,7 @@ test('a process killed inside a transaction leaves neither state nor event', asy
   reserve(registry());
   const before = (await jorch(['export'])).stdout;
   // More than the page cache holds: part of it is already in the file when the process dies.
-  await killedAt(t, state, `openRegistry().write(TOOL, 'big', (tx) => {
+  await killedAt(t, state, `openRegistry().write(TOOL, 'opening', (tx) => {
     tx.run("UPDATE plan SET state = 'done'");
     const text = 'x'.repeat(100_000);
     for (let i = 0; i < 100; i++) tx.run("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'k', 'o', ?)", text);
@@ -161,16 +161,16 @@ test('a process killed inside a transaction leaves neither state nor event', asy
 test('an act needs the current attempt number of an open session', (t) => {
   const registry = makeRepo(t).registry();
   reserve(registry);
-  registry.write(as('S1', 1), 'act', () => {});
+  registry.write(as('S1', 1), 'ack', () => {});
   registry.write(TOOL, 'resume', (tx) => take(tx, 'session', 'S1', START_DELAY));
   const count = events(registry).length;
   for (const actor of [as('S1', 1), as('S1', 3), as('S9', 1), caller({ JORCH_SESSION: 'S1' })]) {
-    assert.throws(() => registry.write(actor, 'act', () => assert.fail('it ran')), refused('old-attempt'));
+    assert.throws(() => registry.write(actor, 'ack', () => assert.fail('it ran')), refused('old-attempt'));
   }
-  registry.write(as('S1', 2), 'act', () => {});
-  registry.write(TOOL, 'close', (tx) => tx.run("UPDATE session SET state = 'closed'"));
-  assert.throws(() => registry.write(as('S1', 2), 'act', () => {}), refused('session-closed'));
-  assert.equal(events(registry).length, count + 2);
+  registry.write(as('S1', 2), 'ack', () => {});
+  seed(registry, (tx) => tx.run("UPDATE session SET state = 'closed'"));
+  assert.throws(() => registry.write(as('S1', 2), 'ack', () => {}), refused('session-closed'));
+  assert.equal(events(registry).length, count + 1);
 });
 
 test('an act of the human is refused from a session, unless a decided gate asks for it', (t) => {
@@ -185,15 +185,16 @@ test('an act of the human is refused from a session, unless a decided gate asks 
   t.after(() => delete process.env.JORCH_SESSION);
   assert.throws(() => registry.write(HUMAN, 'abandon', () => {}), refused('human-only'), 'the environment tells, not the caller');
 
-  registry.write(TOOL, 'gate', (tx) => {
-    const gate = "INSERT INTO gate (session, type, plan, revision, question, options) VALUES ('S1', 'arbitration', 1, 'r1', '?', '[]')";
+  seed(registry, (tx) => {
+    const gate = `INSERT INTO gate (session, type, plan, revision, target, question, options)
+      VALUES ('S1', 'arbitration', 1, 'r1', 'S1', '?', '[]')`;
     tx.run(gate);
   });
   const abandon = () => registry.write(actor, 'abandon', (tx) => tx.run('UPDATE gate SET executed = 1'), { gate: 1 });
   assert.throws(abandon, refused('human-only'), 'an open gate allows nothing');
-  registry.write(TOOL, 'answer', (tx) => tx.run("UPDATE gate SET state = 'decided', decision = 'withdraw'"));
+  seed(registry, (tx) => tx.run("UPDATE gate SET state = 'decided', decision = 'withdraw'"));
   assert.throws(abandon, refused('human-only'), 'nor does a gate that decided something else');
-  registry.write(TOOL, 'answer', (tx) => tx.run("UPDATE gate SET decision = 'abandon'"));
+  seed(registry, (tx) => tx.run("UPDATE gate SET decision = 'abandon'"));
   abandon();
   assert.throws(abandon, refused('human-only'), 'a gate is executed once');
 });
@@ -204,55 +205,107 @@ test('the first act of a launched session makes it active and ends its reservati
   claim(registry, as('S1', 1));
   assert.equal(session(registry).state, 'launched');
   assert.ok(holds(session(registry)));
-  assert.throws(() => registry.write(as('S1', 1), 'act', () => refuse('no', 'refused')), refused('no'));
+  assert.throws(() => registry.write(as('S1', 1), 'ack', () => refuse('no', 'refused')), refused('no'));
   assert.equal(session(registry).state, 'launched', 'a refused act reports nothing');
-  registry.write(as('S1', 1), 'act', () => {});
+  registry.write(as('S1', 1), 'ack', () => {});
   assert.deepEqual([session(registry).state, session(registry).holder, session(registry).deadline], ['active', null, null]);
   assert.equal(session(registry).process, identity());
 
-  registry.write(TOOL, 'report', (tx) => tx.run("UPDATE session SET state = 'reported'"));
+  seed(registry, (tx) => tx.run("UPDATE session SET state = 'reported'"));
   registry.write(TOOL, 'resume', (tx) => take(tx, 'session', 'S1', START_DELAY));
   assert.equal(session(registry).process, null, 'the former process is not the harness of this start');
-  registry.write(as('S1', 2), 'act', () => {});
+  registry.write(as('S1', 2), 'ack', () => {});
   assert.deepEqual([session(registry).state, session(registry).holder], ['reported', null]);
 });
 
-test('closing a session ends its run, its lease, its reservation and its open gates', (t) => {
+test('closing a session ends its run, its lease, its reservation, its open gates and its items', (t) => {
   const registry = makeRepo(t).registry();
   reserve(registry);
-  registry.write(TOOL, 'more', (tx) => {
+  seed(registry, (tx) => {
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
-    const gate = "INSERT INTO gate (session, type, plan, revision, question, options, state) VALUES ('S1', ?, 1, 'r1', '?', '[]', ?)";
+    const gate = `INSERT INTO gate (session, type, plan, revision, target, question, options, state)
+      VALUES ('S1', ?, 1, 'r1', 'S1', '?', '[]', ?)`;
     tx.run(gate, 'go', 'decided');
     tx.run(gate, 'closure', 'asked');
+    for (const to of ['S1', 'S0']) notify(tx, to, 'sent-back', 'S1', 'what', 'next');
   });
-  registry.write(TOOL, 'close', (tx) => tx.run("UPDATE session SET state = 'closed'"));
+  seed(registry, (tx) => tx.run("UPDATE session SET state = 'closed'"));
   assert.equal(registry.get('SELECT live FROM run').live, 0);
   assert.equal(registry.get('SELECT state FROM lease').state, 'closed');
   assert.deepEqual(registry.all('SELECT state FROM gate ORDER BY id').map(({ state }) => state), ['decided', 'lapsed']);
   assert.equal(session(registry).holder, null);
+  // Nobody will read what was sent to it.
+  assert.deepEqual(registry.all('SELECT handled FROM notice ORDER BY id').map(({ handled }) => handled), [1, 0]);
+});
+
+test('each time is given by the database, once', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  const set = (sql) => seed(registry, (tx) => void tx.run(sql));
+  const time = (column, table) => registry.get(`SELECT ${column} AS at FROM ${table}`).at;
+  const began = Date.now() - 1000;
+  set(`INSERT INTO gate (session, type, plan, revision, target, question, options) VALUES ('S1', 'go', 1, 'r1', 'P', '?', '[]')`);
+  set("INSERT INTO integration (session, run, head) VALUES ('S1', 1, 'c')");
+  set("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S1', 1, 'done', '{}', '', 'OK')");
+  set("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'report', 'S1', '')");
+  set("UPDATE task SET state = 'running'");
+  assert.equal(time('ended_at', 'task'), null);
+  set("UPDATE task SET state = 'failed', failures = 1");
+  assert.equal(time('ended_at', 'task'), null, 'there is one more try');
+  set("UPDATE task SET state = 'done'");
+  set("UPDATE session SET state = 'closed'");
+  const times = [['asked_at', 'gate'], ['at', 'integration'], ['at', 'report'], ['at', 'notice'], ['started_at', 'task']];
+  times.push(['ended_at', 'task'], ['closed_at', 'session']);
+  for (const [column, table] of times) assert.ok(time(column, table) >= began && time(column, table) <= Date.now() + 1, table);
+  for (const [column, table] of times) set(`UPDATE ${table} SET ${column} = 1`);
+  set("UPDATE task SET state = 'running'");
+  set("UPDATE task SET state = 'done'");
+  set("UPDATE session SET state = 'closed'");
+  for (const [column, table] of times) assert.equal(time(column, table), 1, `${table}.${column}`);
+
+  set("UPDATE task SET state = 'todo', started_at = NULL, ended_at = NULL, failures = 1");
+  set("UPDATE task SET state = 'failed', failures = 2");
+  assert.ok(time('ended_at', 'task') > 1, 'the second failure ends the task');
+});
+
+test('every act of a session is a sign of its life, and a refused one is not', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  const seen = () => session(registry).turn_at;
+  assert.equal(seen(), null);
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  t.after(() => mock.timers.reset());
+  claim(registry, as('S1', 1));
+  assert.equal(seen(), 1_000_000);
+  mock.timers.setTime(1_000_500);
+  assert.throws(() => registry.write(as('S1', 1), 'ack', () => refuse('no', 'refused')), refused('no'));
+  assert.equal(seen(), 1_000_000);
+  registry.write(as('S1', 1), 'Stop', () => {});
+  assert.equal(seen(), 1_000_500);
 });
 
 test('the database itself refuses a second holder and a state that is not stored', (t) => {
   const registry = makeRepo(t).registry();
   reserve(registry);
-  registry.write(TOOL, 'second session', (tx) =>
+  seed(registry, (tx) =>
     tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'Q', '/r', 'run')", newAddress(tx)),
   );
   const twice = {
     lease: ["INSERT INTO lease (session) VALUES ('S1')", "INSERT INTO lease (session) VALUES ('S2')"],
     worktree: ['S1', 'S2'].map((s) => `INSERT INTO worktree (session, path, branch, base) VALUES ('${s}', '/w', '${s}', 'c')`),
     gate: Array(2).fill(
-      "INSERT INTO gate (session, type, plan, revision, question, options) VALUES ('S1', 'go', 1, 'r1', '?', '[]')",
+      `INSERT INTO gate (session, type, plan, revision, target, question, options)
+        VALUES ('S1', 'go', 1, 'r1', 'P', '?', '[]')`,
     ),
-    integration: Array(2).fill("INSERT INTO integration (run, head) VALUES (1, 'c')"),
+    integration: Array(2).fill("INSERT INTO integration (session, head) VALUES ('S1', 'c')"),
   };
   for (const [name, [first, second]] of Object.entries(twice)) {
-    registry.write(TOOL, name, (tx) => tx.run(first));
-    assert.throws(() => registry.write(TOOL, name, (tx) => tx.run(second)), refused('taken'), name);
+    registry.write(TOOL, 'opening', (tx) => tx.run(first));
+    assert.throws(() => registry.write(TOOL, 'opening', (tx) => tx.run(second)), refused('taken'), name);
   }
   for (const state of ['waiting', 'interrupted']) {
-    assert.throws(() => registry.write(TOOL, 'x', (tx) => tx.run('UPDATE session SET state = ?', state)), /CHECK constraint/);
+    const stored = (tx) => tx.run('UPDATE session SET state = ?', state);
+    assert.throws(() => registry.write(TOOL, 'opening', stored), /CHECK constraint/);
   }
 });
 
@@ -267,7 +320,7 @@ test('a registry or a live run of a newer version is refused, also by a process 
   edit(state, 'UPDATE run SET live = 1, version = ?', VERSION);
   edit(state, "UPDATE meta SET schema = 99, tool = '99.10.0'");
   assert.throws(registry, refused('newer-registry'));
-  assert.throws(() => open.write(TOOL, 'act', () => {}), refused('newer-registry'));
+  assert.throws(() => open.write(TOOL, 'ack', () => {}), refused('newer-registry'));
   assert.match((await jorch(['export'])).stderr, /^refused: newer-registry: /);
 });
 
@@ -275,7 +328,7 @@ test('the schema is not upgraded while a run is live', (t) => {
   const { state, registry } = makeRepo(t);
   reserve(registry());
   edit(state, 'UPDATE meta SET schema = schema - 1');
-  // Schema 0 stands for an older one: there is no other yet.
+  // The tables are already those of this version: the refusal comes before anything looks at them.
   assert.throws(registry, refused('live-run'));
 });
 
@@ -286,29 +339,29 @@ test('a reservation holds until its process dies or its deadline passes', async 
   const start = (tx) => take(tx, 'task', 1, START_DELAY);
   mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   t.after(() => mock.timers.reset());
-  const first = registry.write(TOOL, 'check', start);
-  assert.throws(() => registry.write(TOOL, 'check', start), refused('in-progress'));
+  const first = registry.write(TOOL, 'task-check', start);
+  assert.throws(() => registry.write(TOOL, 'task-check', start), refused('in-progress'));
   mock.timers.setTime(1_000_000 + START_DELAY - 1);
-  assert.throws(() => registry.write(TOOL, 'check', start), refused('in-progress'));
+  assert.throws(() => registry.write(TOOL, 'task-check', start), refused('in-progress'));
   mock.timers.setTime(1_000_000 + START_DELAY);
   assert.ok(isMine(registry, 'task', first), 'past its deadline it stays its own until somebody takes it');
-  const second = registry.write(TOOL, 'check', start);
+  const second = registry.write(TOOL, 'task-check', start);
   assert.equal(isMine(registry, 'task', first), false);
-  assert.throws(() => registry.write(TOOL, 'result', (tx) => finish(tx, 'task', first)), refused('reservation-lost'));
-  registry.write(TOOL, 'result', (tx) => finish(tx, 'task', second));
+  assert.throws(() => registry.write(TOOL, 'task-checked', (tx) => finish(tx, 'task', first)), refused('reservation-lost'));
+  registry.write(TOOL, 'task-checked', (tx) => finish(tx, 'task', second));
   mock.timers.reset();
 
-  await killedAt(t, state, `openRegistry().write(TOOL, 'check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
+  await killedAt(t, state, `openRegistry().write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
   assert.ok(registry.get('SELECT deadline FROM task').deadline > Date.now());
-  registry.write(TOOL, 'check', start);
+  registry.write(TOOL, 'task-check', start);
 });
 
 test('a reservation held by another living process is refused', async (t) => {
   const { state, registry: open } = makeRepo(t);
   const registry = open();
   reserve(registry);
-  await pausedAt(t, state, `openRegistry().write(TOOL, 'check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
-  assert.throws(() => registry.write(TOOL, 'check', (tx) => take(tx, 'task', 1, START_DELAY)), refused('in-progress'));
+  await pausedAt(t, state, `openRegistry().write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
+  assert.throws(() => registry.write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, START_DELAY)), refused('in-progress'));
 });
 
 test('the window claims its start, once, and the launcher does not take that for a loss', async (t) => {
@@ -327,13 +380,13 @@ test('the window claims its start, once, and the launcher does not take that for
 test('a claim is refused when the reservation no longer holds or the attempt is old', async (t) => {
   const cases = {
     'deadline passed': [(registry) => reserve(registry, 0), 'reservation-lost'],
-    'rights taken away': [(registry) => reserve(registry) && registry.write(TOOL, 'x', (tx) => takeRights(tx, 'S1')), 'old-attempt'],
+    'rights taken away': [(registry) => reserve(registry) && seed(registry, (tx) => takeRights(tx, 'S1')), 'old-attempt'],
     'new start': [
-      (registry) => reserve(registry, 0) && registry.write(TOOL, 'x', (tx) => take(tx, 'session', 'S1', START_DELAY)),
+      (registry) => reserve(registry, 0) && seed(registry, (tx) => take(tx, 'session', 'S1', START_DELAY)),
       'old-attempt',
     ],
     'start already reported': [
-      (registry) => reserve(registry) && registry.write(as('S1', 1), 'act', () => {}),
+      (registry) => reserve(registry) && registry.write(as('S1', 1), 'ack', () => {}),
       'reservation-lost',
     ],
   };
@@ -348,7 +401,7 @@ test('a claim is refused when the reservation no longer holds or the attempt is 
   const { state, registry: open } = makeRepo(t);
   const registry = open();
   reserve(registry, 0);
-  await killedAt(t, state, `openRegistry().write(TOOL, 'x', (tx) => take(tx, 'session', 'S1', ${START_DELAY})); pause();`);
+  await killedAt(t, state, `openRegistry().write(TOOL, 'opening', (tx) => take(tx, 'session', 'S1', ${START_DELAY})); pause();`);
   assert.throws(() => claim(registry, as('S1', 2)), refused('reservation-lost'), 'launcher dead');
 });
 
@@ -388,8 +441,8 @@ test('the export gives every table, in a stable order', async (t) => {
   const { code, stdout } = await jorch(['export']);
   assert.equal(code, 0);
   const rows = stdout.trim().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ table }) => table), ['event', 'meta', 'plan', 'repo', 'run', 'session', 'task']);
+  assert.deepEqual(rows.map(({ table }) => table), ['meta', 'plan', 'repo', 'run', 'session', 'task']);
   assert.deepEqual(rows.find(({ table }) => table === 'repo'), { table: 'repo', path: '/r', trunk: 'dev' });
   assert.equal((await jorch(['export'])).stdout, stdout);
-  assert.equal(events(registry).length, 1, 'an export is not an act');
+  assert.equal(events(registry).length, 0, 'an export is not an act');
 });

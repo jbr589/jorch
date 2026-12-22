@@ -40,6 +40,15 @@ export const START_DELAY = 2 * 60_000;
 export const CHECK_DELAY = 30 * 60_000;
 export const INTEGRATION_DELAY = 60 * 60_000;
 
+// The delays of what waits for somebody, compared with times of the registry.
+export const REQUEST_DEADLINE = 60 * 60_000;
+export const DELIVERY_DELAY = 10 * 60_000;
+export const SILENCE_DELAY = 2 * 60 * 60_000;
+
+// The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
+// session that was given an older one can no longer act.
+export const HOOKS = 2;
+
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
   return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
@@ -56,8 +65,10 @@ export function cleanEnv(extra = {}) {
 // The only call to git, with a clean environment: a GIT_DIR of the caller would silently send it elsewhere. Any other status than
 // the `expected` ones throws. GIT_OPTIONAL_LOCKS: looking at a worktree must not make a commit of its session fail.
 export function runGit(target, args, expected = [0], input = '') {
-  const env = cleanEnv({ GIT_OPTIONAL_LOCKS: '0' });
-  const done = spawnSync('git', ['-C', target, ...args], { env, encoding: 'utf8', input, maxBuffer: 2 ** 28 });
+  const env = cleanEnv({ GIT_OPTIONAL_LOCKS: '0', LANGUAGE: 'en' }); // what git writes is read: not translated
+  // The removal of a worktree or a branch stops with this process: left alone, it would go on in what a reopening makes there.
+  const [command, ...before] = args[1] === 'remove' || args.includes('-D') ? ['setpriv', '--pdeathsig', 'TERM', 'git'] : ['git'];
+  const done = spawnSync(command, [...before, '-C', target, ...args], { env, encoding: 'utf8', input, maxBuffer: 2 ** 28 });
   if (expected.includes(done.status)) return done;
   throw new Error(`git ${args.join(' ')} failed in ${target}: ${done.error?.message ?? done.stderr.trim()}`);
 }
@@ -73,7 +84,7 @@ export function loadAdapters() {
 
 const isWords = (value) => Array.isArray(value) && value.every((word) => typeof word === 'string' && word !== '');
 export const isList = (value) => isWords(value) && value.length > 0;
-const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords };
+const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords, documents: isWords };
 
 // Read at a commit, never in a worktree: a run must not be able to change what judges it.
 export function readProject(repo, commit) {
@@ -85,7 +96,8 @@ export function readProject(repo, commit) {
   for (const [key, value] of Object.entries(Object(test))) flat[`test.${key}`] = value;
   const unknown = Object.keys(flat).find((key) => !Object.hasOwn(PROJECT, key) || (key in project && key.includes('.')));
   if (unknown !== undefined) refuse('bad-project-file', `${where}: unknown key ${unknown}`);
-  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]));
+  // `documents`, what a framing may land, may be left out.
+  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]) && (key !== 'documents' || key in flat));
   if (wrong) refuse('bad-project-file', `${where}: ${wrong} must be a list of non-empty strings`);
   return project;
 }

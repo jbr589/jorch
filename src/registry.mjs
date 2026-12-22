@@ -4,7 +4,15 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Refusal, VERSION, refuse, stateDir } from './config.mjs';
+import { HOOKS, Refusal, VERSION, refuse, stateDir } from './config.mjs';
+import { seen, turnRuns } from './hold.mjs';
+
+// The time of the database, in milliseconds: the triggers give it, so that no caller can forget a time.
+const NOW = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+const stamp = (name, table, on, column, when = 'true') => `
+CREATE TRIGGER ${name} AFTER ${on} ON ${table} WHEN NEW.${column} IS NULL AND ${when} BEGIN
+  UPDATE ${table} SET ${column} = ${NOW} WHERE rowid = NEW.rowid;
+END;`;
 
 // One entry per schema version, applied in order. A released entry is never edited: the next version is a new entry.
 // Reservation: `holder` is a process as written by hold.mjs, `deadline` a time in milliseconds. `*_at` and `at` likewise.
@@ -90,6 +98,80 @@ CREATE TRIGGER session_closed AFTER UPDATE OF state ON session WHEN NEW.state = 
   UPDATE session SET holder = NULL, deadline = NULL WHERE address = NEW.address;
 END;
 `,
+  // SQLite cannot change a constraint: `gate` and `integration` are built again, with the same ids. The rename fails while a
+  // trigger names the table. Old rows get no time: the triggers that give them come last.
+  `
+DROP TRIGGER session_closed;
+CREATE TABLE gate_next (
+  id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES session, type TEXT NOT NULL
+    CHECK (type IN ('go', 'arbitration', 'green-light', 'acceptance', 'publication', 'closure')),
+  plan INTEGER REFERENCES plan, revision TEXT, -- null when it is not about a plan
+  target TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', -- never null: two nulls are distinct in a unique index
+  source TEXT NOT NULL DEFAULT 'question' CHECK (source IN ('question', 'free')), entry TEXT,
+  question TEXT NOT NULL, options TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'asked' CHECK (state IN ('asked', 'decided', 'lapsed')), answer TEXT, decision TEXT,
+  executed INTEGER NOT NULL DEFAULT 0 CHECK (executed IN (0, 1)), tool_use TEXT, note TEXT, decided_at INTEGER,
+  asks INTEGER NOT NULL DEFAULT 1, asked_at INTEGER
+) STRICT;
+INSERT INTO gate_next (id, session, type, plan, revision, target, question, options, state, answer, decision, executed,
+    tool_use, note, decided_at)
+  SELECT gate.id, session, type, plan, gate.revision, iif(type = 'go', name, session), question, options, gate.state, answer,
+    decision, executed, tool_use, note, decided_at FROM gate JOIN plan ON plan.id = plan;
+DROP TABLE gate;
+ALTER TABLE gate_next RENAME TO gate;
+CREATE UNIQUE INDEX one_open_gate ON gate (session, type, target, subject) WHERE state = 'asked';
+CREATE TABLE integration_next (
+  id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES session, run INTEGER REFERENCES run,
+  state TEXT NOT NULL DEFAULT 'requested'
+    CHECK (state IN ('requested', 'refused', 'prepared', 'integrated', 'pushed', 'reverted')),
+  holder TEXT, deadline INTEGER, head TEXT NOT NULL, expected TEXT, "merge" TEXT, evidence TEXT, at INTEGER
+) STRICT;
+INSERT INTO integration_next (id, session, run, state, holder, deadline, head, expected, "merge", evidence)
+  SELECT integration.id, session, run, state, holder, deadline, head, expected, "merge", evidence
+  FROM integration JOIN run ON run.id = run;
+DROP TABLE integration;
+ALTER TABLE integration_next RENAME TO integration;
+CREATE UNIQUE INDEX one_open_integration ON integration (session) WHERE state IN ('requested', 'prepared');
+ALTER TABLE session ADD need TEXT;
+ALTER TABLE session ADD gate INTEGER; -- the go of a need that its start has used
+ALTER TABLE session ADD started_by TEXT; -- H, or an address
+ALTER TABLE session ADD hooks INTEGER; -- see HOOKS
+ALTER TABLE session ADD listener TEXT; -- the process of its wait
+ALTER TABLE session ADD deaf_since INTEGER; -- when it was first seen idle without one
+ALTER TABLE session ADD turn_at INTEGER; -- its last sign of life
+ALTER TABLE session ADD dialog TEXT; -- JSON { tool, since }
+ALTER TABLE session ADD closed_at INTEGER;
+ALTER TABLE session ADD kept TEXT; -- what its reopening found of its worktree, which a failure leaves: all, or the branch
+ALTER TABLE task ADD started_at INTEGER;
+ALTER TABLE task ADD ended_at INTEGER;
+ALTER TABLE report ADD at INTEGER;
+ALTER TABLE notice ADD at INTEGER;
+ALTER TABLE notice ADD marks INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE notice ADD marked_at INTEGER;
+ALTER TABLE notice ADD mark_attempt INTEGER;
+ALTER TABLE notice ADD since INTEGER; -- start of its delays
+ALTER TABLE notice ADD signalled INTEGER NOT NULL DEFAULT 0 CHECK (signalled IN (0, 1));
+-- Whoever closes a session ends what lives with it: no caller can forget one of them. Nobody will read what was sent to it.
+CREATE TRIGGER session_closed AFTER UPDATE OF state ON session WHEN NEW.state = 'closed' BEGIN
+  UPDATE run SET live = 0 WHERE session = NEW.address;
+  UPDATE lease SET state = 'closed' WHERE session = NEW.address;
+  UPDATE gate SET state = 'lapsed' WHERE state = 'asked'
+    AND (session = NEW.address OR type = 'arbitration' AND target = NEW.address);
+  UPDATE notice SET handled = 1 WHERE recipient = NEW.address;
+  UPDATE session SET holder = NULL, deadline = NULL, closed_at = ifnull(closed_at, ${NOW}) WHERE address = NEW.address;
+END;
+CREATE TRIGGER plan_over AFTER UPDATE OF state ON plan WHEN NEW.state IN ('done', 'abandoned') BEGIN
+  UPDATE gate SET state = 'lapsed' WHERE plan = NEW.id AND type <> 'closure' AND state = 'asked'; END;
+${[
+    stamp('gate_asked', 'gate', 'INSERT', 'asked_at'),
+    stamp('task_started', 'task', 'UPDATE OF state', 'started_at', "NEW.state = 'running'"),
+    // A first failure is not the end: there is one more try.
+    stamp('task_ended', 'task', 'UPDATE OF state', 'ended_at', "(NEW.state = 'done' OR NEW.failures > 1)"),
+    stamp('integration_at', 'integration', 'INSERT', 'at'),
+    stamp('report_at', 'report', 'INSERT', 'at'),
+    stamp('notice_at', 'notice', 'INSERT', 'at'),
+  ].join('')}
+`,
 ];
 
 // Who acts: a session, with the attempt number its harness was given; else the human. TOOL is for what a rule decides alone.
@@ -98,7 +180,21 @@ export const caller = (env = process.env) =>
   env.JORCH_SESSION ? { session: env.JORCH_SESSION, attempt: Number(env.JORCH_ATTEMPT) } : { name: 'H' };
 
 // Only the human does these. A session may execute one of them when a decided gate says so.
-const HUMAN_ACTS = ['start', 'withdraw', 'abandon'];
+const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen'];
+
+// Every act that `write` knows, and every kind of notice. Both lists are published in docs/registry.md: any other name is a
+// defect.
+export const ACTS = [
+  ...HUMAN_ACTS, 'launch', 'resume', 'opening', 'claim', 'release', 'released', 'close', 'removing', 'removed', 'abandoned',
+  'ceiling', 'SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse', 'gate-ask', 'gate-answer', 'task-start',
+  'task-check', 'task-checked', 'task-failed', 'sign', 'integrate', 'prepared', 'integrated', 'merge-found',
+  'integration-refused', 'report', 'ack', 'decide', 'handled', 'observed', 'interactive', 'closure-needed', 'Interrupt',
+  'PermissionRequest', 'listen', 'deliver',
+];
+export const KINDS = [
+  'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
+  'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf',
+];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.
 export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 5000 } = {}) {
@@ -147,11 +243,18 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
 
   // The rights of a session, and what its act says by itself: its harness has started. The claim comes before the harness.
   function checkSession({ session, attempt }, act) {
-    const row = get('SELECT state, attempt FROM session WHERE address = ?', session);
+    const row = get('SELECT * FROM session WHERE address = ?', session);
     if (row?.attempt !== attempt) refuse('old-attempt', `${session} no longer acts under attempt ${attempt}`);
     if (row.state === 'closed') refuse('session-closed', `${session} is closed`);
+    if (!(row.hooks >= HOOKS)) {
+      const replace = `the human runs: jorch start ${row.repo} --permission-mode ${row.permission_mode} --replace`;
+      const out = row.type === 'orchestrator' ? replace : `close its window, then jorch resume ${session}`;
+      refuse('old-hooks', `${session} was started with hooks older than this version of jorch: ${out}`);
+    }
+    // What a waiting command does by itself is no sign of life: a turn whose end was lost would run again.
+    if (!['listen', 'deliver'].includes(act)) run('UPDATE session SET turn_at = ? WHERE address = ?', Date.now(), session);
     if (act === 'claim') return;
-    const started = "holder = NULL, deadline = NULL, state = iif(state = 'launched', 'active', state)";
+    const started = "holder = NULL, deadline = NULL, closed_at = NULL, state = iif(state = 'launched', 'active', state)";
     run(`UPDATE session SET ${started} WHERE address = ?`, session);
   }
 
@@ -164,6 +267,7 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
   // `fn(tx, event)` reads and writes through `tx`, and may fill `event.object` and `event.detail`. A refusal thrown by it, like
   // any error, leaves nothing. `gate`: the decided gate that this act executes.
   function write(actor, act, fn, { gate = null } = {}) {
+    if (!ACTS.includes(act)) throw new Error(`write knows no act ${act}`);
     db.exec('PRAGMA query_only = OFF');
     try {
       return transaction('BEGIN IMMEDIATE', () => {
@@ -204,8 +308,12 @@ export const newAddress = (tx) => `S${tx.get('SELECT count(*) + 1 AS n FROM sess
 
 // `recipient`: an address, or `S0` for the orchestrator, whoever it is. `next`: what its reader has to do.
 export function notify(tx, recipient, kind, object, what, next, attempt = null) {
-  const sql = 'INSERT INTO notice (recipient, kind, object, text, attempt) VALUES (?, ?, ?, ?, ?)';
-  tx.run(sql, recipient, kind, object, `${what}\nNext: ${next}`, attempt);
+  if (!KINDS.includes(kind)) throw new Error(`there is no kind of notice ${kind}`);
+  const holder = "SELECT session.* FROM lease JOIN session ON address = session WHERE lease.state = 'active'";
+  const to = recipient === 'S0' ? tx.get(holder) : tx.get('SELECT * FROM session WHERE address = ?', recipient);
+  const since = to && turnRuns(seen(to), Date.now()) ? null : Date.now(); // while a turn runs, its delays start at its end
+  const sql = 'INSERT INTO notice (recipient, kind, object, text, attempt, since) VALUES (?, ?, ?, ?, ?, ?)';
+  tx.run(sql, recipient, kind, object, `${what}\nNext: ${next}`, attempt, since);
 }
 
 // For the acts of the orchestrator, which the human may do too. `write` refuses the human where they may not.
@@ -215,11 +323,21 @@ export function checkOrchestrator(tx, { session, attempt }) {
   if (session && !tx.get(holder, session, attempt)) refuse('not-orchestrator', `${session} does not hold the lease`);
 }
 
+// What the session that acts works on: its live run; else what it owns without one, which has a `type` here, `run` if reopened.
+export function ownWork(tx, actor) {
+  const sql = `SELECT address AS session, type, repo, trunk FROM session JOIN repo ON repo.path = repo
+    WHERE address = ? AND type <> 'orchestrator' AND NOT EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1)`;
+  const own = tx.get(sql, actor.session ?? null);
+  return own ? { ...own, worktree: worktreeOf(tx, actor) } : ownRun(tx, actor);
+}
+
+const worktreeOf = (tx, { session }) => tx.get('SELECT * FROM worktree WHERE session = ?', session);
+
 // The live run of the session that acts: its row, with the name and the `file` of its plan, its repository, trunk and worktree.
 export function ownRun(tx, { session }) {
   if (!session) refuse('no-session', 'only the session of a run does this');
   const sql = `SELECT run.*, name, plan.path AS file, repo, trunk FROM run JOIN plan ON plan.id = plan
     JOIN repo ON repo.path = repo WHERE session = ? AND live = 1`;
   const run = tx.get(sql, session) ?? refuse('no-run', `${session} has no live run`);
-  return { ...run, worktree: tx.get('SELECT * FROM worktree WHERE session = ?', session) };
+  return { ...run, worktree: worktreeOf(tx, { session }) };
 }

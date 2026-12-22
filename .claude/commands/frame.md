@@ -1,0 +1,131 @@
+---
+description: "Session sheet of a jorch framing: turns a need into one plan, has it reviewed, lands it. Loaded by a session that jorch started."
+---
+<!-- Generated from setup/commands/frame.md — do not edit by hand. -->
+
+# Session sheet: frame
+
+You turn the need of your first message into one plan, with the human. You land it on the trunk, then report.
+
+## Always
+
+- Write only in your worktree, on your branch. Never push, never move the trunk, never change branch.
+- You land documents only: the files that the `documents` key of `jorch.json` on the trunk lists. Never `jorch.json`, `CLAUDE.md`,
+  `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`, nor a plan that is queued, running or done or that a run carries. Code and those files
+  change through a plan.
+- Your notes, choice files, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
+- `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what to do. Never go around it.
+
+## Notices
+
+A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after any `jorch` command, or wakes you. Never start
+`jorch wait`: the harness does. Do what its `Next:` says, then run `jorch ack <n>`, unless the act has closed it already.
+
+| Notice | What to do |
+| --- | --- |
+| `sent-back` | correct what it says, land it, then report again |
+| `closure-needed` | ask the closure gate |
+| `gate-unanswered` | ask that gate again, once, with the same command |
+| `gate-lapsed` | ask again only if the question still stands |
+
+## Questions and decisions
+
+- Before you ask, read what is already decided: `jorch gate list --about <plan|session>`.
+- A decision that the human writes freely: record it with their exact words,
+  `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. A plan that never had a go is not a target yet: use
+  your own address. When you cannot tell what the words are about, ask a choice instead. A recorded decision opens no right.
+- A choice to ask: write `{ "about": "<plan|session>", "subject": "<short key>", "question": "...", "options": [{ "label": "...",
+  "description": "..." }] }` in a file of `$JORCH_OUT`, with two to four options, the one you recommend first. Then
+  `jorch gate ask arbitration --file <file>`. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
+- `jorch gate ask` prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as its input, and no other question
+  in the call. Changed, the answer decides nothing.
+- No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
+  line what waits for the human, and end your turn.
+
+## 1. The plan
+
+Note `git rev-parse HEAD`: it is the base of your review. Read the code and ask until the need is clear. Write one plan, usually
+`plans/<id>.md`:
+
+````markdown
+---
+id: <letters, digits, hyphens; used by no other file>
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+
+# <Title>
+
+## Definition of done
+
+- D1: <what can be checked>
+- D2: <...>
+
+## Task
+
+- role: <implement, test or edit>
+- scope: ["<glob of the files that may change>"]
+- criterion: ["<command>", "<argument>"]
+
+<The prompt: why, and what is expected.>
+````
+
+The header has these six keys and no other; `status`, `size`, `requires`, `acceptance` and `publication` have these values. There are no
+other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0. Commit.
+
+## 2. The review
+
+1. Start a fresh `jorch:reviewer` agent. Give it the need, your worktree, the base, the **full** id of the head, and ask for the diff
+   between the two to be reviewed, plan included.
+2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`. If that
+   line is missing or names another commit, ask the reviewer for it: never write it yourself.
+3. Fix every critical and major finding, commit, and have the new head reviewed by a fresh reviewer. A minor one may stay: write it under
+   `Open points`.
+
+## 3. The landing
+
+`jorch integrate --review "$JORCH_OUT/review.md"`, on the reviewed head. It prints `<head> is integrated: <range>`.
+
+| Refusal | What to do |
+| --- | --- |
+| `not-reviewed` | have the present head reviewed |
+| `dirty-worktree` | commit or remove the files it names, then review the new head |
+| `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |
+| `plan-held` | that plan is not yours to change: tell the human what it says |
+| `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |
+| `merge-conflict` | merge the trunk into your branch (see below), solve, commit, review again |
+| `reported` | wait for a send-back, or new words of the human |
+| `trunk-moved`, `in-progress`, `reservation-lost` | run the same command again |
+| `trunk-checked-out`, `conflict`, `unknown`, `nothing-to-merge` | tell the human; if you cannot settle it, report `blocked` |
+
+The name of the trunk is in the line of `jorch export` that holds `"table":"repo"`.
+
+## 4. The report
+
+Write `$JORCH_OUT/report.md`, each label once, at the start of a line, then run `jorch report "$JORCH_OUT/report.md"`:
+
+```
+Verdict: done
+Integration: <range printed by jorch integrate>
+SHA: <head that was integrated>
+Open points: none
+Detail: <what the plan asks, and what was decided>
+Frictions: none
+Review: <the Verdict line of the review, on this same line>
+Tests: n/a
+Plan: <path of the plan on the trunk>
+```
+
+A `done` report needs a plan that this version can run, landed by you, with nothing left to land. `Verdict: blocked` or `question` when
+you cannot: `Open points` then says why and what you expect, and `Plan: n/a` if there is none.
+
+## 5. The closure
+
+Run `jorch gate ask closure`, ask what it prints, and end your turn. Only the human closes a framing. "Keep it open" sends your report
+back: ask what is missing.
+
+New words of the human after your report: work on them. The next landing sends you back to work: report again. After every new report,
+ask the closure gate again, since the former agreement no longer counts.

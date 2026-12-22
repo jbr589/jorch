@@ -1,4 +1,4 @@
-import { PROJECT, makeRepo } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,6 @@ import { git as gitIn } from '../src/config.mjs';
 import { answer, ask } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { readJunit } from '../src/integrate.mjs';
-import { TOOL } from '../src/registry.mjs';
 
 const planText = (criterion = ['true']) => `---
 id: hello
@@ -47,7 +46,7 @@ function setUp(t, files = {}, criterion) {
   const made = makeRepo(t, { 'p.md': planText(criterion), 'code.js': '1\n', 'test/old.test.mjs': GREEN, ...files });
   const { git, repo, state, root } = made;
   const registry = made.registry();
-  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const base = git('rev-parse', 'dev');
   const revision = git('rev-parse', 'dev:p.md');
   mkdirSync(join(state, 'worktrees'));
@@ -98,7 +97,7 @@ function setUp(t, files = {}, criterion) {
 const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
 function refused(result, code) {
   assert.equal(result.code, 3, result.stderr || result.stdout);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
 }
 const last = (made) => made.rows().at(-1);
 
@@ -130,9 +129,11 @@ test('the work lands as the merge that was tested, with its evidence; asked agai
   const made = setUp(t);
   const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
   const first = ok(await made.integrate());
-  const { merge, evidence, ...row } = last(made);
+  const { merge, evidence, at, ...row } = last(made);
+  assert.ok(at);
   assert.equal(first.stdout, `${head} is integrated: ${made.base}..${merge}\n`);
-  assert.deepEqual(row, { id: 1, run: 1, state: 'integrated', holder: null, deadline: null, head, expected: made.base });
+  const done = { state: 'integrated', holder: null, deadline: null, head, expected: made.base };
+  assert.deepEqual(row, { id: 1, session: 'S1', run: 1, ...done });
   assert.deepEqual(evidence, {
     review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` },
     tests: { files: ['test/new.test.mjs'], ran: 1 },
@@ -158,8 +159,9 @@ test('killed before or after the landing, asked again: one merge, same range, re
       assert.deepEqual([made.merges(), made.dev(), made.rows().length], [1, merge, 1]);
       assert.equal(last(made).evidence.tests.ran, 1);
       assert.equal(ok(await made.integrate()).stdout, answer);
-      const events = made.registry.get("SELECT count(*) AS n FROM event WHERE act = 'integrated'");
-      assert.equal(events.n, 1);
+      // Landing a merge and recording one found on the trunk are two acts.
+      const events = made.registry.all("SELECT act FROM event WHERE act IN ('integrated', 'merge-found')");
+      assert.deepEqual(events.map(({ act }) => act), [landed ? 'merge-found' : 'integrated']);
     });
   }
 });
@@ -645,4 +647,125 @@ test('tests that never end are killed while the reservation holds: refused, and 
   assert.match(result.stderr, /\(SIGKILL, out of time\)/);
   assert.equal(made.dev(), made.base);
   assert.deepEqual([last(made).state, last(made).holder], ['refused', null]);
+});
+
+// A framing `S2` beside the run `S1` of the plan `hello`: a worktree from the trunk, no run, and a list of documents on the trunk
+// that is wide enough to show what is refused whatever it says.
+const DOCUMENTS = ['**/*.md', '.claude/**', 'jorch.json'];
+function framing(t, files = {}, documents = DOCUMENTS, type = 'framing') {
+  const made = setUp(t, { 'jorch.json': project({ prepare: ['false'], ...(documents && { documents }) }), ...files });
+  const path = join(realpathSync(made.state), 'worktrees', 'S2');
+  createWorktree(made.repo, { path, branch: 'S2', base: made.base });
+  made.fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S2', 'IDEA', ?, ?, 'active', 1)", made.repo, type);
+  made.fixture("INSERT INTO worktree (session, path, branch, base, state) VALUES ('S2', ?, 'S2', ?, 'owned')", path, made.base);
+  return {
+    ...{ ...made, path },
+    // Committed and reviewed, nothing else: a framing has no task.
+    ready(changes) {
+      for (const [name, text] of Object.entries(changes)) {
+        mkdirSync(dirname(join(path, name)), { recursive: true });
+        if (text === null) rmSync(join(path, name));
+        else writeFileSync(join(path, name), text);
+      }
+      gitIn(path, ['add', '-A']);
+      gitIn(path, ['commit', '-q', '-m', 'work']);
+      const head = commitOf(path, 'HEAD');
+      made.judge(head);
+      return head;
+    },
+    integrate: (env = {}) => made.integrate({ JORCH_SESSION: 'S2', ...env }),
+  };
+}
+
+test('a framing lands its documents on the review alone: no go, no task, no preparation, no test', async (t) => {
+  const made = framing(t);
+  const head = made.ready({ 'docs/plans/new.md': planText(), 'docs/spec/model.md': 'x\n' });
+  ok(await made.integrate());
+  const { session, run, state, merge, evidence } = last(made);
+  assert.deepEqual([session, run, state, merge], ['S2', null, 'integrated', made.dev()]);
+  assert.deepEqual(evidence, { review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` } });
+  assert.match(made.git('show', '-s', '--format=%B', merge), /^Merge session S2\n\nJorch-Session: S2\nJorch-Attempt: 1$/);
+});
+
+test('one file that a framing may not land refuses the whole range, and is named', async (t) => {
+  const made = framing(t, { 'docs/tool.md': 'x\n' });
+  const cases = [
+    ['not-a-document', 'test/host/h.test.mjs'], // of notCode in a real project, and still no document
+    ['not-a-document', 'docs/tool.sh'],
+    ['not-a-document', 'code.js', { 'code.js': null, 'docs/code.md': '1\n' }], // a rename shows its two names
+    ['rules-file', 'jorch.json', { 'jorch.json': project({ documents: ['**'] }) }],
+    ...['CLAUDE.md', 'docs/CLAUDE.md', 'docs/claude.MD', 'CLAUDE.local.md', 'a/AGENTS.md', '.claude/commands/run.md', 'a/.claude/x.md']
+      .map((file) => ['rules-file', file]),
+  ];
+  for (const [code, file, changes = { [file]: 'x\n' }] of cases) {
+    gitIn(made.path, ['reset', '-q', '--hard', made.base]);
+    made.ready({ 'docs/fine.md': 'x\n', ...changes });
+    const result = await made.integrate();
+    refused(result, code);
+    assert.ok(result.stderr.includes(file), `${file}: ${result.stderr}`);
+    assert.equal(made.dev(), made.base, file);
+    assert.deepEqual([last(made).state, last(made).evidence.code], ['refused', code]);
+  }
+});
+
+test('the documents are those of the trunk; without them a framing lands nothing', async (t) => {
+  const made = framing(t, {}, null);
+  made.ready({ 'docs/a.md': 'a\n', 'jorch.json': project({ documents: ['**'] }) });
+  const result = await made.integrate();
+  refused(result, 'no-documents');
+  assert.match(result.stderr, /documents/);
+  assert.equal(made.dev(), made.base);
+});
+
+test('a framing never changes a plan that has a go, is done, or that a live run carries', async (t) => {
+  const made = framing(t);
+  const edit = () => made.ready({ 'p.md': `${readFileSync(join(made.path, 'p.md'), 'utf8')}More.\n` });
+  edit(); // S1 runs it
+  for (const state of ['running', 'no go']) { // the second: its go was withdrawn before
+    made.fixture('UPDATE plan SET state = ?', state);
+    refused(await made.integrate(), 'plan-held');
+  }
+  made.fixture('UPDATE run SET live = 0');
+  for (const state of ['queued', 'done']) {
+    made.fixture('UPDATE plan SET state = ?', state);
+    refused(await made.integrate(), 'plan-held');
+  }
+  assert.equal(made.dev(), made.base);
+  made.fixture("UPDATE plan SET state = 'no go'");
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('a go given while a framing lands a change of that plan: nothing lands', async (t) => {
+  const made = framing(t);
+  made.fixture("UPDATE plan SET state = 'no go'");
+  made.fixture('UPDATE run SET live = 0');
+  made.ready({ 'p.md': 'other\n' });
+  const sql = "UPDATE plan SET state = 'queued'";
+  const give = `new (require('node:sqlite').DatabaseSync)('${join(made.state, 'registry.db')}').exec(\\"${sql}\\")`;
+  refused(await made.integrate(fakeGit(made, 'commit-tree', `GIT || exit 1\nnode -e "${give}"\nexit 0`)), 'plan-held');
+  assert.deepEqual([made.dev(), last(made).state], [made.base, 'refused']);
+});
+
+test('a framing killed before or after the landing, asked again: one merge', async (t) => {
+  for (const [when, lines] of [['before', 'kill -9 $PPID; exit 1'], ['after', 'GIT; kill -9 $PPID; exit 0']]) {
+    await t.test(when, async (t) => {
+      const made = framing(t);
+      made.ready({ 'docs/a.md': 'a\n' });
+      assert.equal((await made.integrate(fakeGit(made, 'update-ref', lines))).signal, 'SIGKILL');
+      ok(await made.integrate());
+      assert.deepEqual([made.merges(), made.rows().length, last(made).state, made.dev()], [1, 1, 'integrated', last(made).merge]);
+    });
+  }
+});
+
+test('a talk lands nothing, not even a document; nor does the session of a run whose run is over', async (t) => {
+  const made = framing(t, {}, DOCUMENTS, 'talk');
+  made.ready({ 'docs/a.md': 'a\n' });
+  const result = await made.integrate();
+  refused(result, 'talk-lands-nothing');
+  assert.match(result.stderr, /framing/);
+  made.fixture('UPDATE run SET live = 0');
+  refused(await made.integrate({ JORCH_SESSION: 'S1' }), 'no-run');
+  assert.deepEqual([made.rows(), made.dev()], [[], made.base]);
 });

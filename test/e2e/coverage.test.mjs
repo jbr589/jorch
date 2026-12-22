@@ -1,4 +1,4 @@
-// Criterion 11: the table of docs/coverage.md names every failure class of this increment, and tests that exist, run and pass.
+// The table of docs/coverage.md names every failure class of the increments so far, and tests that exist, run and pass.
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,8 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1.
-const CLASSES = { F1: 'full', F2: 'partial', F5: 'partial', F14: 'partial', F16: 'partial', F17: 'full', F18: 'full' };
+// As docs/spec/increments.md declares them for increment 1 and version 2a.
+const CLASSES = {
+  ...{ F1: 'full', F2: 'partial', F3: 'partial', F5: 'partial', F6: 'partial', F11: 'full', F13: 'partial' },
+  ...{ F14: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
+};
 
 const text = readFileSync(`${ROOT}docs/coverage.md`, 'utf8');
 const rows = [...text.matchAll(/^\| (F\d+) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);

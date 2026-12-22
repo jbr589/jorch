@@ -1,15 +1,19 @@
 # Coverage of the failure classes
 
-The [scenarios](spec/scenarios.md) list 18 classes of failure. This version carries the seven below. **Full**: the tests show
+The [scenarios](spec/scenarios.md) list 18 classes of failure. This version carries the eleven below. **Full**: the tests show
 the whole expected outcome, for the acts that go through jorch. **Partial**: the rest comes with a later
 [increment](spec/increments.md), or stays out by design. The test suite fails if a test named here is missing, skipped or
 red.
 
 | Class | Failure | Coverage | Tests | Missing |
 | --- | --- | --- | --- | --- |
-| F1 | A session closes while the human still works in it | full | `test/e2e/closure.test.mjs: once the human has written, only their closure gate closes, given on the last report`, `test/e2e/closure.test.mjs: each origin that is not the machine forbids the closure, and ends the agreement given before it` | nothing |
-| F2 | A session resumed by hand is lost for the others | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | a closed session cannot be opened again, a harness resumed without jorch is not attached again, and there are no messages yet |
-| F5 | A talk closes on a relayed request | partial | `test/e2e/closure.test.mjs: a message that asks to close closes nothing, and what the machine writes leaves the closure to the orchestrator` | shown on a run only: the `talk` session does not exist yet |
+| F1 | A session closes while the human still works in it | full | `test/e2e/closure.test.mjs: once the human has written, only their closure gate closes, given on the last report`, `test/e2e/closure.test.mjs: each origin that is not the machine forbids the closure, and ends the agreement given before it`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate` | nothing |
+| F2 | A session resumed by hand is lost for the others | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/reopen.test.mjs: a closed run is made again from its merge, and reports and closes like a talk`, `test/e2e/reopen.test.mjs: a reopened run whose plan another session carries changes neither that plan nor its go` | a harness resumed by hand is refused, not attached again; the session that is reopened has no request to send yet |
+| F3 | A finished session is never closed because it never reported | partial | `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled` | the orchestrator is told of the silence, but cannot yet ask for the report by a request that stays open until answered |
+| F5 | A talk closes on a relayed request | partial | `test/e2e/closure.test.mjs: a message that asks to close closes nothing, and what the machine writes leaves the closure to the orchestrator`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was` | there is no request yet: the relayed yes is shown with a message written in the conversation |
+| F6 | A message or a report never reaches the orchestrator, or a question is missed | partial | `test/e2e/delivery.test.mjs: an item is given at work, again 10 minutes after the turn, never a third time, and signalled once`, `test/e2e/delivery.test.mjs: an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness`, `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled` | requests, and the signal of their deadline, come with the next version |
+| F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
+| F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
 | F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. An empty test suite can pass for a test: see Integration below |
 | F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota |
 | F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
@@ -25,14 +29,21 @@ None of these merges work twice. Two of them can lose work: they say so.
 
 - A launcher killed while git creates the worktree: git goes on alone. If it ends after the next launch has cleared the
   failed start, a folder and a branch stay that jorch no longer knows. Nothing runs there. Remove them by hand, with
-  `git worktree remove <path>`, then `git branch -D <Sn>`.
+  `git worktree remove <path>`, then `git branch -D <Sn>`. Never so for a session that was reopened: its branch may hold
+  commits that never landed. `jorch reopen` is refused as long as that git fills the folder. If it was killed too, the
+  folder is only a part of the work: `git worktree remove -f -f <path>`, and the reopening makes it again.
+- `jorch` and git killed together while git creates the worktree: git may leave the folder locked, and jorch cannot remove
+  it. The orchestrator is told that it is kept, and `git worktree remove -f -f <path>` removes it.
 
 **Conversation**
 
 - Words typed at the very moment when the harness dies, before it writes them, are lost, and do not stop a closure.
 - A new conversation in the same window is not seen if every one of its hooks is lost. Each hook waits 25 seconds for the
   registry.
-- If the hook that tells of a turn ended by an error is lost, nobody is told, and the session stays silent.
+- If the hook that tells of a turn ended by an error is lost, the orchestrator is only told after two hours that the session
+  stays silent.
+- A permission or a question that still waits may be hidden by what a call made in parallel writes in the conversation: it is
+  then no longer shown as waiting.
 - A hook of the user that answers a question of jorch and writes the field `annotations` itself passes for the human.
 
 **Task**
@@ -64,9 +75,16 @@ None of these merges work twice. Two of them can lose work: they say so.
 - `jorch ack` accepts the current report, even if the session has filed it after you read the former one. Compare the version
   that it prints.
 
+**Framing**
+
+- A framing is kept from the rules by their paths only. A file that `CLAUDE.md` imports, or that a link of the trunk reaches
+  from such a path (`CLAUDE.md` itself, or `.claude/skills`, as a link to a folder of `docs/`), is landed like any document
+  when `documents` lists it. The review has to see it.
+
 **Closure**
 
-- Work can be lost here: the files that git ignores in the worktree of a run are removed with it, without a word. A worktree
+- Work can be lost here: the files that git ignores in the worktree of a run, a talk or a framing are removed with it,
+  without a word. A worktree
   nested in an ignored folder, in `.claude/worktrees/` for example, goes that way with its files not committed.
 - A line of a conversation that cannot be read, cut by the death of the harness for example, or a conversation whose file
   is gone, counts as newer than any agreement: no closure is accepted, and the refusal sends the human to `jorch abandon <Sn>`.

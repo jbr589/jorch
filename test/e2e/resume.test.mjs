@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 
-const seen = async (project) => /^S2 HELLO: (.*)$/m.exec(ok(await project.O.jorch('status')).stdout)[1];
+const seen = async (project) => /^S2 HELLO: (.*)$/m.exec(ok(await project.H('status')).stdout)[1]; // the human looks: nothing is given to O
 
 // A run with a commit and a file in no commit, whose harness has died.
 async function killed(t) {
@@ -29,7 +29,7 @@ test('killed with files not committed: resumed at the same address and place, no
   const { O, S, fake, log } = project;
   const size = statSync(log).size;
   await until('the detached child still writes', () => statSync(log).size > size);
-  assert.match(ok(await O.jorch('wait', '--handled', '1')).stdout, /interrupted S2\n[^]*\nNext: jorch resume S2\n/);
+  assert.match(ok(await O.jorch('wait')).stdout, /interrupted S2\n[^]*\nNext: jorch resume S2\n/);
   assert.match(ok(await O.jorch('resume', 'S2')).stdout, /^S2 goes on/);
   const written = readFileSync(log, 'utf8');
   project.kept();

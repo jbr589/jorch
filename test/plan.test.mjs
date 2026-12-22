@@ -1,8 +1,8 @@
-import { makeRepo } from './helpers/repo.mjs';
+import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { TOOL, caller } from '../src/registry.mjs';
+import { caller } from '../src/registry.mjs';
 import { ask } from '../src/gates.mjs';
 import { findPlan, planAt, readPlan, revisionOf } from '../src/plan.mjs';
 
@@ -134,7 +134,7 @@ test('each thing outside the profile has its own refusal, and a mistake of forma
   const files = Object.fromEntries(cases.map(([, , text], index) => [`${index}.md`, text]));
   const { repo, registry: open } = makeRepo(t, { ...files, 'good.md': PLAN });
   const registry = open();
-  registry.write(TOOL, 'fixture', (tx) => {
+  seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
     tx.run("INSERT INTO session (address, name, repo, type, attempt) VALUES ('S1', 'MAIN', ?, 'orchestrator', 1)", repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
@@ -152,7 +152,7 @@ test('each thing outside the profile has its own refusal, and a mistake of forma
 
 test('a plan of the registry is found by its id or by its path', (t) => {
   const registry = makeRepo(t).registry();
-  registry.write(TOOL, 'fixture', (tx) => {
+  seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES ('/r', 'dev'), ('/s', 'dev')");
     tx.run("INSERT INTO plan (repo, name, path) VALUES ('/r', 'P', 'p.md'), ('/r', 'Q', 'q.md'), ('/s', 'Q', 'other.md')");
   });
@@ -162,7 +162,7 @@ test('a plan of the registry is found by its id or by its path', (t) => {
   assert.throws(() => findPlan(registry, 'Q'), refused('ambiguous-plan'));
   // The repository of the last orchestrator comes first, also once its lease is over; a plan of another one is still found.
   for (const [address, repo, path] of [['S1', '/s', 'other.md'], ['S2', '/r', 'q.md']]) {
-    registry.write(TOOL, 'fixture', (tx) => {
+    seed(registry, (tx) => {
       tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'MAIN', ?, 'orchestrator')", address, repo);
       tx.run("INSERT INTO lease (session, state) VALUES (?, 'closed')", address);
     });

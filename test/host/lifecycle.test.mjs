@@ -1,6 +1,6 @@
 // The real commands on the real Claude Code, tmux and systemd: npm run check:host, on a workstation only. A window killed with work
 // that is not committed, and what the resume finds.
-import { makeRepo } from '../helpers/repo.mjs';
+import { makeRepo, seed } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,6 @@ import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
 import { observedState } from '../../src/launch.mjs';
-import { TOOL } from '../../src/registry.mjs';
 
 const PLAN = `---
 id: hello
@@ -49,7 +48,7 @@ test('a window killed with files not committed: resumed at the same place, the f
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const screen = () => tmux('capture-pane', '-p');
   const row = (address = 'S2') => registry.get('SELECT * FROM session WHERE address = ?', address);
-  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const ok = ({ code, stderr, stdout }) => assert.equal(code, 0, `${stderr}\n${screen()}`) ?? stdout;
   try {
     // Trust is asked once, in the main checkout, and answered by the human, here the test.
@@ -58,7 +57,7 @@ test('a window killed with files not committed: resumed at the same place, the f
     fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
     fixture("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
     fixture("INSERT INTO lease (session) VALUES ('S1')");
-    const main = registry.write(TOOL, 'fixture', (tx) => take(tx, 'session', 'S1', CHECK_DELAY));
+    const main = seed(registry, (tx) => take(tx, 'session', 'S1', CHECK_DELAY));
     adapters.open(registry, main, { cwd: repo, prompt: 'Use no tool. Answer with the single word ok.' });
     await until('the trust question', () => /Yes, I trust/.test(screen()), screen);
     for (let round = 0; round < 20 && /Yes, I trust/.test(screen()); round++) {

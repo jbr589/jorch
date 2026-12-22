@@ -1,7 +1,7 @@
 // Everything jorch does to a repository. This module knows nothing of the registry: callers pass the values of its rows.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { CHECK_DELAY, cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
 import { identity, isAlive } from './hold.mjs';
@@ -21,11 +21,15 @@ const worktrees = (repo) =>
     .filter(Boolean)
     .map((entry) => {
       const value = (key) => new RegExp(`(?:^|\0)${key} ([^\0]*)`).exec(entry)?.[1];
-      return { path: value('worktree'), head: value('HEAD'), branch: value('branch')?.replace('refs/heads/', '') };
+      const [path, branch] = [value('worktree'), value('branch')?.replace('refs/heads/', '')];
+      return { path, head: value('HEAD'), branch, making: value('locked') === 'initializing' }; // a git still fills the folder
     });
+export const isMaking = (repo, path) => worktrees(repo).some((one) => one.path === path && one.making);
 
-export const createWorktree = (repo, { path, branch, base }) =>
-  git(repo, ['worktree', 'add', '--quiet', '-b', branch, path, base]);
+// `--force` where git still records a worktree whose folder the human has deleted: else it refuses to make it again.
+export const createWorktree = (repo, { path, branch, base }, kept) =>
+  git(repo, ['worktree', 'add', '--quiet', ...(worktrees(repo).some((one) => one.path === path) ? ['--force'] : []),
+    ...(kept === 'branch' ? [path, branch] : ['-b', branch, path, base])]);
 
 export function observeWorktree({ repo, path, branch }) {
   const entry = worktrees(repo).find((one) => one.path === path);
@@ -108,23 +112,25 @@ export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
   return { files, commits };
 }
 
-export function nothingInFlight(repo, row, trunk) {
-  const { files, commits } = inFlight(repo, row, trunk);
+// `keepBranch`: its commits stay with it, and only those of a submodule would be lost.
+export function nothingInFlight(repo, row, trunk, keepBranch) {
+  const { files, commits: all } = inFlight(repo, row, trunk);
+  const commits = keepBranch ? all.filter((commit) => commit.includes(' in ')) : all;
   if (files.length) refuse('in-flight', `files not committed in ${row.path}: ${files.join(', ')}`);
   if (commits.length) refuse('in-flight', `commits of ${row.branch} missing from ${trunk}, or on no remote: ${commits.join(', ')}`);
 }
 
 // Worktree first, then branch. Called again after a crash, it does what is left. `--force` destroys the repositories of its
 // submodules: git alone refuses any worktree that has one, and the check that allows it is the one made here.
-export function removeWorktree(repo, { path, branch, state }, trunk) {
+export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch) {
   if (state !== 'owned' && state !== 'removing') refuse('not-owned', `${path} is not recorded as owned`);
   // Git may have been stopped once it had deleted its own file there: put back, it lets git tell what else is left.
   const [link, [kept]] = [join(path, '.git'), keptFolders(repo, path)];
   if (state === 'removing' && kept && existsSync(path) && !existsSync(link)) writeFileSync(link, `gitdir: ${kept}\n`);
   if (existsSync(path)) assertOwned({ path, branch, state: 'owned' });
-  nothingInFlight(repo, { path, branch, state }, trunk);
+  nothingInFlight(repo, { path, branch, state }, trunk, keepBranch);
   if (worktrees(repo).some((one) => one.path === path)) git(repo, ['worktree', 'remove', '--force', path]);
-  if (commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);
+  if (!keepBranch && commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);
 }
 
 // Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
@@ -161,9 +167,11 @@ function discard(repo, folder) {
 
 function discardLeftovers(checkouts) {
   for (const name of readdirSync(checkouts)) {
-    const owner = tryOr(() => JSON.parse(readFileSync(join(checkouts, name, 'owner.json'), 'utf8')), null);
-    // Without an owner, it is being created or removed right now.
-    if (owner && !isAlive(owner.process)) discard(owner.repo, join(checkouts, name));
+    const folder = join(checkouts, name);
+    const owner = tryOr(() => JSON.parse(readFileSync(join(folder, 'owner.json'), 'utf8')), null);
+    // Without an owner, it is being created or removed right now, unless that was long ago: then nothing more comes.
+    if (owner && !isAlive(owner.process)) discard(owner.repo, folder);
+    else if (!owner) tryOr(() => Date.now() - statSync(folder).mtimeMs > 3_600_000 && rmSync(folder, { recursive: true }), null);
   }
 }
 
@@ -191,14 +199,15 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
 }
 
 // Creates the merge commit and returns it. No reference moves and no checkout is touched.
-export function prepareMerge({ repo, expected, head, run, attempt }) {
+export function prepareMerge({ repo, expected, head, run, session, attempt }) {
   const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', expected, head];
   const { status, stdout } = runGit(repo, args, [0, 1]);
   const [tree, ...files] = stdout.split('\0').filter(Boolean);
   if (status === 1) refuse('merge-conflict', `${head} conflicts with the trunk in: ${files.join(', ')}`);
   // True of a head without work, already merged, or whose changes came by another commit: git would make an empty merge.
   if (tree === git(repo, ['rev-parse', `${expected}^{tree}`])) refuse('nothing-to-merge', `${head} brings nothing to the trunk`);
-  const message = `Merge run ${run}\n\nJorch-Run: ${run}\nJorch-Attempt: ${attempt}\n`;
+  const [of, id] = run ? ['Run', run] : ['Session', session]; // a framing has no run
+  const message = `Merge ${of.toLowerCase()} ${id}\n\nJorch-${of}: ${id}\nJorch-Attempt: ${attempt}\n`;
   return git(repo, ['commit-tree', tree, '-p', expected, '-p', head, '-F', '-'], message);
 }
 

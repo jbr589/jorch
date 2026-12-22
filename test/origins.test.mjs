@@ -1,10 +1,11 @@
 // Who wrote in a session, on synthetic transcripts: same form of rows as the harness, none of its lines.
-import './helpers/repo.mjs';
+import { tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fingerprint, whoWrote } from '../src/harness/claude-code.mjs';
+import { callerConversation, fingerprint, humanSaid, whoWrote } from '../src/harness/claude-code.mjs';
 
 const folder = new URL('./fixtures/transcripts/', import.meta.url);
 const file = (name) => fileURLToPath(new URL(`${name}.jsonl`, folder));
@@ -90,4 +91,57 @@ test('what has no readable time counts, whatever the time given', () => {
   const late = (name) => whoWrote([file(name)], [PROMPT], [], Date.now());
   const names = ['started', 'typed', 'left-in-queue', 'broken-line', 'absent'];
   assert.deepEqual(names.map(late), ['machine-only', 'human', 'unknown', 'unknown', 'unknown']);
+});
+
+const at = (minute) => `2000-01-01T10:0${minute}:00.000Z`;
+const user = (minute, content, rest = { origin: { kind: 'human' } }) =>
+  ({ type: 'user', timestamp: at(minute), message: { role: 'user', content }, ...rest });
+const answer = (minute, value, source = 'user_temporary', question = 'Shall I drop it?') => ({
+  ...user(minute, [{ type: 'tool_result', tool_use_id: 'toolu_q', content: `answered: ${question}` }], {}),
+  toolUseResult: { questions: [{ question, options: [{ label: 'drop it' }] }], answers: { [question]: value }, annotations: {} },
+  permissionDecision: { decision: 'accept', source },
+});
+
+function said(t, rows, words = 'drop it') {
+  const path = join(tempDir(t), 'c.jsonl');
+  writeFileSync(path, rows.map((row) => (typeof row === 'string' ? row : JSON.stringify(row))).join('\n'));
+  return humanSaid([path, '/absent'], [fingerprint('Follow the plan: drop it.')], words);
+}
+
+test('nothing but the words of the human: no machine, no prompt of jorch, no question, no answer of a hook', (t) => {
+  const rows = [
+    user(0, 'Follow the plan: drop it.'), // signed as the human, sent by jorch
+    user(1, 'drop it', { origin: { kind: 'task-notification' } }),
+    user(2, 'drop it', {}),
+    user(3, 'drop it', { isCompactSummary: true, origin: { kind: 'human' } }),
+    { type: 'queue-operation', operation: 'enqueue', timestamp: at(4), content: 'drop it' },
+    answer(5, 'No'),
+    answer(6, 'drop it', 'hook'),
+    answer(7, 'drop it', null),
+    '{ broken "drop it"',
+    { type: 'assistant', timestamp: at(8), message: { content: 'drop it' } },
+  ];
+  assert.equal(said(t, rows), null);
+  assert.equal(said(t, [user(0, 'anything')], ''), null);
+});
+
+test('the whole latest entry that holds the words comes back, with its time', (t) => {
+  const time = (minute) => Date.parse(at(minute));
+  assert.deepEqual(said(t, [user(1, 'do not drop it')]), { text: 'do not drop it', at: time(1) });
+  assert.deepEqual(said(t, [user(1, 'drop it'), user(2, 'no, do not drop it'), user(3, 'fine')]).text, 'no, do not drop it');
+  assert.deepEqual(said(t, [user(1, 'drop it'), answer(2, 'yes, drop it')]), { text: 'yes, drop it', at: time(2) });
+  const queued = { type: 'attachment', timestamp: at(3) };
+  queued.attachment = { type: 'queued_command', prompt: 'drop it now', origin: { kind: 'human' } };
+  assert.equal(said(t, [queued]).text, 'drop it now');
+  // The same prompt typed again is the human.
+  assert.equal(said(t, [user(1, 'Follow the plan: drop it.'), user(2, 'Follow the plan: drop it.')]).at, time(2));
+});
+
+test('the conversation of the caller is the one that the harness gives to its commands', (t) => {
+  const former = process.env.CLAUDE_CODE_SESSION_ID;
+  t.after(() => (former === undefined ? delete process.env.CLAUDE_CODE_SESSION_ID : (process.env.CLAUDE_CODE_SESSION_ID = former)));
+  process.env.CLAUDE_CODE_SESSION_ID = 'abc';
+  assert.equal(callerConversation(), 'abc');
+  delete process.env.CLAUDE_CODE_SESSION_ID;
+  assert.equal(callerConversation(), null);
 });

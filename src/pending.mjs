@@ -1,0 +1,182 @@
+// The items that wait for somebody (rows of `notice`): what is due for each, how it reaches its session, what T says when not.
+import { DELIVERY_DELAY, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr } from './config.mjs';
+import { MINE, isAlive, turnRuns } from './hold.mjs';
+import { looked, observedState } from './launch.mjs';
+import { TOOL, caller, notify, openRegistry } from './registry.mjs';
+
+// What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
+const SIGNALS = ['late', 'silent', 'deaf'];
+const { dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
+
+// What is due at `now` for an item, among `deliver`, `again` and `signal`; `session` is the one of its recipient, as `seen`
+// gives it, or undefined when nobody holds the role. Pure.
+export function due(item, session, now) {
+  if (item.recipient === 'H' || item.handled) return []; // the human is shown, never given
+  const running = Boolean(session) && turnRuns(session, now);
+  const marks = session && item.mark_attempt === session.attempt ? item.marks : 0; // of an old attempt, they do not count
+  if (marks && running) return []; // at work on it, however long the turn
+  // Null: in a turn, its end will start the delays. Without it, that end was never told: from the last mark, else the creation.
+  const start = item.since ?? (running ? null : item.marked_at ?? item.at);
+  const found = !marks ? ['deliver'] : marks === 1 && now >= start + DELIVERY_DELAY ? ['again'] : [];
+  if (item.signalled || SIGNALS.includes(item.kind) || start === null) return found;
+  let at = start + DELIVERY_DELAY;
+  if (marks) {
+    // The second delivery has its own delay. Without one, nobody has come to take it since the last turn stopped running.
+    const last = marks > 1 ? item.marked_at : session.turn_at + (session.turn === 1 && session.alive ? SILENCE_DELAY : 0);
+    // Turns that follow each other closely must not hide a `wait` that never arms.
+    // Without `since`, the time of a first mark is lost once there is a second one, which its own delay covers.
+    const twice = item.since === null && marks > 1 ? 0 : at + DELIVERY_DELAY;
+    at = Math.min(Math.max(twice, last + DELIVERY_DELAY), item.since === null ? Infinity : item.since + SILENCE_DELAY);
+  }
+  return now >= at ? [...found, 'signal'] : found;
+}
+
+const sessionOf = (tx, address) => looked(tx, tx.get('SELECT * FROM session WHERE address = ?', address), dialogWaits);
+
+// Nothing for a session that may no longer act: it could not mark.
+function toDeliver(tx, { session: address, attempt }, now) {
+  const session = sessionOf(tx, address);
+  if (session?.attempt !== attempt || session.state === 'closed' || !(session.hooks >= HOOKS)) return [];
+  const items = tx.all(`SELECT * FROM notice WHERE handled = 0 AND ${MINE} ORDER BY id`, address, address);
+  return items.filter((item) => due(item, session, now).some((what) => what !== 'signal'));
+}
+
+// Marks what is to be given to the session that calls, and returns it. It reads first: a `wait` that polls takes no lock and
+// leaves no event.
+export function take(registry, actor, now = Date.now()) {
+  if (!toDeliver(registry, actor, now).length) return [];
+  return registry.write(actor, 'deliver', (tx, event) => {
+    const items = toDeliver(tx, actor, now);
+    // The first mark of an attempt leaves the start of the delays to the end of the turn that receives the item.
+    const sql = `UPDATE notice SET marks = iif(mark_attempt IS ?, marks + 1, 1), since = iif(mark_attempt IS ?, since, NULL),
+      marked_at = ?, mark_attempt = ? WHERE id = ?`;
+    for (const { id } of items) tx.run(sql, actor.attempt, actor.attempt, now, actor.attempt, id);
+    Object.assign(event, { object: actor.session, detail: items.map(({ id }) => id) });
+    return items;
+  });
+}
+
+const shown = ({ id, kind, object, text }) => `notice ${id}: ${kind} ${object}\n${text}\n\nOnce this is done: jorch ack ${id}`;
+export const render = (items) => items.map(shown).join('\n\n');
+
+// What nobody else can write: the harness of a session is gone, or its start was lost. Once per attempt, and once for a
+// start, whose release changes the number. A run without a go cannot be acted on: the next go says to resume.
+function unseen(tx) {
+  const sql = `SELECT session.*, plan.name AS plan, plan.state = 'done' AS over FROM session
+    LEFT JOIN run ON session = address AND live = 1 LEFT JOIN plan ON plan.id = run.plan
+    WHERE type <> 'orchestrator' AND session.state <> 'closed' AND (run.id IS NULL OR plan.state IN ('running', 'done'))`;
+  return tx.all(sql).flatMap((session) => {
+    const { address, attempt, plan, over } = session;
+    const kind = observedState(tx, session);
+    if (!['interrupted', 'failed-start'].includes(kind)) return [];
+    const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
+    if (tx.get(told, kind, address, attempt)) return [];
+    const stuck = `the human runs jorch abandon ${address}`;
+    const resumed = plan ? `resume ${address}` : `resume ${address}; if that does not work, ${stuck}`;
+    const on = over ? `close ${address}, or jorch resume ${address} if it is refused; if neither works, ${stuck}` : resumed;
+    const cleared = `${plan ? `launch ${plan}` : 'status'}, which clears what is left of this start`;
+    const next = `jorch ${kind === 'interrupted' ? on : cleared}`;
+    return [(own) => notify(own, 'S0', kind, address, `${address} no longer runs, or never started`, next, attempt)];
+  });
+}
+
+// Whose item it is: for `S0`, whoever holds the lease now.
+const ADDRESS = "iif(recipient = 'S0', ifnull((SELECT session FROM lease WHERE state = 'active'), 'S0'), recipient)";
+
+// One signal at a time for a session, whatever the number of its late items.
+function late(tx, now) {
+  const items = tx.all(`SELECT *, ${ADDRESS} AS address FROM notice WHERE handled = 0 AND signalled = 0 AND recipient <> 'H'`);
+  const overdue = items.filter((item) => due(item, sessionOf(tx, item.address), now).includes('signal'));
+  return overdue.map(({ id, recipient, address, kind, object }) => (own) => {
+    own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
+    if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND handled = 0", address)) return;
+    const main = recipient === 'S0' || own.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address);
+    const next = `tell the human what jorch status says of ${address}`;
+    notify(own, main ? 'H' : 'S0', 'late', address, `${address} is late: ${kind} ${object} has waited too long for it`, next);
+  });
+}
+
+// A gate that nobody answers is shown to the human, once.
+function waiting(tx, now) {
+  const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND asked_at <= ?
+    AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
+  return tx.all(sql, now - SILENCE_DELAY).map(({ id, type, session }) => (own) => {
+    const what = `G${id} (${type}) waits for your answer in ${session}`;
+    notify(own, 'H', 'gate-waiting', `G${id}`, what, `answer it in the window of ${session}`);
+  });
+}
+
+// A session that says nothing, and an idle one that nothing can reach. Once for each time it happens: `from` is when it began.
+function quiet(tx, now) {
+  return tx.all("SELECT * FROM session WHERE state IN ('active', 'reported') OR deaf_since IS NOT NULL").flatMap((row) => {
+    const { address, type, state, turn_at: at, deaf_since: since } = row;
+    const session = looked(tx, row, dialogWaits);
+    // A dialog that ended without a hook, as an approval does: its turn goes on from now, and the rest is looked at next time.
+    const resume = (own) => own.run('UPDATE session SET dialog = NULL, turn_at = ? WHERE address = ?', now, address);
+    if (row.dialog && session.alive && !session.awaits) return [resume];
+    const told = (kind, from) => tx.get('SELECT 1 FROM notice WHERE kind = ? AND object = ? AND at >= ?', kind, address, from);
+    const tell = (kind, to, what) => (own) =>
+      notify(own, to, kind, address, `${address} ${what}`, `tell the human: jorch show ${address}`);
+    // Awaited by the human, it is not silent; gone or being started, it is told otherwise.
+    const silent = type !== 'orchestrator' && state === 'active' && !row.holder && at !== null && now >= at + SILENCE_DELAY;
+    const out = silent && !observedState(tx, session) && !told('silent', at) ? [tell('silent', 'S0', 'stays silent')] : [];
+    const deaf = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, now) && !isAlive(row.listener);
+    // The delay runs from the moment this is first seen.
+    const mark = (own) => own.run('UPDATE session SET deaf_since = ? WHERE address = ?', deaf ? now : null, address);
+    if (deaf !== (since !== null)) return [...out, mark];
+    if (!deaf || now < since + DELIVERY_DELAY || told('deaf', since)) return out;
+    return [...out, tell('deaf', type === 'orchestrator' ? 'H' : 'S0', 'is idle and out of reach: no jorch wait of it lives')];
+  });
+}
+
+// What T closes itself: a signal whose cause is over, an item about a gate that is no longer open.
+function over(tx) {
+  const cause = `SELECT 1 FROM notice WHERE handled = 0 AND signalled = 1 AND ${ADDRESS} = signal.object`;
+  const open = "SELECT 1 FROM gate WHERE state = 'asked' AND 'G' || gate.id = signal.object";
+  const same = 'SELECT 1 FROM session WHERE address = signal.object';
+  const sql = `SELECT id FROM notice AS signal WHERE handled = 0 AND (kind = 'late' AND NOT EXISTS (${cause})
+    OR kind = 'silent' AND NOT EXISTS (${same} AND turn_at <= signal.at)
+    OR kind = 'deaf' AND NOT EXISTS (${same} AND deaf_since <= signal.at)
+    OR kind = 'interrupted' AND NOT EXISTS (${same} AND attempt = signal.attempt)
+    OR kind = 'turn-failed' AND EXISTS (${same} AND turn = 1)
+    OR kind IN ('gate-unanswered', 'gate-waiting') AND NOT EXISTS (${open}))`;
+  return tx.all(sql).map(({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id));
+}
+
+// Each case reads, and returns what T has to write: nothing when nothing is due.
+const CASES = [unseen, late, waiting, quiet, over];
+
+// Writes as T, never as the session that calls: the signals are no sign of its life.
+export function evaluate(registry, now = Date.now()) {
+  const found = (tx) => CASES.flatMap((look) => look(tx, now));
+  if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
+}
+
+// For a command. First its sign of life, which one that only reads or is refused gives too, written when the last one is old:
+// so it does not signal its own session. Then what is due. Neither may fail the command.
+export function observe(registry) {
+  const { session, attempt } = caller();
+  const old = 'SELECT 1 FROM session WHERE address = ? AND attempt = ? AND ifnull(turn_at, 0) < ?';
+  const sign = () => registry.write(caller(), 'sign', (tx, event) => void (event.object = session));
+  tryOr(() => session && registry.get(old, session, attempt, Date.now() - 5 * 60_000) && sign());
+  tryOr(() => evaluate(registry));
+}
+
+// Closes an item of the caller.
+export function acknowledge(registry, actor, id) {
+  const address = actor.session ?? 'H';
+  registry.write(actor, 'handled', (tx, event) => {
+    event.object = String(id);
+    const { changes } = tx.run(`UPDATE notice SET handled = 1 WHERE id = ? AND ${MINE}`, id, address, address);
+    if (!changes) refuse('unknown-notice', `${address} has no notice ${id}`);
+  });
+}
+
+// After a command: what is due is looked at, and the session is told on the error stream, which leaves a JSON output whole.
+// It runs after a refusal too, whose line stays the first one.
+export const handOver = () => tryOr(() => {
+  const [registry, actor] = [openRegistry(), caller()];
+  observe(registry);
+  const items = actor.session ? take(registry, actor) : [];
+  if (items.length) console.error(render(items));
+});

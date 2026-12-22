@@ -3,7 +3,7 @@ import { NOTHING, ok, planText, startProject, testFile, until } from '../helpers
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { VERSION } from '../../src/config.mjs';
+import { HOOKS, VERSION } from '../../src/config.mjs';
 
 const CRITERION = ['node', '--test', 'test/hello.test.mjs'];
 const PLAN = planText('hello', { criterion: CRITERION, dod: ['it says hello', 'it says it to somebody'] });
@@ -22,8 +22,10 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   assert.match(ok(await O.jorch('wait')).stdout, /^notice 1: gate-decided G1\n[^]*\nNext: run jorch launch hello\n/);
   assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S2 runs hello\. /);
   ok(await S.jorch('status')); // its harness listens once its first prompt is recorded: the order of the events is then known
-  const waiting = O.jorch('wait', '--handled', '1');
-  await until('the notice handled', async () => (await project.rows('notice'))[0].handled === 1);
+  ok(await O.jorch('ack', '1'));
+  const waiting = O.jorch('wait');
+  const listens = async () => (await project.rows('event')).filter(({ act }) => act === 'listen').length;
+  await until('the second wait', async () => (await listens()) === 2);
 
   // The task, checked green; then a finding of the review, fixed, checked again and reviewed again.
   ok(await S.jorch('task', 'start'));
@@ -41,9 +43,9 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   assert.equal(integrated, `${head} is integrated: ${base}..${merge}\n`);
 
   const filed = await project.report({ Detail: '\n- D1: src/hello.mjs\n- D2: test/hello.test.mjs\n- Deviations: none' });
-  assert.equal(ok(filed).stdout, 'report 1 is filed: done, OK. What becomes of it reaches your jorch wait, in the background\n');
-  await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'waits', command: 'jorch wait' }]);
+  assert.equal(ok(filed).stdout, 'report 1 is filed: done, OK. What becomes of it will be handed to you\n');
   const told = ok(await waiting).stdout;
+  await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'waits', command: 'jorch wait' }]);
   assert.match(told, /^notice 2: report S2\nS2 reports done \(report 1, OK\)\nNext: jorch close S2\n/);
   assert.equal(ok(await O.jorch('close', 'S2')).stdout, 'S2 is closed\n');
 
@@ -67,8 +69,8 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   const known = (text) => Object.entries(names).reduce((all, [id, name]) => all.replaceAll(id, name), text);
   const isTime = (value) => Number.isInteger(value) && value >= began && value <= Date.now();
   const neutral = (key, value) => {
-    if (['at', 'decided_at'].includes(key)) return isTime(value) ? 'TIME' : value;
-    if (key === 'process' && value) return Object.keys(JSON.parse(value)).join(' ');
+    if (/(^|_)at$/.test(key)) return isTime(value) ? 'TIME' : value;
+    if (['process', 'listener'].includes(key) && value) return Object.keys(JSON.parse(value)).join(' ');
     return typeof value === 'string' ? known(value).replace(/^toolu_[\w-]{36}$/, 'CALL') : value;
   };
   const found = {};
@@ -77,24 +79,32 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 1, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 2, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
-  assert.deepEqual(event.map(line), EVENTS);
+  // T notes a session seen idle without its wait, and erases the note: when a command falls there is a matter of timing.
+  assert.deepEqual(event.map(line).filter((one) => one !== 'T observed'), EVENTS);
 });
 
 const session = {
   ...{ repo: 'REPO', attempt: 1, holder: null, deadline: null, process: 'pid starttime boot_id' },
-  ...{ permission_mode: 'manual', interactive: 0 },
+  ...{ permission_mode: 'manual', interactive: 0, need: null, gate: null, hooks: HOOKS },
+  ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null },
 };
-const notice = { recipient: 'S0', attempt: null, handled: 1 };
+// Given once to the orchestrator by its wait, while its turn ran: the start of its delays waits for the end of that turn.
+const notice = {
+  ...{ recipient: 'S0', attempt: null, handled: 1, at: 'TIME', marks: 1, marked_at: 'TIME', mark_attempt: 1 },
+  ...{ since: null, signalled: 0 },
+};
 const expected = {
   repo: [{ path: 'REPO', trunk: 'dev' }],
   plan: [{ id: 1, repo: 'REPO', name: 'hello', path: 'p.md', revision: 'PLAN', state: 'done', attempts: 1, ceiling: 5 }],
   session: [
-    { ...session, address: 'S1', name: 'MAIN', type: 'orchestrator', state: 'active', harness_id: 'TALK-S1', turn: 1, background: null },
-    { ...session, address: 'S2', name: 'HELLO', type: 'run', state: 'closed', harness_id: 'TALK-S2', turn: 0, background: '[]' },
+    { ...session, address: 'S1', name: 'MAIN', type: 'orchestrator', state: 'active', started_by: 'H',
+      harness_id: 'TALK-S1', turn: 1, background: null, closed_at: null, listener: 'pid starttime boot_id' },
+    { ...session, address: 'S2', name: 'HELLO', type: 'run', state: 'closed', started_by: 'S1',
+      harness_id: 'TALK-S2', turn: 0, background: '[]', closed_at: 'TIME', listener: null },
   ],
   lease: [{ id: 1, session: 'S1', state: 'active' }],
   run: [{ id: 1, plan: 1, session: 'S2', revision: 'PLAN', version: VERSION, live: 0 }],
@@ -105,6 +115,7 @@ const expected = {
     {
       ...{ run: 1, state: 'done', holder: null, deadline: null, failures: 0, start_commit: 'BASE', checked_commit: 'HEAD' },
       results: '{"FIRST":{"green":true},"HEAD":{"green":true}}',
+      ...{ started_at: 'TIME', ended_at: 'TIME' },
     },
   ],
   gate: [
@@ -116,11 +127,13 @@ const expected = {
         ['Not now', null, 'Nothing starts, and a go already given is withdrawn: nothing more is merged.'],
       ]),
       ...{ tool_use: 'CALL', decided_at: 'TIME' },
+      ...{ target: 'hello', subject: '', source: 'question', entry: null, asks: 1, asked_at: 'TIME' },
     },
   ],
   integration: [
     {
-      ...{ id: 1, run: 1, state: 'integrated', holder: null, deadline: null, head: 'HEAD', expected: 'BASE', merge: 'MERGE' },
+      ...{ id: 1, session: 'S2', run: 1, at: 'TIME', state: 'integrated', holder: null, deadline: null },
+      ...{ head: 'HEAD', expected: 'BASE', merge: 'MERGE' },
       evidence: JSON.stringify({
         review: { file: 'STATE/out/S2/review.md', verdict: 'Verdict: no finding, commit HEAD' },
         tests: { files: ['test/hello.test.mjs'], ran: 1 },
@@ -135,6 +148,7 @@ const expected = {
         ...{ Review: 'no finding', Tests: '1 passed' },
       }),
       detail: '- D1: src/hello.mjs\n- D2: test/hello.test.mjs\n- Deviations: none',
+      at: 'TIME',
     },
   ],
   notice: [
@@ -146,11 +160,11 @@ const expected = {
 const EVENTS = [
   ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1', 'S1 1 UserPromptSubmit S1'],
   ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","decided":"Give the go (Recommended)"}]'],
-  ...['S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled'],
+  ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
   ...['S2 1 task-start BASE', 'S2 1 task-check FIRST', 'S2 1 task-checked FIRST {"green":true}'],
   ...['S2 1 task-check HEAD', 'S2 1 task-checked HEAD {"green":true}', 'S2 1 integrate S2'],
   // The merge is recorded, then its tests, then its landing.
   ...['S2 1 prepared S2 {"expected":"BASE","merge":"MERGE"}', 'S2 1 prepared S2 {"expected":"BASE","merge":"MERGE"}'],
   ...['S2 1 integrated S2 {"expected":"BASE","merge":"MERGE"}'],
-  ...['S2 1 report S2 {"version":1,"verdict":"done","precheck":"OK"}', 'S2 1 Stop S2', 'S1 1 close S2', 'T removed S2'],
+  ...['S2 1 report S2 {"version":1,"verdict":"done","precheck":"OK"}', 'S1 1 deliver S1 [2]', 'S2 1 Stop S2', 'S1 1 close S2', 'T removing S2', 'T removed S2'],
 ];

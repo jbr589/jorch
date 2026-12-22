@@ -1,24 +1,48 @@
 // Called by the hooks of the harness, never by hand. It always exits 0 and prints nothing: the harness would show it to the
 // session, or stop it. What could not be recorded is lost: it waits longer than a command does for a registry that is busy.
 import { readFileSync } from 'node:fs';
+import { MINE, forget } from '../hold.mjs';
 import { caller, notify, openRegistry } from '../registry.mjs';
 
 // The waiting command of the session itself, alone on its line, is not work in progress.
-const WAIT = /^\s*(?:\S*\/)?jorch wait(?: --handled \d+)?\s*$/;
+const WAIT = /^\s*(?:\S*\/)?jorch wait\s*$/;
+
+// However a turn ends: what it received, or could not, starts its delays. No dialog outlives it.
+function ended(tx, session, running = null) {
+  tx.run('UPDATE session SET turn = 0, background = ?, dialog = NULL WHERE address = ?', running, session);
+  tx.run(`UPDATE notice SET since = ? WHERE since IS NULL AND handled = 0 AND ${MINE}`, Date.now(), session, session);
+  // A question left open is asked again once: `asks` counts, and the item is written once whatever the number of turns.
+  const open = `SELECT 'G' || id AS gate, type FROM gate WHERE session = ? AND state = 'asked' AND asks = 1
+    AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-unanswered' AND object = 'G' || gate.id)`;
+  for (const { gate, type } of tx.all(open, session)) {
+    const next = `ask ${gate} again, once: the same jorch gate ask, then pass what it prints to the question tool, unchanged`;
+    notify(tx, session, 'gate-unanswered', gate, `${gate} (${type}) has no answer`, next);
+  }
+}
+
+// A turn of a run that ended otherwise than by itself: the session does not go on alone.
+function failed(tx, session, how) {
+  ended(tx, session);
+  const open = "SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = session AND handled = 0"; // told once
+  if (!tx.get(`SELECT 1 FROM run WHERE session = ? AND live = 1 AND NOT EXISTS (${open})`, session)) return; // else H is there
+  const text = `a turn of ${session} ${how}: only the human can make it go on, in its window`;
+  notify(tx, 'S0', 'turn-failed', session, text, 'tell the human: jorch resume is refused while the harness lives');
+}
 
 const EVENTS = {
-  UserPromptSubmit: (tx, session) => tx.run('UPDATE session SET turn = 1 WHERE address = ?', session),
+  SessionStart: (tx, session, { source }) => ['compact', 'clear'].includes(source) && forget(tx, session),
+  UserPromptSubmit: (tx, session) =>
+    tx.run('UPDATE session SET turn = 1, dialog = NULL, deaf_since = NULL WHERE address = ?', session),
   Stop: (tx, session, { background_tasks: tasks }) => {
-    const running = Array.isArray(tasks) ? JSON.stringify(tasks.filter(({ command }) => !WAIT.test(command))) : null;
-    tx.run('UPDATE session SET turn = 0, background = ? WHERE address = ?', running, session);
+    ended(tx, session, Array.isArray(tasks) ? JSON.stringify(tasks.filter(({ command }) => !WAIT.test(command))) : null);
   },
-  // Sent instead of `Stop` when the turn ends on an error of the model: the session does not go on by itself.
-  StopFailure: (tx, session, { error }) => {
-    EVENTS.Stop(tx, session, {});
-    const text = `a turn of ${session} ended on an error (${error}): only the human can make it go on, in its window`;
-    const next = 'tell the human: jorch resume is refused while the harness lives';
-    if (tx.get('SELECT 1 FROM run WHERE session = ?', session)) notify(tx, 'S0', 'turn-failed', session, text, next);
-  },
+  // Both sent instead of `Stop`: on an error of the model, and when the human stops the turn.
+  StopFailure: (tx, session, { error }) => failed(tx, session, `ended on an error (${error})`),
+  Interrupt: (tx, session, { reason }) => failed(tx, session, `was stopped by the human (${reason})`),
+  // The harness shows the human a permission or a question.
+  PermissionRequest: (tx, session, { tool_name: tool }) =>
+    tx.run('UPDATE session SET dialog = ? WHERE address = ?', JSON.stringify({ tool, since: Date.now() }), session),
+  PostToolUse: (tx, session) => tx.run('UPDATE session SET dialog = NULL WHERE address = ?', session), // the question tool only
 };
 
 export const valid = () => true;

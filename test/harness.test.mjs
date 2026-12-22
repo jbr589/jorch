@@ -1,4 +1,4 @@
-import { makeRepo, run, tempDir } from './helpers/repo.mjs';
+import { makeRepo, run, tempDir, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +11,7 @@ import * as real from '../src/adapters.mjs';
 import { CHECK_DELAY, VERSION } from '../src/config.mjs';
 import { launchArgs } from '../src/harness/claude-code.mjs';
 import { isAlive, take, takeRights } from '../src/hold.mjs';
-import { TOOL, newAddress } from '../src/registry.mjs';
+import { newAddress, notify } from '../src/registry.mjs';
 import * as scope from '../src/runner/scope.mjs';
 import * as tmux from '../src/runner/tmux.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
@@ -31,7 +31,7 @@ function setup(t) {
   const fake = useFake(t, project.state);
   const registry = project.registry();
   const reserve = (address) =>
-    registry.write(TOOL, 'fixture', (tx) => {
+    seed(registry, (tx) => {
       let key = address;
       if (!key) {
         tx.run("INSERT INTO repo VALUES (?, 'dev') ON CONFLICT DO NOTHING", project.repo);
@@ -71,7 +71,16 @@ test('the arguments of a start and of a resume', (t) => {
     assert.equal(JSON.parse(readFileSync(join(plugin, '.claude-plugin/plugin.json'), 'utf8')).name, 'jorch');
   }
   const { hooks } = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse']);
+  const armed = ['SessionStart', 'UserPromptSubmit', 'Stop'];
+  const told = ['StopFailure', 'Interrupt', 'PermissionRequest'];
+  assert.deepEqual(Object.keys(hooks), [...armed, ...told, 'PostToolUse']);
+  for (const event of armed) {
+    const [hook, wait] = hooks[event][0].hooks;
+    assert.match(hook.command, /cli\.mjs' hook$/);
+    assert.match(wait.command, /cli\.mjs' wait --hook 86400$/);
+    assert.deepEqual([wait.asyncRewake, wait.timeout], [true, 86_400]);
+  }
+  for (const event of [...told, 'PostToolUse']) assert.deepEqual(hooks[event][0].hooks.map(({ asyncRewake }) => asyncRewake), [undefined]);
   assert.equal(hooks.PostToolUse[0].matcher, 'AskUserQuestion');
   for (const mode of ['bypassPermissions', 'dontAsk', undefined]) {
     assert.throws(() => launchArgs({ ...session, permission_mode: mode }, dir, 'x'), refused('permission-mode'));
@@ -184,7 +193,7 @@ test('a window whose claim is refused runs no harness', async (t) => {
   fake.set({ hold: true });
   open(reserve());
   await until('the window', () => fake.groups().length === 1);
-  registry.write(TOOL, 'fixture', (tx) => takeRights(tx, 'S1'));
+  seed(registry, (tx) => takeRights(tx, 'S1'));
   fake.set({});
   await until('the end of the window', () => fake.groups().length === 0);
   assert.deepEqual(fake.runs(), []);
@@ -248,7 +257,7 @@ test('the hooks record the turn and what runs in the background, the waiting com
   const harness = await active();
   assert.deepEqual([row(registry).turn, row(registry).background], [1, null]);
   const task = (command) => ({ id: 'b1', type: 'shell', status: 'running', description: 'x', command });
-  const waiting = [task('jorch wait'), task('/opt/bin/jorch wait --handled 4')];
+  const waiting = [task('jorch wait'), task('/opt/bin/jorch wait')];
   await harness.endTurn([...waiting, task('jorch wait; sleep 9'), { id: 'a', type: 'subagent' }]);
   const { turn, background } = row(registry);
   assert.equal(turn, 0);
@@ -271,6 +280,61 @@ test('a turn that ends on an error is over, what runs in the background is unkno
   assert.match(text, /server_error.*\nNext: tell the human/);
 });
 
+test('a turn that the human stops is over, and only a run tells the orchestrator', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  await harness.interrupt('permission_denied');
+  assert.deepEqual([row(registry).turn, row(registry).background], [0, null]);
+  const [{ kind, object, text }, ...others] = registry.all('SELECT kind, object, text FROM notice');
+  assert.deepEqual([kind, object, others], ['turn-failed', 'S1', []]);
+  assert.match(text, /stopped by the human \(permission_denied\).*\nNext: /);
+  seed(registry, (tx) => tx.run('DELETE FROM run'));
+  await harness.type('Go on', { origin: 'peer' });
+  await harness.interrupt();
+  assert.deepEqual([row(registry).turn, registry.all('SELECT kind FROM notice').length], [0, 1]);
+});
+
+test('a dialog is recorded until the turn ends, a new prompt or an answer', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  const dialog = () => row(registry).dialog && JSON.parse(row(registry).dialog);
+  const ends = [
+    () => harness.endTurn([]),
+    () => harness.type('Go on', { origin: 'peer' }),
+    () => harness.answer({ questions: [{ question: 'Which?', header: 'h', options: [] }] }, 'x'),
+    () => harness.failTurn('server_error'),
+    () => harness.interrupt(),
+  ];
+  for (const end of ends) {
+    await harness.permission('AskUserQuestion');
+    assert.equal(dialog().tool, 'AskUserQuestion');
+    assert.ok(Math.abs(Date.now() - dialog().since) < 60_000);
+    await end();
+    assert.equal(dialog(), null);
+  }
+});
+
+test('the end of a turn, however it ends, starts the delays of what it has received; a compaction or a clear forgets', async (t) => {
+  const { registry, active } = setup(t);
+  const harness = await active();
+  const item = () => registry.get('SELECT marks, since FROM notice WHERE id = 1');
+  const { stderr } = await harness.jorch('status');
+  assert.equal(stderr, '');
+  seed(registry, (tx) => notify(tx, 'S1', 'sent-back', 'S1', 'what', 'next'));
+  assert.equal(item().since, null); // created during the turn
+  for (const end of [() => harness.endTurn([]), () => harness.failTurn('x'), () => harness.interrupt()]) {
+    seed(registry, (tx) => tx.run('UPDATE notice SET since = NULL'));
+    await end();
+    assert.ok(item().since);
+  }
+  for (const forget of [() => harness.compact(), () => harness.clear()]) {
+    assert.match((await harness.jorch('status')).stderr, /^notice 1: /);
+    assert.equal(item().marks, 1);
+    await forget();
+    assert.equal(item().marks, 0);
+  }
+});
+
 test('a hook waits for a registry that is busy longer than a command would', async (t) => {
   const { registry, state, active } = setup(t);
   const harness = await active();
@@ -288,7 +352,7 @@ test('a hook waits for a registry that is busy longer than a command would', asy
 test('a turn of the orchestrator that ends on an error sends it no notice: it would only wake itself up', async (t) => {
   const { registry, active } = setup(t);
   const harness = await active();
-  registry.write(TOOL, 'fixture', (tx) => tx.run('DELETE FROM run'));
+  seed(registry, (tx) => tx.run('DELETE FROM run'));
   await harness.failTurn('server_error');
   assert.deepEqual([row(registry).turn, registry.all('SELECT kind FROM notice')], [0, []]);
 });
@@ -300,7 +364,7 @@ test('a cleared conversation adds a transcript, and a resume goes on with the la
   await harness.clear();
   const second = row(registry).harness_id;
   assert.notEqual(second, first);
-  registry.write(TOOL, 'fixture', (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
+  seed(registry, (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
   await harness.die();
   await fakeAdapters.stop(registry, row(registry));
   open(reserve('S1'), 'Go on.');
@@ -338,7 +402,7 @@ test('stopped with a command in the background, a session still reads as the mac
 test('an answer decides the gate through the hook, a free text does not', async (t) => {
   const { registry, active } = setup(t);
   const harness = await active();
-  registry.write(TOOL, 'fixture', (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
+  seed(registry, (tx) => tx.run("UPDATE session SET state = 'reported' WHERE address = 'S1'"));
   const { stdout, stderr } = await harness.jorch('gate', 'ask', 'closure');
   assert.equal(stderr, '');
   const input = JSON.parse(stdout);
@@ -368,7 +432,7 @@ test('an answer decides the gate through the hook, a free text does not', async 
 test('any event tells of its conversation: one whose start was lost is known at the next event', async (t) => {
   const { registry, jorch, active } = setup(t);
   await active();
-  const events = ['UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse'];
+  const events = ['UserPromptSubmit', 'Stop', 'StopFailure', 'Interrupt', 'PermissionRequest', 'PostToolUse'];
   for (const event of events) {
     const input = JSON.stringify({ hook_event_name: event, session_id: `after-${event}`, transcript_path: `/${event}` });
     await jorch(['hook'], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }, input });

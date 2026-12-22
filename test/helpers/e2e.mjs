@@ -36,7 +36,7 @@ export const WORK = { 'src/hello.mjs': "export const hello = 'hello';\n", 'test/
 export const ok = (result) => assert.equal(result.code, 0, result.stderr || `ended by ${result.signal}`) ?? result;
 export function refused(result, code, words = /./) {
   assert.equal(result.code, 3, result.stderr || result.stdout);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
   assert.match(result.stderr, words);
 }
 

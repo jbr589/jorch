@@ -27,6 +27,13 @@ export function launchFile(registry, session, { cwd, command, env = {} }) {
   return file;
 }
 
+// Attaches the terminal of the caller to the window of this attempt.
+export function show(registry, session) {
+  const select = ['-L', `jorch-${registry.id}`, 'select-window', '-t', `=jorch:=${groupName(registry, session)}`];
+  const { status } = spawnSync('tmux', [...select, ';', 'attach-session', '-t', '=jorch'], { env: cleanEnv(), stdio: 'inherit' });
+  if (status !== 0) refuse('no-window', `tmux cannot show ${session.address}: run this from a terminal, and see jorch status`);
+}
+
 // Returns the command with which the human looks at the window.
 export function openWindow(registry, session, command) {
   const server = `jorch-${registry.id}`;

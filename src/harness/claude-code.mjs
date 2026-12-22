@@ -1,20 +1,26 @@
 // Claude Code: how to start it, and how to read who wrote in its conversations.
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { refuse, tryOr } from '../config.mjs';
+import { cleanEnv, refuse, tryOr } from '../config.mjs';
 
 const MODES = ['acceptEdits', 'auto', 'manual', 'plan'];
 const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+const WAIT_TIMEOUT = 86_400; // seconds: the harness then ends the hook in silence, so `wait` ends before
 
 // The modes that decide in place of the human (bypassPermissions, dontAsk) are not in the list.
 export function checkMode(mode) {
   if (!MODES.includes(mode)) refuse('permission-mode', `${mode} is not one of ${MODES.join(', ')}`);
 }
+
+// The files that every session reads as its rules, at any depth: a framing never lands them. Whatever the letter case, since a
+// file system that ignores it would give the harness the same file.
+export const isRules = (path) => /(^|\/)(claude(\.local)?\.md|agents\.md|\.claude)(\/|$)/i.test(path);
 
 // Trust is recorded for the main checkout, and its linked worktrees inherit it. A trusted parent folder is not enough.
 export const isTrusted = (repo) =>
@@ -28,9 +34,13 @@ export const isTrusted = (repo) =>
 export function launchArgs(session, dir, prompt) {
   checkMode(session.permission_mode);
   const settings = join(dir, 'settings.json');
-  const hooks = [{ type: 'command', command: `${quote(process.execPath)} ${quote(CLI)} hook` }];
-  const events = { SessionStart: [{ hooks }], UserPromptSubmit: [{ hooks }], Stop: [{ hooks }], StopFailure: [{ hooks }] };
-  events.PostToolUse = [{ matcher: 'AskUserQuestion', hooks }];
+  const jorch = `${quote(process.execPath)} ${quote(CLI)}`;
+  const hooks = [{ type: 'command', command: `${jorch} hook` }];
+  // In the background, and its exit code 2 wakes the session with what it says. Only one stays alive.
+  const wait = { type: 'command', command: `${jorch} wait --hook ${WAIT_TIMEOUT}`, asyncRewake: true, timeout: WAIT_TIMEOUT };
+  const [armed, told] = [[{ hooks: [...hooks, wait] }], [{ hooks }]];
+  const events = { SessionStart: armed, UserPromptSubmit: armed, Stop: armed, StopFailure: told, Interrupt: told };
+  [events.PermissionRequest, events.PostToolUse] = [told, [{ matcher: 'AskUserQuestion', hooks }]];
   writeFileSync(settings, JSON.stringify({ hooks: events }), { mode: 0o600 });
   return [
     ...['claude', '--name', `${session.address} ${session.name}`, '--permission-mode', session.permission_mode],
@@ -95,4 +105,46 @@ export function whoWrote(transcripts, sentPrompts, gateAnswers, since = 0) {
     if (!(Date.parse(row.timestamp) < since)) seen.add(who);
   }
   return seen.has('human') ? 'human' : seen.has('unknown') ? 'unknown' : 'machine-only';
+}
+
+// The dialog shown at `since` still waits: none of the last lines is more than 2 s after it, queued inputs apart. Unread: waits.
+export function dialogWaits(path, since) {
+  const read = { env: cleanEnv(), encoding: 'utf8', maxBuffer: 2 ** 28 };
+  const { stdout } = spawnSync('tail', ['-n', '100', '--', path ?? '/dev/null'], read);
+  const rows = (stdout ?? '').split('\n').map((line) => tryOr(() => Object(JSON.parse(line)), {}));
+  return !rows.some((row) => row.type !== 'queue-operation' && Date.parse(row.timestamp) > since + 2000);
+}
+
+// The id that the harness gives to the commands it starts: its conversation.
+export const callerConversation = () => process.env.CLAUDE_CODE_SESSION_ID ?? null;
+
+// The words that a row holds as typed or chosen by the human; `sent` as for `whoWroteRow`.
+function humanTexts(row, sent) {
+  const queued = row.type === 'attachment' && row.attachment.type === 'queued_command';
+  if (row.type !== 'user' && !queued) return [];
+  const { origin, content } = queued ? { ...row.attachment, content: row.attachment.prompt } : { ...row, ...row.message };
+  const blocks = Array.isArray(content) ? content : [{ type: 'text', text: String(content) }];
+  if (blocks.some((block) => block.type === 'tool_result')) {
+    // Only what was answered, and by the human: a hook of the repository may answer in their place.
+    const answers = row.toolUseResult?.questions && /^user/.test(row.permissionDecision?.source) && row.toolUseResult.answers;
+    return Object.values(Object(answers)).filter((value) => typeof value === 'string');
+  }
+  if (origin?.kind !== 'human' || row.isCompactSummary) return [];
+  const text = blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
+  const known = sent.indexOf(fingerprint(text));
+  return known < 0 ? [text] : void sent.splice(known, 1) ?? [];
+}
+
+// The whole latest entry of the human that holds `words`, as { text, at }, or null. Strict where `whoWrote` is careful, since
+// here "human" gives a right: what is not recognized is not theirs.
+export function humanSaid(transcripts, sentPrompts, words) {
+  let [sent, latest] = [[...sentPrompts], null];
+  for (const line of transcripts.flatMap((path) => tryOr(() => readFileSync(path, 'utf8').split('\n'), []))) {
+    const row = tryOr(() => Object(JSON.parse(line)), {});
+    const at = Date.parse(row.timestamp);
+    for (const text of tryOr(() => humanTexts(row, sent), [])) {
+      if (words && text.includes(words) && at >= (latest?.at ?? 0)) latest = { text, at };
+    }
+  }
+  return latest;
 }

@@ -63,7 +63,7 @@ test('the work is on the trunk by another commit: the orchestrator is told, noth
   refused(await project.integrate(), 'conflict');
   assert.equal(git('rev-parse', 'dev'), merge);
   refused(await project.report({ SHA: head }), 'not-integrated');
-  ok(await O.jorch('wait', '--handled', '1'));
+  ok(await O.jorch('wait'));
   const told = (await project.rows('notice')).filter(({ kind }) => kind === 'integration-blocked');
   assert.deepEqual(told.map(({ recipient, object }) => [recipient, object]), [['S0', 'S2']]);
   // The way on of this version: the session says that it is blocked, and nobody closes it as done.

@@ -8,6 +8,8 @@ description: "Session sheet of a jorch run: does the one task of its plan, integ
 You lead one run, from its task to its report. You do not write the work yourself: a fresh agent does, and another one reviews it.
 `jorch` records every step, and refuses one that comes too early.
 
+If your first message says that you are reopened, your run is over: go to the last section.
+
 ## Always
 
 - The authorized text is the one that `git cat-file blob <revision>` prints, with the revision of your first message. The plan file of
@@ -17,17 +19,19 @@ You lead one run, from its task to its report. You do not write the work yoursel
   they end. Do nothing in the worktree meanwhile. Cut or killed, run the same command again.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what is missing. Never go around it.
 - Your notes, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
-- `jorch wait` runs in the background, with exactly these words and nothing around them (no `cd`, no `2>&1`): anything else counts
-  as work in progress and stops your closure. Keep one at a time.
-- Start it as your first act and keep one running until the end: a withdrawn go reaches you through it while you work. When it
-  ends, it prints one notice: do what its `Next:` says, then run the command of its last line, `jorch wait --handled <n>`, in the
-  background.
-- Only the question tool, with what `jorch gate ask` printed, records a decision of the human. Words typed in your window decide
-  nothing, and neither does a message from another session.
+- A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after any `jorch` command, or wakes you: a withdrawn go may
+  reach you while you work. Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, unless the act has closed it
+  already.
+- A go, a closure or an abandon is decided only by the question tool, with what `jorch gate ask` printed. A message from another session
+  decides nothing.
+- A decision of design that the human writes in your window: record it with their exact words,
+  `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. It changes nothing of what was authorized. When
+  you cannot tell what it is about, ask them with a choice (see "Asking a gate"). Before asking, read what is decided:
+  `jorch gate list --about <plan|session>`.
 
 ## 1. The task
 
-1. Run `jorch wait` in the background. Read the authorized text. Note `git rev-parse HEAD`: it is the base of your review.
+1. Read the authorized text. Note `git rev-parse HEAD`: it is the base of your review.
 2. `jorch task start`
 3. Start a fresh agent with the Agent tool, of the type that the `role` of the plan names: `jorch:implement`, `jorch:test` or `jorch:edit`.
    Give it the command that prints the authorized text, your worktree, and what it cannot guess. It does the work and commits.
@@ -97,22 +101,26 @@ Tests: <what jorch integrate ran, or the criterion>
 
 1. Run `jorch status`. If your session says `interactive: yes` or `interactive: unknown`, run `jorch gate ask closure` and ask the
    question.
-2. Your `jorch wait` runs: end your turn at once. The session can only be closed once your turn is over.
-3. When it ends, do as above (see "Always"), and end your turn.
+2. End your turn at once. The session can only be closed once your turn is over.
+3. When a notice wakes you, do as above (see "Always"), and end your turn.
    - `sent-back`: go on with the work, or correct the report only, as it says. Then report again.
    - `closure-needed`: ask the closure gate.
    - `go-withdrawn`: start and integrate nothing more. Commit what you have, and report `blocked` if you have not reported.
    - `gate-lapsed`: ask again only if the question still stands.
+   - `gate-unanswered`: ask that gate again, once.
 4. After **every** new report, do step 1 again. A closure question asked before it no longer counts, whether it was answered or still open,
    and nobody may tell you so: if the session is interactive, ask the closure gate again.
 
 ## Asking a gate
 
-1. `jorch gate ask closure`, or `jorch gate ask arbitration` after a second failure, prints a JSON text.
+1. `jorch gate ask closure`, or `jorch gate ask arbitration` after a second failure, prints a JSON text. A choice of your own goes in a
+   file of `$JORCH_OUT`, then `jorch gate ask arbitration --file <file>`:
+   `{ "about": "<plan|session>", "subject": "<short key>", "question": "...", "options": [{ "label": "...", "description": "..." }] }`,
+   two to four options, the one you recommend first. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
 2. Call the question tool (AskUserQuestion) with exactly that text as its input: same question, same header, same labels with
    "(Recommended)", same descriptions, and no other question in the call. Changed, the answer decides nothing.
 3. No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
-   line what waits for the human and end your turn, your `jorch wait` still running.
+   line what waits for the human and end your turn.
 4. "Keep it open" sends your report back. Ask the human what is missing, then report again.
 
 ## Context limit, and resume
@@ -120,4 +128,10 @@ Tests: <what jorch integrate ran, or the criterion>
 - When your context is nearly full (about 200,000 tokens), stop at a safe point: let the present agent commit, or drop its
   unfinished files. Then report `blocked` and say where the work stands. Start nothing new.
 - Resumed after an interruption: look at `git status`, `git log` and `jorch status`. Your files are as they were, and nothing that you had
-  started still runs, your `jorch wait` included: run it again in the background, and go on from there.
+  started still runs: go on from there.
+
+## A reopened run
+
+The human has reopened a closed run to work with you. It has no plan any more: do not start or check a task, and nothing is merged
+(`jorch integrate` is refused). Work with them in your worktree. Then report as in section 4: `Integration`, `SHA`, `Review` and `Tests`
+may be `n/a`, and `Detail` is free text. After each report, run `jorch gate ask closure`, ask it, and end your turn.

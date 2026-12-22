@@ -5,7 +5,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { START_DELAY, VERSION, loadAdapters, readProject, refuse } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
-import { checkMine, holds, isAlive, isMine, take, takeRights } from './hold.mjs';
+import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
 import { findPlan, planAt, revisionOf } from './plan.mjs';
 import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
 
@@ -14,6 +14,17 @@ const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address =
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
 const liveSession = (tx) => tx.get('SELECT session.* FROM run JOIN session ON address = session WHERE live = 1');
+// The repository of the last orchestrator, or `repo` when given, and the permission mode that the human gave to its harness.
+const lastHolder = (tx, repo = null) =>
+  tx.get(`SELECT repo, permission_mode AS mode ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
+    refuse('unknown-repository', 'no orchestrator was ever started on it: jorch start');
+
+// A session row as it is seen now. `dialogWaits`, of the adapter, reads the transcript of a session that has a dialog.
+export function looked(tx, row, dialogWaits) {
+  if (!row?.dialog) return seen(row);
+  const current = tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', row.address, row.harness_id);
+  return { ...seen(row), awaits: dialogWaits(current?.path, JSON.parse(row.dialog).since) };
+}
 
 // What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
 // transaction or the registry. A start in progress is none of them.
@@ -23,15 +34,20 @@ export function observedState(tx, session) {
   // A reservation still there is a start never reported: it alone counts, even if the silent harness lives.
   const alive = session.holder ? holds(session) : isAlive(session.process);
   if (!alive) return 'interrupted';
-  return tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked'", session.address) ? 'waiting' : null;
+  const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked'", session.address);
+  return gated || asks(session) ? 'waiting' : null;
 }
+
+// A reservation that only the end of its process frees. While a worktree is made or removed, however long it takes, nobody else
+// may end the session: what git still does there would reach the session once reopened.
+const ENDLESS = 10 ** 14;
 
 // The folder where the harness runs. The worktree of a launch is created here, which may be long: the window then gets the whole
 // delay of a start, unless somebody has taken the session meanwhile.
 function ownFolder(registry, session) {
   const row = worktreeOf(registry, session);
   const created = row?.state === 'wanted';
-  if (created) { createWorktree(session.repo, row); row.state = 'owned'; }
+  if (created) { createWorktree(session.repo, row, session.kept); row.state = 'owned'; }
   try {
     registry.write(TOOL, 'opening', (tx, event) => {
       event.object = session.address;
@@ -40,7 +56,8 @@ function ownFolder(registry, session) {
       tx.run('UPDATE session SET deadline = ? WHERE address = ?', Date.now() + START_DELAY, session.address);
     });
   } catch (error) {
-    if (created) removeWorktree(session.repo, row, row.trunk); // whoever released this start may have looked before it was there
+    // Whoever released this start may have looked before it was there.
+    if (created) removeWorktree(session.repo, row, row.trunk, session.kept === 'branch');
     throw error;
   }
   if (!row) return session.repo;
@@ -54,10 +71,12 @@ function ownFolder(registry, session) {
 export async function startHarness(registry, actor, act, condition) {
   const { fingerprint, open, stop } = await loadAdapters();
   let prompt;
+  await releaseFailed(registry);
   const session = registry.write(actor, act, (tx, event) => {
     ({ address: event.object, prompt } = condition(tx));
+    tx.run('UPDATE session SET started_by = ? WHERE address = ?', actor.session ?? actor.name, event.object);
     tx.run('INSERT INTO sent_prompt (session, fingerprint) VALUES (?, ?)', event.object, fingerprint(prompt));
-    return take(tx, 'session', event.object, START_DELAY);
+    return take(tx, 'session', event.object, ENDLESS); // until the folder is there
   });
   let look;
   try {
@@ -85,8 +104,14 @@ export async function startHarness(registry, actor, act, condition) {
 export function endSession(tx, address, attempt) {
   const session = sessionOf(tx, address);
   if (session.attempt !== attempt || session.state === 'closed') return false;
+  // A live run only, asked before the closure ends it: the plan of an ended one may be carried by another session.
+  const live = "SELECT plan.* FROM plan JOIN run ON plan.id = plan WHERE session = ? AND live = 1 AND state = 'running'";
+  const plan = tx.get(live, address);
   tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
-  const plan = tx.get("SELECT plan.* FROM plan JOIN run ON plan.id = plan WHERE session = ? AND state = 'running'", address);
+  // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role.
+  const over = "'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked'";
+  const gates = "kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE session = ? AND type <> 'go')";
+  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, address);
   if (!plan) return true;
   if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
   else withdrawGo(tx, plan, `plan ${plan.name} has used its ${plan.ceiling} attempts`);
@@ -100,33 +125,52 @@ async function release(registry, address, mine) {
     const session = sessionOf(tx, address);
     const failed = session.state === 'launched' && (mine ? session.attempt === mine : !holds(session));
     Object.assign(event, { object: address, detail: { failed } });
-    return failed ? takeRights(tx, address) : null;
+    if (!failed) return null;
+    const own = takeRights(tx, address);
+    // Reserved while it clears: a second release would take a half-removed worktree for one that is to be kept.
+    tx.run('UPDATE session SET holder = ?, deadline = ? WHERE address = ?', identity(), Date.now() + ENDLESS, address);
+    return own;
   });
   if (attempt === null) return false;
-  await (await loadAdapters()).stop(registry, { address, attempt });
+  await (await loadAdapters()).stop(registry, { address, attempt }).catch((error) => {
+    const free = 'UPDATE session SET holder = NULL, deadline = NULL WHERE address = ? AND attempt = ?';
+    registry.write(TOOL, 'release', (tx) => void tx.run(free, address, attempt)); // still shown as failed, and tried again
+    throw error;
+  });
   const session = sessionOf(registry, address);
   const row = worktreeOf(registry, session);
-  let kept;
+  let left;
   try {
-    // Even if it was never seen as owned: nothing was there when it was reserved.
-    if (row) removeWorktree(session.repo, { ...row, state: 'owned' }, row.trunk);
+    // `removing`: a killed removal left only a part. What a reopening found there stays, all of it or the branch.
+    const gone = row && session.kept !== 'all' && { ...row, state: 'removing' };
+    if (gone) removeWorktree(session.repo, gone, row.trunk, session.kept === 'branch');
   } catch (error) {
     // Whatever the reason: a folder that cannot be removed must not block the next launches.
-    kept = `${address} has not started, but its worktree ${row.path} is kept: ${error.message}`;
+    left = `${address} has not started, but its worktree ${row.path} is kept: ${error.message}`;
   }
   return registry.write(TOOL, 'released', (tx, event) => {
     event.object = address;
     if (!endSession(tx, address, attempt)) return false;
-    tx.run("UPDATE notice SET handled = 1 WHERE kind = 'failed-start' AND object = ?", address); // the caller has the answer
-    tx.run('UPDATE worktree SET state = ? WHERE session = ?', kept ? 'owned' : 'removed', address);
-    const next = 'tell the human, who alone removes this worktree. The plan can be launched again';
-    if (kept) notify(tx, 'S0', 'worktree-kept', address, kept, next);
+    tx.run('UPDATE worktree SET state = ? WHERE session = ?', left || session.kept === 'all' ? 'owned' : 'removed', address);
+    tx.run('UPDATE gate SET executed = 0 WHERE id = ?', session.gate); // its go, unless taken back meanwhile, serves again
+    const next = 'tell the human, who alone removes this worktree. What failed can be started again';
+    if (left) notify(tx, 'S0', 'worktree-kept', address, left, next);
     return true;
   });
 }
 
+// Whatever its type, a start that failed is cleared by the next one, and by `status`. One that cannot be cleared stays as it is
+// and stops no other one: returns why.
+export async function releaseFailed(registry) {
+  const problems = [];
+  for (const row of registry.all("SELECT * FROM session WHERE state = 'launched'").filter((one) => !holds(one))) {
+    await release(registry, row.address).catch((error) => problems.push(`${row.address} cannot be released: ${error.message}`));
+  }
+  return problems;
+}
+
 // A start that leaves nothing when it fails: all of them but a resume.
-async function startOrRelease(registry, ...start) {
+export async function startOrRelease(registry, ...start) {
   const started = await startHarness(registry, ...start);
   const { session, failure } = started;
   if (!failure) return started;
@@ -164,20 +208,65 @@ Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
   });
 }
 
+// The row of a session that owns a worktree, to be made from `base`, and the one of this worktree.
+function newSession(tx, { dir, repo, base, name, type, mode, need = null, gate = null }) {
+  const address = newAddress(tx);
+  mkdirSync(join(dir, 'worktrees'), { recursive: true });
+  const path = join(realpathSync(join(dir, 'worktrees')), address); // git lists real paths
+  // Seen absent here, whatever is found there later was made by this start, and a release may remove it.
+  if (observeWorktree({ repo, path, branch: address }) !== 'absent') {
+    refuse('worktree-conflict', `the branch ${address} or the folder ${path} is not of this registry: rename or remove it`);
+  }
+  const sql = 'INSERT INTO session (address, name, repo, type, permission_mode, need, gate) VALUES (?, ?, ?, ?, ?, ?, ?)';
+  tx.run(sql, address, name, repo, type, mode, need, gate);
+  tx.run('INSERT INTO worktree (session, path, branch, base) VALUES (?, ?, ?, ?)', address, path, address, base);
+  return { address, path };
+}
+
+export const RESUMED = `\
+What ran before is stopped, in the background too; your files are as they were. Look at git status and jorch status.`;
+// What is told to a session without a live run, at its start, `resumed` or `reopened`. The need is quoted: it is data.
+export const ownPrompt = ({ address, type, need }, path, again) => `\
+You are session ${address} of jorch${again ? `, ${again}` : ''}: a ${type} with the human.
+Your worktree is ${path}, on the branch ${address}: write nowhere else.
+${need ? `The need: ${JSON.stringify(need)}\n` : ''}${again === 'resumed' ? `${RESUMED}\n` : ''}\
+${again === 'reopened' ? 'Your worktree may have been made again: look at git status and jorch status.\n' : ''}\
+${type === 'run' ? 'Your run is over: nothing more is merged. Report a verdict and your open points.\n' : ''}\
+Load the session sheet jorch:${type === 'framing' ? 'frame' : type} with the Skill tool, then follow it.`;
+
+// The go of a need, used once: what it allows to start.
+function useGo(tx, id) {
+  const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0";
+  const { target: need, subject: type } = tx.get(sql, id) ?? refuse('no-go', `G${id} is no unused go of a need: jorch gate list`);
+  tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${id}`);
+  return { type, need, gate: id, name: `${type.toUpperCase()}-G${id}` };
+}
+
+// A talk or a framing, which has a worktree and no run: by the human, or by the orchestrator on the go of a need, `gate`.
+export async function startSession(registry, actor, act, { gate, path, mode: asked, ...wanted }) {
+  if (gate) checkOrchestrator(registry, actor);
+  const { repo, mode } = lastHolder(registry, path && mainCheckout(path));
+  (await loadAdapters()).preflight(repo, asked ?? mode);
+  return startOrRelease(registry, actor, act, (tx) => {
+    const row = gate ? useGo(tx, gate) : wanted;
+    const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
+    const base = commitOf(repo, `refs/heads/${trunk}`) ?? refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
+    if (row.type === 'framing') checkTrunkFree(repo, trunk); // refused now, not once all the work is done: it could not land
+    if (row.type === 'framing' && !readProject(repo, base).documents) refuse('no-documents', 'jorch.json has no documents');
+    const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode: asked ?? mode, ...row });
+    return { address, prompt: ownPrompt({ ...row, address }, own) };
+  });
+}
+
 export async function launch(registry, actor, name) {
   checkOrchestrator(registry, actor); // once is enough: replaced after this, its attempt number is old, and `write` refuses it
   const { id, repo } = findPlan(registry, name);
-  // The mode of the last orchestrator of this repository, which the human chose.
-  const { mode } = registry.get(`SELECT permission_mode AS mode ${HOLDERS} WHERE repo = ? ORDER BY id DESC`, repo);
+  const { mode } = lastHolder(registry, repo);
   (await loadAdapters()).preflight(repo, mode);
-  const before = liveSession(registry);
-  if (before && observedState(registry, before) === 'failed-start') await release(registry, before.address);
-
-  mkdirSync(join(registry.dir, 'worktrees'), { recursive: true });
-  const folder = realpathSync(join(registry.dir, 'worktrees')); // git lists real paths
   return startOrRelease(registry, actor, 'launch', (tx) => {
     const live = liveSession(tx);
-    if (live?.state === 'launched') refuse('launch-in-progress', `${live.address} is being started or released: try again later`);
+    if (live?.state === 'launched') refuse('launch-in-progress', `${live.address} is being started or released: try later`);
     if (live) refuse('run-live', `this version has one run at a time, and ${live.address} is not closed`);
     const plan = planOf(tx, id);
     if (plan.state !== 'queued') refuse('no-go', `plan ${plan.name} waits for no launch: it is ${plan.state}`);
@@ -188,17 +277,9 @@ export async function launch(registry, actor, name) {
     checkTrunkFree(repo, plan.trunk); // refused now rather than once all the work is done
     planAt(repo, plan.revision); // refused outside the profile
     readProject(repo, base); // refused now rather than at the first check of the work
-    const address = newAddress(tx);
-    const path = join(folder, address);
-    // Seen absent here, whatever is found there later was made by this start, and a release may remove it.
-    if (observeWorktree({ repo, path, branch: address }) !== 'absent') {
-      refuse('worktree-conflict', `the branch ${address} or the folder ${path} is not of this registry: rename or remove it`);
-    }
-    const sql = 'INSERT INTO session (address, name, repo, type, permission_mode) VALUES (?, ?, ?, ?, ?)';
-    tx.run(sql, address, plan.name.toUpperCase(), repo, 'run', mode);
+    const { address, path } = newSession(tx, { dir: registry.dir, repo, base, name: plan.name.toUpperCase(), type: 'run', mode });
     const run = 'INSERT INTO run (plan, session, revision, version) VALUES (?, ?, ?, ?)';
     tx.run('INSERT INTO task (run) VALUES (?)', tx.run(run, id, address, plan.revision, VERSION).lastInsertRowid);
-    tx.run('INSERT INTO worktree (session, path, branch, base) VALUES (?, ?, ?, ?)', address, path, address, base);
     tx.run("UPDATE plan SET state = 'running', attempts = attempts + 1 WHERE id = ?", id);
     const prompt = `You are session ${address} of jorch. You run the plan ${plan.name} (${plan.path}, revision ${plan.revision}).
 The authorized text is what this prints, and nothing else: git cat-file blob ${plan.revision}

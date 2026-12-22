@@ -1,6 +1,6 @@
 // The real Claude Code, logged in, in a temporary repository: npm run check:host, on a workstation only. The test plays the
 // human: it types in the window of its own tmux server, which jorch never does. The prompts are tiny and the model small.
-import { makeRepo } from '../helpers/repo.mjs';
+import { makeRepo, seed } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,6 @@ import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { ask } from '../../src/gates.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
-import { TOOL } from '../../src/registry.mjs';
 
 async function until(what, check, screen) {
   for (const end = Date.now() + 60_000; Date.now() < end; await pause(100)) if (check()) return;
@@ -26,7 +25,7 @@ function setUp(t, settings, files) {
   const configure = (more) => writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku', ...more }));
   configure(settings);
   const registry = project.registry();
-  registry.write(TOOL, 'fixture', (tx) => {
+  seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
     tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'P', ?, 'orchestrator', 'manual')", repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
@@ -36,7 +35,7 @@ function setUp(t, settings, files) {
   const row = () => registry.get("SELECT * FROM session WHERE address = 'S1'");
   const sent = [];
   const start = (prompt) => {
-    const session = registry.write(TOOL, 'fixture', (tx) => take(tx, 'session', 'S1', CHECK_DELAY));
+    const session = seed(registry, (tx) => take(tx, 'session', 'S1', CHECK_DELAY));
     sent.push(adapters.fingerprint(prompt));
     adapters.open(registry, session, { cwd: repo, prompt });
   };
@@ -147,7 +146,8 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
     await project.trust();
     await over('the end of the first turn');
     await adapters.stop(registry, row());
-    const question = JSON.stringify(ask(registry, { session: 'S1', attempt: row().attempt }, 'go', 'p.md'));
+    const asked = () => JSON.stringify(ask(registry, { session: 'S1', attempt: row().attempt }, 'go', 'p.md'));
+    const question = asked();
     const prompt = `Call the AskUserQuestion tool once, with exactly this input, every character unchanged:\n${question}\nThen answer ok.`;
 
     start(prompt);
@@ -156,6 +156,8 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
     assert.deepEqual(state(), ['asked', 'no go']);
     await adapters.stop(registry, row());
 
+    // Asked again, as the session would do: else it is told that its question has no answer, and looks for `jorch` instead.
+    assert.equal(asked(), question);
     configure({});
     start(prompt);
     await until('the dialog', () => /enter to select/i.test(screen()), screen);

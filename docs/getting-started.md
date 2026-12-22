@@ -1,10 +1,11 @@
 # Getting started
 
-From an empty machine to a first closed run, on a tiny example.
+From an empty machine to a first closed run, then a first talk and a first framing, on a tiny example.
 
 Three words are enough to begin. A **plan** is a file that describes one piece of work. A **run** is a session of Claude Code that does it,
 in its own copy of the code. The **orchestrator** is another session: it asks for your go, launches the run, reads its report and
-closes it. The other words are in the [concepts](concepts/README.md).
+closes it. A **talk** and a **framing** are sessions in which you work with the agent: a talk lands nothing, a framing turns a need
+into a plan. The other words are in the [concepts](concepts/README.md).
 
 ## 1. What the machine needs
 
@@ -12,6 +13,7 @@ closes it. The other words are in the [concepts](concepts/README.md).
 | --- | --- | --- |
 | Linux with a systemd user manager | `systemctl --user show --property=Version` prints a version | it is what stops a session with everything it started |
 | tmux | `tmux -V` | each session runs in a tmux window |
+| `setpriv`, of util-linux | `setpriv --version` | a removal of a worktree stops with the command that runs it |
 | Node 24.15 or later | `node --version` | jorch is written for it |
 | git 2.38 or later, with your name and e-mail set | `git --version` | the merge is prepared without touching a checkout |
 | Claude Code, logged in | `claude --version` | it is the agent |
@@ -60,7 +62,7 @@ END
 
 ### The project file
 
-`jorch.json`, at the root, says what jorch cannot guess. All its keys are required.
+`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents` are required.
 
 ```sh
 cat > jorch.json <<'END'
@@ -70,7 +72,8 @@ cat > jorch.json <<'END'
     "command": ["node", "--test", "--test-reporter=junit"],
     "match": ["test/*.test.mjs"]
   },
-  "notCode": ["plans/**", "*.md"]
+  "notCode": ["plans/**", "*.md"],
+  "documents": ["plans/*.md", "*.md"]
 }
 END
 ```
@@ -81,6 +84,7 @@ END
 | `test.command` | the command that runs tests. jorch adds the test files at its end, and reads a JUnit result on its standard output, where each test names its `file` |
 | `test.match` | which files are tests |
 | `notCode` | which files need no test: documentation, plans |
+| `documents` | which files a framing may land on the trunk: documentation and plans |
 
 - The commands are lists of words, run without a shell, on a fresh checkout.
 - Any file in neither list is code, and **code that changes without a test is not merged**: the run must change a test, or the criterion of
@@ -88,6 +92,9 @@ END
 - Every test file that changed must be named in the result, and one test at least must really run, else the merge is refused as
   `tests-not-run`. That is so for tests registered by a shared helper, for a test file that is a link, and for a name such as `test/[id].test.mjs`.
 - `prepare` is killed after 10 minutes; a criterion, and the tests of a merge, after 15.
+- List documents only in `documents`, never a pattern that takes scripts or tests: what a framing lands is reviewed, and no test runs.
+  Whatever the list, a framing never lands `jorch.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`.
+- A repository that the former version of jorch serves gets this key only once this version is installed: the former one refuses it.
 - `*` and `**` do not match a name that starts with a dot. For such files, write the dot: `.gitignore`, `.github/**`.
 
 ### The plan
@@ -224,6 +231,72 @@ git show dev:src/greet.mjs
 
 jorch never pushes. Publishing `dev` stays your act.
 
+## A first talk
+
+A talk is a session to ask and explore. Start it from your own terminal, with a name in capitals, and a need if you have one:
+
+```sh
+jorch talk IDEAS "How should greet treat a list of names?"
+```
+
+```
+S3 is a talk. See it with: tmux -L jorch-1a2b3c4d attach
+```
+
+It has its own worktree, and lives beside a run. Talk with it in its window. A choice that it asks you is a question with two to four
+answers. A decision that you write in your own words is recorded with those words, and `jorch gate list` shows it.
+
+When you are done, say so. It reports, then asks **Close session S3?**. Answer **Close it**: the orchestrator closes it. Nothing of a talk
+reaches the trunk. What it committed, if anything, stays in its worktree and branch. If a decision changes the project, start a framing.
+
+## A first framing
+
+A framing turns a need into a plan:
+
+```sh
+jorch frame GROUPS "greet takes a list of names"
+```
+
+Work with it in its window. It writes one plan, has it reviewed by a fresh agent, lands it on `dev`, reports, then asks to be closed. It
+lands documents only, by the `documents` of `jorch.json` on the trunk, with no other question. Answer **Close it**, then read the plan:
+
+```sh
+jorch status
+git ls-tree -r --name-only dev plans
+```
+
+To run it, give its file to the orchestrator: `Run plans/<name>.md`. You get the question of the go, as before.
+
+The orchestrator can also start a talk or a framing for you: say in its window what you need. It asks for a go of that need, which starts
+one session.
+
+## See what waits: `jorch status`
+
+`jorch status` shows first what waits for you, one line each, with the time since when:
+
+```
+waits for you, S4: G5 (closure) waits for your answer since <time>
+S1 MAIN: active
+S4 GROUPS: reported, waiting since <time>
+  interactive: no
+  in flight: turn running, background unknown, files 0, commits 0
+  closure: refused: gate-open: G5 waits for the human in S4
+```
+
+Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window.
+`no wait` means that nothing can reach an idle session. Below, a plan that has its go and was not launched is named with its command.
+`jorch show S4` opens the window of a session in your terminal.
+
+## Reopen a session
+
+A closed talk, framing or run can be opened again, at the same address and with its conversation:
+
+```sh
+jorch reopen S3
+```
+
+A reopened run has no plan any more, and lands nothing. A reopened session closes on your answer only, after a new report.
+
 ## The next plan
 
 The orchestrator stays there: give it the next plan file. As no checkout may hold `dev`, add the file from a detached one:
@@ -257,15 +330,15 @@ ask you, and `integrate` keeps a trace of a request that it refused.
 | `not-trusted` | run `claude` once in the main checkout, and accept |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, or if you want a fresh one, add `--replace` to `jorch start` |
-| the machine has restarted | start the orchestrator again with `--replace`. It finds the run `interrupted`, and resumes it with its files |
+| the machine has restarted | start the orchestrator again with `--replace`. It finds the sessions `interrupted`, and resumes them with their files |
 | `waiting` in `jorch status` | a question is open in the window of that session |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on` |
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
-| you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged |
+| you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 
-`jorch start`, `jorch gate withdraw` and `jorch abandon` are yours: run them in a terminal of your own. jorch refuses them to a session, except to
-carry out what you have decided in a question.
+`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch reopen` and `jorch abandon` are yours: run them in a terminal of your
+own. jorch refuses them to a session, except to carry out what you have decided in a question.
 
 An abandoned run keeps its worktree and its branch, since its work is merged nowhere. `jorch abandon` prints the path. Once you no longer
 need them:
@@ -280,7 +353,8 @@ git branch -D S2
 ## What this version refuses
 
 - a plan of more than one task, with prerequisites, an acceptance or a publication;
-- a second run before the first one is closed, even in another repository, and a second orchestrator;
+- a second run before the first one is closed, even in another repository, and a second orchestrator. A talk or a framing takes no run;
+- anything landed by a talk, and code or rules landed by a framing;
 - a machine without a systemd user manager, and any agent other than Claude Code;
 - a push, a merge request, a release: do them yourself;
 - a merge without a green criterion and a fresh review of that very commit, and, for code, tests that really ran. A change of documentation

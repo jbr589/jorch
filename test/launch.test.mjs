@@ -1,11 +1,11 @@
-import { makeRepo, run } from './helpers/repo.mjs';
+import { makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { START_DELAY } from '../src/config.mjs';
+import { HOOKS, START_DELAY } from '../src/config.mjs';
 import { answer, ask } from '../src/gates.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';
@@ -64,7 +64,7 @@ function setUp(t, files = { 'p.md': planText() }) {
   const fake = useFake(t, made.state);
   const env = { JORCH_ADAPTERS: withPoints(made.root) };
   const registry = made.registry();
-  const fixture = (sql, ...values) => registry.write(TOOL, 'fixture', (tx) => void tx.run(sql, ...values));
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const go = (name, path) => {
     const sql = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, ?, ?, ?, 'queued')";
     fixture(sql, made.repo, name, path, made.git('rev-parse', `dev:${path}`));
@@ -105,7 +105,7 @@ function setUp(t, files = { 'p.md': planText() }) {
 const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
 function refused(result, code) {
   assert.equal(result.code, 3, result.stderr);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n$`));
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
 }
 // SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
 const paused = ({ child }) =>
@@ -131,13 +131,14 @@ test('the whole way by the commands: start, go, launch by the orchestrator', asy
   const path = join(state, 'worktrees', 'S2');
   const base = git('rev-parse', 'dev');
   const revision = git('rev-parse', 'dev:p.md');
-  const { process: harness, harness_id: id, ...run } = registry.get("SELECT * FROM session WHERE address = 'S2'");
-  assert.ok(harness && id);
+  const { process: harness, harness_id: id, turn_at: seen, ...run } = registry.get("SELECT * FROM session WHERE address = 'S2'");
+  assert.ok(harness && id && seen);
   assert.deepEqual(
     { ...run },
     {
       ...{ address: 'S2', name: 'HELLO', repo, type: 'run', state: 'active', attempt: 1, holder: null, deadline: null },
-      ...{ permission_mode: 'manual', interactive: 0, turn: 1, background: null },
+      ...{ permission_mode: 'manual', interactive: 0, turn: 1, background: null, hooks: HOOKS, need: null, kept: null },
+      ...{ gate: null, started_by: 'S1', listener: null, deaf_since: null, dialog: null, closed_at: null },
     },
   );
   assert.deepEqual({ ...registry.get('SELECT * FROM worktree') }, { session: 'S2', path, branch: 'S2', base, state: 'owned' });
@@ -212,7 +213,7 @@ test('--replace closes the former orchestrator, stops every former one, and hand
   const read = registry();
   const old = fake.harness('S1');
   const written = await old.detach();
-  read.write(TOOL, 'fixture', (tx) => {
+  seed(read, (tx) => {
     tx.run("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'x', 'x', 'x')");
     // As if a first replacement had died before it stopped anything.
     tx.run("UPDATE session SET state = 'closed' WHERE address = 'S1'");
@@ -345,7 +346,7 @@ test('an outdated start wakes up after a newer one: it does not stop the harness
   const script = join(project.root, 'again.mjs');
   const text = `import { startHarness } from '${src('launch.mjs')}';
 import { TOOL, openRegistry } from '${src('registry.mjs')}';
-const { failure } = await startHarness(openRegistry(), TOOL, 'again', () => ({ address: 'S2', prompt: 'Go on.' }));
+const { failure } = await startHarness(openRegistry(), TOOL, 'resume', () => ({ address: 'S2', prompt: 'Go on.' }));
 console.log(failure?.code ?? 'started');
 `;
   writeFileSync(script, text);
@@ -452,19 +453,35 @@ test('a start reported just before its release stays active', async (t) => {
   assert.ok(existsSync(project.path()));
 });
 
-test('two launches that release the same failed start: one requeue, the new run untouched', async (t) => {
+test('two launches that release the same failed start: one is refused, and nothing false is told', async (t) => {
   const project = setUp(t);
   await project.launch({ POINT: 'stop:SIGKILL' });
   const slow = project.launch({ POINT: 'stop:SIGSTOP' }); // it has taken the rights of S2, and stops there
   await paused(slow);
   assert.equal(project.session().attempt, 2);
+  refused(await project.launch(), 'launch-in-progress'); // it clears in the name of its caller
+  assert.deepEqual(project.notices(), []);
+  slow.child.kill('SIGCONT');
+  ok(await slow);
+  await started(project, 'S3');
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['running', 2]);
+  assert.deepEqual(project.registry.all("SELECT kind FROM notice WHERE kind = 'worktree-kept'"), []);
+  project.gone('S2');
+});
+
+test('a release killed with its git, half way through the worktree, leaves nothing that the next launch cannot clear', async (t) => {
+  const project = setUp(t);
+  project.fake.set({ hold: true });
+  assert.equal((await project.launch({ POINT: 'open:SIGKILL' })).signal, 'SIGKILL');
+  project.fake.set({});
+  const bin = join(project.root, 'killer');
+  mkdirSync(bin);
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const half = 'for last; do :; done; rm -f "$last/.git" "$last/p.md"; kill -9 $PPID; exit 1';
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*) ${half};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+  assert.equal((await project.launch({ PATH: `${bin}:${process.env.PATH}` })).signal, 'SIGKILL');
   ok(await project.launch());
   await started(project, 'S3');
-  const before = [project.plan(), project.session('S3')];
-  slow.child.kill('SIGCONT');
-  refused(await slow, 'run-live');
-  assert.deepEqual([project.plan(), project.session('S3')], before);
-  assert.deepEqual([before[0].state, before[0].attempts], ['running', 2]);
   project.gone('S2');
 });
 
@@ -629,7 +646,7 @@ test('a session whose rights were taken by a call that died is seen as interrupt
   ok(await project.launch());
   await started(project);
   assert.equal(observedState(project.registry, project.session()), null);
-  project.registry.write(TOOL, 'fixture', (tx) => takeRights(tx, 'S2'));
+  seed(project.registry, (tx) => takeRights(tx, 'S2'));
   assert.equal(observedState(project.registry, project.session()), 'interrupted');
 });
 
@@ -702,7 +719,7 @@ test('a release that finds the session ended by somebody else says nothing more 
     project.fake.set({});
     const second = project.launch({ POINT: 'stop:SIGSTOP' });
     await paused(second);
-    project.registry.write(TOOL, 'fixture', (tx) => endSession(tx, 'S2', takeRights(tx, 'S2')));
+    seed(project.registry, (tx) => endSession(tx, 'S2', takeRights(tx, 'S2')));
     second.child.kill('SIGCONT');
     ok(await second);
     assert.equal(project.registry.get("SELECT state FROM worktree WHERE session = 'S2'").state, 'owned');
@@ -734,7 +751,7 @@ test('an orchestrator replaced during its launch reserves nothing', async (t) =>
   await project.launch({ POINT: 'stop:SIGKILL' });
   const launch = project.launch({ POINT: 'stop:SIGSTOP', JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }); // it releases S2 first
   await paused(launch);
-  project.registry.write(TOOL, 'fixture', (tx) => endSession(tx, 'S1', takeRights(tx, 'S1')));
+  seed(project.registry, (tx) => endSession(tx, 'S1', takeRights(tx, 'S1')));
   launch.child.kill('SIGCONT');
   refused(await launch, 'old-attempt');
   assert.equal(project.session('S3'), undefined);
@@ -778,7 +795,8 @@ test('the observed states', (t) => {
     assert.equal(observed(), expected, `${state}, ${holder}, ${deadline}, ${process}`);
   }
   fixture("UPDATE session SET state = 'active', holder = NULL, deadline = NULL, process = ?", alive);
-  fixture("INSERT INTO gate (session, type, plan, revision, question, options) VALUES ('S1', 'go', 1, 'r', 'q', '[]')");
+  const gate = 'INSERT INTO gate (session, type, plan, revision, target, question, options)';
+  fixture(`${gate} VALUES ('S1', 'go', 1, 'r', 'P', 'q', '[]')`);
   assert.equal(observed(), 'waiting');
   fixture('UPDATE session SET process = ?', DEAD);
   assert.equal(observed(), 'interrupted');
@@ -792,7 +810,7 @@ test('the end of a session changes nothing once its rights were taken again, and
   ok(await project.launch());
   await started(project);
   const { attempt } = project.session();
-  const end = (number) => project.registry.write(TOOL, 'fixture', (tx) => endSession(tx, 'S2', number));
+  const end = (number) => seed(project.registry, (tx) => endSession(tx, 'S2', number));
   assert.equal(end(attempt - 1), false);
   assert.deepEqual([project.session().state, project.plan().state], ['active', 'running']);
   assert.equal(end(attempt), true);
