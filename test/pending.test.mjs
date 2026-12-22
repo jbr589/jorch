@@ -1,5 +1,6 @@
 // Delivery: what is due and when, then the command that waits, the hooks and the signals. A delay passes by moving the recorded
-// times back, or as the time given to the function that compares it: none is waited for.
+// times back, or as the time given to the function that compares it: none is waited for. A test of the last instant before a delay
+// gives the time, counted from the recorded one: the test itself takes some.
 import { makeRepo, run, seed, CLI } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -111,8 +112,9 @@ function setUp(t) {
       assert.deepEqual([done.code, done.stdout, done.stderr], [0, '', '']);
     },
     // What `take` gives now to a session, as ids.
-    take: (address, attempt = 1) => take(registry, { session: address, attempt }).map(({ id }) => id),
-    look: () => evaluate(registry),
+    take: (address, attempt = 1, now = undefined) => take(registry, { session: address, attempt }, now).map(({ id }) => id),
+    marked: () => registry.get('SELECT marked_at FROM notice WHERE id = 1').marked_at,
+    look: (now) => evaluate(registry, now),
     // The command itself, in the background of its session.
     wait: (address, hook = '86400', attempt = 1) =>
       killAtEnd(t, run(process.execPath, [CLI, 'wait', '--hook', hook], { env: env(address, attempt), cwd: made.repo })),
@@ -198,11 +200,10 @@ test('the orchestrator dead for a day: one signal for the human', (t) => {
   const made = setUp(t);
   made.fixture("UPDATE session SET process = ?, turn = 1 WHERE address = 'S1'", HELD);
   made.tell('S0', 'a report', 'report'); // in the turn it was killed in
-  made.pass(D - 1000);
-  made.look();
+  const { since } = made.one('SELECT since FROM notice');
+  made.look(since + D - 1);
   assert.deepEqual(made.signals(), []);
-  made.pass(1000);
-  made.look();
+  made.look(since + D);
   assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
   for (let hour = 0; hour < 24; hour++) {
     made.tell('S0', `news ${hour}`, 'gate-decided');
@@ -218,10 +219,9 @@ test('a report marked by an orchestrator killed later in that turn: one signal f
   made.tell('S0', 'a report', 'report');
   assert.deepEqual(made.take('S1'), [1]);
   made.fixture("UPDATE session SET process = ? WHERE address = 'S1'", HELD);
-  made.pass(D - 1000);
-  made.look();
+  made.look(made.marked() + D - 1);
   assert.deepEqual(made.signals(), []);
-  made.pass(10 * MIN + 1000); // its second delivery has nobody to take it
+  made.pass(2 * D); // its second delivery has nobody to take it
   made.look();
   made.look();
   assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
@@ -270,11 +270,9 @@ test('stopped between the mark and the delivery: the turn that receives the item
   assert.deepEqual(made.signals(), []);
   await made.hook('S2', 'Stop', { background_tasks: [] });
   assert.deepEqual(made.take('S2'), [1]); // second delivery at that end
-  made.pass(D - 1000);
-  made.look();
+  made.look(made.marked() + D - 1);
   assert.deepEqual(made.signals(), []);
-  made.pass(1000);
-  made.look();
+  made.look(made.marked() + D);
   assert.deepEqual(made.signals(), [['S0', 'S2', 0]]);
 });
 
@@ -325,11 +323,9 @@ test('a lost end of turn: once silent for 2 hours, delivered again, then signall
   made.look();
   assert.deepEqual(made.signals(), [['S0', 'S3', 0]]);
   assert.deepEqual(made.take('S2'), [1]);
-  made.pass(D - 1000);
-  made.look();
+  made.look(made.marked() + D - 1);
   assert.equal(made.signals().length, 1);
-  made.pass(1000);
-  made.look();
+  made.look(made.marked() + D);
   assert.deepEqual(made.signals().at(-1), ['S0', 'S2', 0]);
 });
 
@@ -401,12 +397,10 @@ test('a wait killed between its mark and its exit: the item is delivered again a
   const made = setUp(t);
   made.tell('S2');
   assert.deepEqual(made.take('S2'), [1]); // and nothing comes of it
-  made.pass(D - 1000);
-  assert.deepEqual(made.take('S2'), []);
-  made.pass(1000);
-  assert.deepEqual(made.take('S2'), [1]);
-  made.pass(S);
-  assert.deepEqual(made.take('S2'), [], 'never a third time');
+  const first = made.marked();
+  assert.deepEqual(made.take('S2', 1, first + D - 1), []);
+  assert.deepEqual(made.take('S2', 1, first + D), [1]);
+  assert.deepEqual(made.take('S2', 1, first + D + S), [], 'never a third time');
 });
 
 test('a registry locked for 20 seconds: the wait lives, and delivers', async (t) => {

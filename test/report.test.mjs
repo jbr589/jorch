@@ -269,17 +269,31 @@ test('each cause of an anomaly is recorded, and the orchestrator is given the re
   const scope = 'outside the scope: other.txt';
   await seen({}, 'ANOMALY', [scope]);
   made.fixture("UPDATE integration SET state = 'refused' WHERE id = 1"); // the same run without that first merge
-  const detail = '\nD1: yes\nD2: yes\nDeviations: a second file';
-  await seen({ Detail: detail }, 'ANOMALY', ['deviations: a second file']);
-  await seen({ 'Open points': 'the leaflet' }, 'ANOMALY', ['open points: the leaflet']);
-  await seen({ Verdict: 'question', 'Open points': 'which port?' }, 'ANOMALY', ['verdict: question', 'open points: which port?']);
-  await seen({ Verdict: 'blocked', 'Open points': 'no disk' }, 'ANOMALY', ['verdict: blocked', 'open points: no disk']);
-  // Only the last of the five is still to be read.
+  await seen({ Verdict: 'question', 'Open points': 'which port?' }, 'ANOMALY', ['verdict: question']);
+  await seen({ Verdict: 'blocked', 'Open points': 'no disk' }, 'ANOMALY', ['verdict: blocked']);
+  // Only the last of the three is still to be read.
   const text = ok(await ends(made.O('wait')));
-  assert.match(text, /^notice 5: report S2\nS2 reports blocked \(report 5, ANOMALY\)\nverdict: blocked\nopen points: no disk\nNext: read it, /);
+  assert.match(text, /^notice 3: report S2\nS2 reports blocked \(report 3, ANOMALY\)\nverdict: blocked\nopen points: no disk\nNext: read it, /);
   assert.match(text, /\nFrictions: none\n/);
-  assert.match(ok(await made.O('ack', 'S2')), /^report 5 of S2 is acknowledged: blocked\nverdict: blocked\n/);
+  assert.match(ok(await made.O('ack', 'S2')), /^report 3 of S2 is acknowledged: blocked\nverdict: blocked\n/);
   assert.equal(made.current().acknowledged, 1);
+});
+
+test('what a done report declares is shown in full to the orchestrator, and is no anomaly', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  const declared = { Detail: '\nD1: yes\nD2: yes\nDeviations: a second file,\n  renamed\nD3: is not of the plan', 'Open points': 'the leaflet,\nand the poster' };
+  assert.match(ok(await made.S('report', made.write(declared))), /^report 1 is filed: done, OK\./);
+  assert.deepEqual(made.reports(), [{ version: 1, verdict: 'done', stale: 0, precheck: 'OK', acknowledged: 1 }]);
+  assert.equal(made.current().anomalies, '[]');
+  const shown = 'deviations: a second file,\n  renamed\nD3: is not of the plan\nopen points: the leaflet,\nand the poster';
+  const text = ok(await ends(made.O('wait')));
+  assert.ok(text.startsWith(`notice 1: report S2\nS2 reports done (report 1, OK)\n${shown}\nNext: jorch close S2\n`), text);
+  // Beside a real anomaly they are shown too, apart from it.
+  made.fixture("UPDATE plan SET state = 'running'");
+  ok(await made.S('report', made.write({ ...declared, Verdict: 'blocked' })));
+  assert.deepEqual(JSON.parse(made.current().anomalies), ['verdict: blocked']);
+  assert.match(ok(await ends(made.O('wait'))), /ANOMALY\)\nverdict: blocked\nopen points: the leaflet,\nand the poster\nNext: read it, [^]*Deviations: a second file,/);
 });
 
 test('blocked and question need a reason, and nothing else: neither a clean worktree nor a go', async (t) => {
@@ -329,7 +343,7 @@ test('a commit after the merge refuses done until it is dropped, or merged too',
 
 test('a done report sent back is corrected without new code, and new code is refused', async (t) => {
   const made = setUp(t);
-  const head = await made.merge(WORK);
+  const head = await made.merge(WORK, 1, '1 finding');
   ok(await made.S('report', made.write({ 'Open points': 'maybe' })));
   assert.match(ok(await made.O('ack', 'S2', '--send-back', 'which point?')), /report 1 is sent back.*correct the report only/);
   assert.deepEqual(made.states(), ['active', 'done']);
@@ -344,7 +358,7 @@ test('a done report sent back is corrected without new code, and new code is ref
   refused(await made.S('integrate', '--review', made.file), 'plan-done');
   gitIn(made.path, ['reset', '-q', '--hard', head]);
   ok(await made.S('report', made.write()));
-  assert.deepEqual(made.reports().at(-1), { version: 2, verdict: 'done', stale: 0, precheck: 'OK', acknowledged: 1 });
+  assert.deepEqual(made.reports().at(-1), { version: 2, verdict: 'done', stale: 0, precheck: 'ANOMALY', acknowledged: 0 });
   assert.deepEqual(made.states(), ['reported', 'done']);
 });
 
@@ -658,7 +672,8 @@ test('a framing gives its plan even when blocked; a talk a verdict and its open 
   const talk = beside(t, 'talk');
   talk.work({ 'notes.md': 'x\n' }); // never landed, and kept
   assert.match(ok(await talk.report()), /done, OK\./);
-  assert.match(ok(await talk.report({ 'Open points': 'the leaflet' })), /report 2 is filed: done, ANOMALY\./);
+  assert.match(ok(await talk.report({ 'Open points': 'the leaflet' })), /report 2 is filed: done, OK\./);
+  assert.match(talk.notices().at(-1).text, /\nopen points: the leaflet\nNext: nothing: the session asks the human/);
 });
 
 test('words of the human after the report of a framing send it back to work at its next integration', async (t) => {

@@ -145,7 +145,7 @@ const expected = {
       ...{ id: 1, session: 'S2', version: 1, verdict: 'done', stale: 0, precheck: 'OK', anomalies: '[]', acknowledged: 1 },
       fields: JSON.stringify({
         ...{ Verdict: 'done', Integration: 'BASE..MERGE', SHA: 'HEAD', 'Open points': 'none', Frictions: 'none' },
-        ...{ Review: 'no finding', Tests: '1 passed' },
+        ...{ Review: 'no finding', Tests: '1 passed', Deviations: 'none' },
       }),
       detail: '- D1: src/hello.mjs\n- D2: test/hello.test.mjs\n- Deviations: none',
       at: 'TIME',

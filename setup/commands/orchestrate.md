@@ -49,7 +49,7 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 | `gate-decided` | run the command it gives, unless you have already done so |
 | `gate-lapsed` | ask the go again, if the human still wants it |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
-| `report`, `OK` | a run: close it. A talk or a framing: nothing, its closure is the human's |
+| `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: nothing, its closure is the human's |
 | `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
 | `failed-start` | a run: launch the plan again. A talk or a framing: `jorch status` clears it, then `jorch launch --gate <n>` again if it came from a go (`jorch gate list` shows it `not used`). After two failures in a row, tell the human what is printed |
@@ -73,8 +73,11 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 
 ## Reading a report
 
-An `ANOMALY` is a file outside the scope, a deviation, an open point, a review that found something, or a verdict other than `done`. The
-notice holds the whole report.
+An `ANOMALY` is a file outside the scope, a review that found something, an answer without proof, or a verdict other than `done`. The
+notice then holds the whole report.
+
+`deviations:` and `open points:` are what the session declares: no anomaly by themselves, and they hold no closure back. An `OK` report
+shows them in full too. You may still send the report back, before you close, when one of them needs an answer first.
 
 - `answers without proof:` jorch could not read who answered these gates: tell the human which, before anything else. A go that was
   not theirs is taken back by them with `jorch gate withdraw`, as long as its plan is not done.
@@ -118,7 +121,8 @@ When `turn-running` lasts, look at `jorch status`:
 `is closed, but <path> is kept`: tell the human why, then run the same command again once it is settled. After a crash, `ack`,
 `close` and `abandon` can be run again safely.
 
-Once a session is closed, say in one line what was integrated, and ask for what comes next. Publishing the trunk is for the human.
+Once a session is closed, say in one line what was integrated, name the deviations and open points that `jorch close` printed, and ask for
+what comes next. Publishing the trunk is for the human.
 
 ## Commands of the human
 

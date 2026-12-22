@@ -1,8 +1,8 @@
 import { makeRepo, PROJECT, run, tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
 import { cleanEnv, loadAdapters, readProject, runGit, stateDir } from '../src/config.mjs';
 import { openRegistry } from '../src/registry.mjs';
@@ -68,6 +68,18 @@ test('documents, what a framing may land, is a list that may be left out', (t) =
   assert.deepEqual(readProject(repo, at(['docs/**/*.md'])).documents, ['docs/**/*.md']);
   assert.deepEqual(readProject(repo, at([])).documents, []);
   for (const wrong of ['docs/**', [1], [''], null]) assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'));
+});
+
+test('a framing of this repository lands its documentation and its plans, never a script, a test nor a generated sheet', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const own = readFileSync(new URL('../jorch.json', import.meta.url), 'utf8');
+  const { documents } = readProject(repo, commit({ 'jorch.json': own }));
+  const lands = (file) => documents.some((glob) => matchesGlob(file, glob));
+  const [yes, no] = [['docs/plans/new.md', 'docs/spec/model.md', 'docs/registry.md', 'README.md'], [
+    ...['src/report.mjs', 'scripts/core-size.mjs', 'docs/script.mjs', 'test/plan.test.mjs', 'test/fixtures/a.md', 'package.json'],
+    ...['setup/commands/run.md', '.claude/commands/run.md', '.claude/agents/test.md', 'jorch.json', 'setup.toml'],
+  ]];
+  assert.deepEqual([...yes, ...no].filter(lands), yes);
 });
 
 test('looking at a checkout takes no lock: a commit of its session must not fail meanwhile', (t) => {

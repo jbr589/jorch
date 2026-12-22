@@ -96,7 +96,7 @@ other `## ` headings. The criterion runs without a shell on a clean checkout, an
 | `plan-held` | that plan is not yours to change: tell the human what it says |
 | `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |
 | `merge-conflict` | merge the trunk into your branch (see below), solve, commit, review again |
-| `reported` | wait for a send-back, or new words of the human |
+| `reported` | wait for a send-back, or new words of the human, written after their last answer to the closure gate |
 | `trunk-moved`, `in-progress`, `reservation-lost` | run the same command again |
 | `trunk-checked-out`, `conflict`, `unknown`, `nothing-to-merge` | tell the human; if you cannot settle it, report `blocked` |
 
@@ -126,5 +126,6 @@ you cannot: `Open points` then says why and what you expect, and `Plan: n/a` if 
 Run `jorch gate ask closure`, ask what it prints, and end your turn. Only the human closes a framing. "Keep it open" sends your report
 back: ask what is missing.
 
-New words of the human after your report: work on them. The next landing sends you back to work: report again. After every new report,
-ask the closure gate again, since the former agreement no longer counts.
+New words of the human after your report: work on them. The next landing sends you back to work: report again. Words written before their
+answer to the closure gate do not: that answer settles them, and the landing is refused with `reported`. After every new report, ask the
+closure gate again, since the former agreement no longer counts.

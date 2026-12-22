@@ -5,6 +5,7 @@ import { ok, planText, startProject, until } from '../helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DELIVERY_DELAY as D, SILENCE_DELAY as SILENT } from '../../src/config.mjs';
+import { isAlive } from '../../src/hold.mjs';
 
 const MIN = 60_000;
 const DATE = '\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z';
@@ -21,6 +22,13 @@ function mover(project) {
 }
 const notices = async (project, kind, object) =>
   (await project.rows('notice')).filter((row) => row.kind === kind && (!object || row.object === object));
+// Before a jump of time, where every session listens: one that was just woken has no wait until its next one has started, and the
+// jump would make hours of that instant. The end of a turn arms one, should the item have come during a turn.
+const armed = (project) => until('a live wait of each session', async () => {
+  const deaf = (await project.rows('session')).filter(({ listener }) => !isAlive(listener));
+  for (const { address } of deaf) await project.harness(address).endTurn();
+  return !deaf.length;
+});
 const status = async (project, ...args) => ok(await project.H('status', ...args)).stdout;
 const atWork = (project) => until('the turn of S2', async () => (await project.session()).turn === 1);
 const heard = async (harness, what, times) => (await harness.woken()).filter((text) => what.test(text)).length >= times;
@@ -120,6 +128,7 @@ test('a permission, a failed turn, a silence, a killed wait and a question left 
 
   await S.failTurn('overloaded');
   await told(O, /turn-failed S2[^]*ended on an error \(overloaded\)/);
+  await armed(project);
   pass(SILENT);
   await status(project);
   await told(O, /silent S2[^]*S2 stays silent/);
@@ -129,6 +138,7 @@ test('a permission, a failed turn, a silence, a killed wait and a question left 
   assert.deepEqual((await notices(project, 'silent', 'S2')).map(({ handled }) => handled), [1]);
 
   // Hours of rest with a wait that lives: it is neither deaf nor late.
+  await armed(project);
   pass(3 * SILENT);
   await status(project);
   assert.deepEqual(await notices(project, 'deaf'), []);

@@ -6,6 +6,9 @@ import { test } from 'node:test';
 
 const seen = async (project) => /^S2 HELLO: (.*)$/m.exec(ok(await project.H('status')).stdout)[1]; // the human looks: nothing is given to O
 
+// `jorch resume` answers once the harness has started: its first turn begins just after, and until then it is idle without a wait.
+const atWork = (project) => until('the turn of the resumed session', async () => (await project.session()).turn === 1);
+
 // A run with a commit and a file in no commit, whose harness has died.
 async function killed(t) {
   const project = await startProject(t);
@@ -35,9 +38,8 @@ test('killed with files not committed: resumed at the same address and place, no
   project.kept();
   const [first, second] = project.startedIn('S2');
   assert.deepEqual([second.attempt, second.cwd, second.id, second.resumed], [2, first.cwd, first.id, true]);
-  // Its wait may not listen yet: the status says it for an instant.
-  await until('the resumed session waits again', async () => (await seen(project)) === 'active');
-  assert.equal((await project.plan()).attempts, 2);
+  await atWork(project);
+  assert.deepEqual([await seen(project), (await project.plan()).attempts], ['active', 2]);
   assert.deepEqual(fake.groups(), ['S1-1', 'S2-2']);
 
   // An act that comes from before is refused, whichever it is, and the present session goes on to the end.
@@ -84,6 +86,7 @@ test('a resume whose harness never reports, or whose launcher dies: interrupted 
   assert.deepEqual(project.startedIn('S2').map(({ attempt }) => attempt), [1, 2], 'the late window has started no harness');
   ok(await O.jorch('resume', 'S2'));
   assert.equal(project.startedIn('S2').at(-1).attempt, 4);
+  await atWork(project);
   assert.equal(await seen(project), 'active');
   project.kept();
 });

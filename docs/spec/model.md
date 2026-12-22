@@ -225,7 +225,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   | `launched → closed` | **T** | still `launched` in the transaction that releases, reservation no longer holds; no work, or a reopening that failed: only what it recreated is removed; T releases, nobody resumes |
   | `launched → active` | **T** | the harness reports its start: its start hook, or any later hook or act that presents the current attempt number |
   | `active → reported` | **S** (T validates format and evidence) | report filed |
-  | `reported → active` | **H** (answer, new words or refused closure) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`); no new right on the plan: once it is `done`, only the report is corrected, a code fix is a new plan |
+  | `reported → active` | **H** (answer, new words or refused closure) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`, and those that H wrote before answering its `closure` gate count no more); no new right on the plan: once it is `done`, only the report is corrected, a code fix is a new plan |
   | `reported → closed` | see "Closure" | — |
   | resume (stored state unchanged) | **O**, or **H** for a talk or a framing (for O: the lease rule) | observed `interrupted`, go of a run not withdrawn; T follows "Starting a harness" with the same address and worktree, hands over the pending events |
   | `active → relieved` | **T** (Handover) | confirmed transfer |
@@ -330,7 +330,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   sensitive paths, evidence and the verdict of each review merged (anything but `no finding` is read): **T** first (pre-check
   `OK | ANOMALY`, recorded in the registry); **O** reads only the
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
-  for the role.
+  for the role. An anomaly is what T finds, or a verdict other than `done`. The deviations and the open points that S declares are
+  none: O is shown them in full with the report, the closure says them again, and they hold no closure back.
 
 ## Gate
 
@@ -508,7 +509,7 @@ session every active instruction in its scope, acknowledged or not.
   `local` (merge on the local trunk, verified push) or `MR` (third-party or public repositories; not in increment 1; decision A4).
 - **States.** `requested` → `refused` | `prepared`; `prepared` → `refused` | `integrated` → `pushed`; `integrated | pushed` →
   `reverted`.
-  - request: **S**, while it is `active`: once it is `reported`, T merges nothing more before a send-back (new words of H after the report of a framing count as one), and only repeats the answer about a merge already recorded.
+  - request: **S**, while it is `active`: once it is `reported`, T merges nothing more before a send-back (new words of H after the report of a framing count as one, but not those written before H answered its `closure` gate, which that answer settles), and only repeats the answer about a merge already recorded.
     A framing has no run: it lands only files that the project declares to be **documents**, with the review cited.
     That is not the list of files that need no test, which may hold scripts and tests. Never landed so, whatever the project
     declares: the project file, the rules that a harness reads in every session (`CLAUDE.md` and the like), which go through a plan,

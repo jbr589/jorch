@@ -198,6 +198,17 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   assert.equal(project.session('S3').state, 'active');
 });
 
+test('a run that declares a deviation and an open point is closed without an acknowledgement, and the closure says them', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  // Filed again since the orchestrator was told of the former one: nobody has been given this one.
+  await project.report({ Detail: '\n- Deviations: a second file,\n  renamed\n- D1: src/a.js', 'Open points': 'the leaflet' });
+  const said = 'S2 is closed\ndeviations: a second file,\n  renamed\nopen points: the leaflet\n';
+  assert.equal(ok(await project.O('close', 'S2')).stdout, said);
+  project.closed();
+  assert.equal(ok(await project.O('close', 'S2')).stdout, said, 'said again, were the first call cut before it could');
+});
+
 test('the orchestrator closes only what is over: each condition alone forbids it, and changes nothing', async (t) => {
   const project = setUp(t);
   const { O, H, S, git, path } = project;
@@ -211,9 +222,9 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   refused(await O('close', 'S2'), 'not-reported');
   assert.equal(project.session().attempt, 1);
 
-  project.commit(WORK);
+  project.commit({ ...WORK, 'other.txt': 'outside the scope' });
   ok(await project.integrate());
-  await project.report({ 'Open points': 'the leaflet' });
+  await project.report();
   refused(await O('close', 'S2'), 'not-acknowledged');
   ok(await O('ack', 'S2'));
   // A question of the human still open.
@@ -235,6 +246,7 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   ok(await O('ack', 'S2'));
   refused(await O('close', 'S2'), 'not-done', /done.*blocked/);
   await project.report();
+  ok(await O('ack', 'S2'));
 
   // States that no command leaves, in case one is lost: a plan not done under a done report, a turn of which nothing is known.
   project.fixture("UPDATE plan SET state = 'running'");
@@ -336,10 +348,10 @@ test('the agreement of the human ends as soon as anybody but the machine writes'
 test('a new report ends the agreement given on the former one, and the session is told to ask again', async (t) => {
   const sendBack = async ({ O }) => ok(await O('ack', 'S2', '--send-back', 'the detail'));
   const cases = [
-    ['closure-needed', async (project) => (await sendBack(project), refused(await project.O('close', 'S2'), 'not-reported'), project.report())],
-    ['not-acknowledged', (project) => project.report({ 'Open points': 'the merge destroys data' })],
+    async (project) => (await sendBack(project), refused(await project.O('close', 'S2'), 'not-reported'), project.report()),
+    (project) => project.report({ 'Open points': 'the merge destroys data' }),
   ];
-  for (const [code, act] of cases) {
+  for (const act of cases) {
     const project = setUp(t);
     const { O, S } = project;
     await project.finished();
@@ -347,8 +359,6 @@ test('a new report ends the agreement given on the former one, and the session i
     await S.endTurn();
     await project.agree();
     await act(project);
-    refused(await O('close', 'S2'), code);
-    if (code === 'not-acknowledged') ok(await O('ack', 'S2'));
     refused(await O('close', 'S2'), 'closure-needed');
     assert.deepEqual(project.states(), ['reported', 'done']);
     assert.equal(project.notices('closure-needed')[0].recipient, 'S2');

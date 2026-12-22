@@ -67,10 +67,11 @@ function setUp(t) {
 test('a silent session is signalled to the orchestrator at the silence delay, once for each silence', (t) => {
   const made = setUp(t);
   made.set('state', 'reported', 'S3');
-  made.set('turn_at', made.ago(S - 1000));
-  made.look();
+  const last = made.ago(S);
+  made.set('turn_at', last);
+  evaluate(made.registry, last + S - 1);
   assert.deepEqual(made.signals(), []);
-  made.look(1000);
+  evaluate(made.registry, last + S);
   assert.deepEqual(made.signals(), ['S0 silent S2 0']);
   const { id, text } = made.registry.get("SELECT id, text FROM notice WHERE kind = 'silent'");
   assert.match(text, /tell the human: jorch show S2$/);

@@ -20,7 +20,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `task` | the task of a run, its tries and their results |
 | `gate` | a question that only the human decides, or a decision the human gave |
 | `integration` | a request to merge the work of a session into the trunk |
-| `report` | a version of the report of a session |
+| `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
 | `event` | an accepted act; nothing reads it to decide |
 

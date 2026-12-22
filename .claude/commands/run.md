@@ -89,8 +89,8 @@ Review: <the Verdict line of the review, on this same line>
 Tests: <what jorch integrate ran, or the criterion>
 ```
 
-- One line of evidence for each `D` of the plan. Be exact about deviations and open points: the orchestrator reads them, and `none` when
-  there are some is a false report.
+- One line of evidence for each `D` of the plan. Be exact about deviations and open points: the orchestrator is shown them, they
+  hold nothing back, and `none` when there are some is a false report.
 - In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When `jorch integrate` ran no test, name the criterion.
 - A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is.
 - `Verdict: blocked` when you cannot go on, `Verdict: question` when you need a fact from the orchestrator. `Open points` then says why,

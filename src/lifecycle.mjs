@@ -7,7 +7,7 @@ import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs
 import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
 import { observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
-import { currentReport } from './report.mjs';
+import { currentReport, declared } from './report.mjs';
 
 const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
 
@@ -123,7 +123,9 @@ export async function close([address]) {
     if (error.code === 'closure-needed') registry.write(TOOL, 'closure-needed', tell);
     throw error;
   }
-  return removeRest(registry, address);
+  // The closure ends the notice of the report, which may have been filed since anybody read the former one.
+  const report = currentReport(registry, address); // none after a start that failed
+  return [removeRest(registry, address), ...(report ? declared(report) : [])].join('\n');
 }
 
 // By the human, or by the orchestrator when the arbitration gate of this very session says so, and what becomes of the plan.

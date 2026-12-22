@@ -21,6 +21,11 @@ function sections(text, labels) {
   return found;
 }
 
+const said = (facts) => Object.entries(facts).filter(([, text]) => !isNone(text)).map(([name, text]) => `${name}: ${text}`);
+// What a session declares itself, as lines. Shown when it reports and again at its closure, it holds nothing back.
+export const declared = (row, { Deviations: deviations = 'none', 'Open points': open = 'none' } = JSON.parse(row.fields)) =>
+  said({ deviations, 'open points': open });
+
 // The one that counts: undefined when there is none, or once it is sent back.
 export const currentReport = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
 
@@ -37,7 +42,8 @@ export function report(registry, actor, file) {
   if (!done && isNone(open)) bad(`Open points must say why it is ${verdict}, and what is expected next`);
   const { dod, scope } = type ? {} : planAt(run.repo, run.revision);
   const proven = done && !type; // the done of a run, with the evidence of its plan
-  const { Deviations: deviations = 'none', ...items } = proven ? sections(detail, [...dod.map(({ id }) => id), 'Deviations']) : {};
+  const { Deviations, ...items } = proven ? sections(detail, [...dod.map(({ id }) => id), 'Deviations']) : {};
+  if (proven) fields.Deviations = Deviations; // as it was read here, for `declared`
   const evidence = proven ? { ...items, Review, Tests } : {};
   for (const [id, it] of Object.entries(evidence)) if (isNone(it)) bad(`give the evidence of ${id}`);
   const head = proven && headOf(worktree);
@@ -77,9 +83,7 @@ export function report(registry, actor, file) {
       OR gate.id = (SELECT id FROM gate WHERE type = 'go' AND state = 'decided' -- the last go of its plan, not the former ones
         AND plan = (SELECT plan FROM run WHERE session = ?1 AND live = 1) ORDER BY decided_at DESC, id DESC))`;
     const unproven = tx.all(doubted, session).map(({ object }) => object).join(', ') || 'none';
-    const found = { verdict: done ? 'none' : verdict, review, 'outside the scope': outside, deviations, 'open points': open };
-    found['answers without proof'] = unproven;
-    const anomalies = Object.entries(found).filter(([, text]) => !isNone(text)).map(([name, text]) => `${name}: ${text}`);
+    const anomalies = said({ verdict: done ? 'none' : verdict, review, 'outside the scope': outside, 'answers without proof': unproven });
     const precheck = anomalies.length ? 'ANOMALY' : 'OK'; // the tool acknowledges what is OK
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
     tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session); // only the new one is to be read
@@ -96,8 +100,9 @@ export function report(registry, actor, file) {
     const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
     const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>\n\n${text}`;
     const ok = type ? 'nothing: the session asks the human for its closure' : `jorch close ${session}`;
-    notify(tx, 'S0', 'report', session, [title, ...anomalies].join('\n'), anomalies.length ? read : ok);
-    return currentReport(tx, session);
+    const filed = currentReport(tx, session);
+    notify(tx, 'S0', 'report', session, [title, ...anomalies, ...declared(filed)].join('\n'), anomalies.length ? read : ok);
+    return filed;
   });
 }
 

@@ -96,6 +96,8 @@ proof.
 - A framing is kept from the rules by their paths only. A file that `CLAUDE.md` imports, or that a link of the trunk reaches
   from such a path (`CLAUDE.md` itself, or `.claude/skills`, as a link to a folder of `docs/`), is landed like any document
   when `documents` lists it. The review has to see it.
+- A framing lands without any test. Where a test of the project reads its documents, a framing can turn the trunk red, and only
+  the next run of the whole suite shows it.
 
 **Closure**
 
