@@ -1,6 +1,6 @@
 import { breakSubmodule, makeRepo } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -34,6 +34,7 @@ publication: no
 Say hello.
 `;
 const GREEN = "import { test } from 'node:test';\ntest('fine', () => {});\n";
+const FIRST_READ = new URL('./helpers/first-read.mjs', import.meta.url).href;
 
 // `S1` is the orchestrator; `S2` runs the plan `hello` in its worktree, active, its task still to do. Neither has a harness:
 // the process of the test stands for both.
@@ -55,8 +56,14 @@ function setUp(t) {
   fixture('INSERT INTO task (run) VALUES (1)');
   fixture("INSERT INTO worktree VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
 
-  const as = (address, attempt) => (...args) =>
-    made.jorch(args, { env: address ? { JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) } : {} });
+  let waits = 0;
+  const as = (address, attempt) => (...args) => {
+    const env = address ? { JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) } : {};
+    if (args[0] !== 'wait') return made.jorch(args, { env });
+    const trace = join(root, `first-read-${++waits}`); // `quiet` needs it
+    const traced = { ...env, NODE_OPTIONS: `--import=${FIRST_READ}`, FIRST_READ: trace };
+    return Object.assign(made.jorch(args, { env: traced }), { trace });
+  };
   const file = join(root, 'report.md');
   const one = (sql, ...values) => registry.get(sql, ...values);
   const work = (changes) => {
@@ -123,11 +130,24 @@ async function ends(running) {
   assert.notEqual(result, 'late', 'the command did not end');
   return result;
 }
-// A `wait` that has nothing to say: still there after two polls. It is stopped.
-async function silent(running) {
-  const first = await Promise.race([running, pause(1200, 'silent')]);
-  running.child.kill('SIGKILL');
+// A `wait` that has nothing to say: still there a while after its first read. The clock must not start with the command, whose
+// own start may take longer.
+async function quiet(running, time = 1200) {
+  const late = pause(15_000, 'no trace of a read by the wait', { ref: false });
+  while (!existsSync(running.trace)) {
+    const over = await Promise.race([running, late, pause(20)]);
+    assert.equal(over, undefined, JSON.stringify(over));
+  }
+  const first = await Promise.race([running, pause(time, 'silent')]);
   assert.equal(first, 'silent', JSON.stringify(first));
+}
+// The same, and it is stopped.
+async function silent(running) {
+  try {
+    await quiet(running);
+  } finally {
+    running.child.kill('SIGKILL');
+  }
 }
 
 test('a done report with its evidence makes the plan done; filed again, it changes nothing', async (t) => {
@@ -431,7 +451,7 @@ test('an interrupted session is told once per attempt, never during a start, and
 
   session('attempt = 2, process = NULL, holder = ?, deadline = ?', identity(), Date.now() + 60_000); // a resume in progress
   const waiting = made.O('wait');
-  assert.equal(await Promise.race([waiting, pause(1200, 'silent')]), 'silent');
+  await quiet(waiting);
   session('deadline = 0'); // it never reported
   assert.match(ok(await ends(waiting)), /^notice 2: interrupted S2\n/);
   assert.deepEqual(told().at(-1), ['S0', 'interrupted', 'S2', 2]);
@@ -449,7 +469,7 @@ test('a failed start is told once, also when its release has begun, and never wh
   const session = (set, ...values) => made.fixture(`UPDATE session SET ${set} WHERE address = 'S2'`, ...values);
   session("state = 'launched', process = NULL, holder = ?, deadline = ?", identity(), Date.now() + 60_000);
   const waiting = made.O('wait');
-  assert.equal(await Promise.race([waiting, pause(1200, 'silent')]), 'silent');
+  await quiet(waiting);
   session('holder = ?', DEAD);
   assert.match(ok(await ends(waiting)), /^notice 1: failed-start S2\n.*\nNext: jorch launch hello, /);
   made.registry.write(TOOL, 'fixture', (tx) => void takeRights(tx, 'S2'));
@@ -460,7 +480,7 @@ test('a failed start is told once, also when its release has begun, and never wh
 test('a wait ends once its session no longer acts under its number', async (t) => {
   const made = setUp(t);
   const waiting = made.S('wait');
-  assert.equal(await Promise.race([waiting, pause(1000, 'silent')]), 'silent');
+  await quiet(waiting, 1000);
   made.fixture("UPDATE session SET attempt = 2 WHERE address = 'S2'");
   refused(await ends(waiting), 'old-attempt');
 });
