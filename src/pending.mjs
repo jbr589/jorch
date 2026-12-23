@@ -7,7 +7,7 @@ import { looked, observedState } from './launch.mjs';
 import { giveNotes, newNotes } from './note.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 import { moved, overdue } from './request.mjs';
-import { full, waits, wakeUp } from './slots.mjs';
+import { followNeeds, full, waits, wakeUp } from './slots.mjs';
 
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf', 'request-overdue'];
@@ -211,7 +211,7 @@ const CASES = [unseen, overdue, uninformed, late, waiting, quiet, over];
 export function evaluate(registry, now = Date.now()) {
   prove(registry); // first: the other cases look at what it has decided
   // The queue and the lapses are written before the rest is read: a go that `slot-free` has just named is not late.
-  for (const cases of [[wakeUp, moved, expired], CASES]) {
+  for (const cases of [[wakeUp, followNeeds, moved, expired], CASES]) {
     const found = (tx) => cases.flatMap((look) => look(tx, now));
     if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
   }

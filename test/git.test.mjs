@@ -563,6 +563,39 @@ test('the group of the command of a killed call is stopped and seen gone, its le
   assert.equal(await leftBehind(t, ORPHANS), false);
 });
 
+test('the command of a call killed before it could record it is stopped too, and the one of another checkout is not', async (t) => {
+  const { repo, state, dev, checkouts } = setUp(t);
+  const marker = join(state, 'begun');
+  const command = ['sh', '-c', `echo $$ > '${marker}.new'; mv '${marker}.new' '${marker}'; sleep 30 & sleep 30`];
+  // The call dies between the start of its second command, once that one has begun, and its record. The first one is recorded.
+  const script = `import child from 'node:child_process';
+    import { existsSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { spawn } = child;
+    let starts = 0;
+    child.spawn = (...args) => {
+      const started = spawn(...args);
+      if (++starts === 1) return started;
+      const turn = new Int32Array(new SharedArrayBuffer(4));
+      for (let turns = 1000; !existsSync(${JSON.stringify(marker)}) && turns > 0; turns--) Atomics.wait(turn, 0, 0, 10);
+      process.kill(process.pid, 'SIGKILL');
+    };
+    syncBuiltinESMExports();
+    const { atCommit } = await import(${JSON.stringify(MODULE)});
+    const asked = ${JSON.stringify({ repo, dir: state, commit: dev(), prepare: ['sleep', '0.2'] })};
+    await atCommit(asked, ({ run }) => run(${JSON.stringify(command)}));`;
+  const { signal, stderr } = await killAtEnd(t, run(process.execPath, ['--input-type=module', '-e', script]));
+  assert.equal(signal, 'SIGKILL', stderr);
+  const env = { ...process.env, JORCH_STATE_DIR: join(checkouts, 'other', 'state') };
+  const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore', env });
+  const groups = [Number(readFileSync(marker, 'utf8')), other.pid];
+  for (const group of groups) stopAtEnd(t, () => tryOr(() => process.kill(-group, 'SIGKILL'), null));
+  const alive = () => groups.map((group) => tryOr(() => process.kill(-group, 0), false));
+  assert.deepEqual(alive(), [true, true], 'its command outlives the call');
+  await jorch.discardLeftovers(state);
+  assert.deepEqual([alive(), readdirSync(checkouts)], [[false, true], []]);
+});
+
 test('a group of a former boot, or whose living leader is not the recorded one, is left alive', async (t) => {
   assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, boot_id: 'a former one' })), true);
   assert.equal(await leftBehind(t, ORPHANS, (leader) => ({ ...leader, boot_id: 'a former one' })), true);

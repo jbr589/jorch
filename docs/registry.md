@@ -116,7 +116,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | --- | --- | --- |
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
-| `gate-decided` | orchestrator | the human has decided a gate |
+| `gate-decided` | orchestrator | the human has decided a gate. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go |
 | `closure-needed` | the run | it must ask the human to close it |

@@ -40,9 +40,10 @@ export const holders = (live) => live.map(({ session, name }) => `${session} (${
 // Asked before any plan is read from git. A setting that cannot be read fills nothing: each plan then says why it waits.
 export const full = (tx, dir) => tryOr(() => liveRuns(tx).length >= slotsOf(dir), false);
 
-// What a go, given for a plan without a run, tells the orchestrator to do.
+// What a go, given for a plan without a run or for a need, tells the orchestrator to do.
+const WAIT = 'nothing to launch yet: ';
 export const goNext = (name, reason) => (reason
-  ? `nothing to launch yet: ${reason.replace(/\s*\n\s*/g, ' ')}. jorch tells when that changes: acknowledge this notice`
+  ? `${WAIT}${reason.replace(/\s*\n\s*/g, ' ')}. jorch tells when that changes: acknowledge this notice`
   : `run jorch launch ${name}`);
 
 // Null, or why the plan cannot start: { code, reason }. It throws nothing: what cannot be read is one more reason to wait, for
@@ -107,6 +108,28 @@ const GO = `SELECT id, text FROM notice WHERE kind = 'gate-decided' AND handled 
   AND object IN (SELECT 'G' || id FROM gate WHERE type = 'go' AND plan = ?)`;
 const STARTING = `SELECT plan.* FROM run JOIN session ON address = session JOIN plan ON plan.id = plan
   WHERE live = 1 AND session.state = 'launched'`;
+
+// What T has to write for the gos of needs, which no queue holds: each has its own item, about what keeps the orchestrator from
+// launching it. One not acknowledged yet says what is true now; a new one gives the command once nothing holds it any more. One that
+// is closed says that it was launched: it is left as it is, unless a session was made of that go, whose start failed and gave it back.
+export function followNeeds(tx) {
+  const held = holding(tx, {}); // it starts in the repository of the orchestrator, which `holding` always looks at
+  const sql = `SELECT gate.id AS gate, max(notice.id) AS id, text,
+    handled AND NOT EXISTS (SELECT 1 FROM session WHERE session.gate = gate.id) AS over FROM gate JOIN notice ON kind = 'gate-decided'
+    AND object = 'G' || gate.id WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0
+    AND EXISTS (SELECT 1 FROM lease WHERE state = 'active') GROUP BY gate.id`;
+  return tx.all(sql).flatMap(({ gate, id, text, over }) => {
+    const [what, former = ''] = text.split('\nNext: ');
+    const next = goNext(`--gate ${gate}`, held && said(held));
+    if (held) return over || former === next ? [] : [(own) => own.run('UPDATE notice SET text = ? WHERE id = ?', `${what}\nNext: ${next}`, id)];
+    if (!former.startsWith(WAIT)) return [];
+    // Replaced, not rewritten: the acknowledgement that the former one asks for must not close this one.
+    return [(own) => {
+      own.run('UPDATE notice SET handled = 1 WHERE id = ?', id);
+      notify(own, 'S0', 'gate-decided', `G${gate}`, what, next);
+    }];
+  });
+}
 
 // What T has to write for the queue: nothing when nothing has changed. The object of the last `slot-free`, open or closed, keeps
 // the plans that it named and that still can start, as `<id>`, or still wait for the human, as `<id>:<code>`: what is told is a

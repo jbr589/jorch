@@ -20,6 +20,11 @@ import { notify } from '../../src/registry.mjs';
 const SHORT = 'Use no tool. Answer with the single word ok.';
 // No command of the agent: nothing of it waits for a permission.
 const NO_COMMAND = { permissions: { deny: ['Bash'] } };
+// Whether the harness has given these words to the model: a message of the machine, which it writes when a turn begins on it, or
+// during one. What the model does then is its own business, and no check waits for it: it may refuse what does not come from the
+// human, or first ask to run the `jorch ack` that the text also asks for, and nothing of its answer is written while that waits.
+const isGiven = (rows, words) => rows.some(({ type, origin, message, attachment }) =>
+  (type === 'user' ? origin : attachment?.origin)?.kind === 'task-notification' && JSON.stringify(message ?? attachment).includes(words));
 let calls = 0;
 after(() => console.log(`model calls: ${calls}`));
 
@@ -79,7 +84,7 @@ function setUp(t, settings = NO_COMMAND) {
       return what;
     },
     holds: (what) => paths().some((path) => readFileSync(path, 'utf8').includes(what)),
-    says: (word) => until(`an answer with ${word}`, () => answers().some((one) => JSON.stringify(one.message).includes(word))),
+    receives: (words) => until(`"${words}" given to the session`, () => paths().some((path) => isGiven(rows(path), words))),
     async command(words) {
       tmux('send-keys', '-l', words);
       await pause(700); // typed too fast, the end of the line reads as part of a paste
@@ -117,8 +122,7 @@ describe('delivery on the real harness', { concurrency: true }, () => {
       await pause(20_000);
       assert.deepEqual([project.calls(), row().turn], [before, 0], 'a turn started without an item');
 
-      project.item('plum');
-      await project.says('plum');
+      await project.receives(project.item('plum'));
       await project.atRest();
       assert.equal(events('deliver').length, 1);
       assert.equal(answers().length > 0, true);
@@ -132,8 +136,7 @@ describe('delivery on the real harness', { concurrency: true }, () => {
       const { registry, row } = project;
       await adapters.stop(registry, row());
       project.start('Use no tool. Answer with the single word resumed.');
-      project.item('quince');
-      await project.says('quince');
+      await project.receives(project.item('quince'));
       assert.equal(row().attempt, 2);
     });
   });
@@ -145,7 +148,7 @@ describe('delivery on the real harness', { concurrency: true }, () => {
       const given = (times, when) => until(`the item given ${times} times${when}, and that turn over`, () =>
         events('deliver').length >= times && events('Stop').at(-1)?.id > events('deliver').at(-1).id);
       const text = project.item('medlar');
-      await project.says('medlar');
+      await project.receives(text);
       await given(1, '');
       await project.armed();
 
@@ -213,16 +216,7 @@ answer ok: ${command} ${reply}`;
       // In the conversation of who asked, and of no other.
       const mine = () => registry.all("SELECT path FROM transcript WHERE session = 'S1'").map(({ path }) => path)
         .filter(existsSync).flatMap(project.rows);
-      // Woken: the harness gives it the whole answer as a message of the machine, and the model answers after it. What it says then is
-      // its own business: the text also asks for `jorch ack`, and a small model may do that first.
-      const wakes = (one) => one.type === 'user' && one.origin?.kind === 'task-notification'
-        && /answers Q1, [^]*single word sorb/.test(JSON.stringify(one.message));
-      const spoke = (one) => one.type === 'assistant' && !one.isApiErrorMessage && one.message.model !== '<synthetic>';
-      await until('its sender woken by the answer', () => {
-        const rows = mine();
-        const at = rows.findIndex(wakes);
-        return at >= 0 && rows.slice(at).some(spoke);
-      });
+      await until('its sender woken by the answer', () => isGiven(mine(), 'Answer with the single word sorb.'));
       assertPaid(project.paths());
     } finally {
       await adapters.stop(registry, { address: 'S2', attempt: Infinity });
@@ -234,11 +228,11 @@ answer ok: ${command} ${reply}`;
     onHost(t, async (project) => {
       const { registry, row, events, until } = project;
       const { listener } = row();
+      const what = 'Use no tool. Answer with the single word sloe.';
       const db = new DatabaseSync(join(registry.dir, 'registry.db'), { timeout: 10_000 });
       const call = (method) => (sql, ...values) => db.prepare(sql)[method](...values);
       try {
         db.exec('BEGIN EXCLUSIVE');
-        const what = 'Use no tool. Answer with the single word sloe.';
         notify({ get: call('get'), run: call('run') }, 'S1', 'sent-back', 'S1', what, 'answer sloe');
         await pause(9000); // longer than a command waits for the registry
         assert.equal(isAlive(listener), true, 'the wait ended on a locked registry');
@@ -246,7 +240,7 @@ answer ok: ${command} ${reply}`;
       } finally {
         db.close();
       }
-      await project.says('sloe');
+      await project.receives(what);
       await until('its delivery', () => events('deliver').length === 1);
     }));
 

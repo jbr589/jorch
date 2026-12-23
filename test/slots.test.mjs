@@ -530,7 +530,9 @@ test('the same name in two repositories: each one is named', (t) => {
   for (const path of [made.repo, other.repo]) assert.ok(text.includes(`plan a (${path}) can start`), text);
 });
 
-test('a run abandoned from a terminal while the orchestrator is idle: its wait ends with `slot-free`', async (t) => {
+// An abandon withdraws the go at once, and frees the slot only once the processes are gone: it is held between the two, or the wait
+// would be given one of them or both. The harness arms another wait when the turn that the first one has woken is over.
+test('a run abandoned from a terminal while the orchestrator is idle: a wait ends with the lost go, the next one with `slot-free`', async (t) => {
   const project = await authorized(t, ['hello', 'other']);
   const { O, H, state, as, rows } = project;
   slots(state, 1);
@@ -544,10 +546,19 @@ test('a run abandoned from a terminal while the orchestrator is idle: its wait e
     + 'jorch tells when that changes: acknowledge this notice', full]);
   const main = as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
   ok(await main('status'));
-  const waiting = main('wait', '--hook', '86400');
-  assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent');
-  ok(await H('abandon', 'S2'));
-  const { stderr } = await waiting;
+  const idle = async () => {
+    const waiting = main('wait', '--hook', '86400');
+    assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent');
+    return { waiting };
+  };
+  const { waiting: first } = await idle();
+  const leaving = H('abandon', 'S2', { POINT: 'stopped:SIGSTOP' });
+  await stoppedAt(leaving);
+  assert.match((await first).stderr, /^notice \d+: go-withdrawn hello [^\n]+\nS2, which runs plan hello, is abandoned\n/);
+  const { waiting: second } = await idle();
+  leaving.child.kill('SIGCONT');
+  ok(await leaving);
+  const { stderr } = await second;
   assert.match(stderr, /slot-free [^\n]+\nthe queue, in order:\nplan other [^\n]+ can start\nplan third [^\n]+ can start\n/);
 });
 

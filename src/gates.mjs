@@ -3,7 +3,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
-import { decided, outdated } from './instruction.mjs';
+import { decided, holding, outdated, said } from './instruction.mjs';
 import { findPlan, readPlan, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { jsonIn } from './secrets.mjs';
@@ -210,7 +210,8 @@ function apply(tx, gate, decision) {
     // Whatever the answer, it replaces the ones given before on the same need.
     const former = "SELECT id FROM gate WHERE type = 'go' AND plan IS NULL AND target = ? AND decision IS NOT NULL AND id <> ?";
     for (const row of tx.all(former, target, id)) takeBack(tx, row.id);
-    return decision ? `run jorch launch --gate ${id}` : 'nothing to do';
+    const held = holding(tx, {}); // then `followNeeds` keeps it true
+    return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
   if (decision === 'close') return `run jorch close ${session}`;
   if (decision === 'go') {

@@ -89,7 +89,8 @@ proof.
   next check or merge of a run, of any session: that one first kills the process group of the command, sees it gone and removes
   the folder. If none comes, the command runs until its session is stopped.
 - A process that leaves the process group of its command on purpose (`setsid`) is not reached this way: it lives on until its
-  session is stopped.
+  session is stopped. One exception: when a call is killed at the very moment it starts a command, every process that its checkout
+  has started is stopped.
 
 **Integration**
 

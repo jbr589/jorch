@@ -169,6 +169,12 @@ function discard(repo, folder) {
   } catch {}
 }
 
+async function endGroup(pid) {
+  for (const end = Date.now() + 10_000; tryOr(() => process.kill(-pid, 'SIGKILL'), false); await pause(10)) {
+    if (Date.now() > end) throw new Error(`the process group ${pid}, left by a killed call, does not end`);
+  }
+}
+
 // The group of the command that a killed call was running is stopped, and seen gone. Its leader dead, its number is still nobody
 // else's while it has a member: the system gives no new process the number of a group that exists. A group of a former boot, or
 // a living leader that is not the recorded one, is somebody else's.
@@ -176,9 +182,16 @@ async function stopGroup(group) {
   const { pid, boot_id: boot } = JSON.parse(group);
   const leader = identity(pid);
   if (boot !== JSON.parse(identity()).boot_id || (leader && leader !== group)) return;
-  for (const end = Date.now() + 10_000; tryOr(() => process.kill(-pid, 'SIGKILL'), false); await pause(10)) {
-    if (Date.now() > end) throw new Error(`the process group ${pid}, left by a killed call, does not end`);
-  }
+  await endGroup(pid);
+}
+
+// A call killed between the start of a command and its record leaves a group that its folder does not name. What the checkout `name`
+// has started was given its state folder, which no other one has: all of it is found, what has left a former group on purpose too.
+function unrecordedGroups(name) {
+  const read = (pid, file) => tryOr(() => readFileSync(`/proc/${pid}/${file}`, 'utf8'), ''); // gone, or of another user
+  const given = (one) => one.startsWith('JORCH_STATE_DIR=') && one.endsWith(`/checkouts/${name}/state`);
+  const found = readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && read(pid, 'environ').split('\0').some(given));
+  return new Set(found.map((pid) => Number(read(pid, 'stat').split(') ').at(-1).split(' ')[2])).filter(Boolean));
 }
 
 // What killed calls have left in the state folder `dir`, of any repository. Whoever takes the turn of heavy work does this first.
@@ -190,6 +203,7 @@ export async function discardLeftovers(dir) {
     // Without an owner, it is being created or removed right now, unless that was long ago: then nothing more comes.
     if (owner && !isAlive(owner.process)) {
       if (owner.group) await stopGroup(owner.group);
+      else for (const pid of unrecordedGroups(name)) await endGroup(pid);
       discard(owner.repo, folder);
     } else if (!owner) tryOr(() => Date.now() - statSync(folder).mtimeMs > 3_600_000 && rmSync(folder, { recursive: true }), null);
   }
@@ -212,7 +226,10 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
   };
   own();
   // A limit each, so that a slow preparation takes nothing from what judges the work: 10 and 15 minutes.
-  const run = (command, limit = 15 * 60_000) => execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit, own);
+  const run = (command, limit = 15 * 60_000) => {
+    own(); // the former group is over: were this call killed before it records the next one, nobody would look for that one
+    return execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit, own);
+  };
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
     const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);

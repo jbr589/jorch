@@ -260,6 +260,65 @@ test('an instruction given, enforced and lifted, through the commands alone', as
   assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs hello/);
 });
 
+// The gos of needs of the orchestrator, by their notices still open.
+const advices = async (project) => (await items(project, 'S0', 'gate-decided')).filter((row) => !row.handled && /\(go, /.test(row.text))
+  .map(({ object, text }) => `${object} ${text.split('\nNext: ')[1]}`);
+const askNeed = (project) => project.gate(project.O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'Tidy the docs.');
+const HELD = 'instruction I1 blocks every start and resume of a session: "nothing starts tonight"';
+const WAITS = `nothing to launch yet: ${HELD}. jorch tells when that changes: acknowledge this notice`;
+
+test('the go of a need under an instruction is not said to be ready; its end hands the command over, which works', async (t) => {
+  const project = await startProject(t);
+  const { O } = project;
+  await project.instruct({ words: 'nothing starts tonight', blocks: 'launch' });
+  ok(await O.jorch('ack', 'I1'));
+  await askNeed(project);
+  assert.deepEqual(await advices(project), [`G2 ${WAITS}`]);
+  refused(await O.jorch('launch', '--gate', '2'), 'instructed', new RegExp(HELD));
+  ok(await O.jorch('ack', String((await items(project, 'S0', 'gate-decided')).at(-1).id)));
+
+  await project.instruct({ lift: 'I1' });
+  assert.match(await handed(O), /gate-decided G2\n[^\n]+\nNext: run jorch launch --gate 2\n/);
+  assert.match(ok(await O.jorch('launch', '--gate', '2')).stdout, /^S2 is a talk/);
+  assert.deepEqual(await advices(project), []);
+});
+
+test('an instruction given after the go of a need holds its notice back; another orchestrator that it does not reach is given the command',
+  async (t) => {
+    const project = await startProject(t);
+    const { H, O } = project;
+    await askNeed(project);
+    assert.deepEqual(await advices(project), ['G1 run jorch launch --gate 1']);
+    await project.instruct({ words: 'nothing starts tonight', scope: 'repo', blocks: 'launch' });
+    ok(await O.jorch('ack', 'I1'));
+    assert.deepEqual(await advices(project), [`G1 ${WAITS}`]);
+    ok(await O.jorch('ack', String((await items(project, 'S0', 'gate-decided'))[0].id)));
+    assert.deepEqual(await advices(project), []);
+
+    ok(await H('start', makeRepo(t).repo, '--permission-mode', 'manual', '--replace'));
+    const next = project.harness('S2');
+    assert.match(await handed(next) + project.startedIn('S2')[0].prompt, /gate-decided G1\n[^\n]+\nNext: run jorch launch --gate 1\n/);
+    assert.match(ok(await next.jorch('launch', '--gate', '1')).stdout, /^S3 is a talk/);
+  });
+
+test('the go of a need that a failed start has given back is told again once an instruction no longer holds it', async (t) => {
+  const project = await startProject(t);
+  const { O, fake } = project;
+  await askNeed(project);
+  fake.set({ start: 'die' });
+  refused(await O.jorch('launch', '--gate', '1'), 'start-failed');
+  fake.set({});
+  assert.deepEqual(await advices(project), [], 'who launched it is told by the refusal');
+  await project.instruct({ words: 'nothing starts tonight', blocks: 'launch' });
+  ok(await O.jorch('ack', 'I1'));
+  refused(await O.jorch('launch', '--gate', '1'), 'instructed');
+  assert.deepEqual(await advices(project), []);
+  await project.instruct({ lift: 'I1' });
+  assert.match(await handed(O), /gate-decided G1\n[^\n]+\nNext: run jorch launch --gate 1\n/);
+  assert.match(ok(await O.jorch('launch', '--gate', '1')).stdout, /^S3 is a talk/);
+  assert.deepEqual(await advices(project), []);
+});
+
 // Who launches counts as much as what is launched: the plan is of the first repository, the orchestrator of the second one.
 test('an instruction on the repository of the orchestrator: the plan of another one is not said to be ready, until it is lifted',
   async (t) => {

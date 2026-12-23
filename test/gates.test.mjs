@@ -532,6 +532,73 @@ test('the go of a need: asked by the orchestrator, quoted whole, and it outlives
   assert.partialDeepStrictEqual(gate(2), { decision: 'go', executed: 0, state: 'decided' });
 });
 
+test('the notice of the go of a need says what holds its launch, whichever came first, and a new one gives the command', (t) => {
+  const { registry, fixture, repo, notices } = setUp(t);
+  const instruct = (blocks, scope, targets = []) => {
+    fixture("INSERT INTO gate (session, type, target, question, options, state) VALUES ('S1', 'instruction', '', '', '[]', 'decided')");
+    fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session)
+      VALUES ('not tonight', ?, ?, ?, (SELECT max(id) FROM gate), 'S1')`, scope, JSON.stringify(targets), blocks);
+  };
+  const lift = (id) => fixture("UPDATE instruction SET state = 'lifted' WHERE id = ?", id);
+  const give = (text) => {
+    answer(registry, MAIN, reply(need(registry, MAIN, text), 0));
+    return notices().filter(({ kind }) => kind === 'gate-decided').at(-1).object;
+  };
+  // What the open notices of the gos say to do next, once T has looked: nothing is written twice.
+  const said = () => {
+    evaluate(registry);
+    const events = () => registry.get('SELECT count(*) AS n FROM event').n;
+    const seen = events();
+    evaluate(registry);
+    assert.equal(events(), seen, 'the same state writes nothing');
+    const open = registry.all("SELECT object, text FROM notice WHERE kind = 'gate-decided' AND handled = 0 ORDER BY object, id");
+    return open.map(({ object, text }) => `${object} ${text.split('\nNext: ')[1]}`);
+  };
+  const acknowledge = () => fixture("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided'");
+  const waits = (id, blocks) => `nothing to launch yet: instruction I${id} blocks ${blocks}: "not tonight". `
+    + 'jorch tells when that changes: acknowledge this notice';
+  const [START, ALL] = ['every start and resume of a session', 'every act that starts, changes or lands work'];
+
+  instruct('integration', 'all');
+  instruct('launch', 'repo', ['/another']);
+  instruct('launch', 'plans', [1]);
+  const first = give('One.');
+  assert.deepEqual(said(), [`${first} run jorch launch --gate ${first.slice(1)}`], 'none of them reaches it');
+  instruct('launch', 'repo', [repo]);
+  assert.deepEqual(said(), [`${first} ${waits(4, START)}`], 'an instruction given after the go');
+  fixture("UPDATE lease SET state = 'closed'");
+  assert.deepEqual(said(), [`${first} ${waits(4, START)}`], 'no orchestrator: nobody to launch it');
+  fixture("UPDATE lease SET state = 'active'");
+  const second = give('Two.');
+  assert.match(notices().at(-1).text, /\nNext: nothing to launch yet: instruction I4 /, 'and before it');
+  instruct('all', 'all');
+  lift(4);
+  assert.deepEqual(said(), [`${first} ${waits(5, ALL)}`, `${second} ${waits(5, ALL)}`], 'another one still holds them');
+  acknowledge();
+  lift(1);
+  assert.deepEqual(said(), []);
+  lift(5);
+  const both = [first, second].map((id) => `${id} run jorch launch --gate ${id.slice(1)}`);
+  assert.deepEqual(said(), both);
+  acknowledge();
+  assert.deepEqual(said(), [], 'told once');
+
+  instruct('launch', 'all');
+  assert.deepEqual(said(), []);
+  lift(6);
+  assert.deepEqual(said(), [], 'nor by the end of a later instruction');
+
+  // Taken back or used while it was held, a go is told no more. The notice of the other one, still open, is replaced.
+  instruct('launch', 'all');
+  const [third, fourth, fifth] = ['Three.', 'Four.', 'Five.'].map(give);
+  withdraw(registry, HUMAN, third);
+  fixture('UPDATE gate SET executed = 1 WHERE id = ?', Number(fourth.slice(1)));
+  fixture('UPDATE notice SET handled = 1 WHERE object = ?', fourth);
+  lift(7);
+  assert.deepEqual(said(), [`${fifth} run jorch launch --gate ${fifth.slice(1)}`]);
+  assert.deepEqual(registry.all('SELECT handled FROM notice WHERE object = ? ORDER BY id', fifth).map(({ handled }) => handled), [1, 0]);
+});
+
 test('a later answer on the same need, yes or no, leaves the former one without effect', (t) => {
   const made = setUp(t);
   const { registry, gate, notices } = made;
