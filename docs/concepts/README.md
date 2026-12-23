@@ -22,13 +22,13 @@ A small bakery takes orders on its website. You want customers to be able to pic
    a list of steps, called **tasks**, and a description of what "done" means.
 2. You then get a **gate**, a closed question: may this plan start? You answer yes. That yes is the **go**.
 3. The plan waits in the **queue**, the list of work that has your go.
-4. The **orchestrator**, a session that looks after the others, starts a new session for the plan. That session gets its
-   own copy of the code, so it disturbs nobody.
-5. The session hands each task to a fresh agent: first storing the pickup time, then adding it to the order form. Each
-   result is checked.
+4. The **orchestrator**, a session that looks after the others, starts a new session for the first task, storing the
+   pickup time. That session gets its own copy of the code, so it disturbs nobody.
+5. The session hands the task to a fresh agent, and the result is checked.
 6. The session asks for **integration**: its work is added to the **trunk**, the shared main line of the code.
 7. The session files a **report**. It says what was done and what shows that it works.
-8. The orchestrator reads the report, and the session is closed.
+8. The orchestrator reads the report, and the session is closed. The next task, adding the time to the order form, starts
+   in a new one.
 
 ## Who does what
 

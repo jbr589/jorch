@@ -1,7 +1,7 @@
 # Increments
 
 The [model](model.md) is designed top-down and built bottom-up, in increments. Each increment ends on a **released version**
-(increments 2 and 5 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
+(increments 2, 4, 5 and 6 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
 has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session, `T` the tool.
 
 | # | Increment | Job delivered | Model concepts | Refused (outside the profile, refused without leftovers) | Exit criterion | Size |
@@ -9,7 +9,7 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 1 | One run end to end | Sessions: H gives a go, O launches, the session runs and integrates, O reads the report and closes | Registry, size-S plan (one task), Task, one-entry Queue, `run` Session, Report, gates `go`, `closure` and `arbitration` (second task failure only), `interactive`, `local` Integration up to `integrated`, O lease without handover, Guard 1 | multi-task plan, `requires`, acceptance, publication, second run, talk/framing, MR, push, other harness, handover | scenarios A, B, D, red criterion, resume, out-of-profile green in CI; one real brief run by the released version | L |
 | 2 | Speech: gates, talk, requests | Sessions where the human speaks; their decisions are neither lost nor relayed | Gate (closed list, log, recording free decisions with their target, comparison with a known decision before asking, asked again once, undecided signalled), `talk` and `framing` Sessions, reopening, silence signals, Message (request closed by its answer, note), Instruction (adds refusals only, scope confirmed by H, acknowledged; `push` declared not enforced until increment 6), pending items at each command, `wait` armed by a background hook and extended (Guard 2: no secret in a text), Idea (capture) | multi-plan queue, handover, prerequisites, request between two live runs (tested with increment 5) | F2, F3, F5, F6, F11, F12 full, F13 declared partial, and scenarios I to N in CI; an answer given while the sender works still reaches it; a request whose revision changed lapses; no instruction makes T accept an act it would refuse without it; delays published and tested at the deadline; host check replayed and recorded on the released version: a `wait` is armed from the start, wakes an idle session, starts no turn without an item but one a day, is signalled when killed, survives a registry error | L |
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | state copied into the note, relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
-| 4 | Plans and prerequisites | Order of work: multi-task plans, prerequisites checked at start | Plan (drafting, execution, authorized revision), Task (dependencies, serialized writes), `requires`, orphans, Epic (generated view + goal/DoD), `acceptance` gate, Idea `framed` | reverting a `done` plan (increment 6), multi-plan queue | F7, F8 and scenarios E, F, H in CI; one real size-M plan run end to end | L |
+| 4 | Acceptance, then plans of several tasks | The result: H tries it before it is merged. Order of work: one plan and one go for several tasks, several plans seen at once | **4a**, first after the first public release: `acceptance` gate, before the merge, for a plan of one task. **4b**, after 6a: Plan (several tasks in order, authorized revision under way), Task (one run each, finished or not), prerequisites across drafts, orphans, Epic (generated view + goal/DoD), Idea `framed` | tasks side by side, a prerequisite on a task, reverting a `done` plan (6b), publication (7) | 4a: scenario F for the acceptance in CI; one real plan tried, corrected and accepted before its merge. 4b: F7, F8 and scenarios E and H in CI; one real size-M plan run end to end | 4a S, 4b M |
 | 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, Cost (shown, decides nothing), request between two live runs | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
 | 6 | Push, red, revert | Safe rollback after integration | Integration `pushed` (verified SHA), red (first merge of the series, owner O), `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute), Guard 2 (secret scan before any push) | rewriting the remote trunk | F14 full and scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones; push refused on a detected secret | M |
 | 7 | Publication and MR | Towards a public: release sequence, third-party repositories | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
@@ -24,23 +24,31 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 ## Order
 
-Built in this order: 1, 2a, **5a**, 2b, 3, 4, **5b**, 6, 7. The numbers name the increments, not their rank.
+Built so far: 1, 2a, 5a, 2b. Then, in the order decided by H on 23 December 2026: **3**, the first public release, **4a**, two pieces
+still to be framed (several repositories; tier and effort in the plan), **6a**, **4b**, **6b**. **5b** and **7** have no date: they
+stay in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers name the
+increments, not their rank. The order follows what the human misses every day.
 
-1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a
-   criterion, checked integration, report read, attested closure). Without reservation, resume or end check, the human would have
-   to inspect the session themselves.
-2. **Speech next**: the costliest failures are closures without the human, relayed decisions and lost messages (F1–F6, F12–F13).
-   A talk or a framing on the new system depends on it.
+1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a criterion,
+   checked integration, report read, attested closure). Without reservation, resume or end check, the human would have to inspect the
+   session themselves.
+2. **Speech next (2a)**: the costliest failures are closures without the human, relayed decisions and lost messages (F1–F6, F12–F13). A
+   talk or a framing on the new system depends on it. Requests (2b) came after 5a, which gives them several runs.
 3. **Several runs (5a)**: the one lack felt in real use, over nine plans in a row. It needs 2a and nothing of 2b, 3 or 4, but for the
    `requires` field of increment 4, of which it takes the check at launch and no more.
-4. **Handover**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
-5. **Plans and prerequisites**: the "order" job; it needs Speech (`arbitration` gate, orphans). C4 is not needed yet as long as
-   no revert is managed.
-6. **The rest of the queue (5b)**: requests between two runs need 2b, and a token for the commands of the agents is worth its cost
-   once plans have several tasks (4).
-7. **Push, red, revert**: adds none of the four jobs, hence after them; it frees daily use from any previous integration tooling
-   and carries C4.
-8. **Publication and MR**: replaceable until then by the human's final act and a written procedure.
+4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again). In the first public release, on the
+   conditions of its [plan](../plans/plan-release.agent.md).
+5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
+6. **Several repositories under one orchestrator**: to be framed.
+7. **Tier and effort written in the plan**: to be framed.
+8. **Push and CI (6a)**, the first half of increment 6: it frees daily use from the push made by hand. It hangs on a merge, not on a
+   plan, so it needs neither 3 nor 4.
+9. **Plans of several tasks (4b)**: the "order" job; it needs Speech (`arbitration` gate, orphans) and 4a. C4 is not needed yet as long
+   as no revert is managed.
+10. **Revert (6b)**, its second half: it takes back what 4b writes, the finished tasks and the plans that depend on them, and carries
+   C4.
+11. **Without a date**: the rest of the queue (5b), and publication and MR (7), replaceable until then by the final act of the human
+   and a written procedure.
 
 With 5a built, "one run at a time", "multi-plan queue" and "prerequisites" that increments 2b, 3 and 4 leave out, in the table or in
 their details, are there already, as far as 5a brings them. What this changes for their plans is listed in the [plan of increment 5](../plans/plan-increment-5.agent.md), "What it changes for the other plans".
@@ -462,11 +470,204 @@ The executable breakdown is in the [plan of the increment](../plans/plan-increme
 | T8 | Fresh review, release notes | review | T6, T7 | no open critical finding; criterion 16 |
 | T9 | Real use after the release (final act by H) | orchestrator | T8 and release | criterion 17 |
 
-**If the increment slips**, cut in this order, each cut recorded here: the handover of a run (T5) moves to increment 4, whose
-multi-task plans are the ones that need it, and until then the item of the threshold tells a run to report `blocked`, as today;
+**If the increment slips**, cut in this order, each cut recorded here: the handover of a run (T5) leaves this increment and waits
+for a real need (the plans of several tasks of increment 4 do without it, each task having a session of its own); until then the item of the threshold tells a run to report `blocked`, as today;
 then the repeated signals above the threshold; then the check of states in the note, its length limit staying. Never cut: the
 outgoing session that keeps the job until the transfer, the confirmation by the incoming agent, the gates asked again, the closing
 of the former orchestrator by H, the resume of a dead orchestrator.
+
+## Increment 4 in detail
+
+### Two versions
+
+| Version | What daily use gains | What stays as before until the next one |
+| --- | --- | --- |
+| **4a** Acceptance | A plan may ask that the human tries the result before it is merged. The session says what to try, asks, corrects on a no, and merges on a yes | plans of one task |
+| **4b** Several tasks | One plan carries a whole piece of work: one go, tasks one after the other, each in a session of its own and merged by itself; a plan stopped or rewritten goes on where it was. An epic shows several plans at once | - |
+
+4a comes first because daily use misses it most, and because it is small: one task, no change of the registry, nothing of 4b. 4b comes
+after 6a and needs 4a: the run of the last task asks the acceptance. What H has decided is listed in the
+[plan](../plans/plan-increment-4.agent.md), "Decided by the human"; the rest of the rules below was proposed there, and accepted with
+that plan.
+
+### Scope of 4a
+
+- **`acceptance: yes`** in the header of a plan of one task. Without it, nothing changes.
+- **Asked by the run**, `jorch gate ask acceptance --file <what to try>`, once its head is checked green and reviewed. The question
+  names the plan, the session and the commit, says that nothing is merged yet, then gives the text of the session: what to start, where
+  to look.
+- **Yes**: the run asks for its integration as usual. **No**: nothing is merged. H says what is missing in the window, the run
+  corrects, has the new head checked and reviewed, and asks again. That counts as no failure of the task.
+- **One commit, the last word.** A yes holds for the commit that H has tried. The last question about it counts, so a no takes a yes
+  back, also during the tests of the merge; a go withdrawn ends it too. When the session changes its work since, for a finding or to
+  solve a conflict, `jorch integrate` is refused (`not-accepted`) until a new yes. What others land beside it changes nothing: T tests
+  the merge.
+- **The slot.** The run keeps it while it waits, as any live run does: its session and its worktree are in use, and it corrects at once
+  after a no. Nothing else waits, but the plans that require this one.
+- **Refused**, without leftovers: the question for a plan that does not ask for it (`no-acceptance`), for a head not checked, or with
+  files not committed (`not-checked`). Still refused: plans of several tasks, publication.
+
+### Full path of 4a
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H gives the go of a plan that says `acceptance: yes`; O launches it | H, O | as for any plan |
+| 2 | S has the task done, checked, reviewed, and its findings fixed | S | as before |
+| 3 | S starts what H needs to try, in its worktree, and asks | S | plan `running`, head checked, worktree clean; the gate keeps the commit; an unanswered question about a former commit lapses |
+| 4 | H tries the result, and answers in the window | H | `decided`, proven as any answer; unanswered, asked again once, then shown to H |
+| 5 | Yes: S stops what it had started, and integrates | S | the yes of H to this very head, then everything that a merge needs |
+| 6 | No: H says what is missing; S corrects, then 2 and 3 again | H, S | nothing is merged |
+| 7 | Report, closure | S, O | as before. If H has written in the window, the closure gate too |
+
+### Scope of 4b
+
+- **A plan of several tasks**: `## Task 1: <title>`, `## Task 2: <title>`… in the [plan format](../plan-format.md), each with its role,
+  scope, criterion and prompt, and `proves`, the items of the definition of done that it proves. Each item is named by at least one
+  task. A plan of one task is written as today.
+- **One go**, for the whole text. O launches each task in turn, as it launches a queued plan: at any hour, like a go given in advance.
+- **One run for each task**: session, worktree, branch, check, review, merge, report, closure. The next one starts from the trunk that
+  the former one has left, once that one is closed. Between two tasks the plan is `queued`, at the place of its go.
+- **Finished** is one fact, kept with the run: work on the trunk, part of the definition of done proven. A task is known by its text.
+- **`acceptance: yes`** is asked once, by the run of the last task left, before its merge: H tries the whole, since the other tasks are
+  on the trunk that this worktree comes from. After a no, those stay there; what is missing is corrected by the last run, or by a task
+  more.
+- **Stopped or rewritten**: after a second failure, a go withdrawn or a new text, the finished tasks are kept, and the new go goes on.
+  Its question lists each task, kept or to do, and the finished ones whose text is no longer there.
+- **Between plans**: a prerequisite that no plan has, or a cycle, is named at the landing of a framing, in the question of the go and
+  in the status; the dependents of an abandoned plan are named to O, which asks H. A framing may land several plans at once.
+- **Epic**: one file, its goal and its definition of done; its members are the plans that say `epic: <id>`. `jorch epic <id>` prints
+  them in the order of their prerequisites, with their tasks finished and what each waits for. Once all are `done`, O asks H the
+  `acceptance` of the whole.
+- **Idea**: a `ready` plan that says `idea: <file>` makes that idea `framed`, by a reading.
+- **Refused**, without leftovers: a list of tasks out of order, two tasks with the same text, an item proven by nobody, a second run of
+  a plan (`run-live`, as before). Out: tasks side by side, a prerequisite on a task, publication, and the check of the prerequisites at
+  the merge, which 6b adds with the first act that can undo a `done`.
+
+### Full path of 4b
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | A framing lands one plan or several, and the epic that they name | S | documents only, as before; warnings: unknown prerequisite, cycle, unknown epic |
+| 2 | O asks the go; the question lists the tasks | H | plan `queued`, all the attempts of the go |
+| 3 | O launches the plan | O | reserves a run for the first task that is not finished; the first message of the session gives its number and its title |
+| 4 | S does this task: check, review, merge | S | the criterion, scope and prompt of this task alone; at the merge, the tests of the earlier tasks are played too |
+| 5 | S leaves what the next tasks must know as a note on the plan, and reports | S | the evidence of the items of this task; the task is finished; the attempts start again from zero |
+| 6 | O closes the run | O | plan `queued`; `slot-free` names it, as any plan that can start |
+| 7 | 3 to 6, up to the last task, which asks the acceptance when the plan says so | O, S, H | with the last report, plan `done`: its dependents can start |
+| ↺ | A task fails twice, or H wants another text | H | the go is withdrawn, and the run closed; a framing lands the new text; a new go; 3 |
+| 8 | All the members of an epic are `done` | T, then O | O asks H the `acceptance` of the epic |
+
+### Hard cases
+
+Each has one rule and one test, named by its criterion (4b unless it says 4a).
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| H does not answer the acceptance for two days | The run keeps its slot and its worktree; the question is in `status`, and signalled after 2 hours as any other. The plans of the other slots go on. H may raise the number of slots. | 4a: 3 |
+| The trunk moves while H tries | The merge is prepared on the new trunk and tested there. A conflict: the session solves it, so its work has changed, and it asks again. | 4a: 2 |
+| The go is withdrawn, while the question shows or after the yes | The question lapses, and the yes ends with the go: after a new go, the run asks again. So does a new run, even on the same commit, since it needs a new go. | 4a: 2, 4 |
+| The run is handed over (increment 3) | While the question shows, the transfer waits, as for any gate. One left without an answer lapses, and the new session asks it again. A yes already given holds. | 4a: 4 |
+| H says yes, then has a doubt | The session asks again about the same commit, and the last question counts. Or H withdraws the go. | 4a: 2 |
+| H tries, and the trial leaves files in the worktree | `integrate` names them (`dirty-worktree`), as today: the session removes them, or commits what belongs to the work, which is then a new head. | 4a: 2 |
+| H writes in the window what is missing | The run becomes `interactive`: it also asks its closure. One question more, by the rule that protects what H writes. | 4a: 4 |
+| A task fails twice, others are finished | The `arbitration` gate as today, about this task. The plan stops there; the finished ones stay on the trunk; other plans go on. | 7 |
+| A finished task is changed in the new text | It is done again, on the trunk as it is; the question of the go says so before. Moved, renumbered or given another title, it is kept. | 8 |
+| A task gets a former text back, after another version of it was finished | It counts as finished. The question of the go names what was finished since and is no longer in the text, and says to check: H who wants the task done again changes its text. | 8 |
+| A task is merged, but its run is abandoned before its report | It is not finished. `status` says that it is merged and that a resume is enough to file the report; the question of the next go names the merge. The new run completes the work, or a new text drops what is already there. | 9 |
+| The merge of a finished task was undone by hand, or by another plan | Until 6b, T does not see it, and the task still counts as finished. H, who has undone it, changes its text to have it done again. | 8 |
+| The new text drops the tasks left | The question says that nothing is left to run, and, for a plan that asks the acceptance, that nobody has tried the whole and that this go ends the plan without it; the go makes the plan `done`, and frees its dependents. | 8 |
+| H refuses the result of the last task, and the earlier ones are on the trunk | They stay there. The last run corrects; what goes beyond its task is a new text, with a task more. Given up, H abandons the plan (`jorch abandon --plan <plan>`), its dependents are orphans, and taking out what is on the trunk is a new plan, then the revert of 6b. A plan that must not be shared before the yes is written as one task. | 7, 10 |
+| A later task breaks what an earlier one has proven | Seen when a test shows it: the merge plays the tests that the earlier tasks brought or named, however old. A criterion that is no test is not played again: the last task names the whole suite when it is short enough. | 6 |
+| The go is withdrawn between the report of a task and its closure | The task stays finished, the run is closed as usual, the plan waits for a go. | 9 |
+| The window of a finished task cannot be closed, and H abandons it | The abandon takes away nothing: the task is finished, the plan goes on with the next one. | 9 |
+| Human words in the window of one task | Its closure needs H, so the next task waits for that answer. Same rule as today; `status` says it. | 9 |
+| jorch is upgraded in the middle of a plan | Between two tasks this plan has no live run: once those of the other plans are over too, the upgrade is accepted, and the plan goes on. | 13 |
+| Two plans require each other | Neither can start, nothing is lost: both are named, with the whole cycle. | 10 |
+| A prerequisite is abandoned | O is told, as since 5a; it asks H whether to drop the prerequisite by a new text or to abandon the dependent, which `jorch abandon --plan <plan>` does for a plan without a run. | 10 |
+| Two framings add a plan to the same epic | Two files, no shared write, two members. | 11 |
+| A plan joins an epic already accepted | The epic is unfinished again: the acceptance was given for the members of that day. | 11 |
+
+### Exit criteria
+
+Criteria 1 to 13 are tests in CI with the fake harness, as in the former increments. Version **4a**:
+
+1. **Nominal path** 1 → 7 scripted: before the yes, `integrate` refused with `not-accepted` and the trunk unmoved; after it, one merge,
+   whose evidence names the gate; plan `done`, nothing left. A plan with `acceptance: no` gives the same registry as before.
+2. **One commit, the last word**: a yes, then a no on the same commit ⇒ refused; the no, or the go withdrawn and given again, during
+   the tests of the merge ⇒ nothing lands; no, a fix, checked and reviewed ⇒ still refused, until a yes on the new head; a commit after
+   a yes ⇒ refused; a conflict solved ⇒ refused; another work landed without a conflict ⇒ merged without a new question; head not
+   checked, files not committed, or a plan without acceptance ⇒ question refused; a new question ⇒ the unanswered one about a former
+   commit `lapsed`.
+3. **Unanswered**: asked again once, signalled at 2 hours and not before, in `status` with its session; the run still holds its slot,
+   and another plan runs in the next one; its dependents refused with `prerequisite`.
+4. **Origin and life** (scenario F, the part of the acceptance): an answer by a hook decides nothing; the go withdrawn while the
+   question shows ⇒ `lapsed`, nothing merged; withdrawn after a yes and given again ⇒ refused until a new yes; a yes, then an abandon
+   and a new run on the same commit ⇒ the same; a yes, then a resume, or a handover if increment 3 brings the one of a run ⇒ merged
+   without a new question; words of H in the window ⇒ the closure gate too.
+
+Version **4b**:
+
+5. **Nominal path** 1 → 7 scripted: a plan of three tasks and `acceptance: yes`, a plan that requires it ⇒ one go, three sessions,
+   three merges, one acceptance, asked by the third; the dependent refused until the end, then started. With one slot and a second plan
+   whose go is later, all the tasks of the first go first; with two, both go on side by side.
+6. **One task at a time**: a run is judged by the criterion, scope and items of its own task ⇒ the evidence of another task refused, a
+   file in the scope of another task named; launch refused while the run of the former task is not closed; two launches at once ⇒ one
+   run; a later task that turns red a test of an earlier one, merged before its worktree was made ⇒ `tests-red`, trunk unmoved.
+7. **Second failure**: at task 2 of 3 ⇒ `arbitration`, plan `no go`, merge of task 1 on the trunk; the same text with a new go ⇒ task 2
+   again; each task has all the attempts of the go, and the ceiling reached on one withdraws it. The acceptance refused at the last
+   task, the run then abandoned ⇒ the earlier merges still on the trunk, the plan not `done`.
+8. **Rewritten** (scenario E): text changed between two tasks ⇒ launch refused; new go ⇒ finished tasks kept when moved, renumbered or
+   retitled, done again when their role, scope, criterion, prompt or an item changes, which the question says; a task inserted before
+   the finished ones is done first; the tasks left dropped ⇒ plan `done` at the go, its dependents named, and the question says that
+   nobody has tried the whole when the plan asks the acceptance; a former text back after another version was finished ⇒ kept, and the
+   question names the other one; a finished task whose merge was undone by hand ⇒ still kept, done again once its text has changed.
+9. **End of a task**: go withdrawn after its report ⇒ still finished, closed by O; abandoned after its report ⇒ plan `queued`; report
+   sent back and corrected ⇒ nothing done twice; run interactive ⇒ next task not started before the closure; killed after its report ⇒
+   closed or resumed, without using an attempt; abandoned after its merge and before its report ⇒ not finished, `status` having said
+   that a resume was enough, the merge named by the question of the next go.
+10. **Between plans** (F7 full, scenario H): cycle of two, of three, on itself; id that no plan has; prerequisite abandoned ⇒ each
+    named at the landing, in the question of the go and in `status`, never refused there; a launch refused; O told of the abandoned
+    one, once; `jorch abandon --plan <plan>` refused to a session, to a plan `done` or with a live run, and accepted from H otherwise.
+11. **Epic** (F8): two framings at once ⇒ two members, no conflict; the view follows the trunk and the registry, without a file
+    written; finished only when all members are `done` and accepted; a new member ⇒ unfinished; a no ⇒ nothing undone; no launch and no
+    merge reads it.
+12. **Format**: each refusal of the format, an item that no task names included; a plan of the former format has the same revision and
+    runs the same; the examples of `docs/plan-format.md` are read by the tool.
+13. **Upgrade**: a registry of the former version, with a plan `queued`, one `done` and one `no go`, is upgraded without losing a row;
+    refused during a run; done between two tasks.
+
+Outside CI, for **each** version (recorded findings):
+
+14. **Coverage table** published. 4a: scenario F partial (publication comes with 7). 4b: F7 and F8 full, scenarios E and H full.
+15. **Host check** on a workstation, with the real harness. 4a: a server started by the run answers while its question shows, the
+    window of a yes and of a no. 4b: a plan of two tasks, one go, the second session started by O alone. Replayed on the released
+    version.
+16. **Size**: core files and total published; a mark, not a block: the size when the version starts, + 60 lines for 4a and + 280 for
+    4b.
+17. **Real use.** 4a: one real plan tried by H before its merge, with at least one no. 4b: one real plan of three tasks or more, of
+    size M, from one go to its acceptance, without H having to unblock anything.
+
+### Tasks
+
+The executable breakdown is in the [plan of the increment](../plans/plan-increment-4.agent.md).
+
+| # | Version | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 4a | Acceptance: header, gate, check at the merge | implement | increment 3, first public release | criteria 1 to 4 |
+| T2 | 4a | Scenarios, host check, sheets, guide, coverage | test, edit | T1 | criteria 1 to 4, 14, 15 |
+| T3 | 4a | Fresh review, release notes | review | T2 | no open critical finding; criterion 16 |
+| T4 | 4b | Format of several tasks, registry, launch of the next one | implement | T3, 6a | criteria 12, 13, first half of 6 |
+| T5 | 4b | End of a task: check, merge, report, closure, status | implement | T4 | criteria 5, 6, 9 |
+| T6 | 4b | Stopped or rewritten: go, second failure, attempts | implement | T5 | criteria 7, 8 |
+| T7 | 4b | Between plans: warnings, orphans, epic, idea | implement | T6 | criteria 10, 11 |
+| T8 | 4b | Scenarios, host check, coverage | test | T7 | criteria 5 to 15 |
+| T9 | 4b | Sheets, plan format, guide | edit | T7 | guide followed on a dry run |
+| T10 | 4b | Fresh review, release notes | review | T8, T9 | no open critical finding; criterion 16 |
+
+**If the increment slips**, cut in this order, each cut recorded here. In 4b: `idea` in a plan; the acceptance of an epic; the epic as
+a whole, which then makes a small version of its own; the warnings on cycles and unknown prerequisites. In 4a nothing: it is the first
+cut already. Never cut: no merge without the yes of H to that commit when the plan asks for it, one run at a time for a plan, the tests
+of the earlier tasks at each merge, a finished task kept, the question of the go that says what will be done again.
 
 ## Increment 5 in detail
 

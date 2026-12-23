@@ -5,12 +5,13 @@ A task is one step of a plan, small enough for one agent, with a check that says
 ## What it is for
 
 A long job done in one go fills an agent's **context**, its working memory, and mistakes creep in. So a
-[plan](plan.md) is cut into tasks, and each task gets a fresh agent that starts with a clear head.
+[plan](plan.md) is cut into tasks, and each task gets a [session](session.md) of its own that starts with a clear head.
 
 A task says what to do and why, which [typed agent](typed-agent.md) does it and which files it should touch. It also
 has an **end criterion**: a check that a tool can run, such as a test. An agent saying "I am finished" is not enough.
 
-A finished task leaves one **commit**, a saved set of changes, in the session's own copy of the code.
+A finished task joins the shared code at once, and the next one starts from there. If the plan is rewritten later, a task
+already done is kept, unless its own text has changed.
 
 ## Example
 
@@ -26,7 +27,7 @@ A state says how far this one step has come.
 
 ### `todo`
 
-Nobody has started the step yet. It may be waiting for another task of the same plan.
+Nobody has started the step yet. It may be waiting for the task before it.
 
 ### `running`
 

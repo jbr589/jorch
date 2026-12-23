@@ -52,8 +52,8 @@ out.
 
 ### `acceptance`
 
-Is the finished result what you wanted? It can be about one [plan](plan.md) or about an [epic](epic.md), a group of
-plans with one goal.
+Is the result what you wanted? You try the work of a [plan](plan.md) before it joins the shared code, or look at the
+whole of an [epic](epic.md), a group of plans with one goal.
 
 ### `publication`
 

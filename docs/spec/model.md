@@ -20,7 +20,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | Orchestrator | session role | Holds the queue, launches and closes, reads the reports. | registry (lease) | H, S, T | T |
 | Idea | object | Unstructured need, captured without analysis. | repository | S or H capture; H decides | T |
 | Plan | object | Tasks, definition of done (DoD), prerequisites. A single task is a size-S plan. | repository (text) + registry (execution) | S (framing), H, T | S (repository), T (registry) |
-| Task | part of a plan | One step run by **one** fresh typed agent, with a verifiable end criterion. | definition: repository; state: registry | S, T | S, T |
+| Task | part of a plan | One step, done in a session of its own by a fresh typed agent, with a verifiable end criterion. | definition: repository; state: registry | S, T | S, T |
 | Queue | registry view | Authorized plans, their order, the execution slots. | registry | H (go, priority, number of slots), O | T |
 | Session | object | Harness + worktree + branch + an address never reused. | registry | O, S, H, T | T |
 | Report | part of a session | Fixed-format output, with its evidence. | registry | S | T |
@@ -79,7 +79,7 @@ merge starts from, never in the worktree.
 ## Relations
 
 ```text
-Idea ──framing (session)──▶ Plan ──contains──▶ Task ──run by──▶ Typed agent (inside the session)
+Idea ──framing (session)──▶ Plan ──contains──▶ Task, in order ──one run each──▶ Typed agent (inside the session)
                              │  ├─requires──▶ Plan (prerequisite)
                              │  └─epic──▶ Epic (view: members and graph generated)
                              ▼
@@ -126,17 +126,20 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 
 ## Plan (and single task)
 
-- **Definition.** A list of ordered tasks (internal dependencies, parallelism), a DoD, prerequisites on other plans.
+- **Definition.** A list of tasks, done **one after the other** in its order, a DoD, prerequisites on other plans. Work that can go on
+  side by side is several plans.
   **A single task is a size-S plan with one task**: same cycle, same queue, framing reduced to the brief (decision A1).
-- **Attributes (repository).** Id; target repository; size S/M/L; DoD; tasks; `requires` (prerequisite plans); `epic`
-  (optional); `acceptance` (yes/no); `publication` (yes/no); originating idea; drafting status. The plan's log points to the
+- **Attributes (repository).** Id; target repository; size S/M/L; DoD, each item proven by one or several tasks; tasks; `requires`
+  (prerequisite plans, never a task of one); `epic` (optional); `acceptance` (yes/no: the human tries the result before its last merge);
+  `publication` (yes/no); originating idea; drafting status. The plan's log points to the
   gates and to the report's deviations in the registry.
 - **Drafting (repository).** `draft` → `ready`.
   - `→ draft`: framing **S** (creation).
   - `draft → ready`: framing **S**, after a fresh plan review; **H** decides the open arbitrations through gates.
   - `ready → draft` (replan): **H** first withdraws the go; the framing S rewrites. A `done` plan is never rewritten.
-  - T checks on the candidate trunk unique ids, existing references and the absence of cycles in both graphs. Reasoned
-    refusal to S for correction before `ready`. A referenced draft does not satisfy a prerequisite.
+  - T reads the prerequisites on the trunk and names, at the landing of a framing, in the question of the go and in the status, an id
+    that no plan has and a cycle. These are warnings: such a plan can never start, since its prerequisites are never `done`, and
+    nothing is lost. A referenced draft does not satisfy a prerequisite.
 - **Execution (registry, per revision of the integrated definition).** `no go` by default, even when `ready`.
   - `no go → queued`: **H** (gate `go` on `ready`). The go covers launch and integration on green for this definition only.
     T blocks any divergence until replanning; a change unrelated to the plan does not change its revision.
@@ -144,7 +147,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
     the right to go on, no second run starts; it is resumed only if it is observed `interrupted`. A run is live from its
     reservation until its session is closed, abandon included; after that, a new go gives `queued`. While a run is live, T refuses
     a go on another revision of its plan.
-  - `queued → running`: **O** (or **H** on a direct launch), once T has reserved the run. A handover keeps the execution.
+  - `queued → running`: **O** (or **H** on a direct launch), once T has reserved the run of its **next task**, the first one that is not
+    finished (see Task). A handover keeps the execution.
+  - `running → queued`: **T**, at the closure of a run whose task is finished while others are left. The go holds for them too: the plan
+    keeps its place in the queue, by the date of its go, and each task has all the attempts of the go.
   - `running → queued`: **T** if the start failed without work, as long as the go has attempts left (at the ceiling:
     `→ no go`, O warned); otherwise the same work is resumed. Also when a run is abandoned while the human gives the go again. T
     moves only a plan that is still `running` when the run ends: a go withdrawn meanwhile stays withdrawn.
@@ -154,10 +160,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
     attempt number, so the session may still report, and be closed by H. No withdrawal erases a merge; its fate is handled
     explicitly with O. Abandoning the session holding an unfinished run ends that run and withdraws the go of its revision, unless
     H also abandons the plan. A plan already `done` stays `done`.
-  - `running → done`: **T** when tasks are `done`, the DoD is verified (one piece of evidence per item), prerequisites are still
-    `done`, integration is effective (`integrated` or `pushed`, not reverted), deviations are filled in (or `none`), **every**
-    required gate is positive for this result, and publication is done if requested. On refusal, S asks H to correct by
-    replanning or abandoning.
+  - `running → done`: **T**, with the report of its last task, when all tasks are finished, the DoD is verified (one piece of evidence
+    per item), prerequisites are still `done`, every integration is effective (`integrated` or `pushed`, not reverted), deviations are
+    filled in (or `none`), **every** required gate is positive for this result, and publication is done if requested. On refusal, S
+    asks H to correct by replanning or abandoning.
+  - `no go → done`: **T**, on a new go for a text whose tasks are all finished: the question has said that nothing is left to run
+    and, when the plan asks an `acceptance`, that nobody has tried the whole and that this go ends the plan without it.
+  - **Rewritten under way.** The finished tasks stay so, on the trunk, and the new go starts again at the first one that is not. A
+    task is known by its text (role, scope, criterion, prompt, items of the DoD that it proves), not by its number or its title: one
+    whose text has changed is done again. The question of the go names what is kept, what is left and what is done again.
   - `running | done → queued`: **T** on an effective revert, or a red revalidation (C4), with a valid go. New attempt, tasks to
     redo, old evidence and result gates kept as history (see Integration).
 - **Invariants.** A prerequisite is satisfied only when the prerequisite plan is `done`; T refuses the launch until then, H included.
@@ -168,11 +179,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 
 ## Task
 
-- **Attributes.** Definition (repository, inside the plan): prompt (why + expected result); typed agent (role); end criterion
-  **verifiable by a tool** (command, expected file, test); scope (expected files); dependencies inside the plan. Real state
-  and cost: registry.
+- **Attributes.** Definition (repository, inside the plan): title; prompt (why + expected result); typed agent (role); end criterion
+  **verifiable by a tool** (command, expected file, test); scope (expected files); items of the DoD that it proves (all
+  of them for a single task). Real state and cost: registry.
+- **One run each.** A task has a session, a worktree and a branch of its own, made from the trunk that the former task has left. It is
+  checked, reviewed, merged and reported by itself. It is **finished** once T has accepted the `done` report of its run: its work is on
+  the trunk and its part of the DoD is proven. That fact is kept with the run until its merge
+  is reverted, even when the go is withdrawn or the plan rewritten. The state `done` below only says that its criterion is green.
 - **States.** `todo` → `running` → `done` | `failed`.
-  - `todo → running`: **S** (starts a fresh typed agent when its dependencies are done).
+  - `todo → running`: **S** (starts a fresh typed agent; the tasks before it are finished, or T would not have started this run).
   - `running → done`: **T** runs the criterion of the authorized revision on the commit itself, in a temporary checkout; the task
     ends with **one commit** in the session's worktree.
   - `running → failed`: **T** on a negative criterion, or on a stop without result (no new commit) declared by S. One commit has one
@@ -217,7 +232,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 ## Session
 
 - **Definition.** A harness running in a worktree it **owns**, on its branch, with an address `Sn` never reused.
-- **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan); `run` (input: a plan; output: an integration);
+- **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan); `run` (input: one task of a plan; output: its integration);
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or
   idea; window; harness id; context size (read in what the harness records, not stored); open gates; last report; attempt number;
@@ -236,7 +251,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   | `launched → closed` | **T** | still `launched` in the transaction that releases, reservation no longer holds; no work, or a reopening that failed: only what it recreated is removed; T releases, nobody resumes |
   | `launched → active` | **T** | the harness reports its start: its start hook, or any later hook or act that presents the current attempt number |
   | `active → reported` | **S** (T validates format and evidence) | report filed |
-  | `reported → active` | **H** (answer, new words or refused closure) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`, and those that H wrote before answering its `closure` gate count no more); no new right on the plan: once it is `done`, only the report is corrected, a code fix is a new plan |
+  | `reported → active` | **H** (answer, new words or refused closure) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`, and those that H wrote before answering its `closure` gate count no more); no new right on the plan: once its task is finished, only the report is corrected, a code fix is a new task or a new plan |
   | `reported → closed` | see "Closure" | — |
   | resume (stored state unchanged) | **O**, or **H** for a talk or a framing (for O: the lease rule) | observed `interrupted`, go of a run not withdrawn; T follows "Starting a harness" with the same address and worktree, hands over the pending events |
   | `active → relieved` | **T** (Handover) | confirmed transfer |
@@ -297,10 +312,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   - **H**, by a direct yes in the session, for any `talk`, `framing` or `interactive` session. After its report, **S** asks the
     `closure` gate itself and stays `reported`; H may also ask for it spontaneously in the session. **O** executes. The `S0`
     holder and outgoing sessions follow the lease and handover rules.
-  - **O** otherwise (non-interactive `run`), only if **T** attests at closing time: current `done` report checked, plan `done` by
+  - **O** otherwise (non-interactive `run`), only if **T** attests at closing time: current `done` report checked, task finished by
     this run (whatever the attempt that merged), no open gate, nothing pending for it (see Message), **nothing in flight**.
   - A `blocked` or `question` run is not closed on criteria: it goes back to `active` (send-back or answer) or H abandons it.
-    Closing a run before `done` by a direct yes follows the session-abandon rule, and the question says so; T refuses it once H
+    Closing a run before its task is finished, by a direct yes, follows the session-abandon rule, and the question says so; T refuses it once H
     has decided an `arbitration` gate that O has not carried out yet. After a revert, T reports to H the old run
     still open for this output, without withdrawing the go of the new attempt.
   - Once a write of the human that is not a gate answer is received, `interactive` stays true and any earlier closure agreement
@@ -311,7 +326,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
     state, is observed `interrupted` and is resumed. A turn that began is never taken as over because the harness is gone: T itself may have
     stopped it. A harness that is gone and has told nothing since its last start has no turn, and what it left running is stopped
     with the group. A run that is over can therefore be closed even if its harness no longer starts: O tries a resume first when
-    a turn had begun; if no resume settles it, H abandons the session, whose plan stays `done`. A session whose rights were taken
+    a turn had begun; if no resume settles it, H abandons the session, whose task stays finished. A session whose rights were taken
     away is one where H may have written: what its harness told since then was refused. The deletions come after `closed`: only resources T still owns, integrated and
     clean. A crash before `closed` leaves a session to close or resume; after it, the next closure only finishes the deletions,
     with no new attestation: a file that is only missing was deleted by the removal that stopped, a changed or new one still
@@ -338,7 +353,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   deviations in the detail kept in the registry, and cites there the instructions received. One version per result, duplicates
   ignored; after a send-back, S replaces it with a new version. `blocked` and `question` are possible before merge (reason and
   expected follow-up); fields that do not apply are explicitly marked not applicable, including for a talk. A question to H
-  always requires its local gate. For a run, T accepts `done` only with the plan's end evidence, a clean worktree and a branch
+  always requires its local gate. For a run, T accepts `done` only with the end evidence of its task, a clean worktree and a branch
   head equal to the last head this run integrated: a commit made after the merge is integrated too, or dropped by S. Recording
   the deviations and the plan's `done` may happen in the same act. On refusal S stays active and corrects.
 - **Deciders.** Write: **S**. Validate the format and the presence of evidence: **T** (refusal otherwise). Check scope,
@@ -351,7 +366,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice); `acceptance` (of a plan, or of an epic's DoD);
+  (design or scope choice); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
@@ -371,6 +386,11 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
+  - The `acceptance` of a plan is asked by **S**, the run of its last task, once this task is checked green and reviewed, and **before**
+    the merge. The question says what to try and where: the result is in the worktree of the run. It is about one commit; the last
+    question about it counts, and a yes ends with the go. Yes:
+    S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
+    again; what goes beyond the plan is a replan. The run keeps its slot meanwhile.
   - Unanswered (tool closed without a choice): asked again **once** by **S** on the next turn, then it stays the turn's output.
   - **T** keeps the list of undecided gates and signals it to **H** (beyond N hours, at the top of the orchestrator's view).
 - **Invariants.** A gate is decided only by **H**, in the session that asked it. A message (even from `S0`) is never an answer
@@ -532,8 +552,9 @@ in its scope, acknowledged or not.
     and a plan that is `queued`, `running` or `done` or that a live run carries. No plan `go` and no test evidence apply. A talk
     lands nothing: what it decides for the project goes through a framing.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
-    prerequisites re-checked for a run, targeted tests selected and green (code without a test = refusal), review cited, clean
-    worktree. Base change: T starts again from the observation, recomputes and retests; work change: new check, then new review.
+    prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
+    targeted tests selected and green (code without a test = refusal), review cited, clean worktree. Base change: T starts
+    again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
     After a refusal S corrects and asks again.
   - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
     The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again.
@@ -546,12 +567,13 @@ in its scope, acknowledged or not.
     Presence in the history says that the merge landed, not that its work is still there: `reverted` is read in the registry.
   - **Green together.** The criterion has judged the head of the branch, not what landed beside it since. T plays on the merge
     commit the criterion too, when its files are not those of that head, and in every case the tests that others landed since
-    the worktree was made, and those that the criteria of these runs name. Red, it refuses, and S merges the trunk into its
+    the worktree was made, and those that the criteria of these runs name. The tests of the earlier tasks of the same plan count among
+    them, however old. Red, it refuses, and S merges the trunk into its
     branch and corrects.
   - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
     green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
-  - Reservation, go, revision, holder, attempt and active instructions are checked again in the transaction that lands the merge: a go withdrawn during
-    the tests, or a second call that took the reservation, lands nothing.
+  - Reservation, go, `acceptance`, revision, holder, attempt and active instructions are checked again in the transaction that lands the
+    merge: a go withdrawn or a yes taken back during the tests, or a second call that took the reservation, lands nothing.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
     to launch.
   - `integrated → pushed`: **T** on the one SHA verified green, unless an instruction blocks it, for a private destination; towards a public one **H** alone
@@ -584,7 +606,8 @@ in its scope, acknowledged or not.
   its **members** are the plans that declare `epic`; the list and the graph are **generated** from the `epic` and `requires`
   fields. No file that two parallel framings modify; no integration gate depends on it.
 - **End.** An epic is finished when all its members are `done` and **H** has accepted the `acceptance` of the DoD for these
-  members and results (gate log); this is a reading (**T**), not a stored status.
+  members and results (gate log), which **O** asks; this is a reading (**T**), not a stored status. It holds nothing back. A no undoes
+  nothing: what is missing is a new plan, and a new member makes the epic unfinished again.
 
 ## Cost (attribute)
 
@@ -613,7 +636,7 @@ request, tag), carried by the increment that publishes.
 | --- | --- | --- |
 | Sessions | Session (launch, resume, close), Report, Message, Instruction | closing the sessions they talk in; abandoning |
 | Context | Handover, Task (ceiling, fresh agent) | closing the outgoing orchestrator |
-| Order of work | Plan (`requires`, dependencies), Epic (view) | the go, the priority, the orphans |
+| Order of work | Plan (`requires`, order of its tasks), Epic (view) | the go, the priority, the orphans |
 | Execution queues | Queue (slots, order, heavy commands), Orchestrator | the go, the number of slots |
 
 ## Decisions
@@ -626,6 +649,14 @@ request, tag), carried by the increment that publishes.
 - **C4** An already integrated dependent of a reverted prerequisite is **revalidated** (validity suspended, starts and distribution
   held back, criteria replayed in order after the fix, only failures redone) (rejected: reverting in cascade and redoing every
   dependent).
+- **T1** to **T4** and the moment of the `acceptance` were asked of H one by one. The other rules on plans of several tasks, on cycles, on the end of an epic, on how long a yes
+  holds and on the slot of a run that waits were proposed by the
+  [plan of increment 4](../plans/plan-increment-4.agent.md), and accepted with it.
+- **T1** Each task of a plan lands on the trunk by itself (rejected: the tasks gathered on a branch of the plan, landed at
+  its end).
+- **T2** The tasks of a plan go one after the other (rejected: side by side when the plan says so; that is several plans).
+- **T3** A plan stopped or rewritten keeps its finished tasks (rejected: a new plan for the rest; everything done again).
+- **T4** H accepts a plan once, before its last merge (rejected: after the merge; also between two tasks).
 - **M1** Two writings between agents: the request, open until answered, and the note, attached to a plan (rejected: no message at
   all; a full log with read marks).
 - **M2** An idle session is woken by a `wait` that the tool arms and watches (rejected: a `wait` that the session arms when the tool
