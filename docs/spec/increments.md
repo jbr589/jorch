@@ -1,7 +1,7 @@
 # Increments
 
 The [model](model.md) is designed top-down and built bottom-up, in increments. Each increment ends on a **released version**
-(increment 2 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
+(increments 2 and 5 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
 has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session, `T` the tool.
 
 | # | Increment | Job delivered | Model concepts | Refused (outside the profile, refused without leftovers) | Exit criterion | Size |
@@ -10,7 +10,7 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 2 | Speech: gates, talk, requests | Sessions where the human speaks; their decisions are neither lost nor relayed | Gate (closed list, log, recording free decisions with their target, comparison with a known decision before asking, asked again once, undecided signalled), `talk` and `framing` Sessions, reopening, silence signals, Message (request closed by its answer, note), Instruction (adds refusals only, scope confirmed by H, acknowledged; `push` declared not enforced until increment 6), pending items at each command, `wait` armed by a background hook and extended (Guard 2: no secret in a text), Idea (capture) | multi-plan queue, handover, prerequisites, request between two live runs (tested with increment 5) | F2, F3, F5, F6, F11, F12 full, F13 declared partial, and scenarios I to N in CI; an answer given while the sender works still reaches it; a request whose revision changed lapses; no instruction makes T accept an act it would refuse without it; delays published and tested at the deadline; host check replayed and recorded on the released version: a `wait` is armed from the start, wakes an idle session, starts no turn without an item but one a day, is signalled when killed, survives a registry error | L |
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | state copied into the note, relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
 | 4 | Plans and prerequisites | Order of work: multi-task plans, prerequisites checked at start | Plan (drafting, execution, authorized revision), Task (dependencies, serialized writes), `requires`, orphans, Epic (generated view + goal/DoD), `acceptance` gate, Idea `framed` | reverting a `done` plan (increment 6), multi-plan queue | F7, F8 and scenarios E, F, H in CI; one real size-M plan run end to end | L |
-| 5 | Queue and slots | Execution queues: O launches alone below the thresholds; H keeps only the green-light | Queue (priority, hard limits, indicative thresholds), heavy-command tokens, `green-light` gate, Cost (7-day quota, O share) | prediction of a short quota | F15 in CI (stock respected, children included); measure validity tested just before and at the deadline; two real queued plans launched by O without an act of H; a request between two live runs, answered and noted on both plans | M |
+| 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, Cost (shown, decides nothing), request between two live runs | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
 | 6 | Push, red, revert | Safe rollback after integration | Integration `pushed` (verified SHA), red (first merge of the series, owner O), `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute), Guard 2 (secret scan before any push) | rewriting the remote trunk | F14 full and scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones; push refused on a detected secret | M |
 | 7 | Publication and MR | Towards a public: release sequence, third-party repositories | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
 
@@ -24,18 +24,26 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 ## Order
 
+Built in this order: 1, 2a, **5a**, 2b, 3, 4, **5b**, 6, 7. The numbers name the increments, not their rank.
+
 1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a
    criterion, checked integration, report read, attested closure). Without reservation, resume or end check, the human would have
    to inspect the session themselves.
 2. **Speech next**: the costliest failures are closures without the human, relayed decisions and lost messages (F1–F6, F12–F13).
    A talk or a framing on the new system depends on it.
-3. **Handover**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
-4. **Plans and prerequisites**: the "order" job; it needs Speech (`arbitration` gate, orphans). C4 is not needed yet as long as
+3. **Several runs (5a)**: the one lack felt in real use, over nine plans in a row. It needs 2a and nothing of 2b, 3 or 4, but for the
+   `requires` field of increment 4, of which it takes the check at launch and no more.
+4. **Handover**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
+5. **Plans and prerequisites**: the "order" job; it needs Speech (`arbitration` gate, orphans). C4 is not needed yet as long as
    no revert is managed.
-5. **Queue**: the "queues" job only makes sense with several launchable plans (increment 4).
-6. **Push, red, revert**: adds none of the four jobs, hence after them; it frees daily use from any previous integration tooling
+6. **The rest of the queue (5b)**: requests between two runs need 2b, and a token for the commands of the agents is worth its cost
+   once plans have several tasks (4).
+7. **Push, red, revert**: adds none of the four jobs, hence after them; it frees daily use from any previous integration tooling
    and carries C4.
-7. **Publication and MR**: replaceable until then by the human's final act and a written procedure.
+8. **Publication and MR**: replaceable until then by the human's final act and a written procedure.
+
+With 5a built, "one run at a time", "multi-plan queue" and "prerequisites" that increments 2b, 3 and 4 leave out, in the table or in
+their details, are there already, as far as 5a brings them. What this changes for their plans is listed in the [plan of increment 5](../plans/plan-increment-5.agent.md), "What it changes for the other plans".
 
 ## Increment 1 in detail
 
@@ -458,3 +466,145 @@ multi-task plans are the ones that need it, and until then the item of the thres
 then the repeated signals above the threshold; then the check of states in the note, its length limit staying. Never cut: the
 outgoing session that keeps the job until the transfer, the confirmation by the incoming agent, the gates asked again, the closing
 of the former orchestrator by H, the resume of a dead orchestrator.
+
+## Increment 5 in detail
+
+### Two versions
+
+| Version | What daily use gains | What stays as before until the next one |
+| --- | --- | --- |
+| **5a** Several runs | Two or three plans of one task at the same time, launched by O as soon as they have their go and a slot; a plan that depends on another waits for it by itself; a merge is tested against what landed beside it | A heavy command that an agent starts by itself is not counted |
+| **5b** The rest of the queue | Heavy commands of the agents wait for their turn too; two live runs can settle a question; the cost of each run is shown | — |
+
+5a comes first because it is the part that was missed, because it changes neither the registry nor its readers, and because it is
+small.
+
+### Scope of 5a
+
+- One local trunk per repository, one harness, one orchestrator, **several runs**. Plans keep one task.
+- **Slot.** A live run takes one, from its reservation to its closure, whatever its state: working, waiting for the human,
+  reported, dead. Talks, framings and the orchestrator take none. A slot is a **count**, not a window: nothing records it.
+- **Number of slots.** A setting of H, `slots` in `config.json` of the state folder, read at each use, 3 when it is not given. It
+  holds O back, never H, who is told. Lowered below the number of live runs, it stops nobody. It comes from no quota, hour or
+  payer.
+- **Queue.** The plans `queued`, in the order of their gos. O launches the first one that can start. T starts nothing by itself. A
+  plan whose go was given in advance therefore starts as soon as a slot is free, at any hour: a plan without a go never does.
+- **`requires`.** The ids of plans of the same repository, checked at launch: each must be `done`. Nothing else of increment 4.
+- **One heavy work of T at a time**, in the whole registry: a task check, or the merge of a run from its preparation to its
+  landing. It is over when its command is gone, even if the call that started it was killed.
+- **Refused**, without leftovers: a launch by O without a free slot (`no-slot`) or with a setting that cannot be read
+  (`bad-config`), any launch before its prerequisites (`prerequisite`) or of a changed plan (`revision-changed`, as before). Still
+  refused: multi-task plan, acceptance, publication.
+
+### Full path of 5a
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | O asks the go of several plans, one gate each, when H is there; H answers | H | each plan `queued`; the notice of each go says "launch", or what the plan waits for |
+| 2 | O launches the first plans that can start | O | go, revision, prerequisites, slot, in the transaction that reserves; prints the live runs that may change the same files |
+| 3 | The runs work, each in its worktree | S | — |
+| 4 | Two runs ask for a check or a merge at the same time | S | one goes, the other waits before its reservation and says for whom |
+| 5 | The second run merges on a trunk that the first has moved | T | merge prepared on the new trunk; played on it: its targeted tests, its criterion, and the tests of what landed since its branch was made |
+| 6 | A plan that waited can start: a run has ended, a start has failed, a prerequisite is `done`, H has raised the number | O, or H | T tells O, once, which plans can start, in order |
+| 7 | O closes, then launches the next one | O | as 2 |
+
+### Hard cases
+
+Each has one rule and one test, named by its criterion (5a unless it says 5b).
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| Two runs change the same files | Never refused: `launch` and `status` name the files that both scopes hold, and O takes another plan first when there is one. At the merge, git decides: a conflict refuses the second one, which merges the trunk into its branch, solves, is checked and reviewed again. Nothing is lost. | 7, 9 |
+| Two merges at the same time; a trunk that moves during the tests of the other | One merge of a run at a time: the second is prepared once the first has landed. Only a framing, or a commit of the human, can still move the trunk meanwhile: prepared and tested again, three rounds, as before. | 6, 7 |
+| Two works green alone, red together | The merge itself is judged: by the criterion of the plan when its files are not those of the checked head, by the tests that landed since the branch was made, even once the trunk is merged into it, and by those that the criteria of these runs name. Red: refused, the trunk does not move. What none of these tests shows is not seen: a project that wants more names its whole suite in its criteria. | 7 |
+| Two launches race for the last slot | Counted in the transaction that reserves: one starts, the other is refused and stays `queued`. A start that fails gives the slot back, and O is told if a plan waited for it. | 2 |
+| A dead run keeps its slot | It does: its work is not over. O is told at once, as today, and resumes it, which needs no free slot. `status` names who holds each slot. Only a closure or an abandon frees it. | 3 |
+| Heavy commands at the same time (memory, fixed ports) | T plays its own one at a time; the next one first stops the command that a killed call has left. A red check beside other live runs is played once more, and the second result counts. Commands that agents start are counted in 5b; until then, a project whose tests use a fixed port makes it free to choose, or keeps one slot. | 6, 8; 5b: 14 |
+| Several gates in front of H | One window each, as today. `status` lists them all, the oldest first. O asks a go only when H has just written to it: a question that shows holds back the reports of every run. | 11 |
+| A go withdrawn while the plan waits | `no go` at once; the launch, checked in its transaction, is refused; no notice proposes it again. | 4 |
+| The orchestrator is gone while runs work | They go on to their report and keep their slots. Nothing starts. The new one gets every report, and `status` tells it what can start. H may launch and close meanwhile. | 10 |
+
+### Exit criteria
+
+Criteria 1 to 12 are tests in CI with the fake harness, as in the former increments. Version **5a**:
+
+1. **Several runs, nominal path** 1 → 7 scripted: three plans launched, two of them by two processes at once; three addresses,
+   three worktrees, three merges, three closures, nothing left. A talk beside them takes no slot. With one plan, nothing has
+   changed but what `status` shows.
+2. **Last slot**: two launches at once for one slot ⇒ one run, the other plan `queued`, nothing left of it; a failed start gives
+   the slot back; `slots` read again at each launch, 3 without a file; lowered, no run stops; H goes over it and is told; a value
+   that is no whole number above 0, or a file half written ⇒ O refused, by name, H warned, and everything else goes on: `wait`
+   lives, signals go out, a go is judged. The same when the repository of a queued plan is gone, which refuses that plan only.
+3. **Slot of a run that does not work**: dead, reported or waiting for the human ⇒ still counted and named; resumed while every
+   slot is taken ⇒ accepted; closed or abandoned ⇒ free.
+4. **Queue and wake-up**: order of the gos; a go given while its plan cannot start says what it waits for and is never signalled
+   as late once acknowledged. A plan that waited and can start is named to O by `slot-free`, in order, once each time it becomes
+   possible: a run closed, one abandoned by H in a terminal, a start that failed, a prerequisite `done` whose run is still open, a
+   number raised. Never two such notices open; closed by T when nothing can start and nothing waits for an act of H. A go
+   withdrawn while `queued` ⇒ absent from it and launch refused; withdrawn and launched at once ⇒ one of the two orders, never a
+   run without a go. A queued plan that waits for an act of H (changed on the trunk, a prerequisite `abandoned`, unreadable) ⇒
+   named to O once with its reason, even alone, not again when slots fill and free, and the ones behind it start.
+5. **Prerequisites** (F7): refused, H included, until each one is `done`; one never submitted or `abandoned` ⇒ refused and named;
+   `done` ⇒ the wake-up names the dependent; itself in `requires`, or a word that is no id ⇒ the plan is refused.
+6. **One heavy work at a time**: three runs that check and merge at once, and one session that does both ⇒ never two at work,
+   measured from inside the commands; the wait takes nothing of the deadline of the reservation; the holder killed ⇒ its command
+   is stopped and seen gone, then the next one goes on, within 5 seconds; a waiting command killed ⇒ nothing is left; a framing
+   lands without waiting.
+7. **The trunk stays green** (scenario S): merged after another run ⇒ prepared on its merge, one round; green alone and red
+   together ⇒ `tests-red`, trunk unmoved, both when the criterion of the second plan shows it and when only a test of the first
+   one does, again after the trunk is merged into the branch with nothing corrected, and at a second merge of the same run; trunk
+   not moved since the base ⇒ nothing is played twice; the tests of others do not make up for a work without a test, or whose
+   tests are all skipped; a framing that lands during the tests ⇒ a new round; same lines changed ⇒ `merge-conflict`, solved,
+   landed, no commit lost.
+8. **Red beside others**: red then green beside another live run ⇒ green; red twice ⇒ one failure; red with one live run ⇒ no
+   second try; the preparation and both tries, each at its longest, hold within the reservation.
+9. **Same files**: scopes that share a file, or a pattern ⇒ named by `launch` and `status`, launched all the same; else silent;
+   two repositories never.
+10. **Orchestrator gone** (scenario T): killed with two live runs ⇒ both report, a third plan does not start; the new one gets
+    both reports, closes both, launches the third.
+11. **Several gates**: open in two runs and in `MAIN` ⇒ all in `status` with their session, the oldest first; one answered, or one
+    session closed ⇒ the others unchanged.
+12. **Registry unchanged**: same schema number and same tables as 2a; a registry written by 5a is opened by 2a; an unreadable
+    plan, or a repository that is gone, does not stop `status`.
+
+Version **5b**:
+
+13. **Requests between two live runs**: asked, answered, noted on both plans, seen by O and never waking it; the asking run closed
+    ⇒ the rules of 2b.
+14. **Heavy commands** (F15): 40 declared commands at once, by agents and by T ⇒ never more at work than the stock, children
+    included; the command killed ⇒ its place comes back once its children are gone; one that does not end ⇒ O is told, then it is
+    stopped at its limit; a declared command inside a check, or inside another one, does not wait for itself.
+15. **Priority**: a plan put first by H is the first proposed; refused from a session.
+16. **Cost**: tokens and duration of each session and task, children included, equal to those of the transcripts; `unknown` when
+    they cannot be read; no act of T reads them.
+
+Outside CI, for **each** version (recorded findings):
+
+17. **Coverage table** published. 5a: F7 partial (orphans and cycles come with increment 4), F15 partial. 5b: F15 full.
+18. **Host check** on a workstation, with the real harness: two runs started at the same time, each woken by its own notices, one
+    killed and resumed while the other merges; replayed on the released version.
+19. **Size**: core files and total published; a mark, not a block: the size when the version starts, + 250 lines for 5a and + 230
+    for 5b.
+20. **Real use.** 5a: two real independent plans at the same time, launched by O after their go, merged and closed without H
+    having to unblock anything. 5b: one real request between two runs.
+
+### Tasks
+
+The executable breakdown is in the [plan of the increment](../plans/plan-increment-5.agent.md).
+
+| # | Version | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 5a | Slots, queue, prerequisites, warning | implement | version 2a | criteria 2, 3, and 5, 9, 12 but for what `status` and the wake-up show |
+| T2 | 5a | One heavy work at a time, criterion on the merge, second try of a red | implement | T1 | criteria 6, 7, 8 |
+| T3 | 5a | Wake-up of the orchestrator, status | implement | T2 | criteria 4, 11, and the rest of 5, 9, 12 |
+| T4 | 5a | End-to-end scenarios, host check, coverage | test | T3 | criteria 1 to 12, 17, 18 |
+| T5 | 5a | Session sheets and guide | edit | T3 | guide followed on a dry run |
+| T6 | 5a | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 19 |
+| T7 | 5b | Heavy commands of the agents | implement | T6, increment 4 | criterion 14 |
+| T8 | 5b | Requests between runs, priority, cost | implement | T7, version 2b | criteria 13, 15, 16 |
+| T9 | 5b | Scenarios, sheets, fresh review, release notes | test, edit, review | T8 | criteria 13 to 19 |
+
+**If the increment slips**, cut in this order, each cut recorded here. In 5a: the name of the plan in the window; the warning on
+shared files; the second try of a red check; `requires` (the go of a dependent plan is then given once the first one is closed).
+In 5b: priority, then cost. Never cut: the count in the transaction that reserves, one merge at a time, the merge judged with what
+landed beside it, the slot kept by a dead run, the go before each plan.

@@ -26,14 +26,14 @@ class.
 | F12 | An instruction relayed by the orchestrator widens the scope of a running framing. | Gate: a scope change is an `arbitration` gate in the session; Instruction: it only adds refusals. | Neither a request from `S0` nor a confirmed instruction widens a scope or makes T accept an act it would refuse without it. | full |
 | F13 | The orchestrator relays, or waits for, decisions the human already took in a session. | Gate: decisions recorded by S, log read by O first and compared with a known decision before asking; only an answer to a question refuses the same question. | O finds a recorded decision. Words recorded on the wrong subject close nothing: the question is asked, and shows them. A free sentence the session failed to record cannot be detected by the log alone. | partial by design |
 | F14 | A red trunk is blamed on the last merge, an old red has no owner, a red test reaches the trunk because no targeted test ran. | Integration: first merge of the red series, owner O otherwise, refusal without tests. | T refuses code without a test or dirty work; on green–red–green–red, the merge that started the latest red run is blamed; O owns the undetermined. | full from increment 6 |
-| F15 | A sub-agent starts dozens of heavy commands in parallel; memory is exhausted and other services are killed. | Queue: heavy-command tokens from one shared stock. | With many simultaneous declared calls, live loads never exceed the stock, children included. Include the original command in the tested configuration. | full |
+| F15 | A sub-agent starts dozens of heavy commands in parallel; memory is exhausted and other services are killed. | Queue: heavy commands take from one shared stock and wait. | With many simultaneous declared calls, live loads never exceed the stock, children included. Include the original command in the tested configuration. | full |
 | F16 | A session killed by a quota leaves a large amount of uncommitted work. | Task and Session: a task ends with a commit; `interrupted`, resume in the same worktree. | The kept work is resumed without losing earlier commits. No file ceiling and no prediction of a short quota. | partial by design |
 | F17 | "Can this session close?" counts the work of other sessions as its own. | Session: nothing in flight is computed on the session's worktree and branch only. | Another dirty branch does not change the result; an untracked file of the session does. | full |
 | F18 | A branch checkout in a shared checkout steals the HEAD of another session. | Guards: one owner per worktree, explicit target, ownership checked by T. | T refuses the managed mutation on a shared checkout before HEAD changes. Outside the tool, the hook alone guarantees nothing. | full |
 
-## Adversarial scenarios (A–Q)
+## Adversarial scenarios (A–T)
 
-Interrupted or concurrent acts, added by the adversarial review.
+Interrupted or concurrent acts, added by the adversarial review, then by the framing of each increment.
 
 | Case | Interrupted or concurrent act | Decider, state read and expected outcome |
 | --- | --- | --- |
@@ -54,11 +54,14 @@ Interrupted or concurrent acts, added by the adversarial review.
 | O | The human answers a question of the outgoing session, or writes there, around the transfer. | T transfers only between two turns: an answer given before is recorded, and carried out by the new holder. A question without an answer lapses and is asked again. Words written after the note are signalled to the incoming session. After the transfer, T refuses every act of the outgoing one, which says who holds the job. |
 | P | The outgoing session dies, or stays stuck in its turn, during the handover. | Dead: it is at rest, the transfer goes on. Stuck: at the deadline T gives the handover up, and the outgoing session keeps the job until H replaces or abandons it. |
 | Q | The incoming session starts, but its agent never acts (quota, error, permission not given). | T transfers nothing: at the deadline it stops the incoming session, and tells the outgoing one, which goes on. |
+| R | Two launches, two free plans, one free slot. | T counts the live runs in the transaction that reserves: one starts; the other is refused, stays `queued` and leaves nothing. T tells O when it can start, however the slot was freed. |
+| S | Two runs work from the same base; each is green alone, and the two together are red. | The first lands. The merge of the second is prepared on the moved trunk; its criterion and the tests of the first are played on that merge: red, T refuses it and the trunk stays green. S merges the trunk into its branch, corrects, has it checked and reviewed again. |
+| T | The orchestrator dies while several runs work. | Each run goes on to its report and keeps its slot; no plan starts. The new holder gets every report, and the status tells it what can start. |
 
 ## Remaining limits
 
 - F10, F13 and F16 are partial (see the table). F13 and F16 stay partial by design; F10 becomes full with the publication increment.
-- Every delay N (silence, request deadline, item not handed over, gate reminder, measure validity) is a published configuration
+- Every delay N (silence, request deadline, item not handed over, gate reminder) is a published configuration
   value, tested just before and at the deadline with a controlled clock.
 - Criteria 6 and 7 of the model can be gamed (moving code into a helper, naming a fix `refactor`): helpers are counted, counts
   are published, and the `fix` rate measures declared fixes, not all defects.

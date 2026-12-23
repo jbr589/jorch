@@ -7,7 +7,7 @@ no code. It was tested on paper against a set of real failures and an adversaria
 
 **Purpose.** Take four jobs away from the human who runs the agents: managing **sessions** (launch, follow, close), managing
 **context** (hand over at the threshold), managing the **order of work** (prerequisites) and managing **execution queues**
-(slots, quotas). The human keeps only the **gates**.
+(slots). The human keeps only the **gates**.
 
 **Deciders** (the letter in front of each transition): **H** the human, in the session where the question is asked; **O** the
 orchestrator; **S** the session concerned; **T** a tool, on a written mechanical criterion. A transition without a named
@@ -21,7 +21,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | Idea | object | Unstructured need, captured without analysis. | repository | S or H capture; H decides | T |
 | Plan | object | Tasks, definition of done (DoD), prerequisites. A single task is a size-S plan. | repository (text) + registry (execution) | S (framing), H, T | S (repository), T (registry) |
 | Task | part of a plan | One step run by **one** fresh typed agent, with a verifiable end criterion. | definition: repository; state: registry | S, T | S, T |
-| Queue | registry view | Authorized plans, their priority, the execution slots. | registry | H (go, priority), O | T |
+| Queue | registry view | Authorized plans, their order, the execution slots. | registry | H (go, priority, number of slots), O | T |
 | Session | object | Harness + worktree + branch + an address never reused. | registry | O, S, H, T | T |
 | Report | part of a session | Fixed-format output, with its evidence. | registry | S | T |
 | Gate | object | Closed question asked to the human in a session; the only form of their decision. | registry (gate log) | H | T |
@@ -31,7 +31,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | Integration | object | The work returns to the trunk, with its evidence. | repository (merge) + registry | S, T, O | T |
 | Typed agent | reference | Role → tier; never a concrete model. | tier policy (repository) | H | H |
 | Epic | **view** | Goal + DoD; members are the plans that declare `epic`. | goal/DoD file (repository); the rest generated | H | S (framing) |
-| Cost | attribute | Tokens and duration per task and session; the quota bounds the queue. | registry | T | T |
+| Cost | attribute | Tokens and duration per task and session; shown, never read to decide. | registry | T | T |
 | Guards | invariants | Isolation, explicit target, secret scan. | tools, doubled by hooks | — | — |
 
 **Two places of state, no more.** The **repository** (versioned, reviewed) holds what is **written**: ideas, plans (text, tasks,
@@ -160,8 +160,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
     replanning or abandoning.
   - `running | done → queued`: **T** on an effective revert, or a red revalidation (C4), with a valid go. New attempt, tasks to
     redo, old evidence and result gates kept as history (see Integration).
-- **Invariants.** A prerequisite is satisfied only when the prerequisite plan is `done`. Prerequisites have **one** source: the
-  `requires` field. An `abandoned` prerequisite makes its dependents **orphans**: **T** reports them to **O**, which asks H an
+- **Invariants.** A prerequisite is satisfied only when the prerequisite plan is `done`; T refuses the launch until then, H included.
+  Prerequisites have **one** source: the `requires` field.
+  An `abandoned` prerequisite makes its dependents **orphans**: **T** reports them to **O**, which asks H an
   `arbitration` gate (remove the prerequisite by replanning, or abandon the dependent).
 - **Out of model.** Human-oriented view (on request only), public rendering, migrators.
 
@@ -176,7 +177,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
     ends with **one commit** in the session's worktree.
   - `running → failed`: **T** on a negative criterion, or on a stop without result (no new commit) declared by S. One commit has one
     result: checking it again returns that result and counts nothing. A checkout that cannot be prepared judges nothing: no
-    failure is counted, and the check is played again on the same commit.
+    failure is counted, and the check is played again on the same commit. Beside other live runs, a red criterion is played once more
+    in the same checkout, and the second result counts: the machine is shared.
   - `failed → running`: **S**, with a fresh agent, once; on the second failure **S** asks H an `arbitration` gate (replan or
     abandon). A `done` task whose branch receives a new commit (review fix) is checked again on the new head, then that head gets a
     fresh review: green, the evidence moves to that head; red, it stays on the old one and T refuses the integration until S
@@ -189,17 +191,26 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 ## Queue
 
 - **Definition.** The set of `queued` plans, with their priority, and the execution **slots**.
-- **Attributes.** Entries (plan, timestamped go, priority); **hard** limits; **indicative** thresholds.
-- **Hard limits (T refuses).** Go received; for a run, an authorized `ready` revision, prerequisites `done`, and no competing
-  holder or reservation on the plan; no active instruction that blocks the launch; **heavy-command tokens**. A command is heavy
-  if the tool that implements it declares it so (list kept by **H** in the configuration); **T** gives it a token at start or
-  makes it wait, and takes the token back at the end, including when the process dies. Every declared invocation, including by a
-  sub-agent, acquires from the same bounded stock before the load; T releases only after the associated workers have stopped.
-- **Indicative thresholds (never a refusal of an act of H).** Ceiling of parallel sessions, 7-day quota. Below the thresholds,
-  **O** launches alone. Above them, or when a measure is unavailable or stale (configured validity), O waits and re-evaluates
-  at the next release or reading; to exceed them, O asks H a `green-light` limited to the targeted start. H may also launch.
-- **Launch rule.** **O** launches the first launchable plan by priority; **T** checks the hard limits. Priority: **H** (by
-  default, the order of the gos).
+- **Attributes.** Entries (plan, timestamped go, priority); number of slots; stock of heavy commands.
+- **Slot.** A place for one live run, taken from its reservation to its closure whatever its state: a run that is dead, reported or
+  waiting for H keeps it, since its work is not over. A talk, a framing and an orchestrator take none. A slot is a count, read in the
+  live runs: it is neither a row nor a window, and each run has a process, a window and a worktree of its own.
+- **Number of slots.** Set by **H** in the configuration, read at each use. It says how much work the machine and H can follow. It
+  comes from no measure of use: jorch knows no limit of quota, of hour or of payer, for which H alone answers. It holds **O** back.
+  **H** may launch above it, and T says so. Lowered, it stops no run.
+- **What T refuses to everybody.** No go; for a run, a revision that is not the authorized one, a prerequisite not `done`, a competing
+  holder or reservation on the plan; an active instruction that blocks the launch.
+- **Heavy commands.** A heavy command waits for its turn; it is never refused, and it has a limit of time. The check of a task
+  and the merge of a run, from its preparation to its landing, are heavy: **T** plays them one at a time, and the wait comes
+  before the reservation. So is a command declared heavy (list kept by **H** in the configuration), whoever starts it,
+  sub-agents included: it takes from the same bounded stock, and T gives its place back only after the associated processes have
+  stopped, also when the command or the call of T dies: the next one stops what is left before it goes on.
+- **Launch rule.** **O** launches the first plan that can start, by priority; **T** checks. Priority: **H** (by default, the
+  order of the gos). When a plan that waited can start, whatever the cause, or when it needs an act of H first, T tells O. What
+  cannot be read, a plan, its repository or the setting, is a reason for that plan to wait: it stops nothing else. T starts none
+  by itself. The human who wants nothing more to start gives no go, or withdraws it.
+- **Same files.** T names to O the live runs whose scope holds files of the plan to launch. It is a warning: the merge tells what really
+  conflicts.
 - **Invariants.** The queue is registry data; neither markdown nor a handover copies it. A refused launch leaves nothing behind
   (no worktree created).
 
@@ -240,8 +251,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
   closure and its abandon change neither the plan nor its go.
 - **Starting a harness.** One rule for a launch, a resume, a reopening and the start of the orchestrator; nothing else starts a
   harness.
-  1. *Reserve.* One transaction checks the condition of the act (the launch of a run: no live run; a resume: `interrupted`; a
-     reopening: `closed`), refuses if a start is in progress, that is, if the reservation of the session holds, increases the
+  1. *Reserve.* One transaction checks the condition of the act (the launch of a run: no live run of this
+     plan, its prerequisites `done`, and a free slot when O launches; a resume: `interrupted`; a reopening: `closed`),
+     refuses if a start is in progress, that is, if the reservation of the session holds, increases the
      attempt number and takes the reservation.
   2. *Clear.* T stops every process group of the session and observes that they are gone; then it creates what is missing and
      opens the window. For the role of orchestrator, it also stops those of the former holders that are closed, never those of the
@@ -339,14 +351,14 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice); `green-light` (exceed an indicative queue threshold); `acceptance` (of a plan, or of an epic's DoD);
+  (design or scope choice); `acceptance` (of a plan, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
-  merge on green and launch from the queue below the thresholds are **T**/**O** transitions.
+  merge on green and launch from the queue are **T**/**O** transitions.
 - **Attributes.** Type; session; question; options, recommendation first; answer; timestamp.
 - **States.** `asked` → `decided` | `lapsed`.
-  - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan, `green-light`,
+  - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan,
     orphans, epic acceptance, `closure` of the orchestrator it has relieved).
   - `asked → decided`: **H**, in the session that asked it, by the dialog of the harness, shown in its terminal or by Remote
     Control. A hook of the user or of the repository can answer in the place of H: T decides nothing before the conversation
@@ -418,10 +430,10 @@ an item never delivered start at its creation, or at the end of the turn running
 turn runs, T neither hands over a marked item again nor signals it. A turn **runs** from its start to its recorded end, as long as
 its harness lives and has given a sign of life (a hook or a command) within the silence delay, or shows the human a dialog that
 still waits: the end of a turn can be lost, and a killed harness records none. Closure keeps its own, stricter reading. A cause is
-signalled once, even if its signal is acknowledged while it lasts. The go of a plan that no free slot can take is not late: its
-delay starts when a slot is freed. A signal is itself never signalled: H sees at the top of the
-status, once, an orchestrator that is dead or that nothing reaches. After a start, a resume, a compaction or a clear, T also gives a
-session every active instruction in its scope, acknowledged or not.
+signalled once, even if its signal is acknowledged while it lasts. The go of a plan that cannot start is not late: its delay
+starts when the plan can. A signal is itself never signalled: H sees at the top of the status, once, an orchestrator that is
+dead or that nothing reaches. After a start, a resume, a compaction or a clear, T also gives a session every active instruction
+in its scope, acknowledged or not.
 
 1. **At work**: every command of T run by a session hands over what is not marked yet.
 2. **At a start, at each prompt and at the end of a turn**: a background hook of T starts a `wait` if none lives for the current
@@ -523,6 +535,8 @@ session every active instruction in its scope, acknowledged or not.
     prerequisites re-checked for a run, targeted tests selected and green (code without a test = refusal), review cited, clean
     worktree. Base change: T starts again from the observation, recomputes and retests; work change: new check, then new review.
     After a refusal S corrects and asks again.
+  - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
+    The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again.
   - **Prepared, tested, then landed.** T computes the merge without touching any checkout, creates the merge commit with the run (or
     the session, for a framing) and attempt numbers in its message, and records that commit (`prepared`). It runs the tests on that
     very commit, in a temporary checkout, then moves the trunk to it in one act that fails if the trunk is no longer the expected
@@ -530,8 +544,12 @@ session every active instruction in its scope, acknowledged or not.
     `absent`; the work on the trunk through another commit is a `conflict`. A merge found `done` answers the request only if the
     head it merged is still the head of the branch; otherwise the later commits are a new request, with a merge of their own.
     Presence in the history says that the merge landed, not that its work is still there: `reverted` is read in the registry.
-  - **Test evidence.** At least one selected test really ran, and all are green. No test selected for code, none executed, only
-    skipped ones, or an unreadable result: refusal.
+  - **Green together.** The criterion has judged the head of the branch, not what landed beside it since. T plays on the merge
+    commit the criterion too, when its files are not those of that head, and in every case the tests that others landed since
+    the worktree was made, and those that the criteria of these runs name. Red, it refuses, and S merges the trunk into its
+    branch and corrects.
+  - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
+    green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
   - Reservation, go, revision, holder, attempt and active instructions are checked again in the transaction that lands the merge: a go withdrawn during
     the tests, or a second call that took the reservation, lands nothing.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
@@ -571,8 +589,8 @@ session every active instruction in its scope, acknowledged or not.
 ## Cost (attribute)
 
 - Tokens and duration per task and per session, in the registry (**T**); a plan shows a view of it when it closes. Weekly share
-  of the orchestrator; 7-day quota, which feeds the queue's indicative threshold: its only decision use.
-- Out of model: short windows, coverage, one-off measures, a second store.
+  of the orchestrator. T shows them and decides nothing on them.
+- Out of model: any quota, short windows, coverage, one-off measures, a second store.
 
 ## Guards (cross-cutting invariants)
 
@@ -596,7 +614,7 @@ request, tag), carried by the increment that publishes.
 | Sessions | Session (launch, resume, close), Report, Message, Instruction | closing the sessions they talk in; abandoning |
 | Context | Handover, Task (ceiling, fresh agent) | closing the outgoing orchestrator |
 | Order of work | Plan (`requires`, dependencies), Epic (view) | the go, the priority, the orphans |
-| Execution queues | Queue (hard limits, tokens, thresholds), Orchestrator | the green-light above the thresholds |
+| Execution queues | Queue (slots, order, heavy commands), Orchestrator | the go, the number of slots |
 
 ## Decisions
 
@@ -616,6 +634,10 @@ request, tag), carried by the increment that publishes.
   authorizes (rejected: an instruction that authorizes; one question per session).
 - **M4** Two live runs may send each other a request directly, visible to O; silence is never an agreement (rejected: everything
   through O; everything settled at framing).
+- **Q1** A slot is a count of live runs; each run has a new window (rejected: permanent windows, reused from one run to the next).
+- **Q2** jorch has no limit of use: the number of slots is the only setting, and it holds back O, not H (rejected: a quota threshold,
+  a `green-light` gate to exceed it).
+- **Q3** One merge of a run at a time, tested on the trunk it will join (rejected: tests side by side, thrown away when the trunk moves).
 - **R1** H closes an orchestrator that has been relieved, at a question that waits until H is there (rejected: T closes it at the next
   handover).
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a

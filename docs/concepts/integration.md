@@ -9,7 +9,7 @@ shared main line of the code. Joining the two is called a **merge**.
 
 Several merges made carelessly can break the trunk, and then nobody knows which one did it. With integration, jorch
 checks the merged result before the trunk moves, with tests when it holds code, and keeps a note of what went in and
-what showed it was sound.
+what showed it was sound. When several sessions finish together, their work joins the trunk one after the other.
 
 ## Example
 

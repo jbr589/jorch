@@ -50,11 +50,6 @@ already under way is kept, but does not join the shared code.
 Which way should it be done, or how far should it reach? You choose between designs, or between what is in and what is
 out.
 
-### `green-light`
-
-The [queue](queue.md), the list of work waiting to start, has reached a soft limit. May one more piece of work start
-anyway?
-
 ### `acceptance`
 
 Is the finished result what you wanted? It can be about one [plan](plan.md) or about an [epic](epic.md), a group of

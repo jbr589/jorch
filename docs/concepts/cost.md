@@ -9,7 +9,7 @@ text. Your subscription allows a certain amount of use over time, called your **
 
 jorch records the tokens and the time for each [task](task.md) and each [session](session.md). You can see which kinds
 of work are expensive, and how much goes into the [orchestrator](orchestrator.md), the session that looks after the
-others. The [queue](queue.md), the list of work waiting to start, also looks at the quota.
+others. jorch only shows these numbers: it never stops work because of them.
 
 ## Example
 
