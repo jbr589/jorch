@@ -42,7 +42,7 @@ The work is now part of the trunk.
 ### `pushed`
 
 The trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project. Sending it is
-called a **push**.
+called a **push**, and jorch does it after each merge when you have named a private server.
 
 ### `reverted`
 

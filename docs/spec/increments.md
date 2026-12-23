@@ -11,8 +11,8 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | state copied into the note, relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
 | 4 | Acceptance, then plans of several tasks | The result: H tries it before it is merged. Order of work: one plan and one go for several tasks, several plans seen at once | **4a**, first after the first public release: `acceptance` gate, before the merge, for a plan of one task. **4b**, after 6a: Plan (several tasks in order, authorized revision under way), Task (one run each, finished or not), prerequisites across drafts, orphans, Epic (generated view + goal/DoD), Idea `framed` | tasks side by side, a prerequisite on a task, reverting a `done` plan (6b), publication (7) | 4a: scenario F for the acceptance in CI; one real plan tried, corrected and accepted before its merge. 4b: F7, F8 and scenarios E and H in CI; one real size-M plan run end to end | 4a S, 4b M |
 | 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, Cost (shown, decides nothing), request between two live runs | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
-| 6 | Push, red, revert | Safe rollback after integration | Integration `pushed` (verified SHA), red (first merge of the series, owner O), `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute), Guard 2 (secret scan before any push) | rewriting the remote trunk | F14 full and scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones; push refused on a detected secret | M |
-| 7 | Publication and MR | Towards a public: release sequence, third-party repositories | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
+| 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a**: Integration `pushed` (seen on the remote), one push for each merge, private remotes only, CI read on GitHub and GitLab, red (first push of the series, owner O otherwise, choice of H), Guard 2 (secret scan before any push), instruction `push` enforced. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a: F14 full in CI; push refused on a detected secret; one week without a push by hand. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a M, 6b M |
+| 7 | Publication and MR | Towards a public: release sequence, then repositories that refuse a push. No date: built only if its absence is a real hindrance; content proposed, not discussed | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
 
 **Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
 carries, with published coverage (partial is not green); list of core files and total line count published (criterion 6); a public
@@ -810,3 +810,289 @@ The executable breakdown is in the [plan of the increment](../plans/plan-increme
 shared files; the second try of a red check; `requires` (the go of a dependent plan is then given once the first one is closed).
 In 5b: priority, then cost. Never cut: the count in the transaction that reserves, one merge at a time, the merge judged with what
 landed beside it, the slot kept by a dead run, the go before each plan.
+
+## Increment 6 in detail
+
+### Two versions
+
+Increments 6 and 7 are cut again into three deliveries, by what each one needs. Nothing of 6a waits for a task that is not built.
+
+| Version | What daily use gains | What stays by hand until the next one |
+| --- | --- | --- |
+| **6a** Push and CI | The trunk leaves the workstation by itself after each merge; a red CI is played once more, then has an owner; the human is asked what to do | a red is repaired by a new plan, or by a revert made by hand |
+| **6b** Revert | A merged work is taken back out by one act; the plans that depend on it are held, played again, and only the red ones are done again | - |
+| **7** Publication and MR | no date: see [Increment 7 in detail](#increment-7-in-detail) | - |
+
+What H has decided is listed in the [plan](../plans/plan-increment-6.agent.md), and so is what is only proposed: the rest of the rules
+below is proposed until H accepts that plan. 6a needs version 5a and nothing of increments 3 and 4. 6b comes after increment 4: it takes
+back "this task is done" and "this plan is accepted", two facts that increment 4 writes. What each version takes for granted is there too,
+under "Assumptions".
+
+### Scope of 6a
+
+- **Named by H.** `push` in `config.json` of the state folder gives, for each repository, one remote and its forge:
+  `{ "push": { "<path of the repository>": { "remote": "origin", "forge": "gitlab" } } }`, or `github`, or `none`. Read at each use.
+  Without it nothing is pushed, as before. It is not in the project file: a plan could then change where the code goes.
+- **When.** Each merge of a run or of a framing leaves one push to do, written in the transaction that lands it. A live `wait`, whichever
+  sees it first, makes it within seconds, beside the session's work and never in the call that lands. An idea, or a commit that H adds to
+  the trunk, leaves with the next push, or with `jorch push`.
+- **What.** That one commit, to the branch of the same name, **never by force**. Neither a tag nor the commits of a submodule leave with
+  it, whatever the settings of git say. Before it: what the remote holds, whether it is private, a secret scan of every commit that would
+  leave.
+- **Private only.** T asks the forge about the address where git really pushes, which may not be the one it fetches from, and pushes
+  nothing unless the project is private: a push towards a public is an act of H. With `none`, nobody can be asked: the setting itself is
+  the word of H that this remote is private.
+- **CI.** Read through the command of the forge that H is already signed in to: `gh` or `glab`. No token goes through jorch. With `none`,
+  the push is made, the CI is not followed, and `status` says so.
+- **`jorch push`**, by O or H, does at once what is left to do: a push that waits, a CI to read. It is never needed on the nominal path.
+- **Red.** Played once more by the forge. Still red: T names the merge, tells O, and O asks H. **Nothing is held back**: launches and
+  merges go on, each with a warning.
+- **Refused**: a push by force; a push to a public or internal project; a revert by jorch (6b); a merge request (7).
+
+### Full path of 6a
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H names the remote, once | H | - |
+| 2 | S integrates | S | the merge lands as before, and one push to do is written with it |
+| 3 | A live `wait` makes the push | T | instruction, remote, private, secrets; pushes the commit; **looks at the remote** and only then writes `pushed`, for every merge that it now holds |
+| 4 | S reports, O closes | S, O | neither waits for the push nor for the CI |
+| 5 | The CI ends | T | green: nothing is said. Red: played once more |
+| 6 | Red twice | T | names the owner, job by job; `trunk-red` to O; a warning at each launch and each merge |
+| 7 | O asks, when H is there | O, then H | `arbitration` gate, worded by T: a new plan to fix it, or nothing now |
+| 8 | The fix lands and its CI is green | T | the red is over, its notice and its open question with it |
+
+### Hard cases of 6a
+
+Each has one rule and one test, named by its criterion.
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| T dies between the push and its record | The record follows what the remote is seen to hold, never the exit code. The next one looks first: there, it writes `pushed` and sends nothing. | 2 |
+| Several merges land while one push is under way, or the network is down | Each merge has its own push, in the order of the merges. A forge that cancels the pipeline of the one before leaves it `unknown`: the guide says how to turn that off. | 3 |
+| The remote holds commits that the trunk lacks | Nothing is overwritten and the trunk does not move: `push-blocked`, to O, with the commits. H, or a plan, merges them into the trunk. Then the oldest merge that contains what the remote holds goes, else the head of the trunk; those before it leave with it. Work goes on meanwhile. | 4 |
+| A secret in what would leave, even in a commit that a later one corrects, or in a merge itself | Not pushed, and H is told the commit, the file and the rule, never the text. The trunk is not cleaned by T: H removes the secret, or says that it is none in the file that the scanner reads. | 5 |
+| No scanner on the machine; a scan that fails | Not pushed: H is told what to install, or it is tried again. A scan that read nothing is a failed scan. | 5 |
+| A false secret, already declared, comes back in the merge of an older branch | Not seen again: of a merge, only what it brings itself is read. | 5 |
+| An exception, or a setting of the scanner, in a checkout but not on the trunk | Not read. Declared on the trunk, even after the refusal, it frees the push that waits. | 5 |
+| A remote that pushes to another address than the one it fetches from, or to several | The address of the push is the one that is checked and used. Several: refused, by name. | 6 |
+| The project becomes public; the forge does not answer | Asked before each push: refused from the next one on. No answer: tried again, not pushed. | 6 |
+| A plan that waits for the `acceptance` of H | What lands is pushed, and nothing else is looked at. The work of a plan of one task lands only after the yes of H: before it, there is nothing to push. What the first tasks of a larger plan do before that yes is settled by increment 4. | 1 |
+| A credential that needs the human (locked key, password) | jorch never waits for a prompt: the push fails, H is told, and runs `jorch push` in their terminal. | 6 |
+| No CI on this branch, or a CI that never ends | None seen after 5 minutes: `none`. No end after 3 hours, cancelled, or waiting for a hand: `unknown`. Neither is green nor red, and `status` says which. | 8 |
+| Red by chance | Played once more by the forge; green then: green, and `status` counts it as unstable. | 9 |
+| Red already before this merge | The owner of a red job is the first push of the reds of **that job** that still go on. A later merge is not blamed for it. | 10 |
+| A push that brings several merges, a first push, a result that is missing between green and red | T names every merge that it may be, and blames none: O owns it. | 10 |
+| H is away when it turns red | The question waits: O asks it when H writes next, as for a go. `status` shows it first. | 11 |
+| The fix lands and the job is still red | The notice stays, and says after which merge it was still red. | 10 |
+| No session is open | Nothing runs by itself: the push and the CI wait for the next live `wait`, or for `jorch push`. | 12 |
+
+### Scope of 6b
+
+- **One act**, `jorch revert <plan>`: by H, or by O on the answer of H. It takes out the merges of the last landing of this plan; with
+  `--from <task>`, those of this task and of the later ones, which are built on it. O alone reverts nothing.
+- **Prepared, tested, then landed**, like a merge: the inverse of each merge, from the last one to the first, computed without a checkout,
+  tested on the last commit, then one move of the trunk. The history keeps both.
+- **The plan** goes back to the queue, or to no go, as H has chosen. Nothing proven before counts again.
+- **The plans that depend on it**, through `requires`, are never reverted in cascade (decision C4).
+- **Refused**: the revert of a plan whose session is open; of a merge that no run made; a rewriting of the trunk, pushed or not.
+
+### Full path of 6b
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | The question of 6a now has two more answers: revert and do it again; revert and wait | H | - |
+| 2 | O, or H, runs `jorch revert` | H | session closed, merges found; the inverse prepared and tested |
+| 3 | It lands | T | in one transaction: the integrations `reverted`; the plan `queued` or `no go`; its dependents marked; one push to do |
+| 4 | The plan runs again | O | a new session, from the trunk, told what was taken out, why, and how to get the former work back |
+| 5 | It is `done` again | S | O is told which dependents to play again, in order |
+| 6 | `jorch revalidate` | O | plays their criteria on the trunk: green, valid again; red, `queued` under its go |
+
+### What becomes of the plans that depend on a reverted one
+
+| State of the dependent | What T does | Held until |
+| --- | --- | --- |
+| `queued` | not launched (the check of 5a) | the prerequisite is `done` again |
+| running | goes on; its merge is refused (`prerequisite`), its commits stay on its branch | the same |
+| `done` | stays on the trunk, `validity` `suspended`, and so do its own dependents; it satisfies no `requires` | its criterion is green again on the trunk |
+| `done`, then red when played again | `queued` when its go still holds, else `no go`; its merge is not taken out | done again |
+| waiting for `acceptance`, its work not landed | like a running one; a yes already given holds as long as its work has not changed | the prerequisite is `done` again |
+| waiting for `acceptance`, a part of its work landed | to be written once increment 4 says what lands before the yes | - |
+
+The push of the trunk is **not** held back for a suspended plan: the trunk is one line, the revert has to go out, and the dependents are
+in what the remote already holds. Only a publication is (increment 7). The model says otherwise today: see "Amendments" in the plan.
+
+### Hard cases of 6b
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| A later merge has changed the same lines | `revert-conflict`, with the files: nothing moves. H chooses again: a plan that fixes, or a plan that does the revert by hand. | 17 |
+| Runs whose merge is refused hold every slot, and the reverted plan finds none | Its launch by O is refused (`no-slot`), and `status` says that it is what the others wait for. H may launch it above the number, as in 5a. | 22 |
+| The trunk without this work is red | Not landed; H is told which tests are red, and whose. Asked again, H may say "all the same": it lands, and the red is written with it. | 18 |
+| The former branch is merged again after the revert | Git finds it already merged and brings nothing: `nothing-to-merge`. The new run is told the commit whose inverse brings the work back. | 19 |
+| A run that started before the revert merges after it | The work taken out does not come back through its branch. Its tests are played on the merge, as in 5a. | 19 |
+| T dies between the move of the trunk and the record | The prepared commit is written first: found on the trunk, the record is finished; not found, nothing has happened. | 20 |
+| A second revert, of a dependent, while the first one is not repaired | The two add up: a plan is valid once every prerequisite is `done` and its own criterion is green. | 22 |
+| The text of a dependent has changed since | Its go no longer holds: `no go`, and H is asked. | 23 |
+| Reverted, then given up by H | `abandoned`: its dependents are orphans, by the rule of increment 4. | 23 |
+
+### Exit criteria
+
+Criteria 1 to 12 and 16 to 23 are tests in CI, with the fake harness, a bare repository as the remote, and false `gh` and `glab` commands
+that play recorded answers. Version **6a**:
+
+1. **Nominal path** 1 → 4 scripted: three runs land, the remote holds the three merges in order, each integration is `pushed`, the reports
+   are `OK`; a remote that takes a minute delays neither `jorch integrate`, nor a report, nor a closure. A plan of one task that waits for
+   its `acceptance` ⇒ no push; the yes, then the merge ⇒ one push. Without the setting ⇒ no push, no network call, the same end state as
+   in 5a.
+2. **Crash**: the `wait` killed, or ended by an item to deliver, before the push, during it, after it, and before its record ⇒ one state
+   at the end, one commit on the remote; two processes that push at once ⇒ one record; a push left without its caller ends within its
+   limit.
+3. **Order**: the remote out of reach during three merges, then back ⇒ three pushes in order; delays between two tries just before and at
+   their deadline; told once when it lasts 30 minutes. An idea alone ⇒ no push; it leaves with the next one.
+4. **Remote ahead**: one commit made on the forge ⇒ nothing overwritten, both branches where they were, `push-blocked` once, launches and
+   merges go on; once merged into the trunk by the hand of H, with no other landing ⇒ everything leaves by itself. No command of jorch
+   holds `--force` nor a `+` refspec; with `push.followTags` and `submodule.recurse` set, a tag and a submodule on the way ⇒ neither
+   leaves.
+5. **Secret**: planted in a commit; in a commit corrected by the next one; in a merge commit only ⇒ remote unchanged, the text in no
+   output, notice or registry row; an exception that the trunk declares, before the refusal or after it ⇒ pushed, and still so when a
+   branch older than it is merged; the same exception, or a setting, in a checkout only ⇒ not pushed; planted in a merge of three parents
+   ⇒ found; the scanner missing ⇒ not pushed, told once; an unreadable range, for which the scanner ends with 0 ⇒ not pushed.
+6. **Private**: `public` and `internal` ⇒ refused, by both commands; a forge that does not answer ⇒ tried again, not pushed; `none` ⇒
+   pushed; an address of push that is public while the other one is private, or two addresses ⇒ refused; a setting that cannot be read, or
+   an unknown forge ⇒ nothing pushed, H warned, everything else goes on; a remote that asks for a password ⇒ fails within its limit, no
+   process left, H told.
+7. **CI read**: running, green, red for each forge, on the full commit and on this branch; a run started by another event, a job allowed
+   to fail ⇒ not counted; several workflows ⇒ green when all are; an error text given with exit code 0 ⇒ no result.
+8. **No result**: none, cancelled, waiting for a hand, never ending ⇒ neither green nor red, tested just before and at 5 minutes and 3
+   hours; one reader at a time whatever the number of live `wait`s, and none of them delivers later than without it.
+9. **Second try**: red then green ⇒ green, unstable; red twice ⇒ red, and the state read before the second try has begun is not the second
+   red; a second try refused by the forge ⇒ red, "played once".
+10. **Owner** (F14): green, red, green, red ⇒ the merge that began the last series; an old red job and a new one ⇒ one owner each; two
+    merges in one push, no green before, a missing result between ⇒ every candidate named and none blamed; a fix that leaves the job red ⇒
+    said, same notice.
+11. **Question**: worded by T, asked by O only; two answers; the red over before the answer ⇒ lapsed; an answer starts nothing by itself.
+    Meanwhile launch, merge, report and closure are accepted, the first two with one line of warning.
+12. **Held and forgotten**: an instruction that blocks `push` or `all` ⇒ no push, the merges go on, everything leaves when it ends; scope
+    of one plan ⇒ a range that holds a merge of this plan; no session open ⇒ `jorch push` in a terminal does what was left.
+
+Outside CI, for **each** version (recorded findings):
+
+13. **Coverage table**: 6a, F14 full; 6b, scenario G full, F7 full with increment 4.
+14. **Host check** with the real commands, on a private throwaway project of each forge made by H: push, green, red, second try. It pins
+    what the framing has not tried.
+15. **Size**: a mark, not a block: the size when the version starts, + 430 lines for 6a and + 400 for 6b. **Real use.** 6a: one week in
+    which nobody pushes the trunk of a private project by hand. 6b: one real revert, or a rehearsed one on a copy if none is needed.
+
+Version **6b**:
+
+16. **Nominal path** 1 → 6: scenario G, with a chain A, B, C; A reverted after its push ⇒ B and C suspended, D, which requires none of
+    them, untouched; A done again ⇒ B then C played; only the red one is done again.
+17. **Inverse**: same tree as the one of `git revert`; a plan of several merges ⇒ taken out from the last to the first, in one move of the
+    trunk; a conflict ⇒ trunk, registry and remote unchanged.
+18. **Tested**: red ⇒ not landed, tests named; insisted by H ⇒ landed, evidence red; insisted by a session ⇒ refused.
+19. **Work back**: the former branch merged again ⇒ `nothing-to-merge`; the inverse of the revert ⇒ the work is there; a branch older than
+    the revert ⇒ its own work only.
+20. **Crash** at each step ⇒ no trunk reverted beside a plan still `done` once the next command has run.
+21. **Rights**: O without the answer of H ⇒ refused; a run, a talk ⇒ refused; an answer used once; the plan reverted has a live session ⇒
+    refused, with the command that closes it.
+22. **Dependents**: each line of the table above; two reverts at once; `suspended` satisfies no `requires`; the merge of a live dependent
+    is refused, then accepted without a new review when nothing has changed; every slot held by such runs ⇒ the reverted plan named as
+    what they wait for, and launched by H.
+23. **Go**: "do it again" ⇒ `queued` at the same revision; "wait" ⇒ `no go`; changed text ⇒ `no go`; given up ⇒ orphans.
+
+### Tasks
+
+The executable breakdown is in the [plan of the increment](../plans/plan-increment-6.agent.md).
+
+| # | Version | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 6a | Registry, setting, push | implement | version 5a | criteria 1 to 6, 12 |
+| T2 | 6a | CI of both forges, second try | implement | T1 | criteria 7, 8, 9 |
+| T3 | 6a | Owner of a red, question, warnings, status | implement | T2 | criteria 10, 11 |
+| T4 | 6a | End-to-end scenarios, host check, coverage | test | T3 | criteria 1 to 14 |
+| T5 | 6a | Session sheets, guide | edit | T3 | guide followed on a dry run |
+| T6 | 6a | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 15 |
+| T7 | 6b | Inverse, act, new run | implement | T6, increment 4 | criteria 17 to 21, 23 |
+| T8 | 6b | Dependents: suspended, held, played again | implement | T7 | criteria 16, 22 |
+| T9 | 6b | Scenarios, sheets, fresh review | test, edit, review | T8 | criteria 13 to 23 |
+
+**If the increment slips**, cut in this order, each cut recorded here. In 6a: the second try; the owner job by job (then the whole result
+of the push); GitHub or GitLab, whichever is not in daily use. In 6b: `--from`; the revalidation by jorch (each dependent then waits for a
+yes of H). Never cut: no force, the look at the remote before `pushed`, private only, the scan, a red that holds nothing back, the revert
+tested before it lands, the dependents that are suspended.
+
+## Increment 7 in detail
+
+**No date.** H has decided that a piece of it is built only once its absence has been a real hindrance several times. What it holds is
+proposed as a whole and has not been discussed: it is framed again before any plan. It has two halves that do not need each other:
+**publication** first, since every project publishes; **merge requests** only for repositories that refuse a push.
+
+### Scope
+
+- **Publication.** A plan may say `publication: yes`. Its run prepares, T checks, H acts, T observes. The final act, a public push, a tag
+  or a package, is never done by T, nor by a session.
+- **What T proves**: the order (the release merge first, the tag after), and that the tag names a commit of the remote trunk whose CI was
+  green, not one of a stale checkout.
+- **A separate public repository**, with a history of its own, is one more remote where T looks: the tool that fills it stays outside
+  jorch.
+- **`MR` mode**, set by H for a repository, beside `push`: a merge lands on the forge instead of the local trunk. S prepares and tests as
+  before, T pushes the branch and opens the request, and the merge is done on the forge.
+- **Refused**: a tag outside the remote trunk; a public push by T; a publication while a plan it holds is `suspended` or the trunk is red;
+  both modes at once on one repository.
+
+### Full path
+
+| # | Half | Act | Decides | T checks and writes |
+| --- | --- | --- | --- | --- |
+| 1 | Publication | The work of the plan is merged, pushed, and its CI is green | S, T | as in 6a |
+| 2 | Publication | S asks the `publication` gate: what goes out, where, which commit, which commands | H | remote read again; commit on the remote trunk, green; no `suspended` plan in it |
+| 3 | Publication | H runs the commands | H | - |
+| 4 | Publication | T looks | T | the tag is there, on the agreed commit; the gate is carried out, the plan can be `done` |
+| 5 | MR | S asks for integration | S | trunk read from the remote, merge prepared and tested, branch pushed, request opened once |
+| 6 | MR | The request is merged on the forge | H, or the rule of the repository | T sees it, moves the local trunk forward, writes `integrated` and `pushed` in one act |
+| 7 | MR | Refused or commented | H | S is given the words, and corrects |
+
+### Hard cases
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| The tag is set before the release merge, or on another commit | Seen by T: the gate stays open, and H is told what is wrong and how to correct a tag that nobody has used yet. | 2 |
+| The trunk moves between the yes and the act | The yes is about one commit. The tag on that commit is right; on a newer one, it is not. | 2 |
+| H says yes and does nothing, or says no | Nothing is published; the plan stays not `done`; shown in `status`. On a no, H replans or abandons (scenario F). | 1 |
+| A published work is reverted | The revert is a new commit and never moves a tag. H is told what was published with it. | 3 |
+| The request waits for days | The session is closed and its slot is free; the plan waits, `running`, and its dependents wait. Words on the request open a new session on the same branch. | 5 |
+| The forge squashes or rebases | The merge commit is not the one that was tested. T compares the trees: the same, it is accepted; else the criterion is played on the trunk. | 6 |
+| The request is opened, then T dies | One request by branch: looked for before it is made. | 5 |
+
+### Exit criteria
+
+Tests in CI, with a bare repository and false forge commands, but for 7:
+
+1. **Gate**: `publication: yes` ⇒ no `done` before a decided gate **and** an act observed; a yes alone, or a no, is not enough.
+2. **Order and provenance** (F10 full): tag before the merge, tag on a commit of another branch, tag on a commit whose CI is red, stale
+   local trunk ⇒ each refused or signalled, by name; the right one ⇒ recorded with its commit.
+3. **Never by T**: no command of jorch creates a tag, or pushes to a public remote, whatever the setting; a trunk that is red or holds a
+   suspended plan ⇒ the gate is not asked.
+4. **Separate repository**: the tag is looked for on the remote that H has named, and its commit is not compared with the private trunk.
+5. **MR, nominal**: one request, opened once after a crash; merged ⇒ local trunk forward, `integrated` and `pushed` at once; slot free
+   while it waits; closed without a merge ⇒ the plan is not `done`, O is told.
+6. **MR, other commit**: squash with the same tree ⇒ accepted; a different tree, green ⇒ accepted, red ⇒ red of the trunk, by the rule of
+   6a.
+7. **Real use** (finding): one real release of a project led by jorch; one merge request on a repository that refuses a push.
+
+### Tasks
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | `publication` in the plan and in the gate, order, provenance, observation | implement | 6a, 6b, increment 4 | criteria 1 to 4 |
+| T2 | `MR` mode: request, observation, session that comes back | implement | T1 | criteria 5, 6 |
+| T3 | Scenarios, sheets, guide, coverage | test, edit | T2 | criteria 1 to 6 |
+| T4 | Fresh review, release notes | review | T3 | no open critical finding |
+
+**If the increment slips**, cut in this order: the squash with another tree (refused by name); the session that comes back on the words of
+a request (a new plan instead); the whole `MR` mode, which becomes an increment of its own. Never cut: the final act by H, the provenance
+of the tag.
+
+**To ask H when it is framed**: who merges a request on a repository of their own; whether a plan whose request waits still counts for
+what depends on it; which of their projects needs the `MR` mode at all.

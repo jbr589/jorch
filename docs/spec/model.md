@@ -576,11 +576,15 @@ in its scope, acknowledged or not.
     merge: a go withdrawn or a yes taken back during the tests, or a second call that took the reservation, lands nothing.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
     to launch.
-  - `integrated → pushed`: **T** on the one SHA verified green, unless an instruction blocks it, for a private destination; towards a public one **H** alone
-    executes after the gate and verification, T records. Moving the trunk forward does not extend the evidence.
-  - Red: **T** compares with the base and replays merge by merge, test by test. The **first merge of the reproducible red series
-    still present** owns it. A series older than the range, or a non-reproducible red: owned by **O**, which has the diagnosis
-    framed (ordinary go).
+  - `integrated → pushed`: **T** on the one SHA verified green, as soon as it has landed, unless an instruction blocks it, for a private
+    destination that **H** has named; towards a public one **H** alone
+    executes after the gate and verification, T records. Moving the trunk forward does not extend the evidence. Each merge has a push
+    of its own, never by force. `pushed` is written once the remote is seen to hold the merge, whoever has sent it. A remote that holds
+    commits the trunk lacks is left as it is: T pushes nothing and tells O.
+  - Red: each push has its own result of the CI. **T** has a red played once more; still red, it compares with the results before, job by
+    job: the **first merge of the red series still going on** owns it. A push that brought several merges, or a series older than what T
+    has seen: owned by **O**. Red, then green when played again: no series. **H** chooses what follows, at an `arbitration` gate that O
+    asks. A red holds nothing back: launches and merges go on, with a warning.
   - `integrated → reverted` (before push) and `pushed → reverted` (after push): **O**, by a `revert` of the designated merge,
     never by rewriting the remote trunk. T records the effective revert before re-arming the plan as in Plan; on a conflict, O
     keeps the incident and has the conflict resolved. The fix is a **new** `run` session launched by **O** from the trunk.
@@ -669,6 +673,10 @@ request, tag), carried by the increment that publishes.
 - **Q2** jorch has no limit of use: the number of slots is the only setting, and it holds back O, not H (rejected: a quota threshold,
   a `green-light` gate to exceed it).
 - **Q3** One merge of a run at a time, tested on the trunk it will join (rejected: tests side by side, thrown away when the trunk moves).
+- **P1** T pushes the trunk after each merge, once H has named the remote (rejected: a command of O, when it sees fit; a yes of H each
+  time).
+- **P2** The trunk is pushed directly, and the CI read on GitHub and GitLab (rejected: a merge request for each plan; GitLab alone).
+- **P3** A red CI is played once more, then T names the merge and H chooses (rejected: a revert by O alone; a warning and nothing else).
 - **R1** H closes an orchestrator that has been relieved, at a question that waits until H is there (rejected: T closes it at the next
   handover).
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a
