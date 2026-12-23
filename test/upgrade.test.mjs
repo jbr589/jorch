@@ -11,7 +11,7 @@ import { take } from '../src/hold.mjs';
 import { ok, refused, startProject } from './helpers/e2e.mjs';
 
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');
-const [OLD, SECOND] = [read('registry-1'), read('registry-2')];
+const [OLD, SECOND, THIRD] = [read('registry-1'), read('registry-2'), read('registry-3')];
 const MAIN = { session: 'S1', attempt: 1 };
 const NEW = ['acknowledgement', 'instruction', 'note', 'note_plan', 'request']; // the tables of schema 3
 
@@ -48,7 +48,7 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   for (const [table, rows] of Object.entries(before)) {
     const cut = (row, index) => Object.fromEntries(Object.keys(rows[index] ?? {}).map((key) => [key, row[key]]));
     const kept = after[table].map(cut);
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 3, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
     for (const row of after[table]) {
       for (const [key, value] of Object.entries(row)) {
@@ -66,10 +66,10 @@ test('an old registry is upgraded with the same rows, and no time is made up for
 });
 
 // Several runs added no table to schema 2: what a new registry has is the tables of schema 2 and those of 2b.
-test('a new registry is at schema 3, with these tables and no other', (t) => {
+test('a new registry is at schema 4, with these tables and no other', (t) => {
   const made = makeRepo(t);
   made.registry();
-  assert.equal(schema(made.state), 3);
+  assert.equal(schema(made.state), 4);
   const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
   const second = [...tables, 'session', 'task', 'transcript', 'worktree'];
   assert.deepEqual(Object.keys(everyRow(made.state)), [...second, ...NEW].sort());
@@ -89,7 +89,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
     const one = () => run(process.execPath, ['--input-type=module', '-e', code], { env });
     const ends = await Promise.all(Array.from({ length: 5 }, one));
     assert.deepEqual(ends.map(({ code, stderr }) => code || stderr), Array(5).fill(''));
-    assert.equal(schema(state), 3);
+    assert.equal(schema(state), 4);
   }
 });
 
@@ -145,7 +145,8 @@ test('a registry of schema 2 keeps every row and id, and its gates can then be o
   assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
   for (const [table, rows] of Object.entries(before)) {
     const expected = rows.map((row) => ({
-      ...row, ...(table === 'meta' && { schema: 3, tool: after.meta[0].tool }), ...(table === 'session' && { noted: null }),
+      ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }),
+      ...(table === 'session' && { noted: null, key_file: null }),
     }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
   }
@@ -169,4 +170,40 @@ test('a talk alive during the upgrade to schema 3 can do nothing until its windo
   const { attempt } = seed(registry, (tx) => take(tx, 'session', 'S3', 60_000));
   registry.write({ session: 'S3', attempt }, 'claim', () => {});
   assert.equal(registry.get("SELECT hooks FROM session WHERE address = 'S3'").hooks, HOOKS);
+});
+
+test('a registry of schema 3 keeps every row, and every session of it is paid as Claude Code is set up', (t) => {
+  const made = old(t, '', THIRD);
+  const before = everyRow(made.state);
+  made.registry();
+  const after = everyRow(made.state);
+  assert.deepEqual(Object.keys(after), Object.keys(before));
+  for (const [table, rows] of Object.entries(before)) {
+    const expected = rows.map((row) => ({
+      ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }), ...(table === 'session' && { key_file: null }),
+    }));
+    assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
+  }
+  assert.deepEqual(after.session.map(({ type, state }) => `${type} ${state}`), ['orchestrator active', 'run closed', 'talk active']);
+  // What the fixture holds for the upgrade to carry.
+  const held = [after.request[0].state, after.note.length, after.note_plan.length, after.acknowledgement.length];
+  assert.deepEqual(held, ['answered', 1, 1, 1]);
+  // Its hooks are those of the former schema.
+  const actor = { session: 'S3', attempt: 1 };
+  const way = { code: 'old-hooks', message: /close its window, then jorch resume S3$/ };
+  assert.throws(() => made.registry().write(actor, 'note', () => assert.fail('it ran')), way);
+});
+
+test('a live run holds the upgrade of a registry of schema 3 back', (t) => {
+  const made = old(t, "UPDATE run SET live = 1;", THIRD);
+  assert.throws(made.registry, (error) => error.code === 'live-run');
+  assert.equal(schema(made.state), 3);
+});
+
+// Read before the upgrade: a row without the column has no key.
+test('a conversation resumed by hand is told the way out by a registry that is not upgraded yet', async (t) => {
+  const made = old(t, '', THIRD);
+  const id = onFile(made.state, (db) => db.prepare("SELECT harness_id FROM session WHERE address = 'S1'").get().harness_id);
+  const done = await run(process.execPath, [CLI, 'status'], { env: { JORCH_STATE_DIR: made.state, CLAUDE_CODE_SESSION_ID: id } });
+  refused(done, 'resumed-by-hand', /jorch start \/tmp\/jorch-fixture\/repo --permission-mode manual --replace/);
 });

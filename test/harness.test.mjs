@@ -9,7 +9,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import * as real from '../src/adapters.mjs';
 import { CHECK_DELAY, VERSION } from '../src/config.mjs';
-import { launchArgs } from '../src/harness/claude-code.mjs';
+import { execFileSync } from 'node:child_process';
+import { checkKey, launchArgs } from '../src/harness/claude-code.mjs';
 import { isAlive, take, takeRights } from '../src/hold.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
 import * as scope from '../src/runner/scope.mjs';
@@ -87,6 +88,50 @@ test('the arguments of a start and of a resume', (t) => {
   }
 });
 
+const KEY = 'false-key-of-the-harness-tests';
+
+test('a key is given to the harness by a command that prints its file, whatever the path holds', (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, "a key's folder", 'the key $HOME `x`');
+  mkdirSync(join(dir, "a key's folder"));
+  writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
+  const session = { address: 'S1', name: 'P', permission_mode: 'manual', harness_id: null };
+  const settings = (key_file) => {
+    const args = launchArgs({ ...session, key_file }, dir, 'x');
+    assert.ok(!args.join(' ').includes(KEY));
+    return JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
+  };
+  const helper = settings(file).apiKeyHelper;
+  assert.equal(execFileSync('sh', ['-c', helper], { encoding: 'utf8' }), `${KEY}\n`);
+  assert.ok(!readFileSync(join(dir, 'settings.json'), 'utf8').includes(KEY));
+  assert.deepEqual(Object.keys(settings(null)), ['hooks']);
+});
+
+test('a key file that cannot pay is refused, and one that others can read is a warning', (t) => {
+  const dir = tempDir(t);
+  const at = (name, content, mode = 0o600) => {
+    const file = join(dir, name);
+    writeFileSync(file, content);
+    chmodSync(file, mode);
+    return file;
+  };
+  const rest = 'it must hold the API key that pays for this session';
+  const no = (file, what) => assert.throws(() => checkKey(file), { code: 'no-key', message: `the key file ${file} ${what}: ${rest}` });
+  no(join(dir, 'nothing'), 'is missing');
+  no(at('empty', ''), 'is empty');
+  no(at('blank', ' \n\t \n'), 'is empty');
+  // Root reads any file, whatever its mode: the CI runs as root.
+  if (process.getuid() !== 0) no(at('closed', KEY, 0), 'cannot be read (EACCES)');
+  no(dir, 'is not a regular file');
+  no('/dev/null', 'is not a regular file');
+  assert.equal(checkKey(at('own', KEY)), undefined);
+  assert.equal(checkKey(undefined), undefined);
+  for (const mode of [0o640, 0o604]) {
+    const open = at(`open-${mode}`, KEY, mode);
+    assert.equal(checkKey(open), `others can read ${open}: chmod 600 it`);
+  }
+});
+
 test('preflight says what is missing', (t) => {
   const { HOME, PATH } = process.env;
   t.after(() => Object.assign(process.env, { HOME, PATH }));
@@ -118,6 +163,24 @@ test('preflight says what is missing', (t) => {
   real.preflight(repo, 'manual');
   symlinkSync(repo, join(home, 'link'));
   real.preflight(join(home, 'link'), 'manual');
+
+  // With a key: after the mode and before the rest, and the trust question is asked through a setting that gives the key.
+  const key = join(home, "a key's file");
+  const without = join(home, 'nothing');
+  assert.throws(() => real.preflight(repo, 'bypassPermissions', without), refused('permission-mode'));
+  tool('systemctl', 1);
+  assert.throws(() => real.preflight(repo, 'manual', without), refused('no-key'));
+  tool('systemctl', 0);
+  writeFileSync(key, KEY, { mode: 0o644 });
+  chmodSync(key, 0o644);
+  assert.equal(real.preflight(repo, 'manual', key), `others can read ${key}: chmod 600 it`);
+  trust(repo, false);
+  assert.throws(() => real.preflight(repo, 'manual', key), (error) => {
+    const [, json] = /^write (\{.*\}) to a file, then run claude --settings <that file> once in (\S+) and accept/.exec(error.message);
+    assert.equal(execFileSync('/bin/sh', ['-c', JSON.parse(json).apiKeyHelper], { env: { PATH: '/bin:/usr/bin' } }).toString(), KEY);
+    return error.code === 'not-trusted';
+  });
+  assert.throws(() => real.preflight(repo, 'manual'), { message: `run claude once in ${repo} and accept its trust question` });
 });
 
 // `systemctl` replaced by a script: a unit is a file of `units`, and nothing answers while `silent` is there.
@@ -217,7 +280,7 @@ test('a start: claimed by the window, reported by the harness, its launch file g
   assert.deepEqual([only.address, only.attempt, only.cwd, only.resumed, only.id], ['S1', 1, repo, false, id]);
   assert.ok(isAlive(pane));
   assert.notEqual(JSON.parse(pane).pid, only.pid);
-  assert.deepEqual(readdirSync(join(state, 'out', 'S1')), []);
+  assert.deepEqual(readdirSync(join(state, 'out', 'S1')), ['settings.json']); // what the start keeps
   assert.deepEqual(fake.groups(), ['S1-1']);
 });
 

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { HOOKS, Refusal, VERSION, refuse, stateDir } from './config.mjs';
+import { HOOKS, Refusal, VERSION, refuse, restartCommand, stateDir } from './config.mjs';
 import { seen, turnRuns } from './hold.mjs';
 import { guard, refused } from './instruction.mjs';
 
@@ -231,6 +231,9 @@ ${[
   ].join('')}
 `,
   third,
+  // Schema 4. Who pays the session, set at its start: the path of the file of an API key, never the key; null, as Claude Code is
+  // set up.
+  'ALTER TABLE session ADD key_file TEXT;',
 ];
 
 // Who acts: a session, with the attempt number its harness was given; else the human. TOOL is for what a rule decides alone.
@@ -313,7 +316,7 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
     if (row?.attempt !== attempt) refuse('old-attempt', `${session} no longer acts under attempt ${attempt}`);
     if (row.state === 'closed') refuse('session-closed', `${session} is closed`);
     if (!(row.hooks >= HOOKS)) {
-      const replace = `the human runs: jorch start ${row.repo} --permission-mode ${row.permission_mode} --replace`;
+      const replace = `the human runs: ${restartCommand(row)}`;
       const out = row.type === 'orchestrator' ? replace : `close its window, then jorch resume ${session}`;
       refuse('old-hooks', `${session} was started with hooks older than this version of jorch: ${out}`);
     }

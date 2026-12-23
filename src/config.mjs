@@ -27,6 +27,13 @@ export function orRefuse(code, what, act) {
 // What an agent or the human wrote is data: marked as quoted, so that no line of it passes for one of jorch.
 export const quoted = (text) => text.split(/\r\n|\r|\n/).map((line) => `  > ${line}`).join('\n');
 
+// One word for a shell, whatever it holds.
+export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+// The command that starts the orchestrator again as `row`, a session, was: without its key file, the payer would change.
+export const restartCommand = ({ repo, permission_mode: mode, key_file: key }) =>
+  `jorch start ${repo} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
+
 // The same, where the reason does not matter.
 export function tryOr(act, otherwise) {
   try {
@@ -55,7 +62,7 @@ export const SILENCE_DELAY = 2 * 60 * 60_000;
 
 // The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
 // session that was given an older one can no longer act.
-export const HOOKS = 3;
+export const HOOKS = 4;
 
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');

@@ -262,9 +262,17 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan); `run` (input: one task of a plan; output: its integration);
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or
-  idea; window; harness id; context size (read in what the harness records, not stored); open gates; last report; attempt number;
-  `interactive` (true as soon as the human has written in the session other than to answer gates); for a talk or a framing, the level
-  asked at its start (tier, effort), kept by a resume.
+  idea; window; harness id; payer; context size (read in what the harness records, not stored); open gates; last report;
+  attempt number; `interactive` (true as soon as the human has written in the session other than to answer gates); for a talk or a
+  framing, the level asked at its start (tier, effort), kept by a resume.
+- **Who pays.** The **payer** is an attribute of a session, set at its start and never changed: the harness as the machine has it
+  set up, or an API key that **H** names at the start of the orchestrator, by the path of the file that holds it. T keeps the path,
+  never the key, and reads the file only to know that it is there and holds something. A key pays for every session: a new one
+  takes the payer of the last orchestrator, of whatever repository, while a resume and a reopening keep that of the session,
+  whatever the orchestrator has since. An orchestrator whose start failed does not count, unless there was no other. A start, a resume or a reopening whose key file is missing, empty, unreadable or not a
+  regular file is refused before the reservation: the session could only fail at once, and would use an attempt of the go. An
+  orchestrator started with another payer than the former one is not refused: T tells **H**. A command that T proposes to start the
+  orchestrator again names its key file. The agents can read that file.
 - **Stored states**: `launched`, `active`, `reported`, `relieved`, `closed`. **Observed states**, computed at each reading and
   never stored: `waiting` (a blocking gate is open, an identified answer is missing, or the harness shows the human a permission or a question outside any gate) and `interrupted` (the session is
   `active` or `reported`, no start is in progress, and either its **harness process** is gone, whether or not descendants survive
@@ -365,7 +373,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   the commit. When this cannot be told, nothing is removed. Never computed over all branches of the
   repository. What the harness does not say is `unknown`, and `unknown` is not "nothing".
 - **Silence signals (T).** A turn of a run that ends on an error of the model is signalled to **O** at once: the turn is over, and
-  the session does not go on by itself. An `active` session other than the orchestrator, with no turn and no command for N hours and no report, is signalled to **O**, which
+  the session does not go on by itself. When a key pays such a turn, the signal names the key file and says what to check, and
+  guesses no cause; outside a live run (orchestrator, talk, framing, reopened run), it goes to **H**, which without a key gets
+  none. It ends as soon as a turn begins. An `active` session other than the orchestrator, with no turn and no command for N hours and no report, is signalled to **O**, which
   asks for its report. A session `waiting` on a gate for N hours is signalled to **H** (see Gate). No session closes by itself; a
   `relieved` session is not signalled.
 - **Invariants.** A worktree has **one** owning session at a time; ownership changes only by handover. No session writes in a

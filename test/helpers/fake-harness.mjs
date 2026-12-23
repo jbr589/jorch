@@ -10,9 +10,9 @@ import { text } from 'node:stream/consumers';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv, refuse, stateDir } from '../../src/config.mjs';
-import { checkMode } from '../../src/harness/claude-code.mjs';
+import { checkKey, checkMode, launchArgs } from '../../src/harness/claude-code.mjs';
 import { groupName } from '../../src/runner/scope.mjs';
-import { launchFile } from '../../src/runner/tmux.mjs';
+import { launchFile, outDir } from '../../src/runner/tmux.mjs';
 import { stopAtEnd } from './cleanup.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -22,17 +22,20 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 
 export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
 
-export function preflight(repo, permissionMode) {
+export function preflight(repo, permissionMode, keyFile) {
   // The one point of a launch before its reservation: a test stops two of them here, then lets them race.
   if (process.env.POINT === 'preflight:SIGSTOP') process.kill(process.pid, 'SIGSTOP');
   checkMode(permissionMode);
+  const warning = checkKey(keyFile);
   const { preflight: code } = options(stateDir());
   if (code) refuse(code, 'the test said so');
+  return warning;
 }
 
 export function open(registry, session, { cwd, prompt }) {
   const group = { FAKE_GROUP: `${groupName(registry, session)}@${registry.dir}` };
   const command = [options(registry.dir).command ?? process.execPath, SELF, 'harness', session.harness_id ?? '', prompt];
+  launchArgs(session, outDir(registry, session.address), prompt); // for the settings file alone, which a test reads
   const file = launchFile(registry, session, { cwd, command, env: group });
   const args = [SELF, 'window', file, registry.dir];
   spawn(process.execPath, args, { cwd: '/', detached: true, stdio: 'ignore', env: cleanEnv(group) }).unref();

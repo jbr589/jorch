@@ -2,7 +2,7 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse } from './config.mjs';
+import { PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
 import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
@@ -17,9 +17,13 @@ const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present o
 const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
+// Who pays for a new session: as for the last orchestrator of any repository, since a key pays for every session. A start that
+// failed changes nothing, unless there was no other; one in progress counts already.
+const PAYER = `SELECT key_file ${HOLDERS} ORDER BY harness_id IS NULL AND lease.state = 'closed', id DESC`;
 // The repository of the last orchestrator, or `repo` when given, and the permission mode that the human gave to its harness.
 export const lastHolder = (tx, repo = null) =>
-  tx.get(`SELECT repo, permission_mode AS mode ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
+  tx.get(`SELECT repo, permission_mode AS mode, (${PAYER}) AS keyFile
+    ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
     refuse('unknown-repository', 'no orchestrator was ever started on it: jorch start');
 
 // A session row as it is seen now. `dialogWaits`, of the adapter, reads the transcript of a session that has a dialog.
@@ -205,14 +209,19 @@ export async function startOrRelease(registry, ...start) {
 }
 
 // The orchestrator. `trunk` undefined: the one already known for this repository, else dev.
-export async function startOrchestrator(registry, actor, { path, trunk: asked, mode, replace }) {
+// `before`: who paid for a new session until then; undefined at the first start.
+export async function startOrchestrator(registry, actor, { path, trunk: asked, mode, replace, keyFile = null }) {
   const repo = mainCheckout(path);
-  (await loadAdapters()).preflight(repo, mode);
-  return startOrRelease(registry, actor, 'start', (tx) => {
+  const warning = (await loadAdapters()).preflight(repo, mode, keyFile);
+  let before;
+  const started = await startOrRelease(registry, actor, 'start', (tx) => {
     const former = tx.get(`SELECT session.* ${HOLDERS} WHERE lease.state = 'active'`);
     if (former && !replace && observedState(tx, former) !== 'failed-start') {
-      refuse('lease-held', `${former.address} is the orchestrator: --replace closes it and starts another one`);
+      const lost = former.key_file && former.key_file !== keyFile;
+      const keep = lost ? `. To keep its payer, add --api-key-file ${shellQuote(former.key_file)}` : '';
+      refuse('lease-held', `${former.address} is the orchestrator: --replace closes it and starts another one${keep}`);
     }
+    before = tx.get(PAYER);
     if (former) endSession(tx, former.address, takeRights(tx, former.address));
     const known = tx.get('SELECT trunk FROM repo WHERE path = ?', repo)?.trunk;
     const trunk = asked ?? known ?? 'dev';
@@ -222,17 +231,20 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
     const address = newAddress(tx);
     // The attempt number is the one of the role: it goes up from holder to holder.
     const { attempt } = tx.get(`SELECT ifnull(max(attempt), 0) AS attempt ${HOLDERS}`);
-    const sql = 'INSERT INTO session (address, name, repo, type, attempt, permission_mode) VALUES (?, ?, ?, ?, ?, ?)';
-    tx.run(sql, address, 'MAIN', repo, 'orchestrator', attempt, mode);
+    const sql = `INSERT INTO session (address, name, repo, type, attempt, permission_mode, key_file)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`;
+    tx.run(sql, address, 'MAIN', repo, 'orchestrator', attempt, mode, keyFile);
     tx.run('INSERT INTO lease (session) VALUES (?)', address);
     const prompt = `You are session ${address} of jorch, named MAIN: the orchestrator of ${repo}, whose trunk is ${trunk}.
 You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
     return { address, prompt };
   });
+  return { ...started, before, warning };
 }
 
-// The row of a session that owns a worktree, to be made from `base`, and the one of this worktree.
+// The row of a session that owns a worktree, to be made from `base`, and the one of this worktree. Who pays is read here: another
+// orchestrator may have been started since the caller looked.
 function newSession(tx, { dir, repo, base, name, type, mode, need = null, gate = null }) {
   const address = newAddress(tx);
   mkdirSync(join(dir, 'worktrees'), { recursive: true });
@@ -241,8 +253,9 @@ function newSession(tx, { dir, repo, base, name, type, mode, need = null, gate =
   if (observeWorktree({ repo, path, branch: address }) !== 'absent') {
     refuse('worktree-conflict', `the branch ${address} or the folder ${path} is not of this registry: rename or remove it`);
   }
-  const sql = 'INSERT INTO session (address, name, repo, type, permission_mode, need, gate) VALUES (?, ?, ?, ?, ?, ?, ?)';
-  tx.run(sql, address, name, repo, type, mode, need, gate);
+  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+  tx.run(sql, address, name, repo, type, mode, lastHolder(tx).keyFile, need, gate);
   tx.run('INSERT INTO worktree (session, path, branch, base) VALUES (?, ?, ?, ?)', address, path, address, base);
   return { address, path };
 }
@@ -267,18 +280,25 @@ function useGo(tx, id) {
   return { type, need, gate: id, name: `${type.toUpperCase()}-G${id}` };
 }
 
+// The repository and the mode of a new session, its start checked. A start that failed is cleared first: it has no say on who pays.
+async function checkStart(registry, wanted, asked) {
+  await releaseFailed(registry);
+  const { repo, mode, keyFile } = lastHolder(registry, wanted);
+  (await loadAdapters()).preflight(repo, asked ?? mode, keyFile);
+  return { repo, mode: asked ?? mode };
+}
+
 // A talk or a framing, which has a worktree and no run: by the human, or by the orchestrator on the go of a need, `gate`.
 export async function startSession(registry, actor, act, { gate, path, mode: asked, ...wanted }) {
   if (gate) checkOrchestrator(registry, actor);
-  const { repo, mode } = lastHolder(registry, path && mainCheckout(path));
-  (await loadAdapters()).preflight(repo, asked ?? mode);
+  const { repo, mode } = await checkStart(registry, path && mainCheckout(path), asked);
   return startOrRelease(registry, actor, act, (tx) => {
     const row = gate ? useGo(tx, gate) : wanted;
     const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
     const base = commitOf(repo, `refs/heads/${trunk}`) ?? refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
     if (row.type === 'framing') checkTrunkFree(repo, trunk); // refused now, not once all the work is done: it could not land
     if (row.type === 'framing' && !readProject(repo, base).documents) refuse('no-documents', 'jorch.json has no documents');
-    const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode: asked ?? mode, ...row });
+    const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode, ...row });
     return { address, prompt: ownPrompt({ ...row, address }, own) };
   }, { repo });
 }
@@ -286,8 +306,7 @@ export async function startSession(registry, actor, act, { gate, path, mode: ask
 export async function launch(registry, actor, name) {
   checkOrchestrator(registry, actor); // once is enough: replaced after this, its attempt number is old, and `write` refuses it
   const { id, repo } = findPlan(registry, name);
-  const { mode } = lastHolder(registry, repo);
-  (await loadAdapters()).preflight(repo, mode);
+  const { mode } = await checkStart(registry, repo);
   let warnings;
   const started = await startOrRelease(registry, actor, 'launch', (tx) => {
     const plan = planOf(tx, id);

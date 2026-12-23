@@ -10,12 +10,19 @@ export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, is
 export { stop } from './runner/scope.mjs';
 export { show, takeFailure } from './runner/tmux.mjs';
 
-// To be called before any reservation: each refusal says what to do.
-export function preflight(repo, permissionMode) {
+// To be called before any reservation: each refusal says what to do. Returns a warning, or nothing.
+export function preflight(repo, permissionMode, keyFile) {
   harness.checkMode(permissionMode);
+  const warning = harness.checkKey(keyFile);
   if (!scope.available()) refuse('no-user-manager', 'no systemd user manager answers, and jorch cannot stop a session without it');
   if (!tmux.available()) refuse('no-tmux', 'install tmux: a session runs in one of its windows');
-  if (!harness.isTrusted(repo)) refuse('not-trusted', `run claude once in ${repo} and accept its trust question`);
+  if (!harness.isTrusted(repo)) {
+    // Where Claude Code was never logged in, it asks for a login before the trust question, unless it is given the key.
+    const trust = `once in ${repo} and accept its trust question`;
+    const keyed = () => `write ${JSON.stringify(harness.keySettings(keyFile))} to a file, then run claude --settings <that file>`;
+    refuse('not-trusted', `${keyFile ? keyed() : 'run claude'} ${trust}`);
+  }
+  return warning;
 }
 
 // Opens the window of a start already reserved: `session` is the row that `take` returned. Its `harness_id`, when there is one,

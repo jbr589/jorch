@@ -1,21 +1,41 @@
 // Claude Code: how to start it, and how to read who wrote in its conversations.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv, refuse, tryOr } from '../config.mjs';
+import { cleanEnv, refuse, shellQuote, tryOr } from '../config.mjs';
 
 const MODES = ['acceptEdits', 'auto', 'manual', 'plan'];
 const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
-const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 const WAIT_TIMEOUT = 86_400; // seconds: the harness then ends the hook in silence, so `wait` ends before
 
 // The modes that decide in place of the human (bypassPermissions, dontAsk) are not in the list.
 export function checkMode(mode) {
   if (!MODES.includes(mode)) refuse('permission-mode', `${mode} is not one of ${MODES.join(', ')}`);
+}
+
+// The setting by which the harness gets a key: it runs the command itself, so the key is in no environment.
+export const keySettings = (file) => ({ apiKeyHelper: `cat ${shellQuote(file)}` });
+
+// Refuses a key file that cannot pay, before anything is reserved, else returns a warning, or nothing. The content is read to know
+// that there is one, and goes nowhere. Looked at before it is read: a FIFO would hang, and the pipe of `<(command)` is read once.
+export function checkKey(file) {
+  if (!file) return;
+  const no = (what) => refuse('no-key', `the key file ${file} ${what}: it must hold the API key that pays for this session`);
+  const read = (act) => {
+    try {
+      return act();
+    } catch (error) {
+      return no(error.code === 'ENOENT' ? 'is missing' : `cannot be read (${error.code})`);
+    }
+  };
+  const stat = read(() => statSync(file));
+  if (!stat.isFile()) no('is not a regular file');
+  if (!read(() => readFileSync(file, 'utf8')).trim()) no('is empty');
+  if (stat.mode & 0o044) return `others can read ${file}: chmod 600 it`;
 }
 
 // The files that every session reads as its rules, at any depth: a framing never lands them. Whatever the letter case, since a
@@ -34,14 +54,15 @@ export const isTrusted = (repo) =>
 export function launchArgs(session, dir, prompt) {
   checkMode(session.permission_mode);
   const settings = join(dir, 'settings.json');
-  const jorch = `${quote(process.execPath)} ${quote(CLI)}`;
+  const jorch = `${shellQuote(process.execPath)} ${shellQuote(CLI)}`;
   const hooks = [{ type: 'command', command: `${jorch} hook` }];
   // In the background, and its exit code 2 wakes the session with what it says. Only one stays alive.
   const wait = { type: 'command', command: `${jorch} wait --hook ${WAIT_TIMEOUT}`, asyncRewake: true, timeout: WAIT_TIMEOUT };
   const [armed, told] = [[{ hooks: [...hooks, wait] }], [{ hooks }]];
   const events = { SessionStart: armed, UserPromptSubmit: armed, Stop: armed, StopFailure: told, Interrupt: told };
   [events.PermissionRequest, events.PostToolUse] = [told, [{ matcher: 'AskUserQuestion', hooks }]];
-  writeFileSync(settings, JSON.stringify({ hooks: events }), { mode: 0o600 });
+  const key = session.key_file && keySettings(session.key_file);
+  writeFileSync(settings, JSON.stringify({ hooks: events, ...key }), { mode: 0o600 });
   return [
     ...['claude', '--name', `${session.address} ${session.name}`, '--permission-mode', session.permission_mode],
     ...['--settings', settings, '--plugin-dir', PLUGIN],

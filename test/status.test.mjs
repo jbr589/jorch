@@ -217,6 +217,25 @@ test('status: what waits for the human first, then the sessions and the plans th
   assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
+test('status says which sessions a key pays, and only the commands and notices for the human name its file', async (t) => {
+  const made = setUp(t);
+  for (const address of ['S1', 'S3']) made.set('key_file', '/nowhere/the-key', address);
+  const shown = await made.status();
+  assert.match(shown, /^S1 ORCHESTRATOR: active, paid by a key$/m);
+  assert.match(shown, /^S3 TALK: active, paid by a key$/m);
+  assert.match(shown, /^S2 RUN: active$/m);
+  assert.doesNotMatch(shown, /the-key/);
+  const json = await made.status('--json');
+  assert.deepEqual(JSON.parse(json).sessions.map(({ payer }) => payer), ['key', 'claude', 'key']);
+  assert.doesNotMatch(json, /the-key/);
+
+  made.set('process', DEAD, 'S1'); // gone: the command for the human names it
+  const again = /waits for you, S1: the orchestrator is gone: jorch start \S+ --permission-mode manual --api-key-file '\/nowhere\/the-key' --replace/;
+  assert.match(await made.status(), again);
+  made.set('state', 'closed', 'S1'); // nobody holds the lease
+  assert.match(await made.status(), again);
+});
+
 test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {
   const made = setUp(t);
   made.set('hooks', HOOKS, 'S1');

@@ -79,7 +79,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 3, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 4, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
@@ -90,7 +90,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
 const session = {
   ...{ repo: 'REPO', attempt: 1, holder: null, deadline: null, process: 'pid starttime boot_id' },
   ...{ permission_mode: 'manual', interactive: 0, need: null, gate: null, hooks: HOOKS, noted: null },
-  ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null },
+  ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null, key_file: null },
 };
 // Given once to the orchestrator by its wait, while its turn ran: the start of its delays waits for the end of that turn.
 const notice = {

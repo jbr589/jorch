@@ -1,6 +1,6 @@
 // How a run ends (closure, abandon) or goes on (resume), and what stands in the way: one verb each, which bears being run again.
 import { existsSync } from 'node:fs';
-import { Refusal, loadAdapters, orRefuse, refuse, tryOr } from './config.mjs';
+import { Refusal, loadAdapters, orRefuse, refuse, restartCommand, tryOr } from './config.mjs';
 import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
@@ -17,7 +17,9 @@ const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapt
 function rowsOf(tx, address) {
   const row = (table, key) => tx.get(`SELECT * FROM ${table} WHERE ${key} = ?`, address);
   const session = row('session', 'address') ?? refuse('unknown-session', `there is no session ${address}`);
-  if (session.type === 'orchestrator') refuse('no-run', `${address} runs no plan (for an orchestrator: jorch start --replace)`);
+  if (session.type === 'orchestrator') {
+    refuse('no-run', `${address} runs no plan (for an orchestrator: ${restartCommand(session)})`);
+  }
   // None for a talk, a framing, and a run that was reopened: whatever its type, it has no plan any more.
   const run = tx.get('SELECT * FROM run WHERE session = ? AND live = 1', address);
   const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', session.repo);
@@ -161,8 +163,8 @@ export async function abandon([address]) {
 export async function resume([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkOrchestrator(registry, actor);
-  const { repo, permission_mode: mode } = rowsOf(registry, address).session;
-  preflight(repo, mode);
+  const { repo, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address).session;
+  preflight(repo, mode, keyFile);
   const start = startHarness(registry, actor, 'resume', (tx) => {
     const { session, plan, worktree } = rowsOf(tx, address);
     const stuck = `it runs, is being started, or is over. If it is stuck, the human ends it: jorch abandon ${address}`;
@@ -190,8 +192,8 @@ Load the session sheet jorch:run with the Skill tool, then go on from there.`;
 // By the human: the same address, conversation and worktree. Its run, if it had one, stays over.
 export async function reopen([address]) {
   const [registry, actor] = [openRegistry(), caller()];
-  const { repo, permission_mode: mode } = rowsOf(registry, address).session;
-  preflight(repo, mode);
+  const { repo, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address).session;
+  preflight(repo, mode, keyFile);
   removeRest(registry, address); // a removal that was stopped left only a part of the worktree
   const { look } = await startOrRelease(registry, actor, 'reopen', (tx) => {
     const { session, worktree: { path, branch } } = rowsOf(tx, address);
@@ -223,9 +225,12 @@ export function show([address]) {
 const closureOf = (registry, address) => Promise.try(checkClosure, registry, address).then(() => `jorch close ${address}`,
   (error) => (error instanceof Refusal ? `refused: ${error.code}: ${error.message}` : Promise.reject(error)));
 
+const orchestratorGone = (row) =>
+  ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${restartCommand(row)}`, since: null, closes: null });
+
 // One session of the status. What it has for the human is added to `human`.
 async function facts(registry, row, human) {
-  const { address, name, type, state, repo, turn, background, permission_mode: mode } = row;
+  const { address, name, type, state, repo, turn, background } = row;
   const session = looked(registry, row, dialogWaits);
   const observed = observedState(registry, session);
   const dialog = observed === 'waiting' && asks(session) && JSON.parse(row.dialog);
@@ -233,10 +238,9 @@ async function facts(registry, row, human) {
   const gated = () => registry.get("SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked'", address).at;
   const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
-  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener) };
-  const gone = type === 'orchestrator' && ['interrupted', 'failed-start'].includes(observed);
-  const text = `the orchestrator is gone: jorch start ${repo} --permission-mode ${mode} --replace`;
-  if (gone) human.push({ kind: 'orchestrator', about: address, text, since: null, closes: null });
+  const payer = row.key_file ? 'key' : 'claude'; // never the path here
+  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener), payer };
+  if (type === 'orchestrator' && ['interrupted', 'failed-start'].includes(observed)) human.push(orchestratorGone(row));
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
   const run = plan ? { plan: plan.name, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling } : null;
@@ -249,8 +253,8 @@ async function facts(registry, row, human) {
 }
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
-function shown({ address, name, type, state, observed, since, noWait, run, ...it }) {
-  const marks = [state, observed && `${observed}${when(since)}`, noWait && 'no wait'];
+function shown({ address, name, type, state, observed, since, noWait, payer, run, ...it }) {
+  const marks = [state, observed && `${observed}${when(since)}`, noWait && 'no wait', payer === 'key' && 'paid by a key'];
   const head = `${address} ${name}: ${marks.filter(Boolean).join(', ')}`;
   if (type === 'orchestrator') return [head];
   const plan = run ? `plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts; ` : '';
@@ -286,10 +290,10 @@ export async function status(words, { json } = {}) {
   const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
     'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text, NULL AS closes
     FROM gate WHERE state = 'asked' UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text, ${CLOSES} FROM notice
-    WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')
-    UNION ALL SELECT 'orchestrator', address, NULL, 'the orchestrator is gone: jorch start ' || repo || ' --permission-mode '
-      || permission_mode || ' --replace', NULL FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
-      AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
+    WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')`);
+  const lost = registry.get(`SELECT session.* FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
+    AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
+  if (lost) human.push(orchestratorGone(lost));
   const rows = registry.all(`SELECT session.*, EXISTS (SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = address
     AND handled = 0) AS failed FROM session LEFT JOIN worktree ON session = address
     WHERE session.state <> 'closed' OR worktree.state = 'removing' ORDER BY session.rowid`);

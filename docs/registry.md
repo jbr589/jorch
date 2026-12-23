@@ -11,7 +11,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `meta` | the registry itself: its id, its schema and the version that wrote it |
 | `repo` | a repository and its trunk |
 | `plan` | a plan, its state and the attempts its go allows |
-| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation |
+| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation; `key_file` is the path of the file of the API key that pays it, empty when Claude Code pays as it is set up, never the key |
 | `lease` | a holder of the role of orchestrator |
 | `run` | a run of a plan by a session |
 | `transcript` | a conversation of a session, where what was written to it is read |
@@ -122,7 +122,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `closure-needed` | the run | it must ask the human to close it |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
-| `turn-failed` | orchestrator | a turn of a run ended on an error of the model, or was stopped by the human |
+| `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |
 | `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay |
 | `failed-start` | orchestrator | a start was cut before its agent had started |
 | `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long. The go of a plan that cannot start is not late: its delay starts at the last closure of a run, or when `slot-free` named the plan |
@@ -155,7 +155,10 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `problems` | the failed starts that could not be released, each with its reason |
 
 A session: `address`, `name`, `type`, `state`; `observed` (`waiting`, `interrupted`, `failed-start` or `null`); `since`, the time of
-the gate or of the dialog that it waits for; `noWait`, true when it is idle and no `jorch wait` of it lives. Every session but the
+the gate or of the dialog that it waits for; `noWait`, true when it is idle and no `jorch wait` of it lives; `payer`, `key` when an
+API key pays it, else `claude`, which means as Claude Code is set up: jorch cannot tell a subscription from a key set there.
+`payer` never holds the path of the key file, but the commands and notices written for the human do, here and in the text, as
+does `jorch export`: look at them before you show them. Every session but the
 orchestrator also has `run` (`{ plan, state, attempts, ceiling }` of its live run, or `null`), `interactive` (`yes`, `no`,
 `unknown`), `turn` (`over`, `running`, or `failed` while a `turn-failed` is open), `lastSign` (the time of its last sign of
 life: a hook or a command of its own, or the send-back of its report), `background`, `files` and `commits` (how many are in

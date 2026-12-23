@@ -12,6 +12,8 @@ try {
   throw new Error(`${NAME} must give the absolute path of a readable file that holds an API key: it pays for the host checks`);
 }
 
+export const KEY_FILE = FILE; // for the check of `--api-key-file`, which gives the path to jorch and reads nothing
+
 // The settings of the temporary repository. A worktree has them only when they are committed. The variable of the harness for a
 // key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it.
 export const hostSettings = (more = {}) =>

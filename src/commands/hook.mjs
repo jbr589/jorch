@@ -21,24 +21,33 @@ function ended(tx, session, running = null) {
   }
 }
 
-// A turn of a run that ended otherwise than by itself: the session does not go on alone.
-function failed(tx, session, how) {
+// A turn that ended otherwise than by itself: the session does not go on alone. The orchestrator is told of a live run. Elsewhere
+// the human is there, and is told only of an error where a key pays, which may be why.
+function failed(tx, session, how, error = false) {
   ended(tx, session);
-  const open = "SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = session AND handled = 0"; // told once
-  if (!tx.get(`SELECT 1 FROM run WHERE session = ? AND live = 1 AND NOT EXISTS (${open})`, session)) return; // else H is there
-  const text = `a turn of ${session} ${how}: only the human can make it go on, in its window`;
-  notify(tx, 'S0', 'turn-failed', session, text, 'tell the human: jorch resume is refused while the harness lives');
+  const open = "SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = ? AND handled = 0"; // told once
+  const row = tx.get(`SELECT key_file, EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1) AS live FROM session
+    WHERE address = ?`, session);
+  const key = error && row.key_file;
+  if (!(row.live || key) || tx.get(open, session)) return;
+  const check = key ? `, paid by the key of ${key}: check that it is valid, under its limit, and has purchased credit. Only` : ': only';
+  const text = `a turn of ${session} ${how}${check} the human can make it go on, in its window`;
+  const next = row.live ? 'tell the human: jorch resume is refused while the harness lives' : `jorch show ${session}`;
+  notify(tx, row.live ? 'S0' : 'H', 'turn-failed', session, text, next);
 }
 
 const EVENTS = {
   SessionStart: (tx, session, { source }) => ['compact', 'clear'].includes(source) && forget(tx, session),
-  UserPromptSubmit: (tx, session) =>
-    tx.run('UPDATE session SET turn = 1, dialog = NULL, deaf_since = NULL WHERE address = ?', session),
+  // What was said of a former turn is over at once: this one may fail too before anything looks.
+  UserPromptSubmit: (tx, session) => {
+    tx.run('UPDATE session SET turn = 1, dialog = NULL, deaf_since = NULL WHERE address = ?', session);
+    tx.run("UPDATE notice SET handled = 1 WHERE kind = 'turn-failed' AND object = ?", session);
+  },
   Stop: (tx, session, { background_tasks: tasks }) => {
     ended(tx, session, Array.isArray(tasks) ? JSON.stringify(tasks.filter(({ command }) => !WAIT.test(command))) : null);
   },
   // Both sent instead of `Stop`: on an error of the model, and when the human stops the turn.
-  StopFailure: (tx, session, { error }) => failed(tx, session, `ended on an error (${error})`),
+  StopFailure: (tx, session, { error }) => failed(tx, session, `ended on an error (${error})`, true),
   Interrupt: (tx, session, { reason }) => failed(tx, session, `was stopped by the human (${reason})`),
   // The harness shows the human a permission or a question.
   PermissionRequest: (tx, session, { tool_name: tool }) =>

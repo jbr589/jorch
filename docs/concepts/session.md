@@ -13,6 +13,9 @@ its own copy of the code. It also has its own **branch**, a separate line of cha
 A session has a name in capitals, such as `LOAN-REMINDERS`, and an **address**, a short label such as `S7`. The address
 is how you and the other sessions tell who said what.
 
+A session is paid for as your harness is set up, or by an API key if you named one when you started the
+[orchestrator](orchestrator.md). It keeps the same payer for its whole life, even when it is started again.
+
 ## Example
 
 A neighbourhood tool library lends drills and ladders. You want borrowers to get an email before their loan ends.
