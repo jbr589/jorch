@@ -14,6 +14,8 @@ single small job is simply a small plan with one task.
 For such a job you need no session to prepare the plan. You say it in a sentence to the [orchestrator](orchestrator.md),
 which writes a **brief**, a plan of about fifteen lines. You read it in the question that asks for your go.
 
+A plan belongs to one project. With several projects, its name is written after the project's, as in `garden:free-plots`.
+
 ## Example
 
 A community garden rents out plots. You want gardeners to see which plots are free.

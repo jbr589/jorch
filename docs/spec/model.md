@@ -29,7 +29,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | Instruction | object | Decision of the human that restricts or stops work in several sessions. | registry (single log) | H | T |
 | Handover | transition | Relief of a session (the orchestrator included) at the context threshold. | registry + short note | outgoing S, H | T |
 | Integration | object | The work returns to the trunk, with its evidence. | repository (merge) + registry | S, T, O | T |
-| Typed agent | reference | Role → tier; never a concrete model. | tier policy (repository) | H | H |
+| Typed agent | reference | Role → tier, unless the go says another; never a concrete model. | tier policy (repository) | H | H |
 | Epic | **view** | Goal + DoD; members are the plans that declare `epic`. | goal/DoD file (repository); the rest generated | H | S (framing) |
 | Cost | attribute | What a session has used, in dollars and in time, beside the estimate of its plan; shown, never read to decide. | estimate: repository; real: registry | S or O (estimate) | S or O (estimate), T (real) |
 | Guards | invariants | Isolation, explicit target, secret scan. | tools, doubled by hooks | — | — |
@@ -97,6 +97,22 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   sessions (resource, prerequisite, conflict). **Substantive** questions go to the human in the session that has them.
 - **Attributes.** `S0` is an alias of the lease holder; each holder keeps its own address `Sn`. The session is named `MAIN` by
   default; `jorch` only ever names the tool. Slots belong to the Queue.
+- **Repositories.** One orchestrator looks after every repository that jorch leads, in one window, with one queue and common slots
+  (decision N1).
+  - Each has a **name**, unique, that **H** gives once by adding it (`jorch repo add`); the start of an orchestrator adds the one it is
+    started in. Its trunk, its checks and its list of documents are its own, and are read there at each use.
+  - A plan is named `<repository>:<plan>` as soon as there are several repositories. A bare name stands for the only plan that has it;
+    when two have it, or when one with open work cannot be read and may have it, T refuses and says how to write it. It never guesses from
+    who asks or from the folder of `MAIN`.
+  - The folder where `MAIN` runs gives it no right and no preference. An act that needs a repository and names none is refused, except in
+    a session at work, whose own one it is, and for H, who may type it inside the folder.
+  - A repository that is absent, has no trunk or is not approved in the harness makes its own plans wait; the status shows it to H as long
+    as work is open there, and O is told of the plans that wait, as of any wait. The others go on.
+  - A repository is known by its **first commit**. When its folder has moved, **H** says where (`jorch repo move`). T accepts it when the
+    repository is no longer at the former place, and the new one is that repository and holds what the registry knows of it: the
+    merges, the authorized texts, the commits of each session whose work is kept, and its worktree. A copy or a clone would
+    lose work. H may confirm that a commit was undone there, never that the repository or a worktree is another one. Then every row
+    and every worktree follows.
 - **Lease** (one holder, one attempt number; independent of the session's waiting state). `active` → `handing-over` → `relieved` →
   `closed`.
   - start: **H** (first start) or outgoing **S** (handover); **T** sets the lease.
@@ -135,7 +151,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   code from a fresh agent that only reads. A brief that no test can prove says so, and asks the `acceptance`; the rule on code
   without a test does not change. T never writes over a plan that has a go, a live run or that is `done`. What goes beyond the
   brief under way is not added to it: S reports `blocked`, and H chooses between another brief and a framing.
-- **Attributes (repository).** Id; target repository; size S/M/L; DoD, each item proven by one or several tasks; tasks; `requires`
+- **Attributes (repository).** Id, unique in its repository, which is the target; size S/M/L; DoD, each item proven by one or several
+  tasks; tasks; `requires`
   (prerequisite plans, never a task of one); `epic` (optional); `acceptance` (yes/no: the human tries the result before its last merge);
   `publication` (yes/no); originating idea; drafting status. The plan's log points to the
   gates and to the report's deviations in the registry.
@@ -179,14 +196,16 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - `running | done → queued`: **T** on an effective revert, or a red revalidation (C4), with a valid go. New attempt, tasks to
     redo, old evidence and result gates kept as history (see Integration).
 - **Invariants.** A prerequisite is satisfied only when the prerequisite plan is `done`; T refuses the launch until then, H included.
-  Prerequisites have **one** source: the `requires` field.
+  Prerequisites have **one** source: the `requires` field. It names plans of the same repository: the name of another one belongs to the
+  registry of a workstation, not to a text that is shared.
   An `abandoned` prerequisite makes its dependents **orphans**: **T** reports them to **O**, which asks H an
   `arbitration` gate (remove the prerequisite by replanning, or abandon the dependent).
 - **Out of model.** Human-oriented view (on request only), public rendering, migrators.
 
 ## Task
 
-- **Attributes.** Definition (repository, inside the plan): title; prompt (why + expected result); typed agent (role); end criterion
+- **Attributes.** Definition (repository, inside the plan): title; prompt (why + expected result); typed agent (role), with its
+  **level** when the role does not suit: a tier, an effort, or both (see Typed agent); end criterion
   **verifiable by a tool** (command, expected file, test); scope (expected files); items of the DoD that it proves (all
   of them for a single task); estimate of its run, optional (see Cost). Real state and cost: registry.
 - **One run each.** A task has a session, a worktree and a branch of its own, made from the trunk that the former task has left. It is
@@ -208,12 +227,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Invariants.** One fresh agent per task, compact handoff. Ceiling: a task fits under 200k tokens of context, otherwise the
   plan splits it. S serializes writes and commits in a worktree; independent reads may overlap. Heavy commands take a token
   (see Queue).
-- **Out of model.** The concrete model (the tier is given by the role).
+- **Out of model.** The concrete model: a plan says a role and, at most, a tier and an effort.
 
 ## Queue
 
 - **Definition.** The set of `queued` plans, with their priority, and the execution **slots**.
-- **Attributes.** Entries (plan, timestamped go, priority); number of slots; stock of heavy commands.
+- **Attributes.** Entries (plan, timestamped go, priority), whatever their repository; number of slots, common to all; stock of heavy
+  commands.
 - **Slot.** A place for one live run, taken from its reservation to its closure whatever its state: a run that is dead, reported or
   waiting for H keeps it, since its work is not over. A talk, a framing and an orchestrator take none. A slot is a count, read in the
   live runs: it is neither a row nor a window, and each run has a process, a window and a worktree of its own.
@@ -243,7 +263,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or
   idea; window; harness id; context size (read in what the harness records, not stored); open gates; last report; attempt number;
-  `interactive` (true as soon as the human has written in the session other than to answer gates).
+  `interactive` (true as soon as the human has written in the session other than to answer gates); for a talk or a framing, the level
+  asked at its start (tier, effort), kept by a resume.
 - **Stored states**: `launched`, `active`, `reported`, `relieved`, `closed`. **Observed states**, computed at each reading and
   never stored: `waiting` (a blocking gate is open, an identified answer is missing, or the harness shows the human a permission or a question outside any gate) and `interrupted` (the session is
   `active` or `reported`, no start is in progress, and either its **harness process** is gone, whether or not descendants survive
@@ -378,7 +399,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   that has been relieved);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
   merge on green and launch from the queue are **T**/**O** transitions.
-- **Attributes.** Type; session; question; options, recommendation first; answer; timestamp.
+- **Attributes.** Type; session; repository and target; question; options, recommendation first; answer; timestamp; for a `go`, the level
+  that H has chosen, if it is not the one of the plan.
 - **States.** `asked` → `decided` | `lapsed`.
   - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan,
     orphans, epic acceptance, `closure` of the orchestrator it has relieved).
@@ -390,6 +412,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - `asked → lapsed`: **T**, on closure, handover, abandonment or change of target. T refuses a late answer. A negative answer
     never authorizes the act, and the one to a `go` withdraws a go already given (see Plan). Every answer stays bound to the
     target and its revision.
+  - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
+    tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
+    what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
   - The question of the `go` of a plan gives its estimate, or says that there is none; for a brief, it holds the whole file.
   - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
@@ -489,9 +514,9 @@ in its scope, acknowledged or not.
 - **Definition.** A decision of the human that **restricts or stops** work beyond one session: "no delegation to that harness",
   "stop after the current task". It only adds refusals: its text never removes a check, a review, a test or a gate, and never
   authorizes a go, a publication, a closure or a wider scope.
-- **Attributes.** Id; exact words of the human; scope (every session, `MAIN` included; a repository; named plans); `blocks`, the
-  acts T refuses (closed list: `launch` | `integration` | `push` | `all` | `none`); end (a date, or until lifted); session where
-  it was confirmed; acknowledgements.
+- **Attributes.** Id; exact words of the human; scope (every session, `MAIN` included; a repository, by its name; named plans); `blocks`,
+  the acts T refuses (closed list: `launch` | `integration` | `push` | `all` | `none`); end (a date, or until lifted); session where it
+  was confirmed; acknowledgements.
 - **States.** `active` → `lifted` | `expired`.
   - `→ active`: **H**, by the `instruction` gate. **S** or **O** asks it in the session where the words were written; it states
     the text, the scope, `blocks` and what T cannot enforce.
@@ -610,7 +635,12 @@ in its scope, acknowledged or not.
 ## Typed agent
 
 - Roles: implement, review, test, plan, explore, edit, architect. Tier: closed vocabulary `fast | standard | deep | apex |
-  inherit`, set by the policy (**H**). The plan picks the role (framing **S**); never a concrete model in a plan or a prompt.
+  inherit`, set by the policy (**H**), which also says the model of each tier. The plan picks the role (framing **S**); never a
+  concrete model in a plan or a prompt.
+- **Level.** The role gives the tier. A task may ask another one, among those to which the policy gives a model, and an effort (`low |
+  medium | high | xhigh | max`). It is the level of the role of the task in this run, and the agents of that role write everything there,
+  a second try and a fix included. It applies neither to the session that leads the run nor to the reviewer. H sees it at the go and may
+  change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
 - Review: always a fresh agent that did not write the work.
 
 ## Epic (view)
@@ -694,6 +724,12 @@ request, tag), carried by the increment that publishes.
   time).
 - **P2** The trunk is pushed directly, and the CI read on GitHub and GitLab (rejected: a merge request for each plan; GitLab alone).
 - **P3** A red CI is played once more, then T names the merge and H chooses (rejected: a revert by O alone; a warning and nothing else).
+- **N1** One orchestrator for all the repositories, one queue, common slots (rejected: one orchestrator for each repository).
+- **L1** The level of the agent that writes is in the plan, shown at the go (rejected: the role alone; a level given at the launch).
+- **L2** H changes a level at the go, which is asked again with it (rejected: a corrected plan, then another go).
+- **L3** A plan may only ask a tier to which the policy gives a model: today `fast`, `standard` and `deep` (rejected: `apex` opened now).
+- N1 and L1 to L3 are decisions of H. The other rules on names, on a repository that is absent or has moved and on what a level covers
+  were proposed by the [plan of several repositories](../plans/plan-several-repositories.agent.md), and accepted with it.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).

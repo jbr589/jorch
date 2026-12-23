@@ -11,6 +11,9 @@ It takes plans from the [queue](queue.md), starts a session for each and reads t
 their questions about the running of things, such as two jobs getting in each other's way. It works from what they
 report, not from their code.
 
+One orchestrator is enough for all your projects. Each project has a short name, and the plans of all of them wait in
+the same queue.
+
 Whoever holds the job can be reached at the address `S0`.
 
 ## Example

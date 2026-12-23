@@ -31,7 +31,7 @@ class.
 | F17 | "Can this session close?" counts the work of other sessions as its own. | Session: nothing in flight is computed on the session's worktree and branch only. | Another dirty branch does not change the result; an untracked file of the session does. | full |
 | F18 | A branch checkout in a shared checkout steals the HEAD of another session. | Guards: one owner per worktree, explicit target, ownership checked by T. | T refuses the managed mutation on a shared checkout before HEAD changes. Outside the tool, the hook alone guarantees nothing. | full |
 
-## Adversarial scenarios (A–W)
+## Adversarial scenarios (A–Z)
 
 Interrupted or concurrent acts, added by the adversarial review, then by the framing of each increment.
 
@@ -60,6 +60,9 @@ Interrupted or concurrent acts, added by the adversarial review, then by the fra
 | U | A session is killed outright, resumed, then closed. | The harness has recorded nothing for the first stretch, and counts again from the former amount. T knows when it resumed the session: no amount follows the last messages before that, so it says `at least`, with the tokens. The closure is the same. |
 | V | A small task proves larger than its brief while its run works. | S widens nothing: it reports `blocked`, with what it has found. Nothing is merged and the branch is kept. H chooses another brief, with a new go, or a framing. |
 | W | O writes a brief over while the question of its go shows. | The revision has changed: the answer given to the former text lapses and starts nothing. The question is asked again, with the new text. |
+| X | Two repositories have a plan of the same name and the same text; both gos are asked, one slot is free. | T keeps two gates, two plans and two gos, each with its repository. O launches the first by its full name; the other waits for the slot. A bare name is refused, with the two full ones: nothing starts in the wrong repository. |
+| Y | The folder of a repository is moved while one of its runs works, then another folder is given in its place. | The status tells H that it is gone; its plans wait, the others go on. A copy is refused while the former folder is there, and later when it lacks a merge, an authorized text, a checked commit or a worktree that jorch knows; no row changes. With the right one, rows and worktrees follow in one act, and the work not committed is still there. |
+| Z | H gives the go, then wants another level; the first question may still show, or the run may have started. | T keeps the level with each go, and the last go answered counts, for the next start of a harness. A run at work goes on as it is until then. A go withdrawn takes its level with it. |
 
 ## Remaining limits
 

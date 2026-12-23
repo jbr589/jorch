@@ -73,7 +73,7 @@ It carries out a plan and brings the finished work back into the shared code.
 
 ### `talk`
 
-It is a conversation with you, with no plan behind it.
+It is a conversation with you, with no plan behind it. Like a framing, it can be started with a stronger or a lighter model.
 
 ### `orchestrator`
 

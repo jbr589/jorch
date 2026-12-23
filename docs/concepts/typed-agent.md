@@ -20,6 +20,9 @@ So each agent has a **role**:
 Each role is matched to a **tier**, a level of model strength. The match is kept in one place in the project. Plans name
 roles and never a particular model, so they stay valid when models change.
 
+A task can ask for another tier than the usual one, or for more **effort**, the time a model spends thinking. You see it
+when you are asked for your go, and you can choose another. It changes who writes the work, not who reviews it.
+
 ## Example
 
 A parents' association has an app for its school fair. A plan adds a sign-up sheet for stall helpers.

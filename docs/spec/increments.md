@@ -40,9 +40,11 @@ increments, not their rank. The order follows what the human misses every day.
    conditions of its [plan](../plans/plan-release.agent.md).
 5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
 6. **Several repositories under one orchestrator**: one window, one queue and common slots. Launching, closing and queueing do it
-   already; the go of a plan or of a need of another repository is missing, and the sheet of O.
+   already, but only for a repository where an orchestrator was started once, and not for two plans of the same name. The go of a
+   plan or of a need of another repository is missing, and the sheet of O. In one version with item 7: see
+   [the detail](#several-repositories-and-the-level-of-a-plan-in-detail).
 7. **Tier and effort written in the plan**: they set the agent that writes the code, which keeps the tier of its role when nothing
-   is said; the model, where the role alone gives the tier, is to be amended. For a talk or a framing, an option at the launch sets the session.
+   is said. H sees it at the go. For a talk or a framing, an option at the launch sets the session.
 8. **Cost, taken out of 5b**: an estimate, duration and dollars, shown at the go, and the real figure beside it at the closure. The
    amount is the one that Claude Code gives, else the tokens; jorch keeps no price list. Shown, it blocks nothing.
 9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, T puts it on the trunk, H gives
@@ -681,6 +683,160 @@ The executable breakdown is in the [plan of the increment](../plans/plan-increme
 a whole, which then makes a small version of its own; the warnings on cycles and unknown prerequisites. In 4a nothing: it is the first
 cut already. Never cut: no merge without the yes of H to that commit when the plan asks for it, one run at a time for a plan, the tests
 of the earlier tasks at each merge, a finished task kept, the question of the go that says what will be done again.
+
+## Several repositories and the level of a plan in detail
+
+### One version, two halves
+
+| Half | What daily use gains | What stays as before |
+| --- | --- | --- |
+| **Repositories** (item 6) | One window for all the projects: O asks the go of a plan or of a need of any of them, and every text says which one it is about | Slots, order of the gos, one heavy work at a time: already common |
+| **Level** (item 7) | A hard task is written by a stronger agent, a simple one by a lighter one; H sees it at the go and changes it there with a word | The reviewer, and the session that leads the run |
+
+They make **one version**, after 4a and before the one of items 8 and 9. Neither needs the other, but both change the question of the go
+and the registry: together, the schema changes once and its readers are adapted once. The first half is built first. If the second slips,
+it leaves the version whole and makes the next one. What H has decided is listed in the
+[plan](../plans/plan-several-repositories.agent.md), "Decided by the human"; the other rules below were proposed there, and accepted with that plan.
+
+### Scope
+
+- **A repository has a name.** `jorch repo add <path> [--name <name>] [--trunk <branch>]`, by H, once for each; the name of its folder by
+  default, with a number when it is taken. It prints what a launch would miss there: trunk checked out, no `jorch.json`, harness not
+  approved. These are warnings; a trunk that does not exist is refused. `jorch start` adds its own repository, as before. `jorch repo
+  list` prints them.
+- **`<repository>:<plan>`.** T writes a plan so in every text as soon as there are two repositories, and reads it in every command. With
+  one, nothing changes on the screen. A bare name is accepted when one plan has it, and refused when two do (`ambiguous-plan`), whoever
+  asks: the refusal gives both full names. What stands before a `:` and is no repository is plain text; when nothing is found then, the
+  refusal lists the repositories.
+- **The go of a plan** of any repository: `jorch gate ask go <repository>:<plan file>`. A bare path works when one
+  trunk has it. While a repository with open work cannot be read, it is refused, since that one may have it too.
+- **The go of a need**: `--repo <name>`, and the question says in which repository the session will work. Without it, with several,
+  refused (`which-repository`). The same option for `jorch talk`, `jorch frame` and `jorch idea`; the field `repo` for an instruction whose
+  scope is `repo`. H may leave it out inside the folder of a repository, and a session at work has its own.
+- **What O starts has the permission mode of O**, in every repository. Today it is the one of the last orchestrator of that repository.
+- **A repository that moves**: `jorch repo move <name> <new path>`, by H. Sessions, plans, requests, notices and worktrees follow. `jorch
+  start` or `jorch repo add` in the new folder gives this command instead of adding it a second time.
+- **Status**: the repository of each session and of each plan, and one line for H as long as a repository that holds open work is gone,
+  has no trunk or is not approved. In JSON: `repos`, and `repo` on each session.
+- **The level of a task**: two optional fields beside `role`, `- tier: fast|standard|deep` and `- effort: low|medium|high|xhigh|max`. Without
+  them, the tier of the role, as today. A tier without a model in the policy is refused at the go (`plan-tier`).
+- **At the go**, a line says it: `Writes the work: implement, tier deep (opus today), effort high.` H wants another one: O asks again with
+  `--tier` or `--effort`, and the question says what it replaces.
+- **At the start**, T gives the harness a definition of the role of the task with that level. It holds for every agent of that role in the
+  run, and at each resume and reopening. The session has nothing to pass on; its sheet has fixes written by that role too.
+- **A talk or a framing**: `--tier` and `--effort` on `jorch talk`, `jorch frame` and the go of a need set the session itself, resumes
+  included.
+- **Out**: a prerequisite in another repository; slots or an order for each repository; one orchestrator for each; a plan that changes two
+  repositories; taking a repository out; an option for the orchestrator itself, or for the reviewer; `apex`, until H gives it a model in the
+  policy.
+
+### Full path
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H adds a second repository, once | H | the trunk exists; a name is found; what is missing is printed |
+| 2 | O asks the go of a plan of each; the two plans have the same name | H | two gates, each with its repository; the question names it, and the level |
+| 3 | H finds a level too high and says so; O asks again with another one | H | the question says what it replaces; the yes keeps the level with the go |
+| 4 | O launches both by their full names | O | the slots, common; trunk, `jorch.json` and prerequisites of each repository; the agent definition of the run |
+| 5 | Each run works, is checked, reviewed, merged on its own trunk | S | one heavy work at a time, whatever the repository |
+| 6 | One run asks the other a question | S | the request names the plan in full; the answer changes no scope |
+| 7 | O reads both reports and closes | O | as before |
+
+### Hard cases
+
+Each has one rule and one test, named by its criterion.
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| Two repositories have a plan of the same name, or two files with the same text | Two gates, two plans, two gos. A bare name is refused; it is never settled by the repository of the asker. Today the name always starts the one of the home of O. | 1, 2 |
+| Two folders have the same name | The second one gets `-2`, by `repo add`, by `start` and at the upgrade; H may give another name. Only a name asked with `--name` is refused when it is taken (`name-taken`). | 3 |
+| H gives a repository another name while a session is at work there | The rows follow, since they hold the path. A text already given shows the former name, which is then unknown: the refusal lists the names. | 3 |
+| The folder has moved | One line for H; its plans wait and the others go on. `repo move` repairs the worktrees too. A session at work there cannot use git until then; its files stay. | 4 |
+| The new path is a copy, an old copy, a clone or another repository | T knows a repository by its first commit, noted when it is added. Refused `not-moved` while the former folder holds it. Refused `other-repository` when the new one does not, when it does not know a worktree that is still there, or when it lacks a commit or a text that jorch knows: a merge, the text of a go not done yet and, for each session whose work jorch has not taken away, its base and the commits checked or to be merged. No row changes. This check blocks because it protects work. A commit that jorch has never seen cannot be missed; its files stay in the worktree. | 4 |
+| The right folder lacks a commit, because it was undone or amended there and git has cleaned it up | The refusal names each one, and H confirms them: `--without <commit>`. The same when H has removed the kept work of a session by hand. Never the first commit, nor a worktree. | 4 |
+| Something else is now at the former place: a link, another repository | It does not count as the former folder. A clone of the same repository does: H puts it elsewhere first. | 4 |
+| Two repositories have the same first commit: a fork, a clone kept on purpose | `repo add` takes both. While one is gone, adding the other asks `--name`, and `repo move` to it passes only if it holds everything above. | 4 |
+| H starts an orchestrator in the new folder first | Refused (`moved`), with the command to type, when the folder holds the first commit of a repository that is gone: two rows would leave the work open under the former one out of reach. `repo add` with `--name` says that it is another repository. | 4 |
+| H has only an old copy left | It is added under another name. What was open under the former name is abandoned; the worktrees are kept. | 4 |
+| The folder of `MAIN` itself has moved | The same command. `MAIN` is then started again, since the harness keeps its conversations by folder. | 4 |
+| A repository is not approved in the harness | Only H can approve it, by one start of the harness there. Its plans wait with `not-trusted`, take no slot and use no attempt. | 5 |
+| A repository without `jorch.json`, or without `documents` | Its plans wait, or its framing is refused, as today, and the text names the repository. | 5 |
+| Another trunk, other tests, another preparation | Read in each repository at each use. The first message of a session names its trunk. A trunk may change while runs of **other** repositories are at work. | 6 |
+| A run asks something of a run of another repository | It names the plan in full. Its `--object` may be a file of the other one, `<repository>:<file>`, read on that trunk. No live run there: the request goes to `MAIN`. | 7 |
+| A plan needs a plan of another repository | `requires` cannot say it. H gives the second go once the first plan is done. | 7 |
+| Handover of `MAIN` with work in several repositories | The incoming session is started in the same folder and reads the same status, which holds all of them. A go given and not used passes on, whatever its repository. | 8 |
+| The level asked has no model any more at the launch | The plan waits, with the reason, and H is told. | 10 |
+| H changes the level after the start | A new go on the same revision; the run at work keeps its level until its next resume. | 11 |
+| The harness does not know that effort for that model | It takes the nearest lower one, by its documentation. T does not check it. | 12 |
+| A setting of the repository or of H gives the harness an effort by a variable | It wins over the definition, by the documentation of the harness. The question of the go says so when it finds one in the settings of the trunk or of H; it blocks nothing. | 10 |
+| The session passes a model to its agent all the same | The harness obeys. The sheet forbids it; T does not see it. The real model can be read in what the harness records. | 12 |
+
+### Exit criteria
+
+Criteria 1 to 11 are tests in CI with the fake harness, as in the former increments.
+
+1. **Nominal path** 1 → 7 scripted, with two plans of the same name and the same text ⇒ two gates, two gos, two merges, each on its own
+   trunk; no text of T names a plan without its repository; with one repository, the texts are those of before but for the line of the
+   level and the first message of MAIN, of a talk and of a framing.
+2. **Names** (scenario X): a bare plan or path that two repositories have ⇒ refused with both full names, in `launch`, `gate ask`,
+   `gate withdraw`, `gate list`, `note`, `request`, `decide` and `instruct`; one that a single repository has ⇒ accepted; an unknown repository
+   ⇒ refused, with the list of those known; a text with a colon in a subject or an object ⇒ taken as it is.
+3. **Adding**: by H only; without a trunk ⇒ refused; without `jorch.json`, or not approved ⇒ added, with a warning; twice ⇒ the same row; a
+   second folder of the same name ⇒ `-2`, a name asked and taken ⇒ refused; name changed during a run ⇒ the run ends as usual. A repository
+   just added, where no orchestrator was ever started: go, launch, merge, closure, talk.
+4. **Moved** (scenario Y): during a run with a checked commit and files not committed ⇒ in `status`, its plans wait, a plan of another
+   repository starts; given a copy, a copy made before the commit, a clone, another repository ⇒ refused, registry unchanged, and the same
+   for a commit checked red and for a run abandoned with its worktree kept; an unrelated repository that has the same text of a queued
+   plan ⇒ refused; a merge undone and cleaned up ⇒ refused, then accepted with `--without`; a link or another repository at the former
+   place ⇒ accepted; an unrelated folder ⇒ `start` and `add` as usual; `start` in the new folder ⇒ refused with the command; the right one
+   ⇒ the run is checked, merged and closed, and the former path is in no column that jorch reads, the log and the texts already given left
+   aside; a move killed half-way, then given again ⇒ the same end.
+5. **Not ready**: not approved, `jorch.json` missing or wrong, trunk missing ⇒ each makes its own plans wait, and O is told once of each
+   plan; no slot taken, no attempt used; repaired ⇒ named by `slot-free`.
+6. **Own rules**: two repositories with another trunk, another `test.command` and another `prepare` ⇒ each merge plays its own; the trunk
+   of one changed during a run of the other ⇒ accepted.
+7. **Between two**: a request, its answer and a note from one run to the other; `--object` of the other repository, whose file changes ⇒
+   `lapsed`; an instruction on one repository ⇒ the other one starts, merges and is told nothing.
+8. **Handover**: `MAIN` relieved with a run and an unused go in each repository, two of the plans having the same name ⇒ the new holder
+   launches and closes all of them.
+9. **Needs and ideas**: go of a need without a repository ⇒ refused when there are several; with one ⇒ question, session and worktree
+   in that one; the same need asked for two repositories ⇒ two gates; an idea ⇒ its file on the right trunk.
+10. **Level of a plan**: tier, effort, both, none ⇒ the line of the question and the definition given to the harness; unknown word, or a
+    tier without a model ⇒ refused at the go; model of the tier changed in the policy ⇒ the next start has the new one; a plan without
+    these fields ⇒ same revision, same definition as before; an effort set by a variable in the settings ⇒ said in the question.
+11. **Level at the go** (scenario Z): another level asked ⇒ the question says what it replaces, the text and the revision do not change,
+    launch and resume have it; go withdrawn, then given without a level ⇒ the one of the plan again; a level for a talk ⇒ on its session,
+    at the start, at a resume and at a reopening.
+12. **Host check** on a workstation, with the real harness and a small model, replayed on the released version: two repositories, one
+    window; a run whose plan asks another tier and an effort ⇒ what the harness records for the agent that wrote holds **that** model and
+    **that** effort, before and after a resume; a talk started with a level, then resumed. If the harness does not obey the definition, the
+    second half is not released.
+13. **Upgrade**: a registry of the version before, with two repositories, one plan `queued` and one `done` in each and a go used and not
+    used, is upgraded without losing a row; each repository has a name, two of the same folder name included.
+14. **Coverage table** published: scenarios X, Y and Z.
+15. **Size**: core files and total published; a mark, not a block: the size when the version starts, + 330 lines.
+16. **Real use**: one week with one window for two real repositories at least, a plan launched in each, one level changed at a go.
+
+### Tasks
+
+The executable breakdown is in the [plan](../plans/plan-several-repositories.agent.md).
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | Repositories: name, schema of the version, `jorch repo` | implement | 4a | criteria 3, 4, 13 |
+| T2 | The repository in the go, the launch, the queue, the status and the merge | implement | T1 | criteria 1, 2, 5, 6; 9 for the needs |
+| T3 | The repository in requests, notes, decisions, instructions and ideas | implement | T2 | criteria 7, 9; 2 for these acts |
+| T4 | Level: plan, go, start, talk and framing | implement | T3 | criteria 10, 11 |
+| T5 | Scenarios, handover, host check, coverage | test | T4 | criteria 1 to 14 |
+| T6 | Sheets, guide | edit | T4 | guide followed on a dry run |
+| T7 | Fresh review, release notes | review | T5, T6 | no open critical finding; criterion 15 |
+
+Before T1, one trial with the real harness settles whether it obeys the effort of a definition: if it does not, the second half leaves the
+version before anything of it is written.
+
+**If the version slips**, cut in this order, each cut recorded here: the level of a talk or a framing; `--object` on another repository;
+the whole second half, which then makes the next version. Never cut: a bare name that two plans have is refused, the question of the go
+names its repository, a folder that is not the same repository is refused, the level that H has seen is the one that runs.
 
 ## Cost and small task in detail
 
