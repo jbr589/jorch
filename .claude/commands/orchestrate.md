@@ -43,7 +43,8 @@ starts one session.
 
 A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. It comes on the error stream after any `jorch`
 command, or wakes you. Never start `jorch wait` yourself: the harness does. Do what `Next:` says, then run `jorch ack <n>`, unless the act
-has closed it already. Never acknowledge what you have not done. Then end your turn.
+has closed it already. Never acknowledge what you have not done. Then end your turn. `jorch status` also shows notices
+`addressed to the human`: only they close those, never you.
 
 | Notice | What to do |
 | --- | --- |

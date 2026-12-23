@@ -7,7 +7,8 @@ The queue is the list of plans that have your go and wait to start.
 You can approve more work than can run at once. The queue holds it, so that you do not have to remember what to start
 next or watch for a free moment.
 
-Each place where work can run is called a **slot**. The plans in the queue have a **priority**, an order in which they
+Each place where work can run is called a **slot**. A plan that waits because every slot is taken is not late.
+A start that fails because the agent's program is missing, for instance during its update, is not counted against your go. The plans in the queue have a **priority**, an order in which they
 are meant to start. Some limits are firm, and others are warnings that ask for a second look. One such warning concerns
 your **quota**, the amount of use your subscription allows.
 

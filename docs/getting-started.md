@@ -331,6 +331,7 @@ ask you, and `integrate` keeps a trace of a request that it refused.
 | `not-trusted` | run `claude` once in the main checkout, and accept |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, or if you want a fresh one, add `--replace` to `jorch start` |
+| `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again |
 | the machine has restarted | start the orchestrator again with `--replace`. It finds the sessions `interrupted`, and resumes them with their files |
 | `waiting` in `jorch status` | a question is open in the window of that session |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on` |

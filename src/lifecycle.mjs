@@ -5,7 +5,7 @@ import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mj
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
 import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
-import { observe } from './pending.mjs';
+import { CLOSES, observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { currentReport, declared } from './report.mjs';
 
@@ -224,14 +224,14 @@ async function facts(registry, row, human) {
   const session = looked(registry, row, dialogWaits);
   const observed = observedState(registry, session);
   const dialog = observed === 'waiting' && asks(session) && JSON.parse(row.dialog);
-  if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since });
+  if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since, closes: null });
   const gated = () => registry.get("SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked'", address).at;
   const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
   const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener) };
   const gone = type === 'orchestrator' && ['interrupted', 'failed-start'].includes(observed);
   const text = `the orchestrator is gone: jorch start ${repo} --permission-mode ${mode} --replace`;
-  if (gone) human.push({ kind: 'orchestrator', about: address, text, since: null });
+  if (gone) human.push({ kind: 'orchestrator', about: address, text, since: null, closes: null });
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
   const run = plan ? { plan: plan.name, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling } : null;
@@ -261,11 +261,11 @@ export async function status(words, { json } = {}) {
   const problems = await releaseFailed(registry);
   observe(registry); // before the reading, which shows what is due now
   const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
-    'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text FROM gate WHERE state = 'asked'
-    UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text FROM notice
+    'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text, NULL AS closes
+    FROM gate WHERE state = 'asked' UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text, ${CLOSES} FROM notice
     WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')
     UNION ALL SELECT 'orchestrator', address, NULL, 'the orchestrator is gone: jorch start ' || repo || ' --permission-mode '
-      || permission_mode || ' --replace' FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
+      || permission_mode || ' --replace', NULL FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
       AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
   const rows = registry.all(`SELECT session.*, EXISTS (SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = address
     AND handled = 0) AS failed FROM session LEFT JOIN worktree ON session = address
@@ -275,7 +275,8 @@ export async function status(words, { json } = {}) {
   const plans = registry.all("SELECT name, 'jorch launch ' || name AS next FROM plan WHERE state = 'queued' ORDER BY id");
   if (json) return JSON.stringify({ human, sessions, plans, problems });
   return [
-    ...human.map(({ about, text, since }) => `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}`),
+    ...human.map(({ about, text, since, closes }) =>
+      `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
     ...sessions.flatMap(shown), ...plans.map(({ name, next }) => `plan ${name} has its go and waits: ${next}`), ...problems,
   ].join('\n') || 'no session is open';
 }

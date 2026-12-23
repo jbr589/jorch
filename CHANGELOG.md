@@ -9,8 +9,18 @@
 - **What a session declares is no anomaly.** Deviations and open points are shown in full to the orchestrator with the report, which
   is `OK` and closes without `jorch ack`; `jorch close` prints them again. A review with findings, a
   file outside the scope, an answer without proof and a verdict other than `done` still make it an `ANOMALY`.
-- **The ceiling of the core is a warning.** `scripts/core-size.mjs` prints it and fails nothing. The core is 3,104 lines, for a
+- **The ceiling of the core is a warning.** `scripts/core-size.mjs` prints it and fails nothing. The core is 3,200 lines, for a
   ceiling of 3,000.
+- **A go given in advance is not late.** While another run is live, nobody could launch it, and the human was told that the
+  orchestrator was late. The delay now starts when that run is closed.
+- **A run that is closed is no longer told as interrupted.** `jorch close` stops the agent first, and the orchestrator was told in
+  between that the session "no longer runs". An agent that dies before its work is over is told as
+  before, and one whose closure does not come is told after 10 minutes.
+- **A notice says whose it is.** `jorch status` tells to whom each notice that it shows is addressed and what closes it, and `jorch ack`
+  refuses the notice of another with `not-yours`, where it said `unknown-notice`.
+- **A failed start says why.** `start-failed` gives the exit code of the agent and the last lines of its window, or the error of its
+  launch. When the command of the agent is missing, as during its update, the window tries again for 10 seconds; if it is still
+  missing, the start fails without using an attempt of the go.
 - A program that reads the registry: a gate may be `asked` with an `answer` for a moment, the event `gate-answer` says
   `answered` where it said `decided`, and `gate-unproven` is a new kind of notice.
 

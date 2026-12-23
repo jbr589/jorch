@@ -30,12 +30,14 @@ export function preflight(repo, permissionMode) {
 
 export function open(registry, session, { cwd, prompt }) {
   const group = { FAKE_GROUP: `${groupName(registry, session)}@${registry.dir}` };
-  const command = [process.execPath, SELF, 'harness', session.harness_id ?? '', prompt];
+  const command = [options(registry.dir).command ?? process.execPath, SELF, 'harness', session.harness_id ?? '', prompt];
   const file = launchFile(registry, session, { cwd, command, env: group });
   const args = [SELF, 'window', file, registry.dir];
   spawn(process.execPath, args, { cwd: '/', detached: true, stdio: 'ignore', env: cleanEnv(group) }).unref();
   return 'no window to look at';
 }
+
+export { takeFailure } from '../../src/runner/tmux.mjs';
 
 // The tmux of the fake: it only says what it would show.
 export const show = (registry, session) => console.log(`window of ${session.address}-${session.attempt}`);
@@ -94,7 +96,7 @@ export function useFake(t, state) {
     // Replaces the options, read when they are needed; `set({})` goes back to a harness that starts at once.
     // `claimDelay` (ms) or `hold` (until it is no longer set): before the window claims. `startDelay` (ms): before the harness
     // reports its start. `start`: `silent` never reports it, `die` ends at once. `preflight`: the code of a refusal.
-    // `stuck`: the address whose group does not stop.
+    // `stuck`: the address whose group does not stop. `command`: what the window runs in the place of node.
     // Renamed into place: a window that waits reads the file all the time, and would die on one half written.
     set(values) {
       writeFileSync(join(dir, 'options.new'), JSON.stringify(values));

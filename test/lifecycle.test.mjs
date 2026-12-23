@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { DELIVERY_DELAY } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { holds, identity } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
+import { evaluate } from '../src/pending.mjs';
 import { KEPT, NOTHING, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
@@ -675,17 +677,93 @@ test('git itself killed in the middle of the removal: the next closure ends it, 
   }
 });
 
-test('while a closure runs, a wait may tell the session interrupted: this is over once it is closed', async (t) => {
+test('a run stopped by its closure is not told as interrupted, whether its report or the human closes it', async (t) => {
+  for (const human of [false, true]) {
+    const project = setUp(t);
+    const { O, S } = project;
+    if (human) { // blocked: only their answer closes it
+      await project.launch();
+      await project.report(BLOCKED);
+      await S.endTurn();
+      await project.agree();
+    } else await project.finished();
+    project.fixture("UPDATE session SET deaf_since = 1 WHERE address = 'S2'"); // idle for long without a wait
+    const closing = O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
+    await paused(closing);
+    assert.equal(project.seen(), 'interrupted');
+    ok(await O('status'));
+    closing.child.kill('SIGCONT');
+    ok(await closing);
+    assert.deepEqual(project.notices('interrupted'), []);
+  }
+});
+
+test('a run whose closure never comes: the death of its harness is told once the delivery delay has passed', async (t) => {
+  for (const waits of [false, true]) { // its `jorch wait` may outlive it
+    const project = setUp(t);
+    await project.finished();
+    await project.S.die();
+    await until('the end of the harness', () => project.seen() === 'interrupted');
+    project.fixture("UPDATE session SET listener = ? WHERE address = ?", identity(), 'S1');
+    project.fixture('UPDATE notice SET handled = 1'); // the report was read: nothing else would tell
+    if (waits) project.fixture("UPDATE session SET listener = ? WHERE address = 'S2'", identity());
+    const events = () => project.one('SELECT count(*) AS n FROM event').n;
+    const now = Date.now();
+    evaluate(project.registry, now);
+    const seen = events();
+    evaluate(project.registry, now + 1000);
+    evaluate(project.registry, now + DELIVERY_DELAY - 1);
+    assert.deepEqual([project.notices('interrupted'), events()], [[], seen]);
+    evaluate(project.registry, now + DELIVERY_DELAY);
+    assert.match(project.notices('interrupted')[0].text, /Next: jorch close S2, /);
+    project.fixture('UPDATE notice SET handled = 1');
+    evaluate(project.registry, now + DELIVERY_DELAY + 1000);
+    assert.equal(events(), seen + 1, 'told once, and nothing more is written');
+  }
+});
+
+test('a choice still open does not make a closure that the human agrees to look like an interruption', async (t) => {
   const project = setUp(t);
-  const { O } = project;
+  const { O, S } = project;
   await project.finished();
-  project.fixture('UPDATE notice SET handled = 1');
+  const file = join(project.root, 'choice.json');
+  const options = ['Red', 'Blue'].map((label) => ({ label, description: 'x' }));
+  writeFileSync(file, JSON.stringify({ about: 'S2', subject: 'colour', question: 'Which?', options }));
+  ok(await S.jorch('gate', 'ask', 'arbitration', '--file', file));
+  await project.agree();
   const closing = O('close', 'S2', { POINT: 'stopped:SIGSTOP' });
   await paused(closing);
-  assert.match(ok(await O('wait')).stdout, /interrupted S2/);
+  ok(await O('status'));
   closing.child.kill('SIGCONT');
   ok(await closing);
-  assert.deepEqual(project.notices('interrupted').map(({ handled }) => handled), [1]);
+  assert.deepEqual(project.notices('interrupted'), []);
+});
+
+test('a harness that dies before the end of its work is told, even with a done report', async (t) => {
+  const cases = {
+    'at work, no report': (project) => project.launch(),
+    'reported, its turn not over': async (project) => (await project.finished(), project.S.type('go on', { origin: 'peer' })),
+    'a report that has to be read': async (project) => (await project.finished(), project.fixture('UPDATE report SET acknowledged = 0')),
+    'its closure question open': async (project) => {
+      await project.finished();
+      ok(await project.S.jorch('gate', 'ask', 'closure'));
+      await project.S.endTurn();
+    },
+    'told to ask its closure question': async (project) => {
+      await project.finished();
+      await project.S.type('fine');
+      await project.S.endTurn();
+      refused(await project.O('close', 'S2'), 'closure-needed');
+    },
+  };
+  await Promise.all(Object.entries(cases).map(async ([what, reach]) => {
+    const project = setUp(t);
+    await reach(project);
+    await project.S.die();
+    await until('the end of the harness', () => project.seen() === 'interrupted');
+    ok(await project.O('status'));
+    assert.deepEqual(project.notices('interrupted').map(({ object, handled }) => [object, handled]), [['S2', 0]], what);
+  }));
 });
 
 test('a session resumed or abandoned while it is being closed is not closed', async (t) => {
@@ -824,6 +902,26 @@ test('two resumes at the same time: one harness, one refusal, and nobody is told
   assert.deepEqual(results.map(({ code }) => code).sort(), [0, 3]);
   assert.deepEqual(fake.runs().map(({ attempt }) => attempt), [1, 2]);
   assert.deepEqual([project.plan().attempts, project.notices('interrupted')], [2, []]);
+});
+
+test('a resume whose command is missing uses no attempt of the go, and the session stays interrupted', async (t) => {
+  const project = setUp(t);
+  await project.launch();
+  await project.S.die();
+  await until('the end of the harness', () => project.seen() === 'interrupted');
+  project.fake.set({ command: join(project.root, 'none') });
+  refused(await project.O('resume', 'S2'), 'start-failed', /ENOENT, tried for 10 seconds\. No attempt of the go is used/);
+  assert.deepEqual([project.plan().attempts, project.seen(), existsSync(project.path())], [1, 'interrupted', true]);
+  // Its launcher killed, the reason is read by nobody, and the next start removes it.
+  const resume = project.O('resume', 'S2');
+  await until('the claim', () => project.session().attempt === 3 && project.session().process);
+  resume.child.kill('SIGKILL');
+  const failure = join(project.state, 'out', 'S2', 'failure.txt');
+  await until('the reason', () => existsSync(failure));
+  await until('the end of the window', () => project.seen() === 'interrupted');
+  project.fake.set({});
+  ok(await project.O('resume', 'S2'));
+  assert.deepEqual([project.plan().attempts, existsSync(failure)], [2, false]);
 });
 
 test('a resume killed before the claim, silent, or killed after the claim: interrupted again, nothing lost', async (t) => {

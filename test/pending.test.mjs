@@ -213,6 +213,48 @@ test('the orchestrator dead for a day: one signal for the human', (t) => {
   assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
 });
 
+test('a go that waits for the slot of a live run is not late; its delay starts once that run is closed', (t) => {
+  const made = setUp(t);
+  const go = (id, plan, target) => {
+    made.fixture(`INSERT INTO gate (id, session, type, plan, target, question, options, state, decision)
+      VALUES (?, 'S1', 'go', ?, ?, 'q', '[]', 'decided', 'go')`, id, plan, target);
+    seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', `G${id}`, 'go', 'launch it'));
+  };
+  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'q', 'q.md', 'queued')", made.repo);
+  go(1, 2, 'q');
+  made.pass(S);
+  made.look();
+  assert.deepEqual(made.signals(), [], 'S2 holds the slot');
+  made.fixture("UPDATE plan SET state = 'done' WHERE id = 1");
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  const { closed_at: free } = made.one("SELECT closed_at FROM session WHERE address = 'S2'");
+  made.look(free + D - 1);
+  assert.deepEqual(made.signals(), []);
+  made.look(free + D);
+  assert.deepEqual(made.signals(), [['H', 'S1', 0]], 'the slot is free, and nothing was launched');
+  // Another run takes the slot: the signal is over, and comes back once the slot is free again.
+  made.fixture("UPDATE session SET state = 'active', closed_at = NULL WHERE address = 'S2'");
+  made.fixture('UPDATE run SET live = 1');
+  made.look();
+  made.look(); // what is over is seen at the next look
+  assert.deepEqual(made.signals(), [['H', 'S1', 1]]);
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  made.look(Date.now() + D);
+  assert.deepEqual(made.signals(), [['H', 'S1', 1], ['H', 'S1', 0]]);
+});
+
+test('during a run, what the orchestrator can do is late as before: the go of a talk, a go already used', (t) => {
+  for (const [plan, state] of [[null, 'queued'], [1, 'running']]) {
+    const made = setUp(t);
+    made.fixture(`INSERT INTO gate (session, type, plan, target, question, options, state, decision)
+      VALUES ('S1', 'go', ?, 'x', 'q', '[]', 'decided', 'go')`, plan);
+    seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', 'G1', 'go', 'do it'));
+    made.pass(D);
+    made.look();
+    assert.deepEqual(made.signals(), [['H', 'S1', 0]], state);
+  }
+});
+
 test('a report marked by an orchestrator killed later in that turn: one signal for the human, after its last sign', async (t) => {
   const made = setUp(t);
   await made.hook('S1', 'UserPromptSubmit');

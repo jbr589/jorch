@@ -42,7 +42,7 @@ address of a session. A refused act usually leaves none.
 | `opening` | the folder is ready, the window is about to open |
 | `claim` | the window takes the start over, just before it runs the agent |
 | `release` | a start is looked at for its removal; `detail.failed` says whether it had failed |
-| `released` | a failed start is over: what it had created is removed, or kept when it cannot be |
+| `released` | a failed start is over: what it had created is removed, or kept when it cannot be. `detail.uncounted` is there when the command of the agent was missing: true if the go of a run got its attempt back |
 | `close` | a session is closed |
 | `removing` | its worktree is being removed: the session is reserved for it, as long as the process that removes it lives |
 | `removed` | its worktree and its branch are removed |
@@ -92,9 +92,9 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator | a turn of a run ended on an error of the model, or was stopped by the human |
-| `interrupted` | orchestrator | the agent of a session is gone |
+| `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay |
 | `failed-start` | orchestrator | a start was cut before its agent had started |
-| `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long |
+| `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long. A go that waits for the end of a live run is not late: its delay starts at the closure of that run |
 | `gate-unanswered` | the session that asked | a turn has ended on an open gate, or a hook has answered it: it is to be asked again |
 | `gate-unproven` | human | an answer is counted, and nothing in the conversation proves who gave it |
 | `gate-waiting` | human | a gate has waited for the silence delay |
@@ -107,7 +107,7 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 
 | Key | Content |
 | --- | --- |
-| `human` | what waits for the human: `{ kind, about, text, since }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question) or `orchestrator` (to be started again); `about` is a session, or the object of the notice |
+| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question) or `orchestrator` (to be started again); `about` is a session, or the object of the notice; `closes`, of a notice only, says to whom it is addressed and what closes it |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
 | `plans` | the plans that have their go and wait for a launch: `{ name, next }` |
 | `problems` | the failed starts that could not be released, each with its reason |

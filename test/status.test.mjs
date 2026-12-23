@@ -188,7 +188,8 @@ test('status: what waits for the human first, then the sessions and the plans th
   const shown = await made.status();
   const lines = [
     'waits for you, S3: G1 \\(closure\\) waits for your answer since \\S+Z',
-    'waits for you, G1: notice 1: G1 waits since \\S+Z',
+    'waits for you, G1: notice 1: G1 waits since \\S+Z, addressed to the human, who closes it with jorch ack 1 in a terminal, '
+      + 'unless its cause ends first',
     'waits for you, S1: the orchestrator is gone: jorch start \\S+ --permission-mode manual --replace',
     'S1 ORCHESTRATOR: active, interrupted',
     'S2 RUN: active',
@@ -210,6 +211,32 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
   assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q' }], []]);
+});
+
+test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {
+  const made = setUp(t);
+  made.set('hooks', 2, 'S1');
+  const add = 'INSERT INTO notice (recipient, kind, object, text) VALUES (?, ?, ?, ?)';
+  made.fixture(add, 'H', 'gate-unproven', 'G1', 'no proof\nNext: look');
+  made.fixture(add, 'S0', 'turn-failed', 'S2', 'S2 failed\nNext: tell the human');
+  const ack = (id, env = {}) => made.jorch(['ack', id], { env: { ...made.fake.env, ...env } });
+  const S1 = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const human = 'addressed to the human, who closes it with jorch ack 1 in a terminal';
+  const shown = await made.status();
+  assert.match(shown, new RegExp(`^waits for you, G1: notice 1: no proof since \\S+Z, ${human}$`, 'm'));
+  assert.match(shown, /^waits for you, S2: notice 2: S2 failed since \S+Z, addressed to the orchestrator, who closes it with jorch ack 2, unless its cause/m);
+  assert.equal(JSON.parse(await made.status('--json')).human[0].closes, human);
+
+  const first = (result) => [result.code, result.stderr.split('\n')[0]];
+  assert.deepEqual(first(await ack('1', S1)), [3, `refused: not-yours: notice 1 is ${human}`]);
+  assert.match(first(await ack('2'))[1], /^refused: not-yours: notice 2 is addressed to the orchestrator, /);
+  assert.deepEqual(first(await ack('9', S1)), [3, 'refused: unknown-notice: there is no notice 9']);
+  const open = () => made.registry.all('SELECT id FROM notice WHERE handled = 0 AND id < 3').map(({ id }) => id);
+  assert.deepEqual(open(), [1, 2]);
+  assert.equal((await ack('1')).code, 0);
+  assert.equal((await ack('2', S1)).code, 0);
+  assert.deepEqual(open(), []);
+  assert.match(first(await ack('1', S1))[1], /^refused: not-yours: notice 1 is addressed to the human, and is closed$/);
 });
 
 test('show attaches the window of an open session, and of no other', async (t) => {

@@ -398,9 +398,9 @@ test('a notice is given once, each to its recipient, and again to the new holder
   assert.match(ok(await ends(made.O('wait'))), /^notice 2: gate-decided G1\nfirst\n[^]*\n\nnotice 3: gate-decided G2\n/);
   await silent(made.O('wait'));
   assert.match(ok(await ends(made.S('wait'))), /^notice 1: sent-back S2\nfor the run\nNext: do it\n\nOnce this is done: jorch ack 1\n$/);
-  refused(await made.S('ack', '2'), 'unknown-notice');
+  refused(await made.S('ack', '2'), 'not-yours');
   refused(await made.O('ack', '9'), 'unknown-notice');
-  refused(await made.H('ack', '2'), 'unknown-notice');
+  refused(await made.H('ack', '2'), 'not-yours');
   assert.equal(ok(await made.O('ack', '2')), 'notice 2 is closed\n');
   assert.equal(made.one('SELECT handled FROM notice WHERE id = 2').handled, 1);
 

@@ -60,16 +60,28 @@ export function take(registry, actor, now = Date.now()) {
 const shown = ({ id, kind, object, text }) => `notice ${id}: ${kind} ${object}\n${text}\n\nOnce this is done: jorch ack ${id}`;
 export const render = (items) => items.map(shown).join('\n\n');
 
+// Its work is over and only its closure is left, which stops the harness before it writes `closed`. What the session still has to
+// ask needs the harness.
+const SETTLED = `(state = 'reported' AND turn = 0
+  AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'closure-needed' AND object = address AND handled = 0)
+  AND (EXISTS (SELECT 1 FROM gate WHERE session = address AND type = 'closure' AND decision = 'close' AND executed = 0)
+    OR EXISTS (SELECT 1 FROM run JOIN plan ON plan.id = plan WHERE session = address AND live = 1 AND plan.state = 'done')
+    AND EXISTS (SELECT 1 FROM report WHERE session = address AND stale = 0 AND verdict = 'done' AND acknowledged = 1)
+    AND NOT EXISTS (SELECT 1 FROM gate WHERE session = address AND gate.state = 'asked'))) AS settled`;
+
 // What nobody else can write: the harness of a session is gone, or its start was lost. Once per attempt, and once for a
-// start, whose release changes the number. A run without a go cannot be acted on: the next go says to resume.
-function unseen(tx) {
-  const sql = `SELECT session.*, plan.name AS plan, plan.state = 'done' AS over FROM session
+// start, whose release changes the number. A run without a go cannot be acted on: the next go says to resume. A settled session
+// has no reservation: its `deadline` is the one of its closure, set when its end is first seen, and it is told after that only.
+function unseen(tx, now) {
+  const sql = `SELECT session.*, plan.name AS plan, plan.state = 'done' AS over FROM (SELECT *, ${SETTLED} FROM session) AS session
     LEFT JOIN run ON session = address AND live = 1 LEFT JOIN plan ON plan.id = run.plan
     WHERE type <> 'orchestrator' AND session.state <> 'closed' AND (run.id IS NULL OR plan.state IN ('running', 'done'))`;
   return tx.all(sql).flatMap((session) => {
     const { address, attempt, plan, over } = session;
     const kind = observedState(tx, session);
     if (!['interrupted', 'failed-start'].includes(kind)) return [];
+    const wait = (own) => own.run('UPDATE session SET deadline = ? WHERE address = ?', now + DELIVERY_DELAY, address);
+    if (session.settled && !(now >= (session.deadline ?? Infinity))) return session.deadline ? [] : [wait];
     const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
     if (tx.get(told, kind, address, attempt)) return [];
     const stuck = `the human runs jorch abandon ${address}`;
@@ -84,17 +96,27 @@ function unseen(tx) {
 // Whose item it is: for `S0`, whoever holds the lease now.
 const ADDRESS = "iif(recipient = 'S0', ifnull((SELECT session FROM lease WHERE state = 'active'), 'S0'), recipient)";
 
-// One signal at a time for a session, whatever the number of its late items.
+// The item of a go whose plan still waits for its launch.
+const TO_LAUNCH = `kind = 'gate-decided' AND object IN (SELECT 'G' || gate.id FROM gate JOIN plan ON plan.id = plan
+  WHERE type = 'go' AND decision = 'go' AND plan.state = 'queued')`;
+
+// One signal at a time for a session, whatever the number of its late items. A go cannot be launched while a run is live: its
+// delay starts once that run is closed.
 function late(tx, now) {
-  const items = tx.all(`SELECT *, ${ADDRESS} AS address FROM notice WHERE handled = 0 AND signalled = 0 AND recipient <> 'H'`);
-  const overdue = items.filter((item) => due(item, sessionOf(tx, item.address), now).includes('signal'));
-  return overdue.map(({ id, recipient, address, kind, object }) => (own) => {
+  const items = tx.all(`SELECT *, ${ADDRESS} AS address, ${TO_LAUNCH} AS launch FROM notice WHERE handled = 0 AND recipient <> 'H'`);
+  const slot = tx.get('SELECT max(live) AS taken, max(closed_at) AS freed FROM run JOIN session ON address = session');
+  const held = slot.taken || now < slot.freed + DELIVERY_DELAY;
+  const overdue = items.filter((item) => !(item.launch && held) && due(item, sessionOf(tx, item.address), now).includes('signal'));
+  // Signalled before a run took the slot, it is late no more: `over` closes the signal, which can come back.
+  const back = items.filter((item) => item.launch && item.signalled && slot.taken);
+  const reset = back.map(({ id }) => (own) => own.run('UPDATE notice SET signalled = 0 WHERE id = ?', id));
+  return [...reset, ...overdue.map(({ id, recipient, address, kind, object }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
     if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND handled = 0", address)) return;
     const main = recipient === 'S0' || own.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address);
     const next = `tell the human what jorch status says of ${address}`;
     notify(own, main ? 'H' : 'S0', 'late', address, `${address} is late: ${kind} ${object} has waited too long for it`, next);
-  });
+  })];
 }
 
 // A gate that nobody answers is shown to the human, once.
@@ -181,13 +203,21 @@ export function observe(registry) {
   tryOr(() => evaluate(registry));
 }
 
+// Whose item it is, and what closes it: `over` ends the kinds of the list.
+export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the human' WHEN 'S0' THEN 'the orchestrator' ELSE recipient END
+  || iif(handled, ', and is closed', ', who closes it with jorch ack ' || id || iif(recipient = 'H', ' in a terminal', '')
+  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting'),
+    ', unless its cause ends first', ''))`;
+
 // Closes an item of the caller.
 export function acknowledge(registry, actor, id) {
   const address = actor.session ?? 'H';
   registry.write(actor, 'handled', (tx, event) => {
     event.object = String(id);
     const { changes } = tx.run(`UPDATE notice SET handled = 1 WHERE id = ? AND ${MINE}`, id, address, address);
-    if (!changes) refuse('unknown-notice', `${address} has no notice ${id}`);
+    if (changes) return;
+    const { closes } = tx.get(`SELECT ${CLOSES} AS closes FROM notice WHERE id = ?`, id) ?? {};
+    refuse(closes ? 'not-yours' : 'unknown-notice', closes ? `notice ${id} is ${closes}` : `there is no notice ${id}`);
   });
 }
 

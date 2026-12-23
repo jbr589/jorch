@@ -1,11 +1,13 @@
 // The window of a harness, on a tmux server of the registry. Nothing here sends keys: the harness would take them for the human.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { cleanEnv, refuse } from '../config.mjs';
+import { cleanEnv, refuse, tryOr } from '../config.mjs';
 import { groupName } from './scope.mjs';
 
 export const available = () => spawnSync('tmux', ['-V'], { env: cleanEnv() }).status === 0;
+
+const FAILURE = 'failure.txt'; // in the folder of a session, until it is read or the session is started again
 
 // The folder of a session, outside its worktree.
 export function outDir(registry, address) {
@@ -22,9 +24,26 @@ export function launchFile(registry, session, { cwd, command, env = {} }) {
   const identity = { JORCH_SESSION: session.address, JORCH_ATTEMPT: String(session.attempt) };
   Object.assign(identity, { JORCH_STATE_DIR: registry.dir, JORCH_OUT: out });
   if (process.env.JORCH_ADAPTERS) identity.JORCH_ADAPTERS = resolve(process.env.JORCH_ADAPTERS);
-  rmSync(file, { force: true });
+  for (const old of [file, join(out, FAILURE)]) rmSync(old, { force: true });
   writeFileSync(file, JSON.stringify({ cwd, command, env: cleanEnv({ ...identity, ...env }) }), { mode: 0o600, flag: 'wx' });
   return file;
+}
+
+// Said by the window of a start that failed, before it closes: `what` happened, and the last lines that it shows.
+export function leaveFailure({ JORCH_OUT: out }, what) {
+  const { TMUX, TMUX_PANE: pane } = process.env;
+  const read = { env: { ...cleanEnv(), TMUX }, encoding: 'utf8', timeout: 5000 };
+  const seen = (pane && spawnSync('tmux', ['capture-pane', '-p', '-t', pane], read).stdout) || '';
+  const last = seen.split('\n').map((line) => line.trim()).filter(Boolean).slice(-5).join(' | ').slice(-500);
+  writeFileSync(join(out, FAILURE), last ? `${what}: ${last}` : what, { mode: 0o600 });
+}
+
+// Read once, by whoever waits for the start; null when the window has said nothing.
+export function takeFailure(registry, { address }) {
+  const file = join(outDir(registry, address), FAILURE);
+  const found = tryOr(() => readFileSync(file, 'utf8'), null);
+  rmSync(file, { force: true });
+  return found;
 }
 
 // Attaches the terminal of the caller to the window of this attempt.

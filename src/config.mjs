@@ -37,6 +37,7 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 
 // How long a reservation holds when its process lives but gives no result, in milliseconds.
 export const START_DELAY = 2 * 60_000;
+export const MISSING_DELAY = 10_000; // for a harness whose command is missing, as during its update
 export const CHECK_DELAY = 30 * 60_000;
 export const INTEGRATION_DELAY = 60 * 60_000;
 

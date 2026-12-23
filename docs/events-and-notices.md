@@ -20,5 +20,7 @@ Every `act` is listed in [the registry](registry.md#acts-eventact).
 A notice has a `kind`, an `object`, then a text that ends with what to do next. A session gets it on the error stream after any `jorch`
 command, or is woken by it. It is given a second time when it stays pending, until the act that settles it or `jorch ack <notice>`. The
 recipient `S0` is the orchestrator, whichever session holds the role; `H` is the human, who sees it in `jorch status`.
+`jorch status` says of each notice that it shows to whom it is addressed and what closes it. Nobody closes the notice of another:
+`jorch ack` refuses with `not-yours`.
 
 Every `kind`, and who receives it, is listed in [the registry](registry.md#kinds-of-notice-noticekind).

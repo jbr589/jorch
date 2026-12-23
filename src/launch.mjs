@@ -69,7 +69,7 @@ function ownFolder(registry, session) {
 // has its row. What it refuses is thrown. After it, nothing is: `failure` is null once the harness has reported its start, else
 // the reason, and the caller decides what becomes of the session. `look` is the command that shows the window.
 export async function startHarness(registry, actor, act, condition) {
-  const { fingerprint, open, stop } = await loadAdapters();
+  const { fingerprint, open, stop, takeFailure } = await loadAdapters();
   let prompt;
   await releaseFailed(registry);
   const session = registry.write(actor, act, (tx, event) => {
@@ -91,7 +91,10 @@ export async function startHarness(registry, actor, act, condition) {
       const now = sessionOf(registry, session.address);
       checkMine(registry, 'session', session);
       if (!now.holder) return { session, look, failure: null };
-      if (!holds(now)) refuse('start-failed', `the harness of ${session.address} has not reported its start`);
+      if (!holds(now)) {
+        const why = takeFailure(registry, session);
+        refuse('start-failed', `the harness of ${session.address} has not reported its start${why ? `: ${why}` : ''}`);
+      }
       await pause(50);
     }
   } catch (failure) {
@@ -132,11 +135,13 @@ async function release(registry, address, mine) {
     return own;
   });
   if (attempt === null) return false;
-  await (await loadAdapters()).stop(registry, { address, attempt }).catch((error) => {
+  const { stop, takeFailure } = await loadAdapters();
+  await stop(registry, { address, attempt }).catch((error) => {
     const free = 'UPDATE session SET holder = NULL, deadline = NULL WHERE address = ? AND attempt = ?';
     registry.write(TOOL, 'release', (tx) => void tx.run(free, address, attempt)); // still shown as failed, and tried again
     throw error;
   });
+  takeFailure(registry, { address }); // nobody else reads it
   const session = sessionOf(registry, address);
   const row = worktreeOf(registry, session);
   let left;

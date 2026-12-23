@@ -1,7 +1,7 @@
 import { makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -436,6 +436,81 @@ test('a harness that dies or stays silent: the slot is back and nothing is left'
     project.fake.set({});
     ok(await project.launch());
   }
+});
+
+// The command of the harness, which an update takes away. `back` puts it there again, as a link to node.
+function goneCommand(project) {
+  const command = join(project.root, 'claude');
+  project.fake.set({ command });
+  return { command, back: () => symlinkSync(process.execPath, command) };
+}
+
+test('a harness that ends before its start: the refusal gives its exit code', async (t) => {
+  const project = setUp(t);
+  project.fake.set({ start: 'die' });
+  const failed = await project.launch();
+  refused(failed, 'start-failed');
+  assert.equal(failed.stderr, 'refused: start-failed: the harness of S2 has not reported its start: exit code 1\n');
+  assert.deepEqual(readdirSync(join(project.state, 'out', 'S2')).filter((name) => /^(launch|failure)/.test(name)), []);
+});
+
+test('a command that is missing for a moment: the same start goes on, for one attempt', async (t) => {
+  const project = setUp(t);
+  const { back } = goneCommand(project);
+  const launch = project.launch();
+  await until('the claim', () => project.session()?.process);
+  await pause(1500);
+  assert.deepEqual([project.session().state, project.fake.runs()], ['launched', []]);
+  back();
+  ok(await launch);
+  assert.deepEqual(project.fake.runs().map(({ address, attempt }) => [address, attempt]), [['S2', 1]]);
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['running', 1]);
+});
+
+test('a command that stays missing: refused with the reason, no attempt used even at the last one, and nothing left', async (t) => {
+  const project = setUp(t);
+  const { command, back } = goneCommand(project);
+  project.fixture('UPDATE plan SET attempts = 4');
+  const failed = await project.launch();
+  refused(failed, 'start-failed');
+  assert.ok(failed.stderr.includes(`: spawn ${command} ENOENT, tried for 10 seconds. No attempt of the go is used`), failed.stderr);
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['queued', 4]);
+  assert.deepEqual([project.fake.groups(), project.notices()], [[], []]);
+  const details = project.registry.all("SELECT detail FROM event WHERE act = 'released' ORDER BY id").map(({ detail }) => detail);
+  assert.deepEqual(details, ['{"uncounted":true}', null]);
+  project.gone('S2');
+  back();
+  ok(await project.launch());
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['running', 5]);
+});
+
+test('a command that stays missing uses no attempt either when its launcher is killed', async (t) => {
+  const project = setUp(t);
+  goneCommand(project);
+  project.fixture('UPDATE plan SET attempts = 4');
+  const launch = project.launch();
+  await until('the claim', () => project.session()?.process);
+  launch.child.kill('SIGKILL');
+  await until('the end of the window', () => project.fake.groups().length === 0);
+  ok(await project.jorch(['status'], { env: project.env }));
+  assert.deepEqual([project.plan().state, project.plan().attempts, project.notices()], ['queued', 4, []]);
+  project.gone('S2');
+  assert.deepEqual(readdirSync(join(project.state, 'out', 'S2')).filter((name) => /^failure/.test(name)), []);
+});
+
+test('a folder that is gone gives the error of a missing command: it is an attempt, and not tried again', async (t) => {
+  const project = setUp(t);
+  project.fake.set({ hold: true });
+  const launch = project.launch();
+  await until('the window', () => existsSync(join(project.state, 'out', 'S2', 'launch-1.json')));
+  rmSync(project.path(), { recursive: true });
+  const at = Date.now();
+  project.fake.set({});
+  const failed = await launch;
+  assert.ok(Date.now() - at < 9000, 'tried again');
+  refused(failed, 'start-failed');
+  assert.match(failed.stderr, /ENOENT\n/);
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['queued', 1]);
 });
 
 test('a start reported just before its release stays active', async (t) => {

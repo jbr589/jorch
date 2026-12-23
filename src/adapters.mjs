@@ -8,7 +8,7 @@ import * as tmux from './runner/tmux.mjs';
 
 export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from './harness/claude-code.mjs';
 export { stop } from './runner/scope.mjs';
-export { show } from './runner/tmux.mjs';
+export { show, takeFailure } from './runner/tmux.mjs';
 
 // To be called before any reservation: each refusal says what to do.
 export function preflight(repo, permissionMode) {

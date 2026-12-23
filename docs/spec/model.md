@@ -64,9 +64,9 @@ and the boot id, never by a wall-clock date.
 **Attempt number.** Each run and each role (the orchestrator lease) carries an integer, increased by T at every start, resume or
 transfer, and whenever T takes the rights of a session away (release, abandon, replacement), and given to the process that holds
 it. Every act of a session presents it; T refuses an act whose number is not the current one. An old window, an old holder or an
-old run therefore has no right left, whatever it believes. A go covers a bounded number of attempts (configured); above it, T
-withdraws the go and warns O, and only a new `go` gate starts the plan again. The number protects the registry and the trunk, not
-the files: for those, T stops the old process (see Session). Two rules are not covered by it and stay explicit: a closure
+old run therefore has no right left, whatever it believes. A go covers a bounded number of attempts (configured), and a start
+whose harness command is missing is none; above it, T withdraws the go and warns O, and only a new `go` gate starts the plan
+again. The number protects the registry and the trunk, not the files: for those, T stops the old process (see Session). Two rules are not covered by it and stay explicit: a closure
 agreement expires when the human writes or the session files a new report, and a late answer is refused when its target has
 changed.
 
@@ -251,6 +251,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task ──ru
      T refuses: the window exits and no harness starts. The claim hands the reservation on: for the act that opened the window, a
      start is lost when its attempt number has changed, not when it is claimed.
 
+  A command that is missing, as during its update, is tried again by the window for a short published time. The refusal of a start
+  whose harness has ended gives the reason that the window left: its exit code and its last lines, or the error of its launch.
+
   The start is over when the harness reports it. If the deadline passes first, a launch or a reopening is released; a resume is **never**
   released: the stored state and the worktree stay, and the session is `interrupted` again, whether or not the caller of the
   resume still lives. The next resume takes a new attempt number and stops the silent harness first, as always. Whoever
@@ -415,7 +418,8 @@ an item never delivered start at its creation, or at the end of the turn running
 turn runs, T neither hands over a marked item again nor signals it. A turn **runs** from its start to its recorded end, as long as
 its harness lives and has given a sign of life (a hook or a command) within the silence delay, or shows the human a dialog that
 still waits: the end of a turn can be lost, and a killed harness records none. Closure keeps its own, stricter reading. A cause is
-signalled once, even if its signal is acknowledged while it lasts. A signal is itself never signalled: H sees at the top of the
+signalled once, even if its signal is acknowledged while it lasts. The go of a plan that no free slot can take is not late: its
+delay starts when a slot is freed. A signal is itself never signalled: H sees at the top of the
 status, once, an orchestrator that is dead or that nothing reaches. After a start, a resume, a compaction or a clear, T also gives a
 session every active instruction in its scope, acknowledged or not.
 

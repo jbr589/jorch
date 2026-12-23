@@ -137,6 +137,20 @@ test('a window whose claim is refused runs nothing', async (t) => {
   });
 });
 
+test('a harness that ends before its start: its last lines are read in the window', async (t) => {
+  await onHost(t, async ({ registry, sessions: [session, second], open, live }) => {
+    const claimed = ({ address }) => registry.get('SELECT process FROM session WHERE address = ?', address).process;
+    const said = async (one, script) => {
+      open(one, script);
+      await until('the end of the window', () => claimed(one) && !live(one.address));
+      return tmux.takeFailure(registry, one);
+    };
+    assert.equal(await said(session, 'echo first; echo "no such option" >&2; exit 3'), 'exit code 3: first | no such option');
+    assert.equal(await said(second, 'exit 4'), 'exit code 4');
+    await until('the end of the windows', () => [...groups(registry, 'S1'), ...groups(registry, 'S2')].length === 0);
+  });
+});
+
 test('from inside a window, the user manager answers and another window opens', async (t) => {
   await onHost(t, async ({ registry, sessions: [session, second], open, live, state }) => {
     const script = join(state, 'inside.mjs');

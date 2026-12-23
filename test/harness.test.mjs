@@ -481,3 +481,40 @@ test('the pane gives the exit code of its harness and starts it where it is told
   assert.equal(readFileSync(join(registry.dir, 'out/S1/seen'), 'utf8').trim(), repo);
   assert.equal(existsSync(file), false);
 });
+
+test('a harness that ends before its start leaves why, with the last lines of its window; after it, nothing', async (t) => {
+  const { root, registry, reserve, repo } = setup(t);
+  // The window as tmux gives it: the pane that is asked for, then more than what is kept.
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const lines = 'echo "$*"; for i in 1 2 3 4 5; do echo "line $i"; echo; done; printf "%0600d end\\n" 0';
+  writeFileSync(join(bin, 'tmux'), `#!/bin/sh\n${lines}\n`, { mode: 0o700 });
+  const pane = fileURLToPath(new URL('../src/runner/pane.mjs', import.meta.url));
+  const ends = async (session, script) => {
+    const file = tmux.launchFile(registry, session, { cwd: repo, command: ['sh', '-c', script] });
+    const env = { PATH: `${bin}:${process.env.PATH}`, TMUX: 'x', TMUX_PANE: '%7' };
+    await run(process.execPath, [pane, file], { env });
+    return tmux.takeFailure(registry, session);
+  };
+  const session = reserve();
+  const why = await ends(session, 'exit 7');
+  assert.match(why, /^exit code 7: [^\n]*0 end$/);
+  assert.ok(why.length < 520, why);
+  assert.equal(tmux.takeFailure(registry, session), null, 'read once');
+  seed(registry, (tx) => tx.run("UPDATE session SET process = NULL, holder = NULL, deadline = NULL"));
+  assert.match(await ends(reserve('S1'), 'kill -9 $$'), /^SIGKILL: /);
+  seed(registry, (tx) => tx.run("UPDATE session SET process = NULL, holder = NULL, deadline = NULL"));
+  assert.match(await ends(reserve('S1'), 'x'.repeat(2 ** 18)), /E2BIG/); // thrown, where the others are an event
+
+  seed(registry, (tx) => tx.run("UPDATE session SET process = NULL, holder = NULL, deadline = NULL"));
+  // Nobody waits for this start any more.
+  const late = `UPDATE session SET deadline = 0 WHERE address = 'S1'`;
+  const sql = join(root, 'sql.mjs');
+  writeFileSync(sql, `import { DatabaseSync } from 'node:sqlite';\nnew DatabaseSync(process.argv[2]).exec(process.argv[3]);`);
+  const does = (statement) => `'${process.execPath}' '${sql}' '${join(registry.dir, 'registry.db')}' "${statement}"; exit 7`;
+  assert.equal(await ends(reserve('S1'), does(late)), null);
+  seed(registry, (tx) => tx.run("UPDATE session SET process = NULL, holder = NULL, deadline = NULL"));
+
+  // Its start is reported: what the window shows is the conversation, which is kept nowhere else.
+  assert.equal(await ends(reserve('S1'), does("UPDATE session SET holder = NULL WHERE address = 'S1'")), null);
+});
