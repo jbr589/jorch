@@ -19,7 +19,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | --- | --- | --- | --- | --- | --- |
 | Orchestrator | session role | Holds the queue, launches and closes, reads the reports. | registry (lease) | H, S, T | T |
 | Idea | object | Unstructured need, captured without analysis. | repository | S or H capture; H decides | T |
-| Plan | object | Tasks, definition of done (DoD), prerequisites. A single task is a size-S plan. | repository (text) + registry (execution) | S (framing), H, T | S (repository), T (registry) |
+| Plan | object | Tasks, definition of done (DoD), prerequisites. A single task is a size-S plan. | repository (text) + registry (execution) | S (framing), O (brief), H, T | S (repository), T (registry; repository for a brief) |
 | Task | part of a plan | One step, done in a session of its own by a fresh typed agent, with a verifiable end criterion. | definition: repository; state: registry | S, T | S, T |
 | Queue | registry view | Authorized plans, their order, the execution slots. | registry | H (go, priority, number of slots), O | T |
 | Session | object | Harness + worktree + branch + an address never reused. | registry | O, S, H, T | T |
@@ -31,7 +31,7 @@ decider does not exist. **Deciding** and **writing** are distinct: the registry 
 | Integration | object | The work returns to the trunk, with its evidence. | repository (merge) + registry | S, T, O | T |
 | Typed agent | reference | Role → tier; never a concrete model. | tier policy (repository) | H | H |
 | Epic | **view** | Goal + DoD; members are the plans that declare `epic`. | goal/DoD file (repository); the rest generated | H | S (framing) |
-| Cost | attribute | Tokens and duration per task and session; shown, never read to decide. | registry | T | T |
+| Cost | attribute | What a session has used, in dollars and in time, beside the estimate of its plan; shown, never read to decide. | estimate: repository; real: registry | S or O (estimate) | S or O (estimate), T (real) |
 | Guards | invariants | Isolation, explicit target, secret scan. | tools, doubled by hooks | — | — |
 
 **Two places of state, no more.** The **repository** (versioned, reviewed) holds what is **written**: ideas, plans (text, tasks,
@@ -129,12 +129,19 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Definition.** A list of tasks, done **one after the other** in its order, a DoD, prerequisites on other plans. Work that can go on
   side by side is several plans.
   **A single task is a size-S plan with one task**: same cycle, same queue, framing reduced to the brief (decision A1).
+- **Brief.** A small task that H says to O needs no framing session: **O** writes it in the format of a plan, about fifteen
+  lines, and **T** adds it to the trunk by one commit, without a checkout, as it adds an idea. It is then a `ready` plan like
+  any other, without a go. No plan review: H reads the whole file in the question of its go. O learns what it must know of the
+  code from a fresh agent that only reads. A brief that no test can prove says so, and asks the `acceptance`; the rule on code
+  without a test does not change. T never writes over a plan that has a go, a live run or that is `done`. What goes beyond the
+  brief under way is not added to it: S reports `blocked`, and H chooses between another brief and a framing.
 - **Attributes (repository).** Id; target repository; size S/M/L; DoD, each item proven by one or several tasks; tasks; `requires`
   (prerequisite plans, never a task of one); `epic` (optional); `acceptance` (yes/no: the human tries the result before its last merge);
   `publication` (yes/no); originating idea; drafting status. The plan's log points to the
   gates and to the report's deviations in the registry.
 - **Drafting (repository).** `draft` → `ready`.
   - `→ draft`: framing **S** (creation).
+  - `→ ready`: **O** or **H**, for a brief, which has no draft.
   - `draft → ready`: framing **S**, after a fresh plan review; **H** decides the open arbitrations through gates.
   - `ready → draft` (replan): **H** first withdraws the go; the framing S rewrites. A `done` plan is never rewritten.
   - T reads the prerequisites on the trunk and names, at the landing of a framing, in the question of the go and in the status, an id
@@ -181,7 +188,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 
 - **Attributes.** Definition (repository, inside the plan): title; prompt (why + expected result); typed agent (role); end criterion
   **verifiable by a tool** (command, expected file, test); scope (expected files); items of the DoD that it proves (all
-  of them for a single task). Real state and cost: registry.
+  of them for a single task); estimate of its run, optional (see Cost). Real state and cost: registry.
 - **One run each.** A task has a session, a worktree and a branch of its own, made from the trunk that the former task has left. It is
   checked, reviewed, merged and reported by itself. It is **finished** once T has accepted the `done` report of its run: its work is on
   the trunk and its part of the DoD is proven. That fact is kept with the run until its merge
@@ -383,6 +390,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - `asked → lapsed`: **T**, on closure, handover, abandonment or change of target. T refuses a late answer. A negative answer
     never authorizes the act, and the one to a `go` withdraws a go already given (see Plan). Every answer stays bound to the
     target and its revision.
+  - The question of the `go` of a plan gives its estimate, or says that there is none; for a brief, it holds the whole file.
   - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
@@ -616,9 +624,17 @@ in its scope, acknowledged or not.
 
 ## Cost (attribute)
 
-- Tokens and duration per task and per session, in the registry (**T**); a plan shows a view of it when it closes. Weekly share
-  of the orchestrator. T shows them and decides nothing on them.
-- Out of model: any quota, short windows, coverage, one-off measures, a second store.
+- **Estimate.** One duration and one amount in dollars, written in the task by who writes the plan. It covers the run of this task, agents
+  and review included; neither the framing, nor the brief, nor the orchestrator. Absent or unreadable, T says so and refuses nothing.
+- **Real.** Per session, so per task: one run each. The amount is the one that the harness itself gives, agents included, at its list
+  prices, whoever pays; jorch has no price list. **T** reads it in what the harness has recorded, once the session is closed and its
+  processes are gone: a session that lives has none. A part that the harness could not record, since it was killed outright, is
+  said (`at least`), with the tokens. The duration goes from the launch to the last `done` report, waits included.
+- **Compared.** T shows both at the closure, and for the sessions closed last. Resumed, a run is one session and one amount; handed over,
+  the amounts of its sessions are added; a plan that took several runs also shows their total. The orchestrator is a session like the
+  others, whose figure comes when it ends.
+- T shows them and decides nothing on them: no refusal, no signal, no anomaly. What cannot be read never holds a closure back.
+- Out of model: any quota, short windows, coverage, one-off measures, a second store, a budget, a price list.
 
 ## Guards (cross-cutting invariants)
 
@@ -678,6 +694,12 @@ request, tag), carried by the increment that publishes.
   time).
 - **P2** The trunk is pushed directly, and the CI read on GitHub and GitLab (rejected: a merge request for each plan; GitLab alone).
 - **P3** A red CI is played once more, then T names the merge and H chooses (rejected: a revert by O alone; a warning and nothing else).
+- **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
+- **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
+- **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).
+- **B3** A fresh agent reads the code for a brief, and O still does not (rejected: O reads it; nobody does before the go).
+  K1 and B1 to B3 were asked of H one by one. The rest of Cost and Brief was proposed by the
+  [plan of that version](../plans/plan-cost-and-small-task.agent.md), and accepted with it.
 - **R1** H closes an orchestrator that has been relieved, at a question that waits until H is there (rejected: T closes it at the next
   handover).
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a

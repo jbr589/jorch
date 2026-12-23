@@ -42,8 +42,8 @@ The kind says what sort of decision is asked of you.
 
 ### `go`
 
-May this piece of work start? Your yes is what people mean by "giving the go", and a later "not now" takes it back: work
-already under way is kept, but does not join the shared code.
+May this piece of work start? Your yes, given with the expected [cost](cost.md) in view, is what people mean by "giving the
+go", and a later "not now" takes it back: work already under way is kept, but does not join the shared code.
 
 ### `arbitration`
 

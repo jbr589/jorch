@@ -11,6 +11,9 @@ The steps are called [tasks](task.md), and they are done one after the other. Th
 plan can also name **prerequisites**, other plans that it builds on. Each plan has a size: small, medium or large. A
 single small job is simply a small plan with one task.
 
+For such a job you need no session to prepare the plan. You say it in a sentence to the [orchestrator](orchestrator.md),
+which writes a **brief**, a plan of about fifteen lines. You read it in the question that asks for your go.
+
 ## Example
 
 A community garden rents out plots. You want gardeners to see which plots are free.

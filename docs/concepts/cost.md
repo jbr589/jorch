@@ -1,23 +1,24 @@
 # Cost
 
-Cost is what a piece of work used up, in tokens and in time.
+Cost is what a piece of work used up, in dollars and in time, next to what was expected.
 
 ## What it is for
 
 Agents are not free. A **token** is the unit in which a model's reading and writing is counted, a few characters of
-text. Your subscription allows a certain amount of use over time, called your **quota**.
+text. The program that runs the agents turns tokens into dollars, at its public prices. If you pay a subscription, this is
+not your bill: it is a common measure, good for comparing one piece of work with another.
 
-jorch records the tokens and the time for each [task](task.md) and each [session](session.md). You can see which kinds
-of work are expensive, and how much goes into the [orchestrator](orchestrator.md), the session that looks after the
-others. jorch only shows these numbers: it never stops work because of them.
+A [plan](plan.md) can carry an **estimate**, one time and one amount. You see it when you are asked for your go. When the
+[session](session.md) is closed, jorch puts the real figures next to it. It never stops work because of them, even when the
+estimate was far off. Looking at past figures is how the next estimate gets better.
 
 ## Example
 
-A small charity has you keep its donation page. You ran two plans this week: a new thank-you email and a change of
-colours.
+A small charity has you keep its donation page. You are asked for your go on a new thank-you email, estimated at 40
+minutes and 3 dollars. You say yes.
 
-The record shows that the email took far more tokens than expected. Most of them went into one task, where an agent read
-the whole project to find where emails are sent. Next time, the plan says where to look.
+At the end, you read that it took 55 minutes and a little over 4 dollars. An agent had to read the whole project to find
+where emails are sent. Next time, the plan says where to look, and the estimate is closer.
 
 ## In the model
 

@@ -31,7 +31,7 @@ class.
 | F17 | "Can this session close?" counts the work of other sessions as its own. | Session: nothing in flight is computed on the session's worktree and branch only. | Another dirty branch does not change the result; an untracked file of the session does. | full |
 | F18 | A branch checkout in a shared checkout steals the HEAD of another session. | Guards: one owner per worktree, explicit target, ownership checked by T. | T refuses the managed mutation on a shared checkout before HEAD changes. Outside the tool, the hook alone guarantees nothing. | full |
 
-## Adversarial scenarios (A–T)
+## Adversarial scenarios (A–W)
 
 Interrupted or concurrent acts, added by the adversarial review, then by the framing of each increment.
 
@@ -57,6 +57,9 @@ Interrupted or concurrent acts, added by the adversarial review, then by the fra
 | R | Two launches, two free plans, one free slot. | T counts the live runs in the transaction that reserves: one starts; the other is refused, stays `queued` and leaves nothing. T tells O when it can start, however the slot was freed. |
 | S | Two runs work from the same base; each is green alone, and the two together are red. | The first lands. The merge of the second is prepared on the moved trunk; its criterion and the tests of the first are played on that merge: red, T refuses it and the trunk stays green. S merges the trunk into its branch, corrects, has it checked and reviewed again. |
 | T | The orchestrator dies while several runs work. | Each run goes on to its report and keeps its slot; no plan starts. The new holder gets every report, and the status tells it what can start. |
+| U | A session is killed outright, resumed, then closed. | The harness has recorded nothing for the first stretch, and counts again from the former amount. T knows when it resumed the session: no amount follows the last messages before that, so it says `at least`, with the tokens. The closure is the same. |
+| V | A small task proves larger than its brief while its run works. | S widens nothing: it reports `blocked`, with what it has found. Nothing is merged and the branch is kept. H chooses another brief, with a new go, or a framing. |
+| W | O writes a brief over while the question of its go shows. | The revision has changed: the answer given to the former text lapses and starts nothing. The question is asked again, with the new text. |
 
 ## Remaining limits
 

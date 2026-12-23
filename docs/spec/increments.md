@@ -25,7 +25,7 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 ## Order
 
 Built so far: 1, 2a, 5a, 2b. Then, in the order decided by H on 23 December 2026: **3**, the first public release, **4a**, four
-pieces still to be framed (items 6 to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they
+pieces (items 6 to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they
 stay in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers name the
 increments, not their rank. The order follows what the human misses every day.
 
@@ -45,8 +45,8 @@ increments, not their rank. The order follows what the human misses every day.
    is said; the model, where the role alone gives the tier, is to be amended. For a talk or a framing, an option at the launch sets the session.
 8. **Cost, taken out of 5b**: an estimate, duration and dollars, shown at the go, and the real figure beside it at the closure. The
    amount is the one that Claude Code gives, else the tokens; jorch keeps no price list. Shown, it blocks nothing.
-9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, H gives the go. Tests and review
-   do not change. The sheet of O forbids it to write and to commit: the framing says how the brief reaches the trunk.
+9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, T puts it on the trunk, H gives
+   the go. Tests and review do not change. One version with item 8: see [Cost and small task in detail](#cost-and-small-task-in-detail).
 10. **Push and CI (6a)**, the first half of increment 6: it frees daily use from the push made by hand. It hangs on a merge, not on a
     plan, so it needs neither 3 nor 4. The plan is to be amended first: a light CI on `dev`, the full one on the merge request to
     `main`, which O opens, and merges when green, on the yes of H.
@@ -682,6 +682,159 @@ a whole, which then makes a small version of its own; the warnings on cycles and
 cut already. Never cut: no merge without the yes of H to that commit when the plan asks for it, one run at a time for a plan, the tests
 of the earlier tasks at each merge, a finished task kept, the question of the go that says what will be done again.
 
+## Cost and small task in detail
+
+### One version, two pieces
+
+Items 8 and 9 of [Order](#order) make **one version**, after items 6 and 7. They go together because both change the question of the go
+and the sheet of O, because a small task carries an estimate like any plan, and because one release asks H for one installation and one
+update of the console. If it slips, the brief and the estimate (T1) can be released alone, before the real cost (T2); not the reverse.
+
+| Piece | What daily use gains | Registry |
+| --- | --- | --- |
+| **Small task** | H says it in a sentence and gives a go on a brief; no framing is paid for it | unchanged |
+| **Cost** | An estimate under the eyes at the go, the real figure beside it at the closure, and the past figures to write a better estimate | one column |
+
+What H has decided is listed in the [plan](../plans/plan-cost-and-small-task.agent.md), "Decided by the human", beside what was measured;
+the rest of the rules below was proposed there, and accepted with that plan.
+
+### Scope of the small task
+
+- **`jorch brief --file <file>`**, by O, or by H in a terminal. The file is a plan of one task in the [plan format](../plan-format.md),
+  about fifteen lines beside its header. T reads it, then adds it to the trunk as `docs/briefs/<id>.md`, by one commit made without a
+  checkout, as an idea is. O still writes in no checkout, commits nothing and pushes nothing.
+- **Before the go.** On a "Not now", the file stays on the trunk, without any effect.
+- **The question of its go holds the whole file**, header included: nobody else has shown it to H. It is what H signs, not what O says of it.
+- **From the go on, it is a plan**: queue, slot, launch, check, review, merge, report and closure are those of any plan of one task.
+- **What O must know of the code comes from a fresh agent that only reads**: the files, the test, and whether the task is really small.
+- **No test can prove it**: the brief says so and asks the `acceptance` (4a): H tries the result before the merge. Its criterion is the
+  usual check of the project. If it changes code, the criterion also names the closest test file that exists, its path a word of its own:
+  without it, the merge is refused (`no-tests`), as for every plan.
+- **Written over** by a second `jorch brief` with the same id, as long as it has no go and no live run.
+- **Refused**, without leftovers: a text that is not a plan of one task (`bad-plan`…), a plan that somebody relies on (`plan-held`), the id
+  of another plan of the trunk, a draft too, its go asked or not (`plan-id-taken`), a run, a talk or a framing that writes one
+  (`not-orchestrator`). The same text again is not refused: T says that it is there. Nor is a long brief: a line says that a framing may
+  serve better.
+
+### Scope of the cost
+
+- **Estimate**: an optional field of the task, `- estimate: 40 min, 3 $`, one figure each. It covers the run alone: from its launch to its
+  report, its agents and its review included; neither the framing, nor the brief, nor O.
+- **At the go**, one line of the question: `Estimate: 40 min, 3 $`. Without one, or with one that T cannot read, the line says so, and the
+  go is asked all the same.
+- **Real, dollars**: the amount that Claude Code writes itself in the conversation when its process ends, agents included. T reads it once
+  the session is closed and its processes are gone, and keeps it. jorch has no price list.
+- **Real, duration**: from the launch to the last `done` report, waits included; to the closure when there is no such report.
+- **At the closure**, one line: `used: 55 min, 4.10 $; estimated 40 min, 3 $`, or `; no estimate`. The same for an abandon. A talk or a
+  framing has the first half.
+- **`jorch cost [--json]`**: the ten sessions closed last, each with that line. It is what one reads before writing an estimate.
+- **Shown, never read to decide.** No refusal, no notice and no anomaly comes from it, however wrong the estimate. A cost that cannot be
+  read never fails a closure, nor delays it.
+- **Refused**: nothing. Out: an amount while the session lives (Claude Code writes none in the conversation), a budget, a price list, an
+  estimate for a talk or a framing, the share of each agent.
+
+### Full path
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H says a small task to O, in a sentence | H | - |
+| 2 | O has a fresh agent read the project, reads `jorch cost`, writes the brief in its own folder | O | - |
+| 3 | O runs `jorch brief --file <file>` | O | format, id, no plan that somebody relies on; one commit on the trunk; prints the command of the go |
+| 4 | O asks the go; the question holds the estimate and the text | H | plan `queued`, bound to this revision |
+| 5 | O launches; S works, is checked, reviewed, merges, reports | O, S | as for any plan |
+| 6 | O closes | O | closes as before, then reads the conversations of the session and keeps what they give; prints the line |
+| 7 | O says the line to H with what was integrated | O | - |
+
+A plan that comes from a framing goes through 4 to 7 in the same way, without its text in the question.
+
+### Hard cases
+
+Each has one rule and one test, named by its criterion.
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| O may neither write in its checkout nor commit | It writes a file in `$JORCH_OUT`, and T lands it. No rule of the sheet changes but one line, which names `jorch brief`. | 1 |
+| H says no, or never answers | The brief stays on the trunk without a go, and nothing starts. After a no, `status` no longer shows it; a question without an answer stays in it, as for any gate. A new text takes its place. | 2 |
+| The agent changes a character of that long question when it asks it | As for any gate: the answer is not counted and the question stays open; T has it asked again, unchanged. | 2 |
+| The brief is changed while its question shows | Its revision has changed: the answer lapses, as for any plan, and the go is asked again on the new text. | 2 |
+| `jorch brief` is killed; two at once; the trunk moves meanwhile | One commit or none, never a half. Run again, it says that the text is there and what comes next. Two of the same id: the last one counts, both are in the history. The trunk has moved: made again, ten times at most. | 2 |
+| A brief lands while a run plays the tests of its merge | As for an idea: that merge is prepared and tested again on the new trunk. | 2 |
+| The small task grows under way: a file more, a choice to make, a second failure | S does not widen it. A file outside the scope is named in the report, as today. What the brief did not foresee: S reports `blocked` with what it has found, and nothing is merged. H chooses: a brief written again, or a framing that gets the brief and the branch. Either way H first ends the run (`jorch abandon`, which keeps the branch): as long as it lives, its brief cannot be written over. | 3 |
+| The task was not small to begin with | O says why in one line and proposes the go of a framing. H decides: when they want the brief all the same, O writes it. | 3 (sheet) |
+| No test can prove it | See the scope: `acceptance: yes`, the usual check of the project, and for code the closest test file that exists. In a project without any test file, a small task that changes code has to bring a test, or goes through a framing. | 4 |
+| No estimate, or an unreadable one | Said in the question and in the line of the closure. Nothing is refused. | 5 |
+| An estimate that is very wrong | The two figures, side by side, without a judgement. `status` gives the time since the launch beside the estimate while the run lives. | 5 |
+| The session was killed outright (memory, power, `kill -9`) | Claude Code has written no amount for that stretch, and starts again from the former one. T knows when it resumed the session, and sees that no amount follows the last messages before that: `at least 3.10 $ (1.2M tokens read, 35k written)`, the tokens of its agents included. No amount at all: the tokens alone. | 6 |
+| A run that was interrupted, then resumed | Same conversation: the amount goes on by itself, and is never added twice. The line says `resumed once`, since the duration holds the time it was stopped. | 6 |
+| A run that was handed over (increment 3) | Several sessions, one run: the amounts of all are added, the duration starts at the first launch, and one line is printed, at the last closure. | 6 |
+| The conversation was cleared (`/clear`) | A new conversation, counted from zero, and the former one keeps its own amount: added. | 6 |
+| A plan that took several runs (abandoned, a new go) | The line compares this run with the estimate of the text it ran, then adds the total: `9.80 $ with the 2 other runs of this plan`. | 7 |
+| A closed session that is reopened | Its figure is erased, then read again at its next closure. The line then gives the amount and `reopened`, without a duration, which would count the days it was closed, nor the estimate, since what was done after was not in the plan. | 7 |
+| The conversations are gone, or their form has changed | `unknown`, for this session, and never asked again. The closure is the same. | 8 |
+| T is killed between the closure and the reading | The next closure, or `jorch cost`, reads every closed session that has no figure yet. | 8 |
+| An orchestrator that was replaced, a former one that H closes | Read like any session. The one that lives has no figure: its amount shows once it ends. | 8 |
+| The subscription pays, not a key | Same amount, at the list prices of Claude Code: a measure of the use, not a bill. The guide says so. | - |
+
+### Exit criteria
+
+Criteria 1 to 9 are tests in CI with the fake harness, which leaves at its end the row that the real one leaves.
+
+1. **Small task, nominal path** 1 → 7 scripted: one sentence, one brief, one go, one merge, one closure; the checkout and the index of O
+   have not moved; the commit adds one file; the rows of the plan, the run, the task and the report are those of the same plan landed by
+   a framing.
+2. **Brief on the trunk**: "Not now" ⇒ no go, nothing starts; written over before the go ⇒ one file, new revision, the former question
+   lapses; with a go, a live run or once `done` ⇒ `plan-held`, whether the id or the file is the same; the id of another plan of the trunk,
+   its go never asked, or a draft ⇒ `plan-id-taken`; the same text ⇒ no commit, exit 0; killed at each step ⇒ one commit or none, and the
+   same command ends well; a question asked with one character changed ⇒ not counted, asked again; two at once ⇒ two commits, one file;
+   landed during the tests of a merge ⇒ that merge lands at its next round; an instruction that blocks `integration` ⇒ refused to O; a
+   secret in the text ⇒ refused; a run, a talk and a framing ⇒ refused; a file of 41 lines, header included ⇒ landed, with the warning, none
+   at 40.
+3. **Grows**: a file outside its scope ⇒ named in the report; `blocked` before the merge ⇒ trunk unmoved, branch kept, the brief written
+   again and given a new go once the run is over.
+4. **Without a test**: `acceptance: yes` in a brief ⇒ no merge before the yes; code changed, an existing test file named by the criterion
+   ⇒ merged after the yes; code changed, none changed, and none named or its path inside a longer word ⇒ `no-tests`.
+5. **Estimate**: read, absent, unreadable ⇒ the three lines of the go, never a refusal; the file in the question of a brief, whole and
+   unchanged, and not in the one of another plan; a plan without the field has the revision and the registry that it had before;
+   `status` and its JSON give the estimate and the time since the launch.
+6. **Real amount**: equal to the last row of the conversation; agents included; two conversations added; a resume not counted twice; killed
+   outright, then resumed ⇒ `at least`, with the tokens, before the first amount or between two, with agents in either stretch or none;
+   resumed by hand after the kill ⇒ `at least`, unless its agents hide the loss (known limit); never a row ⇒ tokens alone, agents included;
+   a model without a price ⇒ `at least`; two sessions of one run ⇒ one sum.
+7. **Compared**: duration from the launch to the last `done` report; three runs of a plan ⇒ the one that closes, then the total; reopened,
+   then closed ⇒ new amount, neither duration nor estimate.
+8. **Never in the way**: conversation missing, unreadable, or without a known row ⇒ same closure, `unknown`; killed after the closure ⇒
+   the figure is there after the next `jorch cost`; every act of the published list gives the same result with and without a cost in the
+   registry; a session that lives is never read.
+9. **Upgrade**: a registry of the version before is upgraded without losing a row; its closed sessions get their figure when their
+   conversations are still there, and `unknown` otherwise.
+
+Outside CI (recorded findings):
+
+10. **Coverage table**: no failure class changes; scenarios U, V and W full.
+11. **Host check**, with the real harness and a small model: a brief of 30 lines in the question tool, given back unchanged and answered; an
+    amount above zero at the closure, with the model of an agent in it; one session killed outright while its agent works, then resumed ⇒
+    `at least`; one stopped politely while its agent works ⇒ an amount.
+12. **Size**: a mark, not a block: the size when the version starts, + 260 lines.
+13. **Real use**: three real small tasks without a framing, one of them tried by H before its merge; ten closures with an estimate, whose
+    differences are read together with H.
+
+### Tasks
+
+The executable breakdown is in the [plan](../plans/plan-cost-and-small-task.agent.md).
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | Estimate in the format and at the go; `jorch brief` | implement | increment 3, 4a, items 6 and 7 | criteria 2 and 5, steps 1 to 5 of criterion 1 |
+| T2 | Real cost: reading, column, closure, `jorch cost` | implement | T1 | criteria 6 to 9 |
+| T3 | Scenarios, host check, coverage | test | T2 | criteria 1 to 11 |
+| T4 | Session sheets, plan format, guide | edit | T2 | guide followed on a dry run |
+| T5 | Fresh review, release notes | review | T3, T4 | no open critical finding; criterion 12 |
+
+**If the version slips**, cut in this order, each cut recorded here: the total of the other runs of a plan; the tokens when the amount
+lacks a part (`at least` stays); the time since the launch in `status`; then T2 as a whole, which makes a version of its own: T1 is
+released alone, and the estimate waits for its real figure. Never cut: the file of the brief in the question of its go, the go itself, the
+tests and the review of a small task, a cost that decides nothing, `at least` when a part is missing.
+
 ## Increment 5 in detail
 
 ### Two versions
@@ -689,7 +842,7 @@ of the earlier tasks at each merge, a finished task kept, the question of the go
 | Version | What daily use gains | What stays as before until the next one |
 | --- | --- | --- |
 | **5a** Several runs | Two or three plans of one task at the same time, launched by O as soon as they have their go and a slot; a plan that depends on another waits for it by itself; a merge is tested against what landed beside it | A heavy command that an agent starts by itself is not counted |
-| **5b** The rest of the queue | Heavy commands of the agents wait for their turn too; two live runs can settle a question. The cost of each run is taken out of it: see [Order](#order) | — |
+| **5b** The rest of the queue | Heavy commands of the agents wait for their turn too; two live runs can settle a question. The cost of each run is taken out of it: see [Cost and small task in detail](#cost-and-small-task-in-detail) | — |
 
 5a comes first because it is the part that was missed, because it changes neither the registry nor its readers, and because it is
 small.
@@ -790,8 +943,7 @@ Version **5b**:
     included; the command killed ⇒ its place comes back once its children are gone; one that does not end ⇒ O is told, then it is
     stopped at its limit; a declared command inside a check, or inside another one, does not wait for itself.
 15. **Priority**: a plan put first by H is the first proposed; refused from a session.
-16. **Cost**: tokens and duration of each session and task, children included, equal to those of the transcripts; `unknown` when
-    they cannot be read; no act of T reads them.
+16. **Cost**: taken out, see criteria 6 to 9 of [Cost and small task in detail](#cost-and-small-task-in-detail).
 
 Outside CI, for **each** version (recorded findings):
 
@@ -816,7 +968,7 @@ The executable breakdown is in the [plan of the increment](../plans/plan-increme
 | T5 | 5a | Session sheets and guide | edit | T3 | guide followed on a dry run |
 | T6 | 5a | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 19 |
 | T7 | 5b | Heavy commands of the agents | implement | T6, increment 4 | criterion 14 |
-| T8 | 5b | Requests between runs, priority; the cost and its criterion 16 come earlier, see Order | implement | T7, version 2b | criteria 13, 15 |
+| T8 | 5b | Requests between runs, priority; the cost and its criterion 16 come earlier, see [Cost and small task in detail](#cost-and-small-task-in-detail) | implement | T7, version 2b | criteria 13, 15 |
 | T9 | 5b | Scenarios, sheets, fresh review, release notes | test, edit, review | T8 | criteria 13 to 15, 17 to 19 |
 
 **If the increment slips**, cut in this order, each cut recorded here. In 5a: the name of the plan in the window; the warning on
