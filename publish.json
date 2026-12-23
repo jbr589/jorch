@@ -21,6 +21,7 @@
   ],
   "private": [
     ".gitlab-ci.yml",
+    "docs/ideas/**",
     "docs/plans/**"
   ]
 }

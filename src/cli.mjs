@@ -8,6 +8,8 @@ import { screened } from './secrets.mjs';
 
 const folder = new URL('./commands/', import.meta.url);
 const [verb = '', ...args] = process.argv.slice(2);
+// What is due waits for another command. `version` opens no registry at all: it has to answer when none can be opened.
+const APART = ['hook', 'export', 'wait', 'version'];
 
 // A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
 async function checkConversation() {
@@ -34,8 +36,8 @@ try {
   // What an argument says may be recorded (a reason, a need, a title, words): each one is read, before any command sees it.
   for (const word of positionals) screened(word, 'an argument');
   for (const [name, value] of Object.entries(values)) screened(value, `--${name}`);
-  if (verb !== 'hook') await checkConversation();
-  if (!['hook', 'export', 'wait'].includes(verb)) (await import('./pending.mjs')).prove();
+  if (!['hook', 'version'].includes(verb)) await checkConversation();
+  if (!APART.includes(verb)) (await import('./pending.mjs')).prove();
   const text = await run(positionals, values);
   if (text !== undefined) console.log(text);
 } catch (error) {
@@ -48,6 +50,6 @@ try {
   process.exitCode = refused ? 3 : usage ? 2 : 1;
 }
 // Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
-if ([undefined, 3].includes(process.exitCode) && !['hook', 'export', 'wait'].includes(verb)) {
+if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb)) {
   await (await import('./pending.mjs')).handOver();
 }

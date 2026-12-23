@@ -4,13 +4,16 @@ Cost is what a piece of work used up, in dollars and in time, next to what was e
 
 ## What it is for
 
-Agents are not free. A **token** is the unit in which a model's reading and writing is counted, a few characters of
-text. The program that runs the agents turns tokens into dollars, at its public prices. If you pay a subscription, this is
-not your bill: it is a common measure, good for comparing one piece of work with another.
+Agents are not free. Your sessions are paid as Claude Code is set up on your machine, by your subscription for example,
+or by an API key that you name at the start. jorch sets no limit: you answer for your use.
 
-A [plan](plan.md) can carry an **estimate**, one time and one amount. You see it when you are asked for your go. When the
-[session](session.md) is closed, jorch puts the real figures next to it. It never stops work because of them, even when the
-estimate was far off. Looking at past figures is how the next estimate gets better.
+A **token** is the unit in which a model's reading and writing is counted, a few characters of text. The program that runs
+the agents turns tokens into dollars, at its public prices. If you pay a subscription, this is not your bill: it is a common
+measure, good for comparing one piece of work with another.
+
+What follows is not built yet. A [plan](plan.md) can carry an **estimate**, one time and one amount. You see it when you
+are asked for your go. When the [session](session.md) is closed, jorch puts the real figures next to it. It never stops
+work because of them, even when the estimate was far off. Looking at past figures is how the next estimate gets better.
 
 ## Example
 

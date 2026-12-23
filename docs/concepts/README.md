@@ -8,11 +8,12 @@ A **coding agent** is a program, driven by a language model, that reads and chan
 Several at once are not.
 
 - You lose track of which one is working, which one is stuck and which one has finished.
-- Each agent has a limited **context**, its working memory. When it fills up, a fresh agent has to take over.
+- Each agent has a limited **context**, its working memory. Work has to be cut to fit in it, and its state kept elsewhere.
 - Some pieces of work need others to be finished first. It is easy to start them in the wrong order.
-- Running many agents at once uses up your **quota**, the amount of use your subscription allows.
+- When one agent has finished, the next piece of work should start. Somebody has to be there to start it.
 
-jorch takes over these four jobs. You keep the decisions.
+jorch helps with these four problems. You keep the decisions, and the bill: jorch sets no limit on what the agents use, and only
+the number of runs at the same time is yours to set.
 
 ## A story, from go to close
 
@@ -72,5 +73,6 @@ Read them in this order.
 These pages explain. The rules, such as who decides each step and on what conditions, are in the specification of
 jorch, called [the model](../spec/model.md). If a page and the model disagree, **the model wins**.
 
-The pages describe the whole model, including parts that do not exist yet. The order in which they get built is in
+The pages describe the whole model, including parts that do not exist yet. What the present version does not do is in
+[the README](../../README.md#what-it-refuses), and the order in which the rest gets built in
 [the increments](../spec/increments.md).

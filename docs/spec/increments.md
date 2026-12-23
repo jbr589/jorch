@@ -24,10 +24,10 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 ## Order
 
-Built so far: 1, 2a, 5a, 2b. Then, in the order decided by H on 23 December 2026: **3**, the first public release, **4a**, four
-pieces (items 6 to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they
-stay in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers name the
-increments, not their rank. The order follows what the human misses every day.
+Built so far: 1, 2a, 5a, 2b. Then, in the order decided by H on 23 December 2026: **3**, the first public release, which does not wait for
+3, **4a**, four pieces (items 6 to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they stay
+in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers name the increments,
+not their rank. The order follows what the human misses every day.
 
 1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a criterion,
    checked integration, report read, attested closure). Without reservation, resume or end check, the human would have to inspect the
@@ -36,8 +36,8 @@ increments, not their rank. The order follows what the human misses every day.
    talk or a framing on the new system depends on it. Requests (2b) came after 5a, which gives them several runs.
 3. **Several runs (5a)**: the one lack felt in real use, over nine plans in a row. It needs 2a and nothing of 2b, 3 or 4, but for the
    `requires` field of increment 4, of which it takes the check at launch and no more.
-4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again). In the first public release, on the
-   conditions of its [plan](../plans/plan-release.agent.md).
+4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again). In the first public release if it is
+   ready in time, else in the next version.
 5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
 6. **Several repositories under one orchestrator**: one window, one queue and common slots. Launching, closing and queueing do it
    already, but only for a repository where an orchestrator was started once, and not for two plans of the same name. The go of a
@@ -61,7 +61,10 @@ increments, not their rank. The order follows what the human misses every day.
     final act of the human and a written procedure.
 
 With 5a built, "one run at a time", "multi-plan queue" and "prerequisites" that increments 2b, 3 and 4 leave out, in the table or in
-their details, are there already, as far as 5a brings them. What this changes for their plans is listed in the [plan of increment 5](../plans/plan-increment-5.agent.md), "What it changes for the other plans".
+their details, are there already, as far as 5a brings them.
+
+The plans that this page names, one for each increment, are working documents: they are not published. The decisions of the human that
+outlive a plan are in the [Decisions](model.md#decisions) of the model.
 
 ## Increment 1 in detail
 
@@ -147,7 +150,7 @@ Outside CI (recorded findings):
 ### Tasks
 
 The executable breakdown (files, prompts, criteria, parallel groups, code taken from earlier projects) is in the plan of the
-increment, a working document that is not published.
+increment.
 
 | # | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- |
@@ -164,9 +167,9 @@ increment, a working document that is not published.
 | T10 | Fresh review, core size, release notes (no tag) | review | T8, T9 | review with no open critical finding; criterion 12 recorded |
 | T11 | Real use after the release (final act by H): one real size-S brief on jorch run by O with the released version | orchestrator | T10 and release | criterion 13: trace in the registry |
 
-**If the increment slips**, cut in this order, each cut recorded here: the public release (the version stays on the private
-forge); the `arbitration` gate (a second failure becomes a `blocked` report); the restart of the orchestrator role by the tool (a
-written procedure). Never cut: resume after a crash, the prepared merge, attested closure.
+**If the increment slips**, cut in this order, each cut recorded here: the public release (the version stays private);
+the `arbitration` gate (a second failure becomes a `blocked` report); the restart of the orchestrator role by the tool (a written
+procedure). Never cut: resume after a crash, the prepared merge, attested closure.
 
 ## Increment 2 in detail
 
@@ -295,7 +298,7 @@ Outside CI, for **each** version (recorded findings):
 
 ### Tasks
 
-The executable breakdown is in the [plan of the increment](../plans/plan-increment-2.agent.md).
+The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
@@ -323,7 +326,7 @@ talk, an instruction that only refuses.
 ### Scope
 
 - Same frame as versions 2a, 5a and 2b, which it follows: one repository, one local trunk, one harness, several runs at once. What 2b
-  and 5a added (requests, instructions, notes, slots) is carried over or left as the [plan](../plans/plan-increment-3.agent.md) says.
+  and 5a added (requests, instructions, notes, slots) is carried over or left as its plan says.
 - **Who is relieved.** The orchestrator, and a `run` that is `active` with a go. Not a talk nor a framing: T signals the threshold to
   them too, they report where they stand, and H opens another one.
 - **When.** T reads the context size and leaves the session an item at 200,000 tokens, then at every 50,000 above. The session
@@ -471,7 +474,7 @@ Outside CI (recorded findings):
 
 ### Tasks
 
-The executable breakdown is in the [plan of the increment](../plans/plan-increment-3.agent.md).
+The executable breakdown is in the plan of the increment.
 
 | # | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- |
@@ -501,9 +504,9 @@ of the former orchestrator by H, the resume of a dead orchestrator.
 | **4b** Several tasks | One plan carries a whole piece of work: one go, tasks one after the other, each in a session of its own and merged by itself; a plan stopped or rewritten goes on where it was. An epic shows several plans at once | - |
 
 4a comes first because daily use misses it most, and because it is small: one task, no change of the registry, nothing of 4b. 4b comes
-after 6a and needs 4a: the run of the last task asks the acceptance. What H has decided is listed in the
-[plan](../plans/plan-increment-4.agent.md), "Decided by the human"; the rest of the rules below was proposed there, and accepted with
-that plan.
+after 6a and needs 4a: the run of the last task asks the acceptance. What H has decided is listed in its plan, and the
+[Decisions](model.md#decisions) of the model hold what outlives it; the rest of the rules below was proposed in that plan, and accepted
+with it.
 
 ### Scope of 4a
 
@@ -664,7 +667,7 @@ Outside CI, for **each** version (recorded findings):
 
 ### Tasks
 
-The executable breakdown is in the [plan of the increment](../plans/plan-increment-4.agent.md).
+The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
@@ -695,8 +698,8 @@ of the earlier tasks at each merge, a finished task kept, the question of the go
 
 They make **one version**, after 4a and before the one of items 8 and 9. Neither needs the other, but both change the question of the go
 and the registry: together, the schema changes once and its readers are adapted once. The first half is built first. If the second slips,
-it leaves the version whole and makes the next one. What H has decided is listed in the
-[plan](../plans/plan-several-repositories.agent.md), "Decided by the human"; the other rules below were proposed there, and accepted with that plan.
+it leaves the version whole and makes the next one. What H has decided is listed in their plan, and the [Decisions](model.md#decisions) of
+the model hold what outlives it; the other rules below were proposed in that plan, and accepted with it.
 
 ### Scope
 
@@ -819,7 +822,7 @@ Criteria 1 to 11 are tests in CI with the fake harness, as in the former increme
 
 ### Tasks
 
-The executable breakdown is in the [plan](../plans/plan-several-repositories.agent.md).
+The executable breakdown is in the plan of that version.
 
 | # | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- |
@@ -851,8 +854,8 @@ update of the console. If it slips, the brief and the estimate (T1) can be relea
 | **Small task** | H says it in a sentence and gives a go on a brief; no framing is paid for it | unchanged |
 | **Cost** | An estimate under the eyes at the go, the real figure beside it at the closure, and the past figures to write a better estimate | one column |
 
-What H has decided is listed in the [plan](../plans/plan-cost-and-small-task.agent.md), "Decided by the human", beside what was measured;
-the rest of the rules below was proposed there, and accepted with that plan.
+What H has decided is listed in its plan, and the [Decisions](model.md#decisions) of the model hold what outlives it; the rest of the
+rules below was proposed in that plan, and accepted with it.
 
 ### Scope of the small task
 
@@ -976,7 +979,7 @@ Outside CI (recorded findings):
 
 ### Tasks
 
-The executable breakdown is in the [plan](../plans/plan-cost-and-small-task.agent.md).
+The executable breakdown is in the plan of that version.
 
 | # | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- |
@@ -1113,7 +1116,7 @@ Outside CI, for **each** version (recorded findings):
 
 ### Tasks
 
-The executable breakdown is in the [plan of the increment](../plans/plan-increment-5.agent.md).
+The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
@@ -1144,10 +1147,9 @@ Increments 6 and 7 are cut again into three deliveries, by what each one needs. 
 | **6b** Revert | A merged work is taken back out by one act; the plans that depend on it are held, played again, and only the red ones are done again | - |
 | **7** Publication and MR | no date: see [Increment 7 in detail](#increment-7-in-detail) | - |
 
-What H has decided is listed in the [plan](../plans/plan-increment-6.agent.md), and so is what is only proposed: the rest of the rules
-below is proposed until H accepts that plan. 6a needs version 5a and nothing of increments 3 and 4. 6b comes after increment 4: it takes
-back "this task is done" and "this plan is accepted", two facts that increment 4 writes. What each version takes for granted is there too,
-under "Assumptions".
+What H has decided is listed in the plan of the increment, with what each version takes for granted; the rest of the rules below is
+proposed until H accepts that plan. 6a needs version 5a and nothing of increments 3 and 4. 6b comes after increment 4: it takes back "this
+task is done" and "this plan is accepted", two facts that increment 4 writes.
 
 ### Scope of 6a
 
@@ -1324,7 +1326,7 @@ Version **6b**:
 
 ### Tasks
 
-The executable breakdown is in the [plan of the increment](../plans/plan-increment-6.agent.md).
+The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |

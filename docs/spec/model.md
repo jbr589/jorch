@@ -712,7 +712,7 @@ request, tag), carried by the increment that publishes.
   dependent).
 - **T1** to **T4** and the moment of the `acceptance` were asked of H one by one. The other rules on plans of several tasks, on cycles, on the end of an epic, on how long a yes
   holds and on the slot of a run that waits were proposed by the
-  [plan of increment 4](../plans/plan-increment-4.agent.md), and accepted with it.
+  plan of increment 4, and accepted with it.
 - **T1** Each task of a plan lands on the trunk by itself (rejected: the tasks gathered on a branch of the plan, landed at
   its end).
 - **T2** The tasks of a plan go one after the other (rejected: side by side when the plan says so; that is several plans).
@@ -739,13 +739,13 @@ request, tag), carried by the increment that publishes.
 - **L2** H changes a level at the go, which is asked again with it (rejected: a corrected plan, then another go).
 - **L3** A plan may only ask a tier to which the policy gives a model: today `fast`, `standard` and `deep` (rejected: `apex` opened now).
 - N1 and L1 to L3 are decisions of H. The other rules on names, on a repository that is absent or has moved and on what a level covers
-  were proposed by the [plan of several repositories](../plans/plan-several-repositories.agent.md), and accepted with it.
+  were proposed by the plan of several repositories, and accepted with it.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).
 - **B3** A fresh agent reads the code for a brief, and O still does not (rejected: O reads it; nobody does before the go).
   K1 and B1 to B3 were asked of H one by one. The rest of Cost and Brief was proposed by the
-  [plan of that version](../plans/plan-cost-and-small-task.agent.md), and accepted with it.
+  plan of that version, and accepted with it.
 - **R1** H closes an orchestrator that has been relieved, at a question that waits until H is there (rejected: T closes it at the next
   handover).
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a

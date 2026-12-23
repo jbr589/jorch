@@ -235,6 +235,7 @@ ${[
   // set up.
   'ALTER TABLE session ADD key_file TEXT;',
 ];
+export const SCHEMA = SCHEMAS.length; // the one that this version writes
 
 // Who acts: a session, with the attempt number its harness was given; else the human. TOOL is for what a rule decides alone.
 export const TOOL = { name: 'T' };

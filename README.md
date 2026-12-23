@@ -1,32 +1,127 @@
 # jorch
 
-An orchestrator for coding agents: it manages the sessions, their context, the order of the work and the execution queue.
-The human keeps only the gates.
+jorch runs several coding agents side by side on your repository, each in its own copy of the code, and merges the work of each one once its
+tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts the agents, watches them, and
+keeps track of what is done, what is stuck and what waits for you.
 
-**Status: several runs at a time.** You write a plan of one task, or have a framing write it, and give the go. jorch starts a session of
-[Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the session once its
-report holds. Several plans run at once, as many as you set, and a plan can wait for others. Beside the runs, you can open talks and
-framings. Sessions send each other requests that stay open until answered, and what you restrict once holds for several of them. The
-rest of the model (plans of several tasks, acceptance, handover, push) is specified and not built yet.
+## What it needs
 
-## Read first
+- **Linux**, with a systemd user manager and tmux. WSL2 is fine. macOS is not supported, nor Windows without WSL2.
+- **Node 24.15 or later.** The one of your distribution is often older: [nvm](https://github.com/nvm-sh/nvm) installs a recent one, with
+  `nvm install 24`.
+- **git 2.38 or later.**
+- **[Claude Code](https://code.claude.com/docs/en/setup)**, the agent that jorch drives. Last tested with version 2.1.357. A newer one
+  should work, and may not; versions before 2.1.354 were never tried.
 
-- [Getting started](docs/getting-started.md): from an empty machine to a first closed run, talk and framing.
-- [Concepts](docs/concepts/README.md): the ideas, explained one page at a time.
-- [Plan format](docs/plan-format.md): the file that says what a run has to do.
-- [Events and notices](docs/events-and-notices.md): what the registry records, and what the sessions are told.
-- [Changes](CHANGELOG.md): what each version brings, and what it refuses.
+The guide says [how to check each one](docs/getting-started.md#1-what-the-machine-needs).
 
-## Specification
+## What it costs
 
-- [`model.md`](docs/spec/model.md): concepts, states, transitions and who decides each one;
-- [`scenarios.md`](docs/spec/scenarios.md): the failure classes and adversarial cases it must pass;
-- [`increments.md`](docs/spec/increments.md): the build order;
-- [`coverage.md`](docs/coverage.md): which failure class is covered, and by which test.
+jorch is free. The agents are not. Your sessions are paid as Claude Code is set up on your machine, by your subscription for example, or by
+an API key that you name at the start. jorch sets no limit: you answer for your use. See the [terms of
+Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
+
+One example, on 22 December 2026: one small real change took 15 minutes and cost 2.33 $ at API prices, 1.91 $ for the session that did it
+and 0.42 $ for the one that looks after the others.
+
+## Install
+
+```sh
+git clone --branch v0.1.0 --depth 1 https://github.com/jbr589/jorch.git
+cd jorch
+npm link
+```
+
+`jorch version` then prints a line that starts with `jorch 0.1.0`. If `npm link` ends with `EACCES`, there is [another
+way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder: the command runs from it.
+
+**Next: [Getting started](docs/getting-started.md#who-pays)**, from here to a first change merged by an agent, on a tiny example.
+
+## How it works
+
+1. You write a **plan**: a short file that says what to do, which files may change, and which command proves that it is done. An agent can
+   write it with you.
+2. You open the **orchestrator**, a Claude Code session that looks after the others. You name the plan, and it asks for your **go**.
+3. It launches a **run**: another session, with its own git worktree and branch, in its own tmux window. There, one agent writes the change
+   and a fresh one reviews it.
+4. jorch runs the command of the plan itself, on a clean checkout, then the tests of the change on the merged result. Only if they are green
+   does it merge into the **trunk**, a local branch of your repository, `dev` by default.
+5. The run reports, and is closed. Its worktree and its branch are removed.
+
+Several plans go at once, three unless you set another number, and a plan can wait for others. Beside them, you can open a **talk**, to ask
+and explore, or a **framing**, to turn a need into a plan.
+
+The questions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an agent relays.
+Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except by Claude Code
+itself.
+
+## What it refuses
+
+- To start a plan without your go, or to merge code without a green check, a test that ran and a review of that very commit.
+- To push, open a merge request or make a release. It has no command for it, and tells its agents never to push: publishing the trunk stays
+  your act. Only your permission rules can stop an agent that would run `git push` all the same.
+- The permission modes that decide in your place without asking: `bypassPermissions` allows everything, `dontAsk` denies what is not allowed
+  beforehand.
+- To delete work that is not merged, committed or not, when it closes a session. Files that git ignores are the exception.
+
+## Known limits
+
+- **One task per plan.** A larger piece of work is several plans that wait for one another.
+- **One orchestrator**, which serves one repository at a time. You can [move it to another one](docs/getting-started.md#your-own-project).
+- **Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until jorch
+  follows.
+- **Not your whole test suite.** Before a merge, jorch runs the tests that the change touches or that its plan names. A plan can name the
+  whole suite.
+- **No ceiling on cost.** Nothing stops a session that spends a lot, and jorch does not show what a session has cost.
+- **No sandbox.** The agents run with your rights, as Claude Code does. jorch keeps their work apart, not their access: its refusals stop
+  mistakes, not a malicious agent.
+
+The guide has the [smaller ones](docs/getting-started.md#limits-worth-knowing).
+
+### When a conversation is full
+
+A session does not hand its work over to a fresh one. When the conversation of the orchestrator has grown too long, you [start a new
+one](docs/getting-started.md#when-a-conversation-is-full) in its place; a run in that state stops and reports.
+
+## Versions
+
+As long as the version is `0.y.z`, `y` goes up when the registry, a command, `jorch.json` or the plan format changes, and `z` for the rest.
+Every later version can upgrade the registry of an earlier one, once no run is live; none goes back. jorch makes no copy of the registry:
+[make one before you update](docs/getting-started.md#update-jorch). [Changes](CHANGELOG.md) says what each version brings.
+
+## The console
+
+[jorch-console](https://github.com/jbr589/jorch-console) shows the same state in a browser: what waits for you, what runs, the queue, and
+each run from its go to its closure. It only reads. It is a separate project, and jorch does not need it.
+
+## Read more
+
+- [Getting started](docs/getting-started.md): the guide.
+- [Plan format](docs/plan-format.md): each line of a plan.
+- [Concepts](docs/concepts/README.md): the ideas, one short page each.
+- [Events and notices](docs/events-and-notices.md) and [the registry](docs/registry.md): what is recorded, for a program or a curious
+  reader.
+- The specification: [the model](docs/spec/model.md), [the scenarios](docs/spec/scenarios.md) that it must pass, [the
+  increments](docs/spec/increments.md) in which it is built, and [the coverage](docs/coverage.md) of the known failures by the tests. It
+  also describes what is not built yet.
+
+## Report a problem
+
+Open an [issue](https://github.com/jbr589/jorch/issues) with what you did, the line that starts with `refused:` if there is one, and the
+output of:
+
+```sh
+jorch version
+claude --version
+```
+
+`jorch status` and `jorch export` often help too. **Read them before you attach them**: they hold paths of your machine, the names of your
+plans, needs and requests as they were written, and the path of your key file if you use one. The export also holds whole reports, decisions
+in your own words, and the end of the output of red tests, which may show a secret of your project. The key itself is never kept.
 
 ## Work on jorch
 
-It needs Node 24.15 or later, and has no runtime dependency.
+It has no runtime dependency.
 
 ```sh
 npm ci
@@ -34,8 +129,9 @@ npm run check        # compiler, content, size of the core, tests
 npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
 ```
 
-`check:host` needs `HOST_CHECK_KEY_FILE`, the absolute path of a file that holds an Anthropic API key. That key pays for its sessions, a few
-cents each time, never the subscription of the person who runs it. Without it, the sessions are not started and the check is red.
+`npm run check` starts no real session and costs nothing. `check:host` does: it needs `HOST_CHECK_KEY_FILE`, the absolute path of a file
+that holds an Anthropic API key. That key pays for its sessions, a few cents each time, never the subscription of the person who runs it.
+Without it, the sessions are not started and the check is red.
 
 The session sheets and the typed agents are written in `setup/`. `npx magcc build` compiles them to `.claude/`, which is never edited by
 hand.
