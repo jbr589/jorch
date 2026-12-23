@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import { Refusal, orRefuse, refuse, tryOr } from './config.mjs';
 import { list } from './git.mjs';
+import { holding, said } from './instruction.mjs';
 import { planAt, revisionOf } from './plan.mjs';
 import { notify } from './registry.mjs';
 
@@ -45,8 +46,9 @@ export const goNext = (name, reason) => (reason
   : `run jorch launch ${name}`);
 
 // Null, or why the plan cannot start: { code, reason }. It throws nothing: what cannot be read is one more reason to wait, for
-// this plan and no other. The slot comes last: a caller who goes over it has passed everything else.
-export function waits(tx, { repo, trunk, path, revision }, dir) {
+// this plan and no other. The slot comes last: a caller who goes over it has passed everything else. `instructed` false: the
+// launch itself, whose instructions `write` has judged.
+export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instructed = true) {
   try {
     if (revisionOf(repo, trunk, path) !== revision) {
       return { code: 'revision-changed', reason: `${path} is no longer on ${trunk} as authorized: it needs a new go` };
@@ -54,6 +56,8 @@ export function waits(tx, { repo, trunk, path, revision }, dir) {
     const done = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'done'";
     const missing = planAt(repo, revision).requires.filter((id) => !tx.get(done, repo, id));
     if (missing.length) return { code: 'prerequisite', reason: `not done yet: ${missing.join(', ')}` };
+    const held = instructed && holding(tx, { repo, id: plan });
+    if (held) return { code: 'instructed', reason: said(held) };
     const [slots, live] = [slotsOf(dir), liveRuns(tx)];
     if (live.length < slots) return null;
     return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(live)}` };
@@ -81,7 +85,7 @@ export const shares = (tx, { id, repo, trunk, revision }) =>
 
 // The part of a wait that only an act of the human ends: neither a slot, nor a prerequisite that is on its way.
 function needs(tx, { repo, revision }, { code, reason }) {
-  if (code === 'no-slot') return null;
+  if (['no-slot', 'instructed'].includes(code)) return null; // an instruction tells of its own end
   if (code !== 'prerequisite') return { code, reason };
   const given = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'abandoned'";
   const lost = tryOr(() => planAt(repo, revision).requires.filter((id) => tx.get(given, repo, id)), []);

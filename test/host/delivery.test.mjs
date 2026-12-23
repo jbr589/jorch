@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY, DELIVERY_DELAY } from '../../src/config.mjs';
@@ -50,10 +51,12 @@ function setUp(t, settings = NO_COMMAND) {
   // Every Claude Code of the machine writes the trust in one file, and one may erase what another has written: asked again at a
   // resume, the question is answered again, as the human would.
   async function answerTrust() {
-    const shown = screen();
-    if (!/Yes, I trust/.test(shown)) return;
-    tmux('send-keys', /❯.*Yes, I trust/.test(shown) ? 'Enter' : 'Down');
-    await pause(700); // the question ignores keys for a moment after it shows
+    for (const window of tmux('list-windows', '-a', '-F', '#{window_id}').split('\n').filter(Boolean)) {
+      const shown = tmux('capture-pane', '-p', '-t', window);
+      if (!/Yes, I trust/.test(shown)) continue;
+      tmux('send-keys', '-t', window, /❯.*Yes, I trust/.test(shown) ? 'Enter' : 'Down');
+      await pause(700); // the question ignores keys for a moment after it shows
+    }
   }
   async function until(what, check) {
     for (const end = Date.now() + 90_000; Date.now() < end; await pause(200)) {
@@ -186,6 +189,48 @@ describe('delivery on the real harness', { concurrency: true }, () => {
       evaluate(registry);
       assert.deepEqual(signals().map((one) => ({ ...one })), [{ recipient: 'H', object: 'S1' }]);
     }));
+
+  // The only case with two harnesses: one asks nothing of the model to send, the other answers by the command that it is told.
+  test('a request wakes an idle session, which answers it by the command, and the answer wakes who asked', async (t) => {
+    const cli = fileURLToPath(new URL('../../src/cli.mjs', import.meta.url));
+    const command = `${process.execPath} ${cli} answer 1 --file`;
+    const project = setUp(t, { permissions: { allow: [`Bash(${command}:*)`, 'Bash(cat:*)'] } });
+    const { repo, state, jorch, registry, row, until } = project;
+    const other = () => registry.get("SELECT * FROM session WHERE address = 'S2'");
+    const listens = (session) => session.turn === 0 && session.listener !== null && isAlive(session.listener);
+    const [question, reply] = [join(state, 'question.txt'), join(repo, 'reply.txt')]; // in its folder: it may read it
+    writeFileSync(question, 'Which fruit?');
+    writeFileSync(reply, 'Use no tool. Answer with the single word sorb.');
+    try {
+      project.start('Use no tool, now or when a message reaches you. Answer now with the single word ok.');
+      await until('the first session at rest and listening', () => listens(row()));
+      const prompt = `Use no tool now: answer with the single word ok. Later you are handed request Q1. The file reply.txt
+already holds its whole answer: do not open it. Run exactly this command with the Bash tool, in the foreground, and no other, then
+answer ok: ${command} ${reply}`;
+      // Made and reserved in one act: a session that nothing starts is a failed start, which MAIN is told of.
+      const session = seed(registry, (tx) => {
+        tx.run(`INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S2', 'CHAT', ?, 'talk', 'manual')`, repo);
+        return take(tx, 'session', 'S2', CHECK_DELAY);
+      });
+      adapters.open(registry, session, { cwd: repo, prompt });
+      await until('the second session at rest and listening', () => listens(other()));
+
+      const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: String(row().attempt) };
+      const sent = await jorch(['request', 'S2', 'question', '--file', question], { env });
+      assert.equal(sent.code, 0, sent.stderr);
+      const request = () => registry.get('SELECT state FROM request WHERE id = 1').state;
+      await until('the request answered by its addressee', () => request() === 'answered');
+      // In the conversation of who asked, and of no other.
+      const mine = () => registry.all("SELECT path FROM transcript WHERE session = 'S1'").map(({ path }) => path)
+        .filter(existsSync).flatMap(project.rows);
+      await until('its sender woken by the answer', () =>
+        mine().some((one) => one.type === 'assistant' && JSON.stringify(one.message).includes('sorb')));
+      assertPaid(project.paths());
+    } finally {
+      await adapters.stop(registry, { address: 'S2', attempt: Infinity });
+      await project.end();
+    }
+  });
 
   test('a wait that finds the registry locked goes on, and delivers once it is free', (t) =>
     onHost(t, async (project) => {

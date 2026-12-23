@@ -249,7 +249,8 @@ It has its own worktree, lives beside the runs and takes no slot. Talk with it i
 a question with two to four answers. A decision that you write in your own words is recorded with those words, and `jorch gate list` shows it.
 
 When you are done, say so. It reports, then asks **Close session S3?**. Answer **Close it**: the orchestrator closes it. Nothing of a talk
-reaches the trunk. What it committed, if anything, stays in its worktree and branch. If a decision changes the project, start a framing.
+reaches the trunk, but an idea that it captures. What it committed, if anything, stays in its worktree and branch. If a decision
+changes the project, start a framing.
 
 ## A first framing
 
@@ -288,6 +289,70 @@ S4 GROUPS: reported, waiting since <time>
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window.
 `no wait` means that nothing can reach an idle session. Below, the slots and the plans that have their go and wait.
 `jorch show S4` opens the window of a session in your terminal.
+
+## Requests between sessions
+
+Sessions ask each other for things by themselves. A **request** is something owed: a question, or an act to do. It stays open until the
+addressee answers it, its sender takes it back, or it lapses, when what it was about has changed or the addressee is closed. Reading it
+closes nothing. `jorch status` shows each open one:
+
+```
+request Q1 (question) from greet-by-name (S2) to MAIN: open since <time>
+```
+
+`jorch request --list` prints them all, with their texts and answers. A request has 60 minutes: past them it says `overdue`, and the
+orchestrator is told. When it was for the orchestrator, you are told: tell it in its window to answer. A choice that only you can make
+is still a question in the window of the session that needs it: a request never gives anybody a right.
+
+## Restrict several sessions
+
+Say it once, in the window of any session, in your own words:
+
+```text
+Nothing starts tonight
+```
+
+The session asks you to confirm it, with your words, whom it applies to (every session, one repository, or named plans), what it blocks
+and when it ends. Confirmed, it is an **instruction**. It only adds refusals: it never allows anything.
+
+| Blocks | What jorch then refuses in its scope |
+| --- | --- |
+| `launch` | every start and resume of a session |
+| `integration` | every merge into the trunk, ideas included |
+| `all` | both, and the start of a task |
+| `push` | nothing: this version does not push, and says so when you confirm |
+| `none` | nothing: it is only to be read |
+
+The orchestrator can always be started and resumed, and what you do yourself is never refused: you are reminded. Each session in the
+scope gets the words from jorch and acknowledges them. Until it does, jorch refuses its new work, and after 20 minutes tells you. In the
+status:
+
+```
+instruction I1 (blocks launch, scope all): "Nothing starts tonight"
+```
+
+To lift it, say so in any session: you get a question again. It removes the refusals of that instruction, and nothing else.
+
+## Notes and ideas
+
+A **note** is a fact about a plan. Nobody answers it, and it holds nothing back: the run of the plan reads it when it starts, or at its
+next command. Sessions write them, and so can you:
+
+```sh
+jorch note greet-by-name --file note.txt
+```
+
+An **idea** is a need heard in passing, kept for later without analysis. A session captures it, or you do:
+
+```sh
+jorch idea "greet in other languages"
+```
+
+It adds `docs/ideas/greet-in-other-languages.md` to the trunk, by one commit, without any checkout. Like a merge, it needs a trunk that
+is checked out nowhere.
+
+jorch refuses to record a text that looks like it holds a secret, and names the line and the form. It is a guard against a mistake, not
+against malice.
 
 ## Reopen a session
 
@@ -376,6 +441,8 @@ ask you, and `integrate` keeps a trace of a request that it refused.
 | What you see | What to do |
 | --- | --- |
 | `not-trusted` | run `claude` once in the main checkout, and accept |
+| `instructed` | an instruction of yours forbids it: lift it, or wait for its end. `jorch status` shows it |
+| `secret` | take the secret out of the text, or write a placeholder such as `<password>` in its place |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `prerequisite` | a plan that it `requires` is not done: run that one first |
 | a plan does not start | `jorch status` says on its line what it waits for |

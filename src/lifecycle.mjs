@@ -4,10 +4,12 @@ import { Refusal, loadAdapters, orRefuse, refuse, tryOr } from './config.mjs';
 import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
+import { inForce } from './instruction.mjs';
 import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { currentReport, declared } from './report.mjs';
+import { openRequests, pendingFor } from './request.mjs';
 import { holders, liveRuns, queued, shares, slotsOf, waits } from './slots.mjs';
 
 const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
@@ -70,6 +72,8 @@ function checkClosure(tx, address) {
   // Last: when only this forbids the closure, the session is told to ask for it.
   const needs = !gate && (!plan || who !== 'machine-only');
   if (needs) refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}`);
+  const held = gate ? [] : pendingFor(tx, address); // a closure on criteria only: the human is never held back
+  if (held.length) refuse('pending', `${back}: ${held.join('; ')}`);
   return { gate, keep: !plan && !tryOr(() => (landed(), true), false) }; // what cannot be told is kept
 }
 
@@ -171,7 +175,7 @@ export async function resume([address]) {
     const prompt = `You are session ${address} of jorch, resumed. You run the plan ${name} (revision ${revision}).\n${RESUMED}
 Load the session sheet jorch:run with the Skill tool, then go on from there.`;
     return { address, prompt };
-  });
+  }, { session: address });
   const { session, look, failure } = await start.catch((error) => {
     // A refused start writes nothing: the go is withdrawn apart, unless the human has given it again since.
     const spent = (tx, { plan }) => plan.attempts >= plan.ceiling && withdrawGo(tx, plan, error.message, 0);
@@ -205,7 +209,7 @@ export async function reopen([address]) {
     tx.run("UPDATE gate SET executed = 1 WHERE session = ? AND state = 'decided' AND decision IS NOT NULL", address);
     tx.run("UPDATE session SET state = 'launched', gate = NULL, kept = ? WHERE address = ?", kept, address);
     return { address, prompt: ownPrompt(session, path, 'reopened') };
-  });
+  }, { session: address });
   return `${address} is reopened. See it with: ${look}`;
 }
 
@@ -267,6 +271,13 @@ function planLine({ name, next, waits: wait, shares: shared }) {
   return `plan ${name} has its go and waits: ${next ?? wait.reason.replace(/\s*\n\s*/g, ' ')}${files.join('')}`;
 }
 
+const requestLine = ({ id, type, from, to, at, overdue }) =>
+  `request Q${id} (${type}) from ${from} to ${to}: open${when(at)}${overdue ? ', overdue' : ''}`;
+
+const instructionLine = ({ id, blocks, scope, ends, words }) =>
+  `instruction I${id} (blocks ${blocks}, scope ${scope}${ends ? `, ends ${new Date(ends).toISOString()}` : ''}): \
+${JSON.stringify(words)}`;
+
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
 export async function status(words, { json } = {}) {
   const registry = openRegistry();
@@ -293,12 +304,15 @@ export async function status(words, { json } = {}) {
   } catch (error) {
     human.unshift({ kind: 'setting', about: 'config.json', text: error.message, since: null, closes: null });
   }
-  if (json) return JSON.stringify({ human, sessions, plans, problems, slots });
+  const requests = openRequests(registry);
+  const instructions = inForce(registry).map(({ id, words, scope, targets, blocks, ends }) =>
+    ({ id, words, scope, targets: JSON.parse(targets), blocks, ends }));
+  if (json) return JSON.stringify({ human, sessions, plans, requests, instructions, problems, slots });
   const taken = live.length ? `, held by ${holders(live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
-    ...sessions.flatMap(shown), ...count, ...plans.map(planLine), ...problems,
+    ...sessions.flatMap(shown), ...instructions.map(instructionLine), ...requests.map(requestLine), ...count, ...plans.map(planLine), ...problems,
   ].join('\n') || 'no session is open';
 }

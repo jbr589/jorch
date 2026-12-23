@@ -166,8 +166,8 @@ When 2b is built beside or after increment 3, the test of a handover with open r
 
 ### Scope
 
-- Same frame as increment 1: one repository, one local trunk, one harness, **one run at a time**. Talks and framings live beside
-  the run and take no slot.
+- Same frame as increment 1: one repository, one local trunk, one harness. Version 2a has **one run at a time**; 2b is built after
+  5a, so several runs live at once. Talks and framings live beside the runs and take no slot.
 - **Sessions.** `talk` and `framing`, started directly by H, or by O on a decided `go` gate whose target is the stated need. Each
   owns a worktree and a branch. A framing lands only files that the project file declares to be documents (a list of its own, apart
   from the files that need no test), never the rules that every session reads (`CLAUDE.md`), and never a plan that is queued, running
@@ -180,8 +180,9 @@ When 2b is built beside or after increment 3, the test of a handover with open r
   asked. A `go` and a `closure` can always be asked again.
 - **Delivery.** One table of items per recipient. Everything that a session must learn goes through it: decided gate, send-back,
   signal, then request, answer and instruction.
-- **Refused**, without leftovers: multi-plan queue, handover, prerequisites, a request between two live runs (there is only one;
-  tested with increment 5), anything landed by a talk, code or rules landed by a framing, an instruction that authorizes.
+- A request between two live runs is allowed and tested here.
+- **Refused**, without leftovers: multi-plan queue and prerequisites in 2a (built by increment 5), handover, anything landed by a
+  talk, code or rules landed by a framing, an instruction that authorizes.
 
 ### Delays
 

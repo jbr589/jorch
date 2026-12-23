@@ -1,6 +1,6 @@
 // A project driven from outside: every act is a real `jorch` command, of the human in a terminal or of a session in its harness, and
 // the state is read with `jorch export`. Nothing here writes in the registry. The harness is the fake one.
-import { makeRepo } from './repo.mjs';
+import { makeRepo, seed } from './repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -111,6 +111,7 @@ export async function startProject(t, files = { 'p.md': planText() }) {
     return Object.fromEntries(orders.map(([act, order]) => [act, (...args) => ends(order(...args), `${act} ${args[0]} in ${address}`)]));
   };
 
+  let texts = 0;
   const project = {
     ...{ ...made, commitOnTrunk: made.commit, state, fake, as, harness },
     H: as({}),
@@ -124,6 +125,27 @@ export async function startProject(t, files = { 'p.md': planText() }) {
     },
     session: async (address = 'S2') => (await project.rows('session')).find((row) => row.address === address),
     plan: async (name = 'hello') => (await project.rows('plan')).find((row) => row.name === name),
+    // A file that holds these words, for a command that reads its text from one.
+    text(words) {
+      const file = join(root, `text-${++texts}`);
+      writeFileSync(file, words);
+      return file;
+    },
+    // Everything recorded is that much older: how a delay passes.
+    later: (ms) => seed(project.registry(), (tx) => {
+      tx.run('UPDATE notice SET at = at - ?1, since = since - ?1, marked_at = marked_at - ?1', ms);
+      tx.run('UPDATE session SET turn_at = turn_at - ?1, deaf_since = deaf_since - ?1', ms);
+      tx.run('UPDATE gate SET asked_at = asked_at - ?', ms);
+      tx.run('UPDATE request SET deadline = deadline - ?', ms);
+    }),
+    // The human says `words` to the orchestrator, which asks for their confirmation, and they give it, or lift `lift`.
+    async instruct({ words, scope = 'all', blocks = 'none', lift }) {
+      if (words) await project.O.type(words);
+      const args = lift ? ['--lift', lift] : ['--file', project.text(JSON.stringify({ words, scope, blocks }))];
+      const asked = JSON.parse(ok(await project.O.jorch('instruct', ...args)).stdout);
+      await project.O.answer(asked, lift ? 'Lift it (Recommended)' : 'Confirm it (Recommended)');
+      ok(await project.H('gate', 'list'));
+    },
     // The question asked by `jorch gate ask`, answered in the window of the session that asked it.
     async gate(harness, option, ...ask) {
       await harness.answer(JSON.parse(ok(await harness.jorch('gate', 'ask', ...ask)).stdout), option);

@@ -5,6 +5,8 @@ import { refuse } from './config.mjs';
 import { changedFiles, headOf, inFlight } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { checkOrchestrator, notify, ownWork } from './registry.mjs';
+import { openQuestions, pendingFor } from './request.mjs';
+import { screened } from './secrets.mjs';
 
 const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
 const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
@@ -34,7 +36,7 @@ export function report(registry, actor, file) {
   const { session, type, worktree, ...run } = ownWork(registry, actor); // `type`: of a talk or a framing only
   const misplaced = !existsSync(file) || realpathSync(file).startsWith(`${worktree.path}/`);
   if (misplaced) bad(`${file} must be a file of the folder JORCH_OUT`);
-  const text = readFileSync(file, 'utf8').trim();
+  const text = screened(readFileSync(file, 'utf8'), file).trim();
   const { Detail: detail, ...fields } = sections(text, type === 'framing' ? [...LABELS, 'Plan'] : LABELS);
   const { Verdict: verdict, 'Open points': open, Review, Tests } = fields;
   const done = verdict === 'done';
@@ -73,6 +75,8 @@ export function report(registry, actor, file) {
     }
     const former = currentReport(tx, session);
     if (former?.fields === JSON.stringify(fields) && former.detail === detail) return former;
+    const held = done ? [...pendingFor(tx, session), ...openQuestions(tx, session)] : [];
+    if (held.length) refuse('pending', `before a done report: ${held.join('; ')}`);
     const others = type ? [] : [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
     const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read

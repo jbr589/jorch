@@ -162,7 +162,7 @@ test('a run closed by the released version is kept by the upgrade, and reopened 
   const rows = async () => ok(await H('export')).stdout.trim().split('\n').map((line) => JSON.parse(line));
 
   assert.match(ok(await H('status')).stdout, /S1 MAIN: active, interrupted/);
-  assert.equal((await rows()).find(({ table }) => table === 'meta').schema, 2);
+  assert.equal((await rows()).find(({ table }) => table === 'meta').schema, 3);
   assert.equal((await rows()).filter(({ table }) => table === 'report').length, 1);
   ok(await H('start', repo, '--permission-mode', 'manual', '--replace'));
   ok(await H('reopen', 'S2'));

@@ -1,11 +1,12 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
-import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { orRefuse, refuse } from './config.mjs';
+import { refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
+import { decided, outdated } from './instruction.mjs';
 import { findPlan, readPlan, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { jsonIn } from './secrets.mjs';
 import { goNext, waits } from './slots.mjs';
 
 // The question, then the options: label, act that it allows, description. The recommended one comes first, with the mark that
@@ -33,6 +34,15 @@ const NEED = [
   ['Give the go (Recommended)', 'go', 'One session may be started for this need.'],
   ['Not now', null, 'Nothing starts, and a go already given for this need allows nothing.'],
 ];
+// The restriction of several sessions, which `jorch instruct` words, or its end.
+const CONFIRM = [
+  ['Confirm it (Recommended)', 'activate', 'jorch refuses what it blocks, until it ends or you lift it.'],
+  ['Not now', null, 'Nothing is restricted.'],
+];
+const LIFT = [
+  ['Lift it (Recommended)', 'lift', 'Its refusals go; nothing else comes back.'],
+  ['Keep it', null, 'It stays in force.'],
+];
 // The closure of a session without a run.
 const END = [
   ({ session }) => `Close session ${session}?`,
@@ -46,8 +56,7 @@ export const planOf = (tx, id) => tx.get('SELECT plan.*, repo.trunk FROM plan JO
 
 // A choice of design or scope, which the session words itself. It allows no act: the answer is only recorded.
 function choice(file) {
-  const read = () => JSON.parse(readFileSync(file, 'utf8'));
-  const { about, subject, question, options } = Object(orRefuse('bad-question', `cannot read ${file}`, read));
+  const { about, subject, question, options } = jsonIn('bad-question', file);
   const list = Array.isArray(options) ? options.map(Object) : [];
   const texts = [about, subject, question, ...list.flatMap(({ label, description }) => [label, description])];
   const worded = texts.every((text) => typeof text === 'string' && text.trim()) && list.length >= 2 && list.length <= 4;
@@ -62,7 +71,11 @@ function choice(file) {
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan of its
 // repository or of a need.
-function about(tx, actor, type, { file, need, kind, own }) {
+function about(tx, actor, type, { file, need, kind, own, proposal }) {
+  if (type === 'instruction') {
+    if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
+    return { target: proposal.target, subject: proposal.subject };
+  }
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
@@ -93,6 +106,7 @@ export const pendingArbitration = (tx, session) =>
 
 // Why this gate cannot be asked, or can no longer be decided: [code, reason]. Checked again when the answer comes.
 function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
+  if (type === 'instruction') return outdated(tx, { target, subject });
   if (type === 'closure') {
     const reported = tx.get("SELECT 1 FROM session WHERE address = ? AND state = 'reported'", session);
     return reported ? null : ['not-reported', `${session} has no current report`];
@@ -116,12 +130,13 @@ function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
 }
 
 // Records the gate and returns the input of the question tool, to be passed on as it is. An open gate is asked again unchanged.
-export function ask(registry, actor, type, file, { need, kind, again } = {}) {
-  if (!Object.hasOwn(TYPES, type)) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
+export function ask(registry, actor, type, file, { need, kind, again, proposal } = {}) {
+  const known = type === 'instruction' || Object.hasOwn(TYPES, type);
+  if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file) : null;
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, kind, own }) };
+    const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, kind, own, proposal }) };
     const gate = { type, session: actor.session, ...asked };
     const why = obstacle(tx, gate);
     if (why) refuse(...why);
@@ -133,7 +148,8 @@ export function ask(registry, actor, type, file, { need, kind, again } = {}) {
     if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
     const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
     const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? END : TYPES[type];
-    const [question, ...options] = own ? [() => own.question + added, ...own.options] : fixed;
+    const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
+    const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
     const text = question(gate, plan && planOf(tx, plan));
     const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, question, options)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -185,7 +201,9 @@ export function withdrawGo(tx, { id, repo, name, state }, why = `the human has w
 }
 
 // Applies a decision, and says what is left to do.
-function apply(tx, { id, type, session, plan, revision, target, decided_at: at, executed }, decision) {
+function apply(tx, gate, decision) {
+  const { id, type, session, plan, revision, target, decided_at: at, executed } = gate;
+  if (type === 'instruction') return decided(tx, gate, decision);
   if (executed) return 'nothing to do: a go given since has taken it back'; // judged after that go
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
@@ -229,7 +247,8 @@ function lapse(tx, gate, reason) {
   const id = `G${gate.id}`;
   tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
   const [to, what] = [gate.type === 'go' ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
-  notify(tx, to, 'gate-lapsed', id, what, 'if the question still stands, ask it again with jorch gate ask');
+  const same = gate.type === 'instruction' ? 'jorch instruct' : 'jorch gate ask';
+  notify(tx, to, 'gate-lapsed', id, what, `if the question still stands, ask it again with ${same}`);
 }
 
 // Decides an answer received, once the conversation is read: `said` is what it says of the call, undefined when no row of it can

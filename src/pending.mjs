@@ -2,12 +2,16 @@
 import { DELIVERY_DELAY, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr } from './config.mjs';
 import { judge, planOf } from './gates.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
+import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
 import { looked, observedState } from './launch.mjs';
+import { giveNotes, newNotes } from './note.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
+import { moved, overdue } from './request.mjs';
 import { full, waits, wakeUp } from './slots.mjs';
 
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
-const SIGNALS = ['late', 'silent', 'deaf'];
+const SIGNALS = ['late', 'silent', 'deaf', 'request-overdue'];
+const UNSIGNALLED = [...SIGNALS, 'instruction-again']; // nothing is asked of its reader
 const { answeredBy, dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
 
 // What is due at `now` for an item, among `deliver`, `again` and `signal`; `session` is the one of its recipient, as `seen`
@@ -20,7 +24,9 @@ export function due(item, session, now) {
   // Null: in a turn, its end will start the delays. Without it, that end was never told: from the last mark, else the creation.
   const start = item.since ?? (running ? null : item.marked_at ?? item.at);
   const found = !marks ? ['deliver'] : marks === 1 && now >= start + DELIVERY_DELAY ? ['again'] : [];
-  if (item.signalled || SIGNALS.includes(item.kind) || start === null) return found;
+  if (item.signalled || UNSIGNALLED.includes(item.kind) || start === null) return found;
+  // An acknowledgement has its two delays, delivered or not.
+  if (item.kind === 'instruction') return now >= start + 2 * DELIVERY_DELAY ? [...found, 'signal'] : found;
   let at = start + DELIVERY_DELAY;
   if (marks) {
     // The second delivery has its own delay. Without one, nobody has come to take it since the last turn stopped running.
@@ -51,14 +57,17 @@ export function take(registry, actor, now = Date.now()) {
     const items = toDeliver(tx, actor, now);
     // The first mark of an attempt leaves the start of the delays to the end of the turn that receives the item.
     const sql = `UPDATE notice SET marks = iif(mark_attempt IS ?, marks + 1, 1), since = iif(mark_attempt IS ?, since, NULL),
-      marked_at = ?, mark_attempt = ? WHERE id = ?`;
+      marked_at = ?, mark_attempt = ?, handled = kind = 'instruction-again' WHERE id = ?`; // a reminder is closed once given
     for (const { id } of items) tx.run(sql, actor.attempt, actor.attempt, now, actor.attempt, id);
     Object.assign(event, { object: actor.session, detail: items.map(({ id }) => id) });
     return items;
   });
 }
 
-const shown = ({ id, kind, object, text }) => `notice ${id}: ${kind} ${object}\n${text}\n\nOnce this is done: jorch ack ${id}`;
+// A request is closed by its answer, and an instruction by its acknowledgement, which their own text asks for.
+const OWN = ['request', 'instruction', 'instruction-again'];
+const shown = ({ id, kind, object, text }) =>
+  `notice ${id}: ${kind} ${object}\n${text}${OWN.includes(kind) ? '' : `\n\nOnce this is done: jorch ack ${id}`}`;
 export const render = (items) => items.map(shown).join('\n\n');
 
 // Its work is over and only its closure is left, which stops the harness before it writes `closed`. What the session still has to
@@ -118,10 +127,13 @@ function late(tx, now) {
   const reset = back.map(({ id }) => (own) => own.run('UPDATE notice SET signalled = 0 WHERE id = ?', id));
   return [...reset, ...overdue.map(({ id, recipient, address, kind, object }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
-    if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND handled = 0", address)) return;
-    const main = recipient === 'S0' || own.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address);
-    const next = `tell the human what jorch status says of ${address}`;
-    notify(own, main ? 'H' : 'S0', 'late', address, `${address} is late: ${kind} ${object} has waited too long for it`, next);
+    const unsigned = kind === 'instruction'; // to the human, whoever has not acknowledged, and not to MAIN as well
+    const main = unsigned || recipient === 'S0' || own.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address);
+    const to = main ? 'H' : 'S0';
+    if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND recipient = ? AND handled = 0", address, to)) return;
+    const what = unsigned ? `has not acknowledged instruction ${object}` : `is late: ${kind} ${object} has waited too long for it`;
+    const next = unsigned ? `see its window: jorch show ${address}` : `tell the human what jorch status says of ${address}`;
+    notify(own, to, 'late', address, `${address} ${what}`, next);
   })];
 }
 
@@ -144,11 +156,14 @@ function quiet(tx, now) {
     const resume = (own) => own.run('UPDATE session SET dialog = NULL, turn_at = ? WHERE address = ?', now, address);
     if (row.dialog && session.alive && !session.awaits) return [resume];
     const told = (kind, from) => tx.get('SELECT 1 FROM notice WHERE kind = ? AND object = ? AND at >= ?', kind, address, from);
-    const tell = (kind, to, what) => (own) =>
-      notify(own, to, kind, address, `${address} ${what}`, `tell the human: jorch show ${address}`);
+    const human = `tell the human: jorch show ${address}`;
+    const tell = (kind, to, what, next = human) => (own) => notify(own, to, kind, address, `${address} ${what}`, next);
+    const plan = () => tx.get('SELECT name FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address)?.name;
+    const asks = () => `ask for its report: jorch request ${plan() ?? address} act --file <text>; then ${human}`;
     // Awaited by the human, it is not silent; gone or being started, it is told otherwise.
     const silent = type !== 'orchestrator' && state === 'active' && !row.holder && at !== null && now >= at + SILENCE_DELAY;
-    const out = silent && !observedState(tx, session) && !told('silent', at) ? [tell('silent', 'S0', 'stays silent')] : [];
+    const unheard = silent && !observedState(tx, session) && !told('silent', at);
+    const out = unheard ? [tell('silent', 'S0', 'stays silent', asks())] : [];
     const deaf = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, now) && !isAlive(row.listener);
     // The delay runs from the moment this is first seen.
     const mark = (own) => own.run('UPDATE session SET deaf_since = ? WHERE address = ?', deaf ? now : null, address);
@@ -190,13 +205,13 @@ export function prove(registry, ended = null) {
 }
 
 // Each case reads, and returns what T has to write: nothing when nothing is due.
-const CASES = [unseen, late, waiting, quiet, over];
+const CASES = [unseen, overdue, uninformed, late, waiting, quiet, over];
 
 // Writes as T, never as the session that calls: the signals are no sign of its life.
 export function evaluate(registry, now = Date.now()) {
   prove(registry); // first: the other cases look at what it has decided
-  // The queue is written before the rest is read: a go that `slot-free` has just named is not late.
-  for (const cases of [[wakeUp], CASES]) {
+  // The queue and the lapses are written before the rest is read: a go that `slot-free` has just named is not late.
+  for (const cases of [[wakeUp, moved, expired], CASES]) {
     const found = (tx) => cases.flatMap((look) => look(tx, now));
     if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
   }
@@ -214,15 +229,22 @@ export function observe(registry) {
 
 // Whose item it is, and what closes it: `over` ends the kinds of the list.
 export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the human' WHEN 'S0' THEN 'the orchestrator' ELSE recipient END
-  || iif(handled, ', and is closed', ', who closes it with jorch ack ' || id || iif(recipient = 'H', ' in a terminal', '')
-  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free'),
-    ', unless its cause ends first', ''))`;
+  || iif(handled, ', and is closed', ', who closes it with jorch '
+  || iif(kind = 'request', 'answer ' || substr(object, 2), 'ack ' || iif(kind = 'instruction', object, id)) || iif(recipient = 'H', ' in a terminal', '')
+  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free',
+    'request-overdue'), ', unless its cause ends first', ''))`;
 
-// Closes an item of the caller.
+// Closes an item of the caller. `id`: the number of the item, or `I<n>`, an instruction, also named by its item.
 export function acknowledge(registry, actor, id) {
   const address = actor.session ?? 'H';
   registry.write(actor, 'handled', (tx, event) => {
     event.object = String(id);
+    const named = `SELECT object FROM notice WHERE id = ? AND kind = 'instruction' AND handled = 0 AND ${MINE}`;
+    const instruction = String(id).startsWith('I') ? id : tx.get(named, id, address, address)?.object;
+    if (instruction) return acknowledgeInstruction(tx, actor, Number(instruction.slice(1)));
+    const open = `SELECT object FROM notice WHERE id = ? AND kind = 'request' AND handled = 0 AND ${MINE}`;
+    const asked = tx.get(open, id, address, address)?.object.slice(1);
+    if (asked) refuse('request-open', `Q${asked} stays until its answer: jorch answer ${asked} --file <text>`);
     const { changes } = tx.run(`UPDATE notice SET handled = 1 WHERE id = ? AND ${MINE}`, id, address, address);
     if (changes) return;
     const { closes } = tx.get(`SELECT ${CLOSES} AS closes FROM notice WHERE id = ?`, id) ?? {};
@@ -237,4 +259,8 @@ export const handOver = () => tryOr(() => {
   observe(registry);
   const items = actor.session ? take(registry, actor) : [];
   if (items.length) console.error(render(items));
+  // The notes of its plan are no items: a command gives them, a `wait` never wakes for them.
+  if (!actor.session || !newNotes(registry, actor.session).length) return;
+  const notes = registry.write(actor, 'deliver', (tx, event) => giveNotes(tx, (event.object = actor.session)));
+  console.error(notes.trim());
 });

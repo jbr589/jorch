@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1 and versions 2a and 5a.
+// As docs/spec/increments.md declares them for increment 1 and versions 2a, 2b and 5a.
 const CLASSES = {
-  ...{ F1: 'full', F2: 'partial', F3: 'partial', F5: 'partial', F6: 'partial', F7: 'partial' },
-  ...{ F11: 'full', F13: 'partial' },
+  ...{ F1: 'full', F2: 'full', F3: 'full', F5: 'full', F6: 'full', F7: 'partial' },
+  ...{ F11: 'full', F12: 'full', F13: 'partial' },
   ...{ F14: 'partial', F15: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
 };
 

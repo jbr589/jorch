@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
+import { DELIVERY_DELAY as D, HOOKS, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
 import { dialogWaits } from '../src/harness/claude-code.mjs';
 import { ask } from '../src/gates.mjs';
 import { identity } from '../src/hold.mjs';
@@ -75,7 +75,7 @@ test('a silent session is signalled to the orchestrator at the silence delay, on
   evaluate(made.registry, last + S);
   assert.deepEqual(made.signals(), ['S0 silent S2 0']);
   const { id, text } = made.registry.get("SELECT id, text FROM notice WHERE kind = 'silent'");
-  assert.match(text, /tell the human: jorch show S2$/);
+  assert.match(text, /\nNext: ask for its report: jorch request p act --file <text>; then tell the human: jorch show S2$/);
   acknowledge(made.registry, { session: 'S1', attempt: 1 }, id);
   made.look(5 * HOUR);
   assert.deepEqual(made.signals(), ['S0 silent S2 1']);
@@ -219,7 +219,7 @@ test('status: what waits for the human first, then the sessions and the plans th
 
 test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {
   const made = setUp(t);
-  made.set('hooks', 2, 'S1');
+  made.set('hooks', HOOKS, 'S1');
   const add = 'INSERT INTO notice (recipient, kind, object, text) VALUES (?, ?, ?, ?)';
   made.fixture(add, 'H', 'gate-unproven', 'G1', 'no proof\nNext: look');
   made.fixture(add, 'S0', 'turn-failed', 'S2', 'S2 failed\nNext: tell the human');
@@ -254,7 +254,7 @@ const O = { session: 'S1', attempt: 1 };
 const notices = (made, kind) => made.registry.all('SELECT handled FROM notice WHERE kind = ? ORDER BY id', kind).map((row) => row.handled);
 // A hook or a command of `S2`, as its harness runs it.
 const asRun = (made, args, options = {}) => {
-  made.set('hooks', 2);
+  made.set('hooks', HOOKS);
   return made.jorch(args, { env: { ...made.fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' }, ...options });
 };
 async function hook(made, event, more = {}) {
@@ -286,7 +286,7 @@ test('a send-back to a session whose end of turn was lost is signalled after its
 
 test('a permission approved after hours, which no hook tells: the turn goes on from now, written once', (t) => {
   const made = setUp(t);
-  made.set('hooks', 2);
+  made.set('hooks', HOOKS);
   made.dialog(8 * HOUR);
   made.fixture(`INSERT INTO notice (recipient, kind, object, text, marks, marked_at, mark_attempt)
     VALUES ('S2', 'sent-back', 'S2', 'x', 1, ?, 1)`, made.ago(8 * HOUR));
@@ -334,7 +334,7 @@ test('an interruption is over once the session has a new attempt, a closure to a
   assert.deepEqual(notices(made, 'interrupted'), [1]);
 
   made.set('state', 'reported');
-  made.set('hooks', 2);
+  made.set('hooks', HOOKS);
   made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S2', 'closure-needed', 'S2', 'x')");
   ask(made.registry, { session: 'S2', attempt: 2 }, 'closure');
   assert.deepEqual(notices(made, 'closure-needed'), [1]);

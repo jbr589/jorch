@@ -65,7 +65,7 @@ test('three plans, two of them launched at once, a talk beside them: three merge
   assert.doesNotMatch(left, /slots:|S[3-5] /, 'no run is left');
   // Nothing of it is in a new table or column: the registry is the one of the former version.
   const [{ schema }] = await project.rows('meta');
-  assert.equal(schema, 2);
+  assert.equal(schema, 3);
 });
 
 test('scenario R: two launches for one slot make one run; the other waits, and the orchestrator is told when', async (t) => {

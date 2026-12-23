@@ -10,8 +10,10 @@ import { HOOKS } from '../src/config.mjs';
 import { take } from '../src/hold.mjs';
 import { ok, refused, startProject } from './helpers/e2e.mjs';
 
-const OLD = readFileSync(new URL('./fixtures/registry-1.sql', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');
+const [OLD, SECOND] = [read('registry-1'), read('registry-2')];
 const MAIN = { session: 'S1', attempt: 1 };
+const NEW = ['acknowledgement', 'instruction', 'note', 'note_plan', 'request']; // the tables of schema 3
 
 // Works on the file as sqlite alone does.
 function onFile(state, fn) {
@@ -24,10 +26,10 @@ function onFile(state, fn) {
 }
 
 // A state folder that holds the old registry, changed by `more`.
-function old(t, more = '') {
+function old(t, more = '', fixture = OLD) {
   const made = makeRepo(t);
   mkdirSync(made.state, { mode: 0o700 });
-  onFile(made.state, (db) => db.exec(`${OLD}\n${more}`));
+  onFile(made.state, (db) => db.exec(`${fixture}\n${more}`));
   return made;
 }
 const schema = (state) => onFile(state, (db) => db.prepare('SELECT schema FROM meta').get().schema);
@@ -42,11 +44,11 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   const before = everyRow(made.state);
   made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual(Object.keys(after), Object.keys(before));
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
   for (const [table, rows] of Object.entries(before)) {
     const cut = (row, index) => Object.fromEntries(Object.keys(rows[index] ?? {}).map((key) => [key, row[key]]));
     const kept = after[table].map(cut);
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 2, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 3, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
     for (const row of after[table]) {
       for (const [key, value] of Object.entries(row)) {
@@ -63,13 +65,14 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
 });
 
-// Criterion 12 of increment 5: version 2a, which knows schema 2 and these tables, opens what several runs have written.
-test('several runs change neither the number of the schema nor the tables', (t) => {
+// Several runs added no table to schema 2: what a new registry has is the tables of schema 2 and those of 2b.
+test('a new registry is at schema 3, with these tables and no other', (t) => {
   const made = makeRepo(t);
   made.registry();
-  assert.equal(schema(made.state), 2);
+  assert.equal(schema(made.state), 3);
   const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
-  assert.deepEqual(Object.keys(everyRow(made.state)), [...tables, 'session', 'task', 'transcript', 'worktree']);
+  const second = [...tables, 'session', 'task', 'transcript', 'worktree'];
+  assert.deepEqual(Object.keys(everyRow(made.state)), [...second, ...NEW].sort());
 });
 
 test('a live run holds the upgrade back', (t) => {
@@ -86,7 +89,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
     const one = () => run(process.execPath, ['--input-type=module', '-e', code], { env });
     const ends = await Promise.all(Array.from({ length: 5 }, one));
     assert.deepEqual(ends.map(({ code, stderr }) => code || stderr), Array(5).fill(''));
-    assert.equal(schema(state), 2);
+    assert.equal(schema(state), 3);
   }
 });
 
@@ -129,4 +132,41 @@ test('a patch version stops nobody: only the number of the hooks counts', (t) =>
   made.registry();
   onFile(made.state, (db) => db.exec(`UPDATE session SET hooks = ${HOOKS}; UPDATE meta SET tool = '0.0.0-before'`));
   made.registry().write(MAIN, 'handled', () => {});
+});
+
+test('a registry of schema 2 keeps every row and id, and its gates can then be of instructions', (t) => {
+  const made = old(t, '', SECOND);
+  const before = everyRow(made.state);
+  const triggers = () => onFile(made.state, (db) =>
+    db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name").all().map(({ name }) => name));
+  const former = triggers();
+  const registry = made.registry();
+  const after = everyRow(made.state);
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
+  for (const [table, rows] of Object.entries(before)) {
+    const expected = rows.map((row) => ({
+      ...row, ...(table === 'meta' && { schema: 3, tool: after.meta[0].tool }), ...(table === 'session' && { noted: null }),
+    }));
+    assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
+  }
+  assert.deepEqual(triggers(), [...former, 'instruction_at', 'note_at', 'request_at'].sort());
+  assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
+  seed(registry, (tx) => {
+    tx.run("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', 'instruction', 'x', 'q', '[]')");
+    // The gate made again still ends with its session, and still gets its time.
+    assert.notEqual(tx.get("SELECT asked_at FROM gate WHERE type = 'instruction'").asked_at, null);
+    tx.run("UPDATE session SET state = 'closed' WHERE address = 'S3'");
+    assert.equal(tx.get("SELECT state FROM gate WHERE type = 'instruction'").state, 'lapsed');
+  });
+});
+
+test('a talk alive during the upgrade to schema 3 can do nothing until its window is closed and it is resumed', (t) => {
+  const made = old(t, '', SECOND);
+  const registry = made.registry();
+  const actor = { session: 'S3', attempt: registry.get("SELECT attempt FROM session WHERE address = 'S3'").attempt };
+  const way = { code: 'old-hooks', message: /close its window, then jorch resume S3$/ };
+  assert.throws(() => registry.write(actor, 'note', () => assert.fail('it ran')), way);
+  const { attempt } = seed(registry, (tx) => take(tx, 'session', 'S3', 60_000));
+  registry.write({ session: 'S3', attempt }, 'claim', () => {});
+  assert.equal(registry.get("SELECT hooks FROM session WHERE address = 'S3'").hooks, HOOKS);
 });

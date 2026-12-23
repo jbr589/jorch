@@ -9,6 +9,7 @@ import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
+import { screened } from './secrets.mjs';
 
 const { isRules } = await loadAdapters();
 
@@ -62,7 +63,9 @@ function goOn(tx, { session }) {
 // The review is the answer of the reviewer, whose last line names the commit it judges.
 function readReview(file, head) {
   const verdicts = [...tryOr(() => readFileSync(file, 'utf8'), '').matchAll(/^`?(Verdict: .*, commit (\w+))`?\.?\s*$/gm)];
-  if (verdicts.length === 1 && verdicts[0][2] === head) return { file: resolve(file), verdict: verdicts[0][1] };
+  if (verdicts.length === 1 && verdicts[0][2] === head) {
+    return { file: resolve(file), verdict: screened(verdicts[0][1], `the verdict of ${file}`) };
+  }
   return refuse('not-reviewed', `${file} must hold one line "Verdict: <findings>, commit ${head}", of a review of that commit`);
 }
 
@@ -224,6 +227,13 @@ export async function integrate(registry, actor, review) {
     tx.get(`SELECT * FROM integration WHERE session = ? AND ${where} ORDER BY id DESC`, actor.session, ...values);
   const open = (tx) => last(tx, "state IN ('requested', 'prepared')");
   const answered = (tx, head) => (open(tx) ? undefined : last(tx, "state = 'integrated' AND head = ?", head));
+  // The trunk already holds what is asked, by git and the registry: nothing is left to land, so no instruction refuses the asking.
+  // A landing is an act of its own, `integrated`, always checked in the transaction that moves the trunk.
+  const landed = (tx, { repo, trunk, worktree: { base }, head }) => {
+    const row = open(tx);
+    if (!row) return Boolean(answered(tx, head));
+    return Boolean(row.merge) && observeMerge({ repo, trunk, base, head: row.head, merge: row.merge }) === 'done';
+  };
   const needsNone = () => {
     const work = ownWork(registry, actor);
     return Boolean(work.type || answered(registry, headOf(work.worktree)));
@@ -244,7 +254,7 @@ export async function integrate(registry, actor, review) {
         const sql = 'INSERT INTO integration (session, run, head) VALUES (?, ?, ?)';
         const id = open(tx)?.id ?? tx.run(sql, actor.session, run.id ?? null, now.head).lastInsertRowid;
         return take(tx, 'integration', id, INTEGRATION_DELAY);
-      });
+      }, { landed: landed(registry, now) });
       return { now, row };
     });
     if (row.state === 'integrated') return row;

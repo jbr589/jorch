@@ -351,6 +351,7 @@ test('a done report sent back is corrected without new code, and new code is ref
   refused(await made.O('ack', 'S2'), 'no-report');
   refused(await made.O('ack', 'S2', '--send-back', 'again'), 'no-report');
   assert.match(ok(await ends(made.S('wait'))), /^notice 2: sent-back S2\n.*report 1: which point\?\nNext: .*correct the report only/);
+  ok(await made.S('ack', '2')); // a done report waits for it
 
   made.work({ 'src/a.js': 'more\n' });
   made.checked();

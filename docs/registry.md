@@ -11,23 +11,34 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `meta` | the registry itself: its id, its schema and the version that wrote it |
 | `repo` | a repository and its trunk |
 | `plan` | a plan, its state and the attempts its go allows |
-| `session` | a session, from its start to its closure |
+| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation |
 | `lease` | a holder of the role of orchestrator |
 | `run` | a run of a plan by a session |
 | `transcript` | a conversation of a session, where what was written to it is read |
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction` |
 | `integration` | a request to merge the work of a session into the trunk |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
+| `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `MAIN`, or the address of a session |
+| `note` | a fact that a session, or the human, attaches to plans; never edited |
+| `note_plan` | a plan that a note is attached to |
+| `instruction` | a restriction that the human has confirmed for several sessions: `scope` is `all`, `repo` or `plans`, named in `targets`; `state` is `active`, `lifted` or `expired` |
+| `acknowledgement` | an instruction and a session that has acknowledged it, or was refused by it |
 | `event` | an accepted act; nothing reads it to decide |
 
 ## Acts (`event.act`)
 
 One event for each act that was accepted, written with its effect. `actor` is `H` for the human, `T` for the tool, or the
 address of a session. A refused act usually leaves none.
+
+An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen` and `claim`;
+`integration` refuses `integrate`, `integrated` and `idea`; `all` refuses these and `task-start`; `push` and `none` refuse none. Until a
+session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
+merge the trunk already holds is not refused: nothing is left to land. No other act is ever refused. The human is reminded, never
+refused.
 
 | `act` | What happened |
 | --- | --- |
@@ -70,12 +81,32 @@ address of a session. A refused act usually leaves none.
 | `report` | a report is filed |
 | `ack` | a report is acknowledged, or sent back when `detail.reason` is there |
 | `handled` | a session, or the human, has dealt with a notice |
-| `observed` | T has judged an answer, or has seen what somebody has to be told, a run that no longer runs, a late notice, a gate that waits, a session that is silent or deaf, or the end of one of these |
+| `observed` | T has judged an answer, or has seen what somebody has to be told, a run that no longer runs, a late notice, a gate that waits, a session that is silent or deaf, a request past its deadline or whose revision has changed, or the end of one of these |
 | `interactive` | the human is seen to have written in a session |
 | `closure-needed` | a closure is refused because only the human can agree to it |
 | `listen` | a `jorch wait` of the session is now the one that listens |
-| `deliver` | notices are given to a session and marked; `detail` lists them |
+| `deliver` | notices are given to a session and marked, `detail` lists them; or the notes of its plan are given |
+| `request` | a session asks something of another |
+| `answer` | its addressee answers it |
+| `request-withdraw` | its sender takes it back |
+| `request-lapse` | the orchestrator, or the human, gives up an overdue request; `detail.reason` says why |
+| `note` | a note is attached to plans |
+| `idea` | an idea is added to the trunk, under `docs/ideas/`, by one commit that adds one file; jorch writes its `source` as `human` or `session`, and the `friction` of the model has no command yet |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
+
+## No secret in a text
+
+Every text that a command records is read first: each argument (a reason, a need, a title, words), each file that it takes (a
+request, an answer, a note, a report, a question, an instruction, an idea), the verdict line of a review, and the whole entry
+of the human that `decide` keeps with their words. One that looks like a secret is refused with `secret`, which names
+the form and the line and never repeats the text: nothing of it is recorded. One that holds a NUL character is refused too, with
+`no-text`: only its beginning would be kept. The forms are few: the block of a private key; a
+token with a published prefix (GitHub, GitLab, an AI provider, Stripe, Slack, AWS, Google, npm); a password in a URL, unless a
+placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
+
+This guards against a mistake, not against malice: a secret of another form, or a disguised one, passes. Not read: what a hook of
+the harness gives, which cannot be refused there (a free answer in the dialog of a gate, the command of a background task), the
+output of a criterion or of tests, and the files of the repository.
 
 ## Kinds of notice (`notice.kind`)
 
@@ -101,6 +132,13 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `silent` | orchestrator | an active session has given no sign of life for the silence delay |
 | `deaf` | orchestrator, the human when the orchestrator is deaf | an idle session has had no live `jorch wait` for the delivery delay |
 | `slot-free` | orchestrator | plans of the queue can start, or wait for an act of the human. One is open at a time; a new plan or a new reason replaces it. Its `object` lists the plans by their number, `<id>` for one that can start, `<id>:<code>` for one that waits for the human; it is kept once the notice is closed, so that a plan is named once |
+| `request` | the addressee | a request waits for its answer, which closes it |
+| `answer` | the sender; the orchestrator for an `act` whose sender has reported `done` or is closed | a request is answered |
+| `request-lapsed` | as for `answer` | a request will not be answered, and why |
+| `request-overdue` | orchestrator, the human when the orchestrator is the addressee | a request is past its deadline and stays open |
+| `instruction` | a session in its scope | a restriction of the human waits for its acknowledgement; its `object` is `I<n>` |
+| `instruction-again` | a session in its scope | the same, or its end, when there is nothing to acknowledge: closed once given |
+| `instruction-over` | orchestrator, and who acknowledged it or was refused by it | an instruction is lifted or has expired |
 
 ## The status (`jorch status --json`)
 
@@ -111,6 +149,8 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be started again) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or the name of the file; `closes`, of a notice only, says to whom it is addressed and what closes it |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
 | `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, next, waits, shares }`. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
+| `instructions` | the instructions in force: `{ id, words, scope, targets, blocks, ends }` |
+| `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `problems` | the failed starts that could not be released, each with its reason |
 

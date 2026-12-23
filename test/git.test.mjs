@@ -568,3 +568,16 @@ test('a group of a former boot, or whose living leader is not the recorded one, 
   assert.equal(await leftBehind(t, ORPHANS, (leader) => ({ ...leader, boot_id: 'a former one' })), true);
   assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, starttime: leader.starttime + 1 })), true);
 });
+
+test('a file is added by a commit on the expected trunk, in an index of its own', (t) => {
+  const { repo, git, dev } = setUp(t);
+  const [expected, index] = [dev(), readFileSync(join(repo, '.git', 'index'))];
+  const message = 'Idea: x\n';
+  const commit = jorch.addFile({ repo, expected, path: 'docs/ideas/x.md', text: 'x\r\ny', message });
+  assert.equal(git('diff', '--name-status', expected, commit), 'A\tdocs/ideas/x.md');
+  assert.equal(git('cat-file', 'blob', `${commit}:docs/ideas/x.md`), 'x\r\ny');
+  assert.equal(git('rev-parse', `${commit}^`), expected);
+  assert.equal(git('rev-parse', 'dev'), expected, 'nothing has moved yet');
+  assert.deepEqual(readFileSync(join(repo, '.git', 'index')), index);
+  assert.equal(git('status', '--porcelain'), '');
+});

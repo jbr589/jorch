@@ -4,6 +4,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Refusal, UsageError, loadAdapters, refuse, stateDir } from './config.mjs';
+import { screened } from './secrets.mjs';
 
 const folder = new URL('./commands/', import.meta.url);
 const [verb = '', ...args] = process.argv.slice(2);
@@ -30,6 +31,9 @@ try {
   const { run, usage, options = {}, valid = (words) => words.length === 1 } = await import(file);
   const { positionals, values } = parseArgs({ args, options, allowPositionals: true });
   if (!valid(positionals, values)) throw new UsageError(usage);
+  // What an argument says may be recorded (a reason, a need, a title, words): each one is read, before any command sees it.
+  for (const word of positionals) screened(word, 'an argument');
+  for (const [name, value] of Object.entries(values)) screened(value, `--${name}`);
   if (verb !== 'hook') await checkConversation();
   if (!['hook', 'export', 'wait'].includes(verb)) (await import('./pending.mjs')).prove();
   const text = await run(positionals, values);

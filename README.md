@@ -6,8 +6,8 @@ The human keeps only the gates.
 **Status: several runs at a time.** You write a plan of one task, or have a framing write it, and give the go. jorch starts a session of
 [Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the session once its
 report holds. Several plans run at once, as many as you set, and a plan can wait for others. Beside the runs, you can open talks and
-framings. The rest of the model (plans of several tasks, acceptance, requests between sessions, handover, push) is specified and not
-built yet.
+framings. Sessions send each other requests that stay open until answered, and what you restrict once holds for several of them. The
+rest of the model (plans of several tasks, acceptance, handover, push) is specified and not built yet.
 
 ## Read first
 

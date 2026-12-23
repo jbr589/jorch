@@ -2,12 +2,15 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { START_DELAY, VERSION, loadAdapters, readProject, refuse } from './config.mjs';
+import { PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
 import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
+import { obstructed, said } from './instruction.mjs';
+import { giveNotes } from './note.mjs';
 import { findPlan } from './plan.mjs';
 import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
+import { voidRequests } from './request.mjs';
 import { liveRuns, shares, waits } from './slots.mjs';
 
 const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present one and all the former ones
@@ -15,7 +18,7 @@ const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address =
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
 // The repository of the last orchestrator, or `repo` when given, and the permission mode that the human gave to its harness.
-const lastHolder = (tx, repo = null) =>
+export const lastHolder = (tx, repo = null) =>
   tx.get(`SELECT repo, permission_mode AS mode ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
     refuse('unknown-repository', 'no orchestrator was ever started on it: jorch start');
 
@@ -68,16 +71,18 @@ function ownFolder(registry, session) {
 // `condition(tx)` checks in the transaction that this start is allowed, and returns { address, prompt } of a session that
 // has its row. What it refuses is thrown. After it, nothing is: `failure` is null once the harness has reported its start, else
 // the reason, and the caller decides what becomes of the session. `look` is the command that shows the window.
-export async function startHarness(registry, actor, act, condition) {
+export async function startHarness(registry, actor, act, condition, target) {
   const { fingerprint, open, stop, takeFailure } = await loadAdapters();
   let prompt;
   await releaseFailed(registry);
   const session = registry.write(actor, act, (tx, event) => {
     ({ address: event.object, prompt } = condition(tx));
     tx.run('UPDATE session SET started_by = ? WHERE address = ?', actor.session ?? actor.name, event.object);
+    const taken = take(tx, 'session', event.object, ENDLESS); // until the folder is there
+    prompt += giveNotes(tx, event.object, PROMPT_NOTES); // the reservation has made it forget what it was told
     tx.run('INSERT INTO sent_prompt (session, fingerprint) VALUES (?, ?)', event.object, fingerprint(prompt));
-    return take(tx, 'session', event.object, ENDLESS); // until the folder is there
-  });
+    return taken;
+  }, { target });
   let look;
   try {
     // The role is cleared of all its holders: whoever replaced one of them may have died before stopping it.
@@ -91,6 +96,12 @@ export async function startHarness(registry, actor, act, condition) {
       const now = sessionOf(registry, session.address);
       checkMine(registry, 'session', session);
       if (!now.holder) return { session, look, failure: null };
+      // Its window cannot claim it any more: nobody waits for the deadline.
+      const [, held] = (!now.process && obstructed(registry, { session: session.address }, 'claim')) || [];
+      if (held) {
+        uncount(registry, session.address);
+        refuse('instructed', `${said(held)}: ${session.address} has not started`);
+      }
       if (!holds(now)) {
         const why = takeFailure(registry, session);
         refuse('start-failed', `the harness of ${session.address} has not reported its start${why ? `: ${why}` : ''}`);
@@ -102,6 +113,13 @@ export async function startHarness(registry, actor, act, condition) {
   }
 }
 
+// Nothing was tried: the go of a run gets its attempt back.
+function uncount(registry, address) {
+  const sql = `UPDATE plan SET attempts = attempts - 1 WHERE state = 'running' AND attempts > 0
+    AND id = (SELECT plan FROM run WHERE session = ? AND live = 1)`;
+  registry.write(TOOL, 'release', (tx, event) => void tx.run(sql, (event.object = address)));
+}
+
 // The last transaction of a release and of an abandon, once the groups are gone. `attempt` is what `takeRights` returned to the
 // caller. False, with nothing changed: somebody else has taken the session since. The go stays as the human has set it meanwhile.
 export function endSession(tx, address, attempt) {
@@ -110,6 +128,7 @@ export function endSession(tx, address, attempt) {
   // A live run only, asked before the closure ends it: the plan of an ended one may be carried by another session.
   const live = "SELECT plan.* FROM plan JOIN run ON plan.id = plan WHERE session = ? AND live = 1 AND state = 'running'";
   const plan = tx.get(live, address);
+  voidRequests(tx, address); // before the closure closes what was sent to it
   tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
   // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role.
   const over = "'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked'";
@@ -261,7 +280,7 @@ export async function startSession(registry, actor, act, { gate, path, mode: ask
     if (row.type === 'framing' && !readProject(repo, base).documents) refuse('no-documents', 'jorch.json has no documents');
     const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode: asked ?? mode, ...row });
     return { address, prompt: ownPrompt({ ...row, address }, own) };
-  });
+  }, { repo });
 }
 
 export async function launch(registry, actor, name) {
@@ -276,7 +295,7 @@ export async function launch(registry, actor, name) {
     if (own?.state === 'launched') refuse('launch-in-progress', `${own.address} is being started or released: try later`);
     if (own) refuse('run-live', `plan ${plan.name} has its run already: ${own.address} is not closed`);
     if (plan.state !== 'queued') refuse('no-go', `plan ${plan.name} waits for no launch: it is ${plan.state}`);
-    const wait = waits(tx, plan, registry.dir);
+    const wait = waits(tx, plan, registry.dir, false);
     // The slots hold the orchestrator back, never the human, who is told.
     const over = wait && !actor.session && ['no-slot', 'bad-config'].includes(wait.code);
     if (wait && !over) refuse(wait.code, wait.reason);
@@ -295,6 +314,6 @@ The authorized text is what this prints, and nothing else: git cat-file blob ${p
 Your worktree is ${path}, on the branch ${address}, made from the trunk ${plan.trunk}: write nowhere else.
 Load the session sheet jorch:run with the Skill tool, then follow it.`;
     return { address, prompt };
-  });
+  }, { repo, plan: id });
   return { ...started, warnings };
 }

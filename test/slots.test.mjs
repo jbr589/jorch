@@ -299,6 +299,37 @@ test('a freed slot names the plans that can start, in order, once, and again onl
   assert.equal(notices().at(-1).object, '');
 });
 
+test('a plan that an instruction holds waits with its own code, is named to nobody, and again once the instruction ends', (t) => {
+  const made = queueing(t);
+  const { registry, state, told, plan, fixture, free, ack } = made;
+  free();
+  ack();
+  fixture("UPDATE notice SET handled = 1");
+  const restrict = (name, ends) => {
+    fixture(`INSERT INTO gate (session, type, target, question, options, state) VALUES ('S1', 'instruction', ?, '', '[]',
+      'decided')`, name);
+    fixture(`INSERT INTO instruction (words, scope, targets, blocks, ends, gate, session) VALUES ('not ${name}', 'plans', ?,
+      'launch', ?, (SELECT max(id) FROM gate), 'S1')`, JSON.stringify([plan(name).id]), ends);
+  };
+  restrict('a', Date.now() + 60_000);
+  assert.deepEqual(waits(registry, plan('a'), state), { code: 'instructed',
+    reason: 'instruction I1 blocks every start and resume of a session: "not a"' });
+  assert.equal(waits(registry, plan('a'), state, false), null, 'the launch itself, which write judges');
+  assert.equal(waits(registry, plan('b'), state), null);
+  // A new notice, for another reason: it names neither the plan as able to start, nor as waiting for the human. Its go, however
+  // old, is not late: nothing can be done with it.
+  fixture('DELETE FROM notice');
+  assert.deepEqual(told().lines, ['plan b can start']);
+  fixture(`INSERT INTO gate (session, type, plan, target, question, options, state, decision) VALUES ('S1', 'go', ?, 'a', '', '[]',
+    'decided', 'go')`, plan('a').id);
+  fixture(`INSERT INTO notice (recipient, kind, object, text, since, at) SELECT 'S0', 'gate-decided', 'G' || max(id), 'go', 1, 1
+    FROM gate`);
+  made.look(60 * 60_000);
+  assert.deepEqual(made.registry.all("SELECT * FROM notice WHERE kind = 'late' AND text LIKE '%gate-decided%'"), []);
+  fixture("UPDATE instruction SET state = 'lifted'");
+  assert.deepEqual(told().lines, ['plan a can start', 'plan b can start']);
+});
+
 test('a start made by the human that fails: the open notice still names the plan, renewed meanwhile or not', (t) => {
   for (const renewed of [false, true]) {
     const { state, told, launch, end, commit, free } = queueing(t);

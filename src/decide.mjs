@@ -2,6 +2,7 @@
 // they wrote freely in a session, which the session records and T can only show.
 import { loadAdapters, refuse } from './config.mjs';
 import { findPlan, revisionOf } from './plan.mjs';
+import { screened } from './secrets.mjs';
 
 // What an arbitration is about: a session, or a known plan, at the revision that the trunk has now.
 export function targetOf(tx, name) {
@@ -45,6 +46,7 @@ export async function decide(registry, actor, { about, subject, words }) {
       tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
     const found = humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), words);
     if (!found) refuse('not-said', 'no entry of the human in this session holds these words: ask the gate instead');
+    screened(found.text, 'your entry'); // kept whole, so read whole
     const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, source, entry, question, options, state,
       answer, decided_at) VALUES (?, 'arbitration', ?, ?, ?, ?, 'free', ?, '', '[]', 'decided', ?, ?)`;
     const { lastInsertRowid } = tx.run(sql, actor.session, plan, revision, target, subject, found.text, words, found.at);

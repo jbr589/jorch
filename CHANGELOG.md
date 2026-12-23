@@ -2,7 +2,21 @@
 
 ## Unreleased
 
-Several plans run at the same time, and the next one starts as soon as a slot is free.
+Several plans run at the same time, and the next one starts as soon as a slot is free. What one agent asks of another stays open until
+it is answered, and what you restrict once holds for several sessions.
+
+### Requests, instructions and ideas
+
+- **Requests.** `jorch request` asks another session, or `MAIN`, a question or an act; `jorch answer` closes it. It stays open
+  whatever was delivered, lapses when what it is about changes, and is signalled when it is overdue, after 60 minutes. Between two
+  live runs too. A `done` report is refused while the session owes something or waits for an answer to its question.
+- **Notes.** `jorch note` attaches a fact to plans. The run of a plan reads it at its start or next command. It wakes nobody.
+- **Instructions.** A restriction that you write in a session is confirmed by you, then jorch enforces it: on starts and resumes, on
+  merges, or on all work. Every session in its scope acknowledges it. It only adds refusals. `push` is not enforced.
+- **Ideas.** `jorch idea` adds a need to `docs/ideas/` on the trunk, without any checkout.
+- **No secret in a text.** A text that looks like a secret of a known form is refused and not recorded. It guards against a mistake,
+  not against malice.
+- A program that reads the status: `requests` and `instructions` are new, and `waits.code` of a plan may be `instructed`.
 
 ### Several runs
 
@@ -23,13 +37,20 @@ Several plans run at the same time, and the next one starts as soon as a slot is
 
 ### For a registry made by the second version
 
-Nothing to upgrade: the registry does not change. End the live run before you install, as always. Then start the orchestrator
-again with `--replace`, so that it reads its new session sheet.
+- **Close every live run before you install this version**, with `jorch close` or `jorch abandon` of the former one. The new version
+  refuses to upgrade a registry while a run is live (`live-run`).
+- The registry is then upgraded in place to schema 3, on the first command. The former version can no longer use it.
+- Start the orchestrator again with `jorch start <repository> --permission-mode <mode> --replace`. Until then it is refused
+  (`old-hooks`).
+- For each talk and framing that is still open, close its window, then run `jorch resume <session>`: the same refusal holds until then.
+- A program that reads the registry must follow schema 3: new tables `request`, `note`, `note_plan`, `instruction` and
+  `acknowledgement`, a gate of type `instruction`, the column `session.noted`, and new acts and kinds of notice. See
+  [the registry](docs/registry.md).
 
 ### What it refuses
 
 Still: plans of several tasks, acceptance and publication; push, merge requests and releases; another agent than Claude Code; the
-handover of a session whose context is full; requests between sessions.
+handover of a session whose context is full.
 
 ### Known limits
 
@@ -42,8 +63,8 @@ handover of a session whose context is full; requests between sessions.
 
 ### Size
 
-The core (`src/`, comments included) is 3,525 lines. It had 3,200 when this version started, for a mark of 3,450, which warns and blocks
-nothing.
+The core (`src/`, comments included) is 4,348 lines. It had 3,525 when the part of requests and instructions started, for a mark of
+4,225, which warns and blocks nothing.
 
 ### Corrections since the second version
 

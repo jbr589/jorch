@@ -84,6 +84,12 @@ function setUp(t) {
   const S = fake.harness('S2');
   const project = {
     ...{ ...made, fake, registry, fixture, one, session, path, S },
+    // Its send-backs are pending until the session acknowledges them, and a `done` report is refused meanwhile.
+    async taken() {
+      for (const { id } of registry.all("SELECT id FROM notice WHERE kind = 'sent-back' AND handled = 0")) {
+        ok(await S.jorch('ack', String(id)));
+      }
+    },
     O: as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }), // the last argument may be variables: POINT, PATH
     H: as({}),
     plan: (name = 'hello') => one('SELECT * FROM plan WHERE name = ?', name),
@@ -221,6 +227,7 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   ok(await O('ack', 'S2'));
   refused(await O('close', 'S2'), 'not-done', /running.*blocked/);
   ok(await O('ack', 'S2', '--send-back', 'there is room'));
+  await project.taken();
   refused(await O('close', 'S2'), 'not-reported');
   assert.equal(project.session().attempt, 1);
 
@@ -244,6 +251,7 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   git('-C', path(), 'reset', '-q', '--hard', 'HEAD^');
   // A done report sent back, then replaced by a blocked one: the plan stays done, the report is not.
   ok(await O('ack', 'S2', '--send-back', 'which leaflet?'));
+  await project.taken();
   await project.report({ Verdict: 'blocked', 'Open points': 'no idea' });
   ok(await O('ack', 'S2'));
   refused(await O('close', 'S2'), 'not-done', /done.*blocked/);
@@ -350,7 +358,8 @@ test('the agreement of the human ends as soon as anybody but the machine writes'
 test('a new report ends the agreement given on the former one, and the session is told to ask again', async (t) => {
   const sendBack = async ({ O }) => ok(await O('ack', 'S2', '--send-back', 'the detail'));
   const cases = [
-    async (project) => (await sendBack(project), refused(await project.O('close', 'S2'), 'not-reported'), project.report()),
+    async (project) => (await sendBack(project), refused(await project.O('close', 'S2'), 'not-reported'), await project.taken(),
+      project.report()),
     (project) => project.report({ 'Open points': 'the merge destroys data' }),
   ];
   for (const act of cases) {
@@ -492,6 +501,7 @@ test('work committed once the plan is done: the refusal says what to do, and it 
   project.commit({ 'src/late.js': 'x\n' });
   refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>.*missing from dev/);
   ok(await O('ack', 'S2', '--send-back', 'drop what came after the merge'));
+  await project.taken();
   git('-C', project.path(), 'reset', '-q', '--hard', head);
   await project.report();
   await S.endTurn();

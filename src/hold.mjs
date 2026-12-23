@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
+import { remind } from './instruction.mjs';
 
 const KEY = { session: 'address', task: 'run', integration: 'id' };
 const read = (tx, table, key) => tx.get(`SELECT * FROM ${table} WHERE ${KEY[table]} = ?`, key);
@@ -69,6 +70,8 @@ export function forget(tx, address) {
   const since = turnRuns(seen(read(tx, 'session', address)), Date.now()) ? null : Date.now();
   const erased = 'marks = 0, marked_at = NULL, mark_attempt = NULL, signalled = 0, since = ?';
   tx.run(`UPDATE notice SET ${erased} WHERE handled = 0 AND ${MINE}`, since, address, address);
+  tx.run('UPDATE session SET noted = NULL WHERE address = ?', address); // nor the notes of its plan
+  remind(tx, address); // nor the instructions, acknowledged or not
 }
 
 // To be called in a transaction. For a session it is the start of a harness: what the former process said no longer counts.

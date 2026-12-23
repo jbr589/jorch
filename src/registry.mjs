@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { HOOKS, Refusal, VERSION, refuse, stateDir } from './config.mjs';
 import { seen, turnRuns } from './hold.mjs';
+import { guard, refused } from './instruction.mjs';
 
 // The time of the database, in milliseconds: the triggers give it, so that no caller can forget a time.
 const NOW = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -14,7 +15,64 @@ CREATE TRIGGER ${name} AFTER ${on} ON ${table} WHEN NEW.${column} IS NULL AND ${
   UPDATE ${table} SET ${column} = ${NOW} WHERE rowid = NEW.rowid;
 END;`;
 
-// One entry per schema version, applied in order. A released entry is never edited: the next version is a new entry.
+// Schema 3. `gate` takes the type `instruction`: built again, as before, but the triggers that name it are read where they are, and
+// made again as they were.
+function third(db) {
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND instr(sql, 'gate')").all();
+  for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
+  db.exec(`
+CREATE TABLE gate_next (
+  id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES session, type TEXT NOT NULL
+    CHECK (type IN ('go', 'arbitration', 'green-light', 'acceptance', 'publication', 'closure', 'instruction')),
+  plan INTEGER REFERENCES plan, revision TEXT, -- null when it is not about a plan
+  target TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', -- never null: two nulls are distinct in a unique index
+  source TEXT NOT NULL DEFAULT 'question' CHECK (source IN ('question', 'free')), entry TEXT,
+  question TEXT NOT NULL, options TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'asked' CHECK (state IN ('asked', 'decided', 'lapsed')), answer TEXT, decision TEXT,
+  executed INTEGER NOT NULL DEFAULT 0 CHECK (executed IN (0, 1)), tool_use TEXT, note TEXT, decided_at INTEGER,
+  asks INTEGER NOT NULL DEFAULT 1, asked_at INTEGER
+) STRICT;
+INSERT INTO gate_next SELECT * FROM gate;
+DROP TABLE gate;
+ALTER TABLE gate_next RENAME TO gate;
+CREATE UNIQUE INDEX one_open_gate ON gate (session, type, target, subject) WHERE state = 'asked';
+-- From one agent to another: \`sender\` and \`addressee\` are \`S0\`, the role MAIN, or the address of a session.
+CREATE TABLE request (
+  id INTEGER PRIMARY KEY, sender TEXT NOT NULL, addressee TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('question', 'act')), text TEXT NOT NULL,
+  repo TEXT NOT NULL REFERENCES repo, object TEXT, revision TEXT, -- the revision, when the answer holds for it alone
+  seen TEXT, -- the trunk commit at which that revision was last found
+  follows INTEGER REFERENCES request, deadline INTEGER NOT NULL, signalled INTEGER NOT NULL DEFAULT 0 CHECK (signalled IN (0, 1)),
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'answered', 'withdrawn', 'lapsed')),
+  answer TEXT, reason TEXT, at INTEGER, ended_at INTEGER -- the reason of a lapse
+) STRICT;
+CREATE TABLE note (id INTEGER PRIMARY KEY, author TEXT NOT NULL, text TEXT NOT NULL, at INTEGER) STRICT;
+CREATE TABLE note_plan (
+  note INTEGER NOT NULL REFERENCES note, plan INTEGER NOT NULL REFERENCES plan, PRIMARY KEY (note, plan)
+) STRICT;
+ALTER TABLE session ADD noted INTEGER; -- the last note given to its attempt and conversation
+-- What the human has decided for several sessions. A row is one that was confirmed.
+CREATE TABLE instruction (
+  id INTEGER PRIMARY KEY, words TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('all', 'repo', 'plans')),
+  targets TEXT NOT NULL DEFAULT '[]', -- JSON: the path of the repository, or the numbers of the plans
+  blocks TEXT NOT NULL CHECK (blocks IN ('launch', 'integration', 'push', 'all', 'none')),
+  ends INTEGER, -- null: until lifted
+  state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'lifted', 'expired')),
+  gate INTEGER NOT NULL REFERENCES gate, session TEXT NOT NULL REFERENCES session, at INTEGER
+) STRICT;
+-- One per instruction and session: it has acknowledged it, was refused by it, or both.
+CREATE TABLE acknowledgement (
+  instruction INTEGER NOT NULL REFERENCES instruction, session TEXT NOT NULL REFERENCES session,
+  acknowledged_at INTEGER, refused_at INTEGER, PRIMARY KEY (instruction, session)
+) STRICT;
+${['request', 'note', 'instruction'].map((table) => stamp(`${table}_at`, table, 'INSERT', 'at')).join('')}
+`);
+  for (const { sql } of triggers) db.exec(sql);
+}
+
+// One entry per schema version, applied in order. A released entry is never edited: the next version is a new entry, a script, or a
+// function for what a script cannot say.
 // Reservation: `holder` is a process as written by hold.mjs, `deadline` a time in milliseconds. `*_at` and `at` likewise.
 const SCHEMAS = [
   `
@@ -172,6 +230,7 @@ ${[
     stamp('notice_at', 'notice', 'INSERT', 'at'),
   ].join('')}
 `,
+  third,
 ];
 
 // Who acts: a session, with the attempt number its harness was given; else the human. TOOL is for what a rule decides alone.
@@ -182,19 +241,25 @@ export const caller = (env = process.env) =>
 // Only the human does these. A session may execute one of them when a decided gate says so.
 const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen'];
 
-// Every act that `write` knows, and every kind of notice. Both lists are published in docs/registry.md: any other name is a
-// defect.
-export const ACTS = [
-  ...HUMAN_ACTS, 'launch', 'resume', 'opening', 'claim', 'release', 'released', 'close', 'removing', 'removed', 'abandoned',
-  'ceiling', 'SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PostToolUse', 'gate-ask', 'gate-answer', 'task-start',
-  'task-check', 'task-checked', 'task-failed', 'sign', 'integrate', 'prepared', 'integrated', 'merge-found',
-  'integration-refused', 'report', 'ack', 'decide', 'handled', 'observed', 'interactive', 'closure-needed', 'Interrupt',
-  'PermissionRequest', 'listen', 'deliver',
-];
+// Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
+// of its own), `all`, or never, which also owes no acknowledgement. Nothing pushes yet. Every kind of notice follows. Both lists
+// are published in docs/registry.md: any other name is a defect.
+const CLASSES = {
+  launch: 'talk frame reopen launch resume claim',
+  integration: 'integrate integrated idea',
+  all: 'task-start',
+  never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
+    Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
+    integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
+    request answer request-withdraw request-lapse note`,
+};
+export const BLOCKS = Object.fromEntries(
+  Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
+export const ACTS = Object.keys(BLOCKS);
 export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
-  'slot-free',
+  'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.
@@ -237,7 +302,7 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
     const { version, live } = schema();
     if (version === SCHEMAS.length) return; // another process has just done it
     if (live) refuse('live-run', 'the registry must be upgraded, and that waits for the end of the live run');
-    for (const step of SCHEMAS.slice(version)) db.exec(step);
+    for (const step of SCHEMAS.slice(version)) typeof step === 'function' ? step(db) : db.exec(step);
     if (version === 0) run('INSERT INTO meta VALUES (?, 0, ?)', randomBytes(4).toString('hex'), VERSION);
     run('UPDATE meta SET schema = ?, tool = ?', SCHEMAS.length, VERSION);
   }
@@ -266,15 +331,18 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
   }
 
   // `fn(tx, event)` reads and writes through `tx`, and may fill `event.object` and `event.detail`. A refusal thrown by it, like
-  // any error, leaves nothing. `gate`: the decided gate that this act executes.
-  function write(actor, act, fn, { gate = null } = {}) {
+  // any error, leaves nothing. `gate`: the decided gate that this act executes. `target`: what it starts or touches, for the
+  // instructions, when that is not the actor itself. `landed`: what the act asks is on the trunk already, none refuses it.
+  function write(actor, act, fn, { gate = null, target = null, landed = false } = {}) {
     if (!ACTS.includes(act)) throw new Error(`write knows no act ${act}`);
     db.exec('PRAGMA query_only = OFF');
     try {
-      return transaction('BEGIN IMMEDIATE', () => {
+      let reminder;
+      const done = transaction('BEGIN IMMEDIATE', () => {
         schema();
         checkHuman(actor, act, gate);
         if (actor.session) checkSession(actor, act);
+        reminder = landed ? null : guard({ get, all }, actor, act, target);
         const event = { object: null, detail: null };
         const result = fn({ get, all, run, dir }, event);
         const [who, detail] = [actor.session ?? actor.name, event.detail && JSON.stringify(event.detail)];
@@ -282,7 +350,10 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
         run(sql, Date.now(), who, actor.attempt ?? null, act, event.object, detail);
         return result;
       });
+      if (reminder) console.error(reminder);
+      return done;
     } catch (error) {
+      if (error.instruction) write(TOOL, 'observed', (tx) => void refused(tx, error.instruction, actor.session));
       if (error.errcode !== 2067 && error.errcode !== 1555) throw error;
       throw new Refusal('taken', `another one already holds this ${error.message.split(': ')[1]}`);
     } finally {

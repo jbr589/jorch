@@ -15,7 +15,8 @@ function ended(tx, session, running = null) {
   const open = `SELECT 'G' || id AS gate, type FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NULL AND asks = 1
     AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-unanswered' AND object = 'G' || gate.id)`;
   for (const { gate, type } of tx.all(open, session)) {
-    const next = `ask ${gate} again, once: the same jorch gate ask, then pass what it prints to the question tool, unchanged`;
+    const same = type === 'instruction' ? 'jorch instruct' : 'jorch gate ask';
+    const next = `ask ${gate} again, once: the same ${same}, then pass what it prints to the question tool, unchanged`;
     notify(tx, session, 'gate-unanswered', gate, `${gate} (${type}) has no answer`, next);
   }
 }

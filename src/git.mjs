@@ -1,8 +1,9 @@
 // Everything jorch does to a repository. This module knows nothing of the registry: callers pass the values of its rows.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
@@ -234,6 +235,20 @@ export function prepareMerge({ repo, expected, head, run, session, attempt }) {
   const [of, id] = run ? ['Run', run] : ['Session', session]; // a framing has no run
   const message = `Merge ${of.toLowerCase()} ${id}\n\nJorch-${of}: ${id}\nJorch-Attempt: ${attempt}\n`;
   return git(repo, ['commit-tree', tree, '-p', expected, '-p', head, '-F', '-'], message);
+}
+
+// A commit on top of `expected` that adds one file, built in an index of its own: no checkout and no index is touched.
+export function addFile({ repo, expected, path, text, message }) {
+  const folder = mkdtempSync(join(tmpdir(), 'jorch-index-'));
+  try {
+    const run = (args, input) => git(repo, args, input, { GIT_INDEX_FILE: join(folder, 'index') });
+    run(['read-tree', expected]);
+    const blob = run(['hash-object', '-w', '--stdin'], text);
+    run(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
+    return run(['commit-tree', run(['write-tree']), '-p', expected, '-F', '-'], message);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 export function checkTrunkFree(repo, trunk) {

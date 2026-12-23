@@ -398,8 +398,8 @@ Instruction), not a message between agents.
     run (the request goes to `MAIN`, a fact goes in a note).
   - `open → answered`: the **addressee**, by an answer that quotes the id. Being displayed or read closes nothing, and silence is
     never an agreement. A request that only the human can decide is answered by saying so; the sender asks the gate.
-  - `open → withdrawn`: the **sender**; or **T**, for a `question` only, when the sending run ends. An `act` asked of `MAIN`
-    outlives the run.
+  - `open → withdrawn`: the **sender**; or **T**, for a `question` only, when the sending run ends. An `act` outlives the run,
+    whoever has to answer it.
   - `open → lapsed`: **T**, when the revision given has changed or the run or session addressed is closed; **O**, on an overdue
     request, with a reason. The sender is told.
   - Past its deadline, a request stays `open`: T signals it to **O**, and to **H** when O is the addressee.
@@ -453,8 +453,8 @@ in its scope, acknowledged or not.
 - **Invariants.** One log: requests, notes and instructions live in the registry, state events in its event table. No message
   carries a decision of the human. No answer changes a scope or a go. No secret in a text (Guard 2). T accepts a `done` report
   only when nothing is pending for the session and no `question` it sent is open: S answers, acknowledges or withdraws first. A
-  closure by H or an abandon is never held back: it closes the items of the session, and withdraws and lapses what is left, except
-  an `act` asked of `MAIN`, and except for a relieved session.
+  closure by H or an abandon is never held back: it closes the items of the session, withdraws the questions it asked and lapses
+  what was addressed to it, except for a relieved session. An `act` that it asked stays open.
 
 ## Instruction
 
