@@ -50,7 +50,7 @@ not their rank. The order follows what the human misses every day.
 9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, T puts it on the trunk, H gives
    the go. Tests and review do not change. One version with item 8: see [Cost and small task in detail](#cost-and-small-task-in-detail).
 10. **Push and CI (6a)**, the first half of increment 6: it frees daily use from the push made by hand. It hangs on a merge, not on a
-    plan, so it needs neither 3 nor 4. The plan is to be amended first: a light CI on `dev`, the full one on the merge request to
+    plan, so it needs neither 3 nor 4. The CI of `dev` is a light one; the full one is for the merge request to
     `main`, which O opens, and merges when green, on the yes of H.
 11. **Plans of several tasks (4b)**: the "order" job; it needs Speech (`arbitration` gate, orphans) and 4a. C4 is not needed yet as long
     as no revert is managed.
@@ -1139,7 +1139,7 @@ landed beside it, the slot kept by a dead run, the go before each plan.
 
 ### Two versions
 
-Increments 6 and 7 are cut again into three deliveries, by what each one needs. Nothing of 6a waits for a task that is not built.
+Increments 6 and 7 are cut again into three deliveries, by what each one needs. Of what is not built, 6a takes only the name of a repository (item 6 of [Order](#order)).
 
 | Version | What daily use gains | What stays by hand until the next one |
 | --- | --- | --- |
@@ -1154,7 +1154,7 @@ task is done" and "this plan is accepted", two facts that increment 4 writes.
 ### Scope of 6a
 
 - **Named by H.** `push` in `config.json` of the state folder gives, for each repository, one remote and its forge:
-  `{ "push": { "<path of the repository>": { "remote": "origin", "forge": "gitlab" } } }`, or `github`, or `none`. Read at each use.
+  `{ "push": { "<name of the repository>": { "remote": "origin", "forge": "gitlab" } } }`, or `github`, or `none`. Read at each use.
   Without it nothing is pushed, as before. It is not in the project file: a plan could then change where the code goes.
 - **When.** Each merge of a run or of a framing leaves one push to do, written in the transaction that lands it. A live `wait`, whichever
   sees it first, makes it within seconds, beside the session's work and never in the call that lands. An idea, or a commit that H adds to
@@ -1200,7 +1200,7 @@ Each has one rule and one test, named by its criterion.
 | An exception, or a setting of the scanner, in a checkout but not on the trunk | Not read. Declared on the trunk, even after the refusal, it frees the push that waits. | 5 |
 | A remote that pushes to another address than the one it fetches from, or to several | The address of the push is the one that is checked and used. Several: refused, by name. | 6 |
 | The project becomes public; the forge does not answer | Asked before each push: refused from the next one on. No answer: tried again, not pushed. | 6 |
-| A plan that waits for the `acceptance` of H | What lands is pushed, and nothing else is looked at. The work of a plan of one task lands only after the yes of H: before it, there is nothing to push. What the first tasks of a larger plan do before that yes is settled by increment 4. | 1 |
+| A plan that waits for the `acceptance` of H | What lands is pushed, and nothing else is looked at. The work of a plan of one task lands only after the yes of H: before it, there is nothing to push. The first tasks of a larger plan land before that yes, and are pushed like any merge. | 1 |
 | A credential that needs the human (locked key, password) | jorch never waits for a prompt: the push fails, H is told, and runs `jorch push` in their terminal. | 6 |
 | No CI on this branch, or a CI that never ends | None seen after 5 minutes: `none`. No end after 3 hours, cancelled, or waiting for a hand: `unknown`. Neither is green nor red, and `status` says which. | 8 |
 | Red by chance | Played once more by the forge; green then: green, and `status` counts it as unstable. | 9 |
@@ -1240,7 +1240,7 @@ Each has one rule and one test, named by its criterion.
 | `done` | stays on the trunk, `validity` `suspended`, and so do its own dependents; it satisfies no `requires` | its criterion is green again on the trunk |
 | `done`, then red when played again | `queued` when its go still holds, else `no go`; its merge is not taken out | done again |
 | waiting for `acceptance`, its work not landed | like a running one; a yes already given holds as long as its work has not changed | the prerequisite is `done` again |
-| waiting for `acceptance`, a part of its work landed | to be written once increment 4 says what lands before the yes | - |
+| waiting for `acceptance`, its first tasks landed | the same; what has landed stays, and its tests are played at its next merge | the prerequisite is `done` again |
 
 The push of the trunk is **not** held back for a suspended plan: the trunk is one line, the revert has to go out, and the dependents are
 in what the remote already holds. Only a publication is (increment 7). The model says otherwise today: see "Amendments" in the plan.
@@ -1330,7 +1330,7 @@ The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
-| T1 | 6a | Registry, setting, push | implement | version 5a | criteria 1 to 6, 12 |
+| T1 | 6a | Registry, setting, push | implement | version 5a, name of a repository | criteria 1 to 6, 12 |
 | T2 | 6a | CI of both forges, second try | implement | T1 | criteria 7, 8, 9 |
 | T3 | 6a | Owner of a red, question, warnings, status | implement | T2 | criteria 10, 11 |
 | T4 | 6a | End-to-end scenarios, host check, coverage | test | T3 | criteria 1 to 14 |
