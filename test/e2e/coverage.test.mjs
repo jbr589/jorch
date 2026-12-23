@@ -31,9 +31,10 @@ test('one line per failure class of the increment, with its tests, and what is m
 test('every test named there exists, runs and passes', async () => {
   const files = [...Map.groupBy(rows.flatMap(([, , , tests]) => named(tests)), ({ file }) => file)];
   // All are waited for before any is judged: killed, they would leave their harnesses behind. The time limit ends each of them.
+  // They all run at once: on a small machine a test takes four times as long as alone, so the limit is wide.
   const results = await Promise.all(files.map(([file, tests]) => {
     const patterns = tests.map(({ name }) => `--test-name-pattern=^${RegExp.escape(name)}$`);
-    const args = ['--test', '--test-timeout=60000', '--test-reporter=junit', ...patterns, file];
+    const args = ['--test', '--test-timeout=180000', '--test-reporter=junit', ...patterns, file];
     return run(process.execPath, args, { cwd: ROOT });
   }));
   for (const [index, [file, tests]] of files.entries()) {
