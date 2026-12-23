@@ -2,6 +2,7 @@
 // and the harness, whose hooks arm `wait`, has to do the rest. Each case has a repository, a state folder and a tmux server of
 // its own, so that they run at the same time. The model is small and its turns are few; their number is printed at the end.
 import { makeRepo, seed } from '../helpers/repo.mjs';
+import { assertPaid, hostSettings } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ after(() => console.log(`model calls: ${calls}`));
 function setUp(t, settings = NO_COMMAND) {
   const { repo, state, jorch, ...made } = makeRepo(t);
   mkdirSync(join(repo, '.claude'));
-  writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku', ...settings }));
+  writeFileSync(join(repo, '.claude/settings.json'), hostSettings(settings));
   const registry = made.registry();
   seed(registry, (tx) => {
     tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
@@ -108,6 +109,7 @@ async function onHost(t, body, settings) {
     await project.atRest('the end of the first turn');
     await project.armed();
     await body(project);
+    assertPaid(project.paths());
   } finally {
     await project.end();
   }
@@ -228,6 +230,7 @@ describe('delivery on the real harness', { concurrency: true }, () => {
       tmux('send-keys', 'Enter'); // the first choice, which is yes
       await until('the approved command', () => existsSync(join(repo, 'made')));
       await until('no dialog in the status', async () => !dialog.test(await status()));
+      assertPaid(project.paths());
     } finally {
       await project.end();
     }

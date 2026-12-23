@@ -94,12 +94,13 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `turn-failed` | orchestrator | a turn of a run ended on an error of the model, or was stopped by the human |
 | `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay |
 | `failed-start` | orchestrator | a start was cut before its agent had started |
-| `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long. A go that waits for the end of a live run is not late: its delay starts at the closure of that run |
+| `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long. The go of a plan that cannot start is not late: its delay starts at the last closure of a run, or when `slot-free` named the plan |
 | `gate-unanswered` | the session that asked | a turn has ended on an open gate, or a hook has answered it: it is to be asked again |
 | `gate-unproven` | human | an answer is counted, and nothing in the conversation proves who gave it |
 | `gate-waiting` | human | a gate has waited for the silence delay |
 | `silent` | orchestrator | an active session has given no sign of life for the silence delay |
 | `deaf` | orchestrator, the human when the orchestrator is deaf | an idle session has had no live `jorch wait` for the delivery delay |
+| `slot-free` | orchestrator | plans of the queue can start, or wait for an act of the human. One is open at a time; a new plan or a new reason replaces it. Its `object` lists the plans by their number, `<id>` for one that can start, `<id>:<code>` for one that waits for the human; it is kept once the notice is closed, so that a plan is named once |
 
 ## The status (`jorch status --json`)
 
@@ -107,9 +108,10 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 
 | Key | Content |
 | --- | --- |
-| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question) or `orchestrator` (to be started again); `about` is a session, or the object of the notice; `closes`, of a notice only, says to whom it is addressed and what closes it |
+| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be started again) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or the name of the file; `closes`, of a notice only, says to whom it is addressed and what closes it |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
-| `plans` | the plans that have their go and wait for a launch: `{ name, next }` |
+| `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, next, waits, shares }`. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
+| `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `problems` | the failed starts that could not be released, each with its reason |
 
 A session: `address`, `name`, `type`, `state`; `observed` (`waiting`, `interrupted`, `failed-start` or `null`); `since`, the time of

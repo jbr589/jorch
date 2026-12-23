@@ -63,6 +63,15 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
 });
 
+// Criterion 12 of increment 5: version 2a, which knows schema 2 and these tables, opens what several runs have written.
+test('several runs change neither the number of the schema nor the tables', (t) => {
+  const made = makeRepo(t);
+  made.registry();
+  assert.equal(schema(made.state), 2);
+  const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
+  assert.deepEqual(Object.keys(everyRow(made.state)), [...tables, 'session', 'task', 'transcript', 'worktree']);
+});
+
 test('a live run holds the upgrade back', (t) => {
   const made = old(t, 'UPDATE run SET live = 1;');
   assert.throws(made.registry, (error) => error.code === 'live-run');

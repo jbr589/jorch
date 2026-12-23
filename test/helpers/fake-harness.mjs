@@ -23,6 +23,8 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode) {
+  // The one point of a launch before its reservation: a test stops two of them here, then lets them race.
+  if (process.env.POINT === 'preflight:SIGSTOP') process.kill(process.pid, 'SIGSTOP');
   checkMode(permissionMode);
   const { preflight: code } = options(stateDir());
   if (code) refuse(code, 'the test said so');

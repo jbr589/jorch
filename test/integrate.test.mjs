@@ -9,6 +9,7 @@ import { git as gitIn } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
+import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
 
 const planText = (criterion = ['true']) => `---
@@ -769,4 +770,103 @@ test('a talk lands nothing, not even a document; nor does the session of a run w
   made.fixture('UPDATE run SET live = 0');
   refused(await made.integrate({ JORCH_SESSION: 'S1' }), 'no-run');
   assert.deepEqual([made.rows(), made.dev()], [[], made.base]);
+});
+
+// Criterion 7: what landed beside the run. Its plan says `criterion`; `log` counts the times it was played.
+const noOther = ['sh', '-c', 'echo played >> "$JORCH_STATE_DIR/../../../log"; test ! -e other.js || { echo "found other.js"; false; }'];
+const played = ({ state }) => (existsSync(join(state, 'log')) ? readFileSync(join(state, 'log'), 'utf8').split('\n').length - 1 : 0);
+// A test of the trunk: green while `code.js` says what it did when the test was written, or what `allowed` says.
+const limit = (allowed) => `import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('the limit', () => { if (!${allowed}.test(readFileSync('code.js', 'utf8'))) throw new Error('over'); });
+`;
+const merged = (made) => gitIn(made.path, ['merge', '-q', '-m', 'trunk', 'dev']);
+
+test('the criterion is played on a merge whose files are not those of the checked head, and on no other', async (t) => {
+  const made = setUp(t, {}, noOther);
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.deepEqual([played(made), last(made).evidence.tests], [0, { files: ['test/new.test.mjs'], ran: 1 }]);
+  // Something landed beside: played once, also when no test is selected.
+  made.commit({ 'beside.txt': 'x\n' });
+  made.ready({ 'docs/a.md': 'a\n' });
+  ok(await made.integrate());
+  assert.deepEqual([played(made), last(made).evidence.tests], [1, { files: [], ran: 0, criterion: true }]);
+  made.commit({ 'other.js': 'x\n' });
+  const trunk = made.dev();
+  made.ready({ 'code.js': '3\n', 'test/new.test.mjs': `${GREEN}\n` });
+  const result = await made.integrate();
+  refused(result, 'tests-red');
+  assert.match(result.stderr, /the criterion is red once merged \(1\) found other\.js/);
+  assert.equal(made.dev(), trunk);
+  // The trunk merged into the branch: the check of its head judges these files, and the merge does not play it again.
+  merged(made);
+  made.ready({ 'other.js': null });
+  ok(await made.integrate());
+  assert.equal(played(made), 2);
+});
+
+test('a test landed beside the run judges its merge, counted from the base of its worktree', async (t) => {
+  const made = setUp(t);
+  const trunk = made.commit({ 'test/limit.test.mjs': limit('/^1/') });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  refused(await made.integrate(), 'tests-red');
+  merged(made); // nothing corrected: there is no difference left between the trunk and the branch but the work
+  made.ready({ 'code.js': '2\n' });
+  refused(await made.integrate(), 'tests-red');
+  assert.equal(made.dev(), trunk);
+  made.ready({ 'code.js': '1\n// corrected\n' });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests.files, ['test/limit.test.mjs', 'test/new.test.mjs']);
+  // A second merge: the test landed before the first one is still played, the tests of the first one are its own.
+  made.ready({ 'code.js': '2\n', 'test/more.test.mjs': GREEN });
+  refused(await made.integrate(), 'tests-red');
+  made.ready({ 'code.js': '1\n// again\n' });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests.files, ['test/limit.test.mjs', 'test/more.test.mjs']);
+});
+
+test('the tests of others never make up for those of the work', async (t) => {
+  const made = setUp(t);
+  made.commit({ 'test/limit.test.mjs': limit('/./') });
+  made.ready({ 'code.js': '2\n' });
+  refused(await made.integrate(), 'no-tests');
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': SKIPPED });
+  refused(await made.integrate(), 'tests-not-run');
+  assert.equal(made.merges(), 0);
+});
+
+test('the criterion of a run landed beside names tests that are played too', async (t) => {
+  const made = setUp(t, { 'test/named.test.mjs': limit('/^1/') });
+  const commit = made.commit({ 'other.txt': 'x\n' });
+  made.commit({ 'other.md': planText(['node', '--test', './test/named.test.mjs']) });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  // That commit of the trunk is the merge of another run, whose plan names the test.
+  const revision = made.git('rev-parse', 'dev:other.md');
+  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'other', 'other.md', 'done')", made.repo);
+  made.fixture("INSERT INTO session (address, name, repo, type, state) VALUES ('S9', 'OTHER', ?, 'run', 'closed')", made.repo);
+  made.fixture("INSERT INTO run (plan, session, revision, version, live) VALUES (2, 'S9', ?, '0.0.0', 0)", revision);
+  made.fixture("INSERT INTO integration (session, run, state, head, \"merge\") VALUES ('S9', 2, 'integrated', ?, ?)", commit, commit);
+  refused(await made.integrate(), 'tests-red');
+  made.ready({ 'code.js': '1\n// kept\n' });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests.files, ['test/named.test.mjs', 'test/new.test.mjs']);
+});
+
+test('a framing waits for nobody, and nobody waits for it', async (t) => {
+  const made = framing(t, { 'jorch.json': project({ documents: DOCUMENTS }) }); // the run prepares and tests
+  made.fixture('UPDATE task SET holder = ?, deadline = ? WHERE run = 1', identity(), Date.now() + 60_000);
+  made.ready({ 'docs/a.md': 'a\n' });
+  assert.equal(ok(await made.integrate()).stderr, '');
+  assert.equal(made.merges(), 1);
+  // The other way round: a framing that holds its reservation holds back no run.
+  made.fixture('UPDATE task SET holder = NULL, deadline = NULL');
+  made.fixture(`INSERT INTO integration (session, state, head, holder, deadline) VALUES ('S2', 'requested', ?, ?, ?)`,
+    made.base, identity(), Date.now() + 10_000);
+  const head = made.work({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  made.check(head);
+  made.judge(head);
+  const run = await made.jorch(['integrate', '--review', made.review], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
+  assert.equal(ok(run).stderr, '');
+  assert.equal(made.merges(), 2);
 });

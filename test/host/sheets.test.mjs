@@ -1,6 +1,7 @@
 // The real Claude Code, started as jorch starts it: does a session see the sheets and the typed agents of the plugin folder, and can
 // it load the sheets with its Skill tool? npm run check:host, on a workstation only. One short turn of a small model.
 import { makeRepo, seed } from '../helpers/repo.mjs';
+import { assertPaid, hostSettings } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ This is a test of the loading alone: do nothing of what they say, use no other t
 test('a session started by jorch sees the four sheets and the four typed agents, and loads the sheets', async (t) => {
   const { repo, registry: open } = makeRepo(t);
   mkdirSync(join(repo, '.claude'));
-  writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku' }));
+  writeFileSync(join(repo, '.claude/settings.json'), hostSettings());
   const registry = open();
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const screen = () => tmux('capture-pane', '-p');
@@ -60,6 +61,7 @@ test('a session started by jorch sees the four sheets and the four typed agents,
     // The text of a sheet enters the conversation as a row of the user: were it read as unknown, no run could be closed by O.
     const paths = registry.all('SELECT path FROM transcript').map(({ path }) => path);
     assert.equal(adapters.whoWrote(paths, [adapters.fingerprint(PROMPT)], []), 'machine-only');
+    assertPaid(paths);
   } finally {
     await adapters.stop(registry, { address: 'S1', attempt: Infinity });
     tmux('kill-server');

@@ -47,6 +47,7 @@ test('a size-S plan is read from the trunk, with its blob as revision', (t) => {
     path: 'docs/p.md',
     revision,
     id: 'hello',
+    requires: [],
     dod: [
       { id: 'D1', text: 'it says hello: always' },
       { id: 'D2', text: 'a test covers it' },
@@ -75,6 +76,11 @@ test('the example of the documentation is a valid plan', (t) => {
   assert.equal(readPlan(repo, 'dev', 'p.md').id, 'greet-by-name');
 });
 
+test('the prerequisites are the ids that requires lists', (t) => {
+  const { repo } = makeRepo(t, { 'p.md': PLAN.replace('requires:', 'requires: first, Second-2') });
+  assert.deepEqual(readPlan(repo, 'dev', 'p.md').requires, ['first', 'Second-2']);
+});
+
 test('Windows line ends change nothing', (t) => {
   const { repo } = makeRepo(t, { 'p.md': PLAN.replaceAll('\n', '\r\n') });
   assert.deepEqual(readPlan(repo, 'dev', 'p.md').scope, ['src/**', 'test/**']);
@@ -96,7 +102,10 @@ const task = PLAN.slice(PLAN.indexOf('## Task'));
 const OUTSIDE = [
   ['a draft', 'plan-not-ready', swap('status: ready', 'status: draft')],
   ['size M', 'plan-size', swap('size: S', 'size: M')],
-  ['a prerequisite', 'plan-requires', swap('requires:', 'requires: other')],
+  ['itself as prerequisite', 'plan-requires', swap('requires:', 'requires: hello')],
+  ['a prerequisite that is no id', 'plan-requires', swap('requires:', 'requires: two words')],
+  ['a prerequisite given twice', 'plan-requires', swap('requires:', 'requires: other, other')],
+  ['a prerequisite left empty', 'plan-requires', swap('requires:', 'requires: other,')],
   ['an acceptance', 'plan-acceptance', swap('acceptance: no', 'acceptance: yes')],
   ['a publication', 'plan-publication', swap('publication: no', 'publication: yes')],
   ['two tasks', 'plan-tasks', `${PLAN}\n${task}`],

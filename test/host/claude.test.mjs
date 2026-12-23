@@ -1,6 +1,7 @@
-// The real Claude Code, logged in, in a temporary repository: npm run check:host, on a workstation only. The test plays the
+// The real Claude Code, in a temporary repository: npm run check:host, on a workstation only. The test plays the
 // human: it types in the window of its own tmux server, which jorch never does. The prompts are tiny and the model small.
 import { makeRepo, seed } from '../helpers/repo.mjs';
+import { assertPaid, hostSettings } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ async function until(what, check, screen) {
 function setUp(t, settings, files) {
   const { repo, ...project } = makeRepo(t, files);
   mkdirSync(join(repo, '.claude'));
-  const configure = (more) => writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku', ...more }));
+  const configure = (more) => writeFileSync(join(repo, '.claude/settings.json'), hostSettings(more));
   configure(settings);
   const registry = project.registry();
   seed(registry, (tx) => {
@@ -98,6 +99,7 @@ test('started, stopped, resumed, then a human types during a turn', async (t) =>
     assert.match(text(), /"type":"queued_command"/);
     assert.equal(who(), 'human');
     assert.equal(paths().length, 1);
+    assertPaid(paths());
   } finally {
     await project.end();
   }
@@ -134,7 +136,7 @@ const output = { hookEventName: 'PreToolUse', permissionDecision: 'allow', updat
 console.log(JSON.stringify({ hookSpecificOutput: output }));
 `;
   const project = setUp(t, {}, { 'p.md': plan });
-  const { repo, registry, tmux, screen, row, start, text, configure } = project;
+  const { repo, registry, tmux, screen, row, start, paths, text, configure } = project;
   const file = join(repo, '.claude/answer.mjs');
   writeFileSync(file, script);
   const hooks = [{ type: 'command', command: `'${process.execPath}' '${file}'` }];
@@ -176,6 +178,7 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
     start('Answer with the single word ok.');
     await over('the end of the turn that fails');
     assert.equal(registry.get('SELECT act FROM event ORDER BY id DESC').act, 'StopFailure');
+    assertPaid(paths());
   } finally {
     await project.end();
   }

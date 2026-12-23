@@ -475,7 +475,7 @@ test('a command that stays missing: refused with the reason, no attempt used eve
   refused(failed, 'start-failed');
   assert.ok(failed.stderr.includes(`: spawn ${command} ENOENT, tried for 10 seconds. No attempt of the go is used`), failed.stderr);
   assert.deepEqual([project.plan().state, project.plan().attempts], ['queued', 4]);
-  assert.deepEqual([project.fake.groups(), project.notices()], [[], []]);
+  assert.deepEqual([project.fake.groups(), project.notices().map(({ kind }) => kind)], [[], ['slot-free']]);
   const details = project.registry.all("SELECT detail FROM event WHERE act = 'released' ORDER BY id").map(({ detail }) => detail);
   assert.deepEqual(details, ['{"uncounted":true}', null]);
   project.gone('S2');
@@ -493,7 +493,8 @@ test('a command that stays missing uses no attempt either when its launcher is k
   launch.child.kill('SIGKILL');
   await until('the end of the window', () => project.fake.groups().length === 0);
   ok(await project.jorch(['status'], { env: project.env }));
-  assert.deepEqual([project.plan().state, project.plan().attempts, project.notices()], ['queued', 4, []]);
+  const kinds = project.notices().map(({ kind }) => kind);
+  assert.deepEqual([project.plan().state, project.plan().attempts, kinds], ['queued', 4, ['slot-free']]);
   project.gone('S2');
   assert.deepEqual(readdirSync(join(project.state, 'out', 'S2')).filter((name) => /^failure/.test(name)), []);
 });
@@ -603,24 +604,24 @@ test('at the ceiling of attempts the go is withdrawn and the orchestrator warned
   project.fake.set({ start: 'die' });
   project.fixture('UPDATE plan SET ceiling = 2');
   refused(await project.launch(), 'start-failed');
-  assert.deepEqual([project.plan().state, project.notices()], ['queued', []]);
+  assert.deepEqual([project.plan().state, project.notices().map(({ kind }) => kind)], ['queued', ['slot-free']]);
   // A go answered and not judged yet: the ceiling takes back the former one only.
   project.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, answer, tool_use, decided_at)
     VALUES ('S1', 'go', 1, 'r', 'hello', '', '[]', 'a', 'later', ?)`, Date.now());
   refused(await project.launch(), 'start-failed');
   assert.equal(project.plan().state, 'no go');
   assert.equal(project.registry.get("SELECT state FROM gate WHERE tool_use = 'later'").state, 'asked');
-  const [{ text, ...notice }, ...rest] = project.notices();
+  const [{ text, ...notice }, ...rest] = project.notices().filter(({ kind }) => kind !== 'slot-free');
   assert.deepEqual([notice, rest], [{ recipient: 'S0', kind: 'go-withdrawn', object: `hello in ${project.repo}` }, []]);
   assert.match(text, /2 attempts\nNext: .*new go/);
   refused(await project.launch(), 'no-go');
   project.gone('S2', 'S3');
 });
 
-test('what is outside the profile, not authorized, or a second run leaves no worktree and no reservation', async (t) => {
+test('what is outside the profile, not authorized, or a second run of a plan leaves no worktree and no reservation', async (t) => {
   const bad = {
     'plan-size': { size: 'M' },
-    'plan-requires': { requires: ' other' },
+    'plan-requires': { requires: ' plan-requires' },
     'plan-acceptance': { acceptance: 'yes' },
     'plan-publication': { publication: 'yes' },
     'plan-tasks': { task: '\n## Task 2\n\nMore.\n' },
@@ -645,7 +646,7 @@ test('what is outside the profile, not authorized, or a second run leaves no wor
   nothing(1);
   ok(await project.launch());
   project.go('second', 'q.md');
-  refused(await project.launch({}, 'second'), 'run-live');
+  refused(await project.launch(), 'run-live');
   refused(await project.launch({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' }, 'second'), 'not-orchestrator');
   // Refused at once under an old number, before it could release the failed start of another call.
   refused(await project.launch({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '0' }, 'second'), 'not-orchestrator');
@@ -768,7 +769,7 @@ test('a failed start whose worktree git will not remove as usual does not block 
   refused(await project.launch(), 'start-failed');
   assert.ok(existsSync(join(project.root, 'filled')));
   project.gone('S2');
-  assert.deepEqual(project.notices(), []);
+  assert.deepEqual(project.notices().map(({ kind }) => kind), ['slot-free']);
 
   // Locked, git refuses for good: the worktree is kept and named, the slot is back.
   const locked = setUp(t);
@@ -780,7 +781,7 @@ test('a failed start whose worktree git will not remove as usual does not block 
   refused(await first, 'start-failed');
   assert.equal(locked.session().state, 'closed');
   assert.equal(locked.registry.get('SELECT state FROM worktree').state, 'owned');
-  const [{ text, ...notice }] = locked.notices();
+  const [{ text, ...notice }] = locked.notices().filter(({ kind }) => kind !== 'slot-free');
   assert.deepEqual(notice, { recipient: 'S0', kind: 'worktree-kept', object: 'S2' });
   assert.ok(text.includes(locked.path()) && text.includes('locked'));
   locked.fake.set({});

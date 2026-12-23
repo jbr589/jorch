@@ -6,6 +6,7 @@ import { orRefuse, refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
 import { findPlan, readPlan, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { goNext, waits } from './slots.mjs';
 
 // The question, then the options: label, act that it allows, description. The recommended one comes first, with the mark that
 // the question tool wants in its label: were the agent to add it, the answer would no longer match.
@@ -206,8 +207,9 @@ function apply(tx, { id, type, session, plan, revision, target, decided_at: at, 
     const told = `SELECT 'G' || id FROM gate WHERE type <> 'go' AND (type <> 'arbitration' OR subject = '')
       AND ifnull(decided_at, 0) <= ? AND plan = ? UNION SELECT name || ' in ' || repo FROM plan WHERE id = ?`;
     tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('gate-decided', 'go-withdrawn') AND object IN (${told})`, at, plan, plan);
-    const { name } = planOf(tx, plan);
-    if (!run) return `run jorch launch ${name}`;
+    const given = planOf(tx, plan);
+    const { name } = given;
+    if (!run) return goNext(name, waits(tx, given, tx.dir)?.reason);
     const { state } = tx.get('SELECT state FROM session WHERE address = ?', run.session);
     const act = `run jorch ack ${run.session} --send-back "the go is given again", or it stays on its report. Then `;
     // Closed: an abandon had begun before this go, and leaves the plan in the queue.

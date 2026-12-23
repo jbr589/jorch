@@ -2,7 +2,7 @@
 // A delay passes by moving the recorded times back, or as the time given: none is waited for.
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
@@ -11,6 +11,7 @@ import { ask } from '../src/gates.mjs';
 import { identity } from '../src/hold.mjs';
 import { acknowledge, evaluate, take } from '../src/pending.mjs';
 import { ack } from '../src/report.mjs';
+import { ok, planText, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const MIN = 60_000;
@@ -184,7 +185,9 @@ test('status: what waits for the human first, then the sessions and the plans th
   made.set('process', DEAD, 'S1');
   made.fixture("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', 'closure', 'S3', 'q', '[]')");
   made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'gate-waiting', 'G1', 'G1 waits\nNext: look')");
-  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'q', 'q.md', 'queued')", made.repo);
+  made.commit({ 'q.md': planText('q') });
+  const queued = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'q', 'q.md', ?, 'queued')";
+  made.fixture(queued, made.repo, made.git('rev-parse', 'dev:q.md'));
   const shown = await made.status();
   const lines = [
     'waits for you, S3: G1 \\(closure\\) waits for your answer since \\S+Z',
@@ -200,6 +203,7 @@ test('status: what waits for the human first, then the sessions and the plans th
     '  interactive: unknown',
     '  in flight: .*',
     '  closure: .*',
+    'slots: 1 of 3, held by S2 \\(p\\)',
     'plan q has its go and waits: jorch launch q',
   ];
   assert.match(shown, new RegExp(`^${lines.join('\n')}\n$`));
@@ -210,7 +214,7 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S2', run: { plan: 'p', attempts: 0 }, noWait: false, background: null },
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
-  assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q' }], []]);
+  assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
 test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {
@@ -368,4 +372,44 @@ test('the first status already shows what is due', async (t) => {
   const made = setUp(t);
   made.fixture("INSERT INTO notice (recipient, kind, object, text, since) VALUES ('S0', 'report', 'S2', 'r', ?)", made.ago(HOUR));
   assert.match(await made.status(), /S1 is late: report S2/);
+});
+
+test('several gates: all shown with their session, the oldest first; one answered or lapsed leaves the others', async (t) => {
+  const made = setUp(t);
+  const gate = "INSERT INTO gate (session, type, target, question, options, asked_at) VALUES (?, 'closure', ?, 'q', '[]', ?)";
+  for (const [address, ago] of [['S1', MIN], ['S2', HOUR], ['S3', 2 * HOUR]]) made.fixture(gate, address, address, made.ago(ago));
+  const shown = async () => JSON.parse(await made.status('--json')).human.filter(({ kind }) => kind === 'gate')
+    .map(({ about }) => about);
+  assert.deepEqual(await shown(), ['S3', 'S2', 'S1']);
+  made.fixture("UPDATE gate SET state = 'decided' WHERE session = 'S2'");
+  assert.deepEqual(await shown(), ['S3', 'S1']);
+  made.set('state', 'closed', 'S3');
+  assert.deepEqual(await shown(), ['S1']);
+});
+
+test('status: the slots, each plan with its command or why it waits and what it shares, whatever cannot be read', async (t) => {
+  const project = await startProject(t, { 'p.md': planText(), 'other.md': planText('other') });
+  await project.launch();
+  await project.go('other.md');
+  const status = async (...words) => ok(await project.H('status', ...words)).stdout;
+  const shared = 'shares files with S2 (hello): src/**, test/**';
+  assert.ok((await status()).endsWith(`slots: 1 of 3, held by S2 (hello)\nplan other has its go and waits: jorch launch other; ${shared}\n`));
+  writeFileSync(join(project.state, 'config.json'), '{"slots": 1}');
+  const full = JSON.parse(await status('--json'));
+  assert.deepEqual(full.slots, { used: 1, total: 1 });
+  assert.deepEqual(full.plans, [{ name: 'other', next: null,
+    waits: { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (hello)' },
+    shares: [{ session: 'S2', plan: 'hello', files: ['src/**', 'test/**'], more: 0 }] }]);
+  writeFileSync(join(project.state, 'config.json'), 'null');
+  assert.match(await status(), /^waits for you, config\.json: \S+config\.json must hold a JSON object\n[^]*\nslots: 1 of unknown/);
+  writeFileSync(join(project.state, 'config.json'), '{"slots": 3}');
+  // Raised: the command is there at once, and the orchestrator is woken.
+  assert.match(await status(), /\nplan other has its go and waits: jorch launch other; /);
+  const main = project.as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
+  assert.match((await main('wait', '--hook', '86400')).stderr, /slot-free \d+\n[^]*Next: jorch launch other\n/);
+  // The repository goes: of the live run, and of the plan that is queued.
+  renameSync(project.repo, `${project.repo}-gone`);
+  const broken = ok(await project.jorch(['status'], { cwd: project.root })).stdout;
+  assert.match(broken, /\nS2 HELLO: active[^]*\n {2}closure: refused: [^\n]+\nslots: 1 of 3[^\n]+\nplan other has its go and waits: [^\n]+\n$/);
+  renameSync(`${project.repo}-gone`, project.repo);
 });

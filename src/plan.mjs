@@ -6,12 +6,12 @@ import { git, isList, orRefuse, refuse, runGit, tryOr } from './config.mjs';
 const PROFILE = {
   status: ['ready', 'plan-not-ready'],
   size: ['S', 'plan-size'],
-  requires: ['', 'plan-requires'],
   acceptance: ['no', 'plan-acceptance'],
   publication: ['no', 'plan-publication'],
 };
 const ROLES = ['implement', 'test', 'edit']; // those whose work ends with a commit
 const SECTIONS = ['Definition of done', 'Task'];
+const ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 const bad = (reason) => refuse('bad-plan', reason);
 
@@ -41,10 +41,16 @@ function parse(text) {
   const found = /^---\n([^]*?)\n---\n([^]*)$/.exec(text.replaceAll('\r\n', '\n'));
   const [, top, body] = found ?? bad('the file must start with a header between two --- lines');
   const header = pairs(top, /^([a-zA-Z0-9]+):(?: (.*))?$/, 'header');
-  exactly(header, ['id', ...Object.keys(PROFILE)], 'header');
-  if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(header.id)) bad('header: id is made of letters, digits and hyphens');
+  exactly(header, ['id', 'requires', ...Object.keys(PROFILE)], 'header');
+  if (!ID.test(header.id)) bad('header: id is made of letters, digits and hyphens');
   for (const [key, [accepted, code]] of Object.entries(PROFILE)) {
     if (header[key] !== accepted) refuse(code, `${key} must be ${accepted || 'empty'} in this version, not "${header[key]}"`);
+  }
+
+  // Whether each prerequisite is done is a question for the launch.
+  const requires = header.requires ? header.requires.split(',').map((id) => id.trim()) : [];
+  if (requires.some((id, index) => !ID.test(id) || id === header.id || requires.indexOf(id) !== index)) {
+    refuse('plan-requires', `requires lists the ids of other plans, separated by commas, each once, not "${header.requires}"`);
   }
 
   // Any other heading of this level is refused: what it says would reach nobody.
@@ -67,7 +73,7 @@ function parse(text) {
   const { role, scope, criterion } = given;
   if (!ROLES.includes(role)) bad(`task: role must be one of ${ROLES.join(', ')}`);
   if (!prompt) bad('task: the prompt is missing, after an empty line');
-  return { id: header.id, dod, role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
+  return { id: header.id, requires, dod, role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
 }
 
 // The revision of a plan is the blob of its file on the trunk; null when the trunk has no such file.

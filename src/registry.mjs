@@ -194,6 +194,7 @@ export const ACTS = [
 export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
+  'slot-free',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.
@@ -275,7 +276,7 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
         checkHuman(actor, act, gate);
         if (actor.session) checkSession(actor, act);
         const event = { object: null, detail: null };
-        const result = fn({ get, all, run }, event);
+        const result = fn({ get, all, run, dir }, event);
         const [who, detail] = [actor.session ?? actor.name, event.detail && JSON.stringify(event.detail)];
         const sql = 'INSERT INTO event (at, actor, attempt, act, object, detail) VALUES (?, ?, ?, ?, ?, ?)';
         run(sql, Date.now(), who, actor.attempt ?? null, act, event.object, detail);

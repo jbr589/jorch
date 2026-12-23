@@ -6,14 +6,14 @@ import { START_DELAY, VERSION, loadAdapters, readProject, refuse } from './confi
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
 import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
-import { findPlan, planAt, revisionOf } from './plan.mjs';
+import { findPlan } from './plan.mjs';
 import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
+import { liveRuns, shares, waits } from './slots.mjs';
 
 const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present one and all the former ones
 const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
-const liveSession = (tx) => tx.get('SELECT session.* FROM run JOIN session ON address = session WHERE live = 1');
 // The repository of the last orchestrator, or `repo` when given, and the permission mode that the human gave to its harness.
 const lastHolder = (tx, repo = null) =>
   tx.get(`SELECT repo, permission_mode AS mode ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
@@ -198,7 +198,7 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
     const known = tx.get('SELECT trunk FROM repo WHERE path = ?', repo)?.trunk;
     const trunk = asked ?? known ?? 'dev';
     if (!commitOf(repo, `refs/heads/${trunk}`)) refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
-    if (known && known !== trunk && liveSession(tx)) refuse('run-live', `the trunk stays ${known} during a run`);
+    if (known && known !== trunk && liveRuns(tx).length) refuse('run-live', `the trunk stays ${known} during a run`);
     tx.run('INSERT INTO repo VALUES (?, ?) ON CONFLICT DO UPDATE SET trunk = excluded.trunk', repo, trunk);
     const address = newAddress(tx);
     // The attempt number is the one of the role: it goes up from holder to holder.
@@ -269,18 +269,22 @@ export async function launch(registry, actor, name) {
   const { id, repo } = findPlan(registry, name);
   const { mode } = lastHolder(registry, repo);
   (await loadAdapters()).preflight(repo, mode);
-  return startOrRelease(registry, actor, 'launch', (tx) => {
-    const live = liveSession(tx);
-    if (live?.state === 'launched') refuse('launch-in-progress', `${live.address} is being started or released: try later`);
-    if (live) refuse('run-live', `this version has one run at a time, and ${live.address} is not closed`);
+  let warnings;
+  const started = await startOrRelease(registry, actor, 'launch', (tx) => {
     const plan = planOf(tx, id);
+    const own = tx.get('SELECT session.* FROM run JOIN session ON address = session WHERE plan = ? AND live = 1', id);
+    if (own?.state === 'launched') refuse('launch-in-progress', `${own.address} is being started or released: try later`);
+    if (own) refuse('run-live', `plan ${plan.name} has its run already: ${own.address} is not closed`);
     if (plan.state !== 'queued') refuse('no-go', `plan ${plan.name} waits for no launch: it is ${plan.state}`);
-    if (revisionOf(repo, plan.trunk, plan.path) !== plan.revision) {
-      refuse('revision-changed', `${plan.path} is no longer on ${plan.trunk} as authorized: it needs a new go`);
-    }
+    const wait = waits(tx, plan, registry.dir);
+    // The slots hold the orchestrator back, never the human, who is told.
+    const over = wait && !actor.session && ['no-slot', 'bad-config'].includes(wait.code);
+    if (wait && !over) refuse(wait.code, wait.reason);
+    const same = ({ session, plan: other, files, more }) =>
+      `${session} (${other}) may change the same files: ${files.join(', ')}${more ? ` and ${more} more` : ''}`;
+    warnings = [...(over ? [wait.reason] : []), ...shares(tx, plan).map(same)];
     const base = commitOf(repo, `refs/heads/${plan.trunk}`);
     checkTrunkFree(repo, plan.trunk); // refused now rather than once all the work is done
-    planAt(repo, plan.revision); // refused outside the profile
     readProject(repo, base); // refused now rather than at the first check of the work
     const { address, path } = newSession(tx, { dir: registry.dir, repo, base, name: plan.name.toUpperCase(), type: 'run', mode });
     const run = 'INSERT INTO run (plan, session, revision, version) VALUES (?, ?, ?, ?)';
@@ -292,4 +296,5 @@ Your worktree is ${path}, on the branch ${address}, made from the trunk ${plan.t
 Load the session sheet jorch:run with the Skill tool, then follow it.`;
     return { address, prompt };
   });
+  return { ...started, warnings };
 }

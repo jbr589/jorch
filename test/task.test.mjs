@@ -42,7 +42,8 @@ function setUp(t, { criterion, prepare } = {}) {
   const made = makeRepo(t);
   const file = (name) => join(made.root, name);
   const script = 'echo judged >> "$1/log"; while [ -e "$1/hold" ]; do sleep 0.02; done; cat hello; grep -q good hello';
-  const files = { 'p.md': planText(criterion ?? ['sh', '-c', script, 'sh', made.root]) };
+  const rooted = criterion?.map((word) => (word === '__root__' ? made.root : word));
+  const files = { 'p.md': planText(rooted ?? ['sh', '-c', script, 'sh', made.root]) };
   if (prepare) files['jorch.json'] = JSON.stringify({ ...PROJECT, prepare: prepare(made.root) });
   const base = made.commit(files);
   const revision = made.git('rev-parse', 'dev:p.md');
@@ -379,7 +380,7 @@ test('a criterion that never ends is killed while its reservation holds: red, an
   says(await hurriedCheck(), new RegExp(`^red: ${head}: the criterion ended with SIGKILL, out of time\\nwaiting\\nFirst failure`));
   assert.deepEqual(row(), { state: 'failed', failures: 1, checked: null, ...alive });
   // The preparation has its own limit, then the criterion: a slow one takes nothing from the other, and both end in time.
-  assert.deepEqual(delays(), [CHECK_DELAY / 3, CHECK_DELAY / 2]);
+  assert.deepEqual(delays(), [10 * 60_000, 15 * 60_000]);
 });
 
 test('a preparation that never ends is killed too: nothing is judged, nor counted', async (t) => {
@@ -398,4 +399,49 @@ test('a criterion that does not exist is red at once', async (t) => {
   commitWork({ hello: 'x' });
   says(await ends(task(1, 'check')), /^red: \w+: the criterion ended with no start\n.*ENOENT/);
   assert.equal(row().failures, 1);
+});
+
+// Another run is live beside `S1`: its plan, its session and its row, nothing of which is ever played.
+function beside({ fixture, registry }) {
+  const { path: repo } = registry.get('SELECT path FROM repo');
+  fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'other', 'other.md', 'running')", repo);
+  fixture("INSERT INTO session (address, name, repo, type, state) VALUES ('S2', 'OTHER', ?, 'run', 'active')", repo);
+  fixture("INSERT INTO run (plan, session, revision, version) VALUES (2, 'S2', '', ?)", VERSION);
+}
+
+test('red beside another live run: played once more, and the second result counts; alone, once', async (t) => {
+  // Red at its first try on a commit, then what `hello` says.
+  const script = 'echo judged >> "$1/log"; c="$1/$(git hash-object hello)"; [ -e "$c" ] && grep -q good hello && exit 0; touch "$c"; exit 1';
+  const made = setUp(t, { criterion: ['sh', '-c', script, 'sh', '__root__'] });
+  const { task, commitWork, row, results, judged, fixture, registry } = made;
+  await task(1, 'start');
+  const alone = commitWork({ hello: 'good alone' });
+  says(await task(1, 'check'), /^red/);
+  assert.equal(judged(), 1);
+  beside(made);
+  await task(1, 'start');
+  const flaky = commitWork({ hello: 'good' });
+  says(await task(1, 'check'), new RegExp(`^green: ${flaky}`));
+  assert.equal(judged(), 3);
+  assert.deepEqual([results()[flaky], results()[alone].green], [{ green: true }, false]);
+  const detail = () => JSON.parse(registry.get("SELECT detail FROM event WHERE act = 'task-checked' ORDER BY id DESC").detail);
+  assert.deepEqual(detail(), { green: true, tries: 2 });
+  assert.deepEqual([row().failures, row().checked], [1, flaky]);
+
+  fixture("UPDATE task SET state = 'running', failures = 0");
+  const bad = commitWork({ hello: 'bad' });
+  says(await task(1, 'check'), /^red/);
+  assert.equal(judged(), 5);
+  assert.deepEqual([row().failures, Object.keys(results()[bad]), detail().tries], [1, ['green', 'why'], 2]);
+});
+
+test('the preparation and both tries, each at its longest, hold within the reservation of a check', async (t) => {
+  const made = setUp(t, { criterion: ['sleep', '40'] });
+  beside(made);
+  await made.task(1, 'start');
+  made.commitWork({ hello: 'x' });
+  says(await made.hurriedCheck(), /^red: [^]*SIGKILL, out of time/);
+  const limits = made.delays();
+  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000]);
+  assert.ok(limits.reduce((sum, limit) => sum + limit) < CHECK_DELAY);
 });

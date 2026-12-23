@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1 and version 2a.
+// As docs/spec/increments.md declares them for increment 1 and versions 2a and 5a.
 const CLASSES = {
-  ...{ F1: 'full', F2: 'partial', F3: 'partial', F5: 'partial', F6: 'partial', F11: 'full', F13: 'partial' },
-  ...{ F14: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
+  ...{ F1: 'full', F2: 'partial', F3: 'partial', F5: 'partial', F6: 'partial', F7: 'partial' },
+  ...{ F11: 'full', F13: 'partial' },
+  ...{ F14: 'partial', F15: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
 };
 
 const text = readFileSync(`${ROOT}docs/coverage.md`, 'utf8');

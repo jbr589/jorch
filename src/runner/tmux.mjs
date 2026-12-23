@@ -46,10 +46,16 @@ export function takeFailure(registry, { address }) {
   return found;
 }
 
-// Attaches the terminal of the caller to the window of this attempt.
+// What the human reads in the list of windows: the address, then the plan of a run or the name of the session.
+const windowName = ({ address, name }) => `${address} ${name}`;
+
+// Attaches the terminal of the caller to the window of this session.
 export function show(registry, session) {
-  const select = ['-L', `jorch-${registry.id}`, 'select-window', '-t', `=jorch:=${groupName(registry, session)}`];
-  const { status } = spawnSync('tmux', [...select, ';', 'attach-session', '-t', '=jorch'], { env: cleanEnv(), stdio: 'inherit' });
+  const tmux = (args, stdio) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), stdio }).status;
+  // A window that version 2a has opened has the name of its group.
+  const found = [windowName(session), groupName(registry, session)]
+    .find((name) => tmux(['select-window', '-t', `=jorch:=${name}`], 'ignore') === 0);
+  const status = found && tmux(['attach-session', '-t', '=jorch'], 'inherit');
   if (status !== 0) refuse('no-window', `tmux cannot show ${session.address}: run this from a terminal, and see jorch status`);
 }
 
@@ -60,7 +66,7 @@ export function openWindow(registry, session, command) {
   // live outside its group. A server that does not know where the user manager is cannot; only the window is told.
   const { XDG_RUNTIME_DIR: bus, ...env } = cleanEnv();
   const tmux = (...args) => spawnSync('tmux', ['-L', server, '-f', '/dev/null', ...args], { env, encoding: 'utf8', timeout: 5000 });
-  const window = ['-d', '-n', groupName(registry, session), '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
+  const window = ['-d', '-n', windowName(session), '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
   let result = tmux('new-window', '-t', '=jorch:', ...window);
   if (result.status !== 0) result = tmux('new-session', '-s', 'jorch', ...window);
   if (result.status !== 0) refuse('no-window', `tmux cannot open a window: ${result.stderr || result.error?.message}`);

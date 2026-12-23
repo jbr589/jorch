@@ -1,6 +1,7 @@
 // The reservation of the model, once for starts, checks and integrations. A row holds the process that works on it and a
 // deadline. A session also carries its attempt number, which every start increases.
 import { readFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
 
 const KEY = { session: 'address', task: 'run', integration: 'id' };
@@ -23,6 +24,34 @@ export function identity(pid = process.pid) {
 }
 export const isAlive = (known) => known !== null && identity(JSON.parse(known).pid) === known;
 export const holds = (row) => isAlive(row.holder) && Date.now() < row.deadline;
+
+// The heavy works of T, a check and the merge of a run, are one at a time in the whole registry. Null, or whose holds the turn
+// against the row of `table` that `session` is about to take: its own row is left to `take`, which refuses.
+function otherWork(tx, table, session) {
+  const sql = `SELECT 'task' AS work, session, holder, deadline FROM task JOIN run ON run.id = run
+    UNION ALL SELECT 'integration', session, holder, deadline FROM integration WHERE run IS NOT NULL`;
+  return tx.all(sql).find((row) => (row.work !== table || row.session !== session) && holds(row)) ?? null;
+}
+
+// `act(turn)` once no other one is at work, read first without a lock. It takes the reservation in a transaction where `turn(tx)`
+// reads again: a turn lost there leaves nothing, and is waited for again. `known()`: the answer is there, and needs no turn.
+export async function inTurn(registry, table, session, known, act) {
+  const lost = Symbol('turn lost');
+  const turn = (tx) => { if (otherWork(tx, table, session)) throw lost; };
+  let said = false;
+  for (let free = known(); ; free = false) {
+    for (let other; !free && (other = otherWork(registry, table, session)); await pause(1000)) {
+      const what = other.work === 'task' ? 'check' : 'merge';
+      if (!said) process.stderr.write(`waiting for the ${what} of ${other.session}\n`);
+      said = true;
+    }
+    try {
+      return act(turn);
+    } catch (error) {
+      if (error !== lost) throw error;
+    }
+  }
+}
 
 // A session row with what only the system tells: whether its harness lives.
 export const seen = (session) => session && { ...session, alive: isAlive(session.process) };

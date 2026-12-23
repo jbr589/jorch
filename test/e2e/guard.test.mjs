@@ -8,7 +8,7 @@ import { test } from 'node:test';
 test('outside the profile: each case is refused, without a worktree nor a reservation', async (t) => {
   const cases = {
     'plan-size': planText('large', { size: 'M' }),
-    'plan-requires': planText('after', { requires: 'hello' }),
+    'plan-requires': planText('after', { requires: 'after' }),
     'plan-acceptance': planText('shown', { acceptance: 'yes' }),
     'plan-publication': planText('public', { publication: 'yes' }),
     'plan-not-ready': planText('draft', { status: 'draft' }),
@@ -32,12 +32,10 @@ test('outside the profile: each case is refused, without a worktree nor a reserv
   refused(await O.jorch('launch', 'hello'), 'revision-changed');
   assert.deepEqual([(await project.rows('session')).length, project.heads()], [1, heads]);
 
-  // A second run, with its own go.
+  // A second run of the same plan.
   await project.launch('q.md', 'other');
-  project.commitOnTrunk({ 'p.md': planText() });
-  await project.go();
-  refused(await O.jorch('launch', 'hello'), 'run-live', /S2/);
-  assert.deepEqual([(await project.rows('session')).length, (await project.plan()).attempts], [2, 0]);
+  refused(await O.jorch('launch', 'other'), 'run-live', /S2/);
+  assert.deepEqual([(await project.rows('session')).length, (await project.plan('other')).attempts], [2, 1]);
   assert.equal(project.heads().match(/^worktree /gm).length, 2);
 });
 

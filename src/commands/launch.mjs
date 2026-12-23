@@ -7,6 +7,8 @@ export const options = { gate: { type: 'string' } };
 export const valid = (words, { gate }) => (gate === undefined ? words.length === 1 : !words.length && /^[1-9]\d*$/.test(gate));
 export async function run([plan], { gate }) {
   const [registry, actor] = [openRegistry(), caller()];
-  const { session, look } = await (gate ? startSession(registry, actor, 'launch', { gate }) : launch(registry, actor, plan));
-  return `${session.address} ${plan ? `runs ${plan}` : `is a ${session.type}`}. See it with: ${look}`;
+  const start = gate ? startSession(registry, actor, 'launch', { gate }) : launch(registry, actor, plan);
+  const { session, look, warnings = [] } = await start;
+  const done = `${session.address} ${plan ? `runs ${plan}` : `is a ${session.type}`}. See it with: ${look}`;
+  return [done, ...warnings.map((warning) => `warning: ${warning}`)].join('\n');
 }

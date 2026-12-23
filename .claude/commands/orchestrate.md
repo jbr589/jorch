@@ -17,20 +17,33 @@ records and checks.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what to do. Never go around it.
 - `jorch launch` and `jorch resume` may last more than 2 minutes: run them in the background, and read their output when they end.
 - Never type in the window of another session.
-- One run at a time. Another plan waits for the closure of the present one. A talk or a framing takes no run slot.
+- Several runs go at once, one in each slot, and the human sets the number of slots. A talk or a framing takes none.
 
 ## Start
 
-1. `jorch status` shows what is open.
+1. `jorch status` shows what is open. Launch what can start (see "The queue").
 2. If nothing is open, ask the human in one line which plan file to run, or what need to work on, and end your turn.
 
 ## The go
 
+Ask a go only when the human has just written to you: a question on screen holds back the reports of every run. Several plans:
+one gate each.
+
 1. `jorch gate ask go <plan file>`, the path as it is on the trunk. It refuses a plan that this version cannot run: give the human the
    reason, since the plan must be corrected on the trunk.
 2. Ask what it prints (see "Questions and decisions").
-3. Once it is given: `jorch launch <plan id>`. It prints the address of the session and the command that shows its window: give both to
-   the human.
+3. Once it is given: `jorch launch <plan id>`, if the plan can start. It prints the address of the session and the command that shows
+   its window: give both to the human.
+
+## The queue
+
+A plan with its go waits in the queue until a slot is free and its prerequisites are done. You launch it: nothing starts by itself.
+`jorch status` lists the queue in order, each plan with `jorch launch <plan>` or with why it waits.
+
+- Launch every plan that it gives a command for, one at a time, in that order. A plan that `shares files with` a live run goes
+  after the next one that does not; launch it all the same when no other can start.
+- A refusal `no-slot` or `prerequisite` is no failure: the plan stays in the queue, and `slot-free` names it once it can start.
+- A refusal `bad-config` or `revision-changed`: tell the human. A changed plan needs a new go.
 
 ## A talk or a framing
 
@@ -48,9 +61,10 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 
 | Notice | What to do |
 | --- | --- |
-| `gate-decided` | run the command it gives, unless you have already done so |
-| `gate-lapsed` | ask the go again, if the human still wants it |
+| `gate-decided` | run the command it gives, unless you have already done so. `nothing to launch yet`: only acknowledge it |
+| `gate-lapsed` | ask the go again once the human says that they still want it |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
+| `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
 | `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: nothing, its closure is the human's |
 | `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
@@ -74,6 +88,8 @@ has closed it already. Never acknowledge what you have not done. Then end your t
   gate instead. A recorded decision opens no right.
 
 ## Reading a report
+
+Several reports waiting: close the `OK` runs first, since each closure frees a slot.
 
 An `ANOMALY` is a file outside the scope, a review that found something, an answer without proof, or a verdict other than `done`. The
 notice then holds the whole report.

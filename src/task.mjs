@@ -3,7 +3,7 @@
 import { CHECK_DELAY, git, readProject, refuse } from './config.mjs';
 import { ask, pendingArbitration } from './gates.mjs';
 import { atCommit, headOf, inFlight } from './git.mjs';
-import { finish, take } from './hold.mjs';
+import { finish, inTurn, take } from './hold.mjs';
 import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
 
@@ -34,34 +34,50 @@ export function start(registry, actor) {
 }
 
 export async function check(registry, actor) {
-  const { run, head } = context(registry, actor);
-  const { files } = inFlight(run.repo, run.worktree, run.trunk, false);
-  if (files.length) refuse('dirty-worktree', `a check judges a commit, and these files are in none: ${files.join(', ')}`);
-  const { criterion } = planAt(run.repo, run.revision);
-  const { prepare } = readProject(run.repo, run.worktree.base);
-  let { result, taken } = registry.write(actor, 'task-check', (tx, event) => {
-    event.object = head;
-    const task = taskOf(tx, run);
-    const known = JSON.parse(task.results)[head];
-    // The branch may come back to a commit that was green before a later fix.
-    if (known?.green) tx.run('UPDATE task SET checked_commit = ? WHERE run = ?', head, run.id);
-    if (known) return { result: known };
-    if (!['running', 'done'].includes(task.state)) refuse('task-not-running', `it is "${task.state}": jorch task start first`);
-    if (!hasWork(run, head, task)) refuse('no-commit', 'nothing new to judge: commit, or jorch task failed <reason>');
-    return { taken: take(tx, 'task', run.id, CHECK_DELAY) };
+  const judged = () => {
+    const { run, head } = context(registry, actor);
+    return Boolean(JSON.parse(taskOf(registry, run).results)[head]);
+  };
+  // All is read once the turn has come: the head and the state may have changed while waiting.
+  let { run, head, criterion, prepare, result, taken } = await inTurn(registry, 'task', actor.session, judged, (turn) => {
+    const { run, head } = context(registry, actor);
+    const { files } = inFlight(run.repo, run.worktree, run.trunk, false);
+    if (files.length) refuse('dirty-worktree', `a check judges a commit, and these files are in none: ${files.join(', ')}`);
+    const { criterion } = planAt(run.repo, run.revision);
+    const { prepare } = readProject(run.repo, run.worktree.base);
+    const found = registry.write(actor, 'task-check', (tx, event) => {
+      event.object = head;
+      const task = taskOf(tx, run);
+      const known = JSON.parse(task.results)[head];
+      // The branch may come back to a commit that was green before a later fix.
+      if (known?.green) tx.run('UPDATE task SET checked_commit = ? WHERE run = ?', head, run.id);
+      if (known) return { result: known };
+      if (!['running', 'done'].includes(task.state)) refuse('task-not-running', `it is "${task.state}": jorch task start first`);
+      if (!hasWork(run, head, task)) refuse('no-commit', 'nothing new to judge: commit, or jorch task failed <reason>');
+      turn(tx);
+      return { taken: take(tx, 'task', run.id, CHECK_DELAY) };
+    });
+    return { run, head, criterion, prepare, ...found };
   });
   if (taken) {
     result = await atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
-      const { code, signal, stdout, stderr } = await checkout.run(criterion);
-      const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-      return code === 0 ? { green: true } : { green: false, why };
+      const judge = async () => {
+        const { code, signal, stdout, stderr } = await checkout.run(criterion);
+        const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
+        return code === 0 ? { green: true } : { green: false, why };
+      };
+      const first = await judge();
+      // The machine is shared: beside another live run, a red is played once more, and the second result counts.
+      const beside = () => registry.get('SELECT 1 FROM run WHERE live = 1 AND id <> ?', run.id);
+      return first.green || !beside() ? first : { ...(await judge()), tries: 2 };
     }).catch((error) => ({ error }));
     registry.write(actor, 'task-checked', (tx, event) => {
       finish(tx, 'task', taken);
       Object.assign(event, { object: head, detail: result.error ? { error: result.error.message } : result });
       if (result.error) return; // nothing was judged: the same commit can be checked again
       const { state, results } = taskOf(tx, run);
-      tx.run('UPDATE task SET results = ? WHERE run = ?', JSON.stringify({ ...JSON.parse(results), [head]: result }), run.id);
+      const { tries, ...kept } = result;
+      tx.run('UPDATE task SET results = ? WHERE run = ?', JSON.stringify({ ...JSON.parse(results), [head]: kept }), run.id);
       if (result.green) tx.run("UPDATE task SET state = 'done', checked_commit = ? WHERE run = ?", head, run.id);
       else if (state === 'running') fail(tx, run);
     });

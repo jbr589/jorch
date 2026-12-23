@@ -1,9 +1,11 @@
 // Everything jorch does to a repository. This module knows nothing of the registry: callers pass the values of its rows.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
+  writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { CHECK_DELAY, cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
+import { setTimeout as pause } from 'node:timers/promises';
+import { cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
 import { identity, isAlive } from './hold.mjs';
 
 // The commit that a name stands for, null when there is none.
@@ -136,7 +138,7 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
 // Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
 // killed: a server would keep the output open for ever. So is the whole group after `limit` ms: a command without an end then
 // gives its answer while the reservation of its caller holds. What left the group is not waited for, and ends with its session.
-const execute = ([command, ...args], cwd, env, limit) =>
+const execute = ([command, ...args], cwd, env, limit, started) =>
   new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -145,6 +147,7 @@ const execute = ([command, ...args], cwd, env, limit) =>
     const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
     child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
+    if (child.pid) started(identity(child.pid)); // the leader of its group
     const kill = () => tryOr(() => process.kill(-child.pid, 'SIGKILL'), null); // it fails when nothing is left
     // Not the `timeout` of `spawn`, which keeps jorch waiting when the command does not exist.
     const late = setTimeout(() => { out.signal = 'SIGKILL, out of time'; kill(); }, limit).unref();
@@ -165,13 +168,29 @@ function discard(repo, folder) {
   } catch {}
 }
 
-function discardLeftovers(checkouts) {
-  for (const name of readdirSync(checkouts)) {
+// The group of the command that a killed call was running is stopped, and seen gone. Its leader dead, its number is still nobody
+// else's while it has a member: the system gives no new process the number of a group that exists. A group of a former boot, or
+// a living leader that is not the recorded one, is somebody else's.
+async function stopGroup(group) {
+  const { pid, boot_id: boot } = JSON.parse(group);
+  const leader = identity(pid);
+  if (boot !== JSON.parse(identity()).boot_id || (leader && leader !== group)) return;
+  for (const end = Date.now() + 10_000; tryOr(() => process.kill(-pid, 'SIGKILL'), false); await pause(10)) {
+    if (Date.now() > end) throw new Error(`the process group ${pid}, left by a killed call, does not end`);
+  }
+}
+
+// What killed calls have left in the state folder `dir`, of any repository. Whoever takes the turn of heavy work does this first.
+export async function discardLeftovers(dir) {
+  const checkouts = join(dir, 'checkouts');
+  for (const name of tryOr(() => readdirSync(checkouts), [])) {
     const folder = join(checkouts, name);
     const owner = tryOr(() => JSON.parse(readFileSync(join(folder, 'owner.json'), 'utf8')), null);
     // Without an owner, it is being created or removed right now, unless that was long ago: then nothing more comes.
-    if (owner && !isAlive(owner.process)) discard(owner.repo, folder);
-    else if (!owner) tryOr(() => Date.now() - statSync(folder).mtimeMs > 3_600_000 && rmSync(folder, { recursive: true }), null);
+    if (owner && !isAlive(owner.process)) {
+      if (owner.group) await stopGroup(owner.group);
+      discard(owner.repo, folder);
+    } else if (!owner) tryOr(() => Date.now() - statSync(folder).mtimeMs > 3_600_000 && rmSync(folder, { recursive: true }), null);
   }
 }
 
@@ -180,16 +199,22 @@ function discardLeftovers(checkouts) {
 export async function atCommit({ repo, dir, commit, prepare }, fn) {
   const checkouts = join(dir, 'checkouts');
   mkdirSync(checkouts, { recursive: true, mode: 0o700 });
-  discardLeftovers(checkouts);
+  await discardLeftovers(dir);
   const folder = join(checkouts, randomBytes(6).toString('hex'));
   const [path, state] = [join(folder, 'tree'), join(folder, 'state')];
   mkdirSync(state, { recursive: true, mode: 0o700 });
-  writeFileSync(join(folder, 'owner.json'), JSON.stringify({ process: identity(), repo }));
-  // A limit each, so that a slow preparation takes nothing from what judges the work. Both end within the reservation of a check.
-  const run = (command, limit = CHECK_DELAY / 2) => execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit);
+  // With the group of the command that runs: whoever finds this call killed stops it. Renamed, so that it is never read half.
+  const own = (group) => {
+    const file = join(folder, 'owner.json');
+    writeFileSync(`${file}.new`, JSON.stringify({ process: identity(), repo, group }));
+    renameSync(`${file}.new`, file);
+  };
+  own();
+  // A limit each, so that a slow preparation takes nothing from what judges the work: 10 and 15 minutes.
+  const run = (command, limit = 15 * 60_000) => execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit, own);
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
-    const { code, signal, stdout, stderr } = await run(prepare, CHECK_DELAY / 3);
+    const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);
     const end = (stderr.trim() || stdout.trim()).slice(-500);
     if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
     return await fn({ path, run });

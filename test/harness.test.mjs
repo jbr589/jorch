@@ -173,6 +173,39 @@ test('the fake adapters export what the real ones do', () => {
   assert.equal(scope.groupName({ id: 'ab' }, { address: 'S1', attempt: 2 }), 'jorch-ab-S1-2');
 });
 
+// A `tmux` of the test, first in PATH: it writes what it is asked, and finds no window of the name that `lost` holds.
+test('a window has the address and the name of its session, and show finds one that version 2a opened', (t) => {
+  const dir = tempDir(t);
+  const [log, lost] = [join(dir, 'log'), join(dir, 'lost')];
+  const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+case "$*" in *select-window*) [ -e '${lost}' ] && case "$*" in *"$(cat '${lost}')"*) exit 1;; esac;; esac
+exit 0
+`;
+  writeFileSync(join(dir, 'tmux'), script, { mode: 0o700 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  const [registry, session] = [{ id: 'ab', dir }, { address: 'S2', name: 'HELLO', attempt: 3 }];
+  const asked = () => {
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    rmSync(log);
+    return lines;
+  };
+  tmux.openWindow(registry, session, ['true']);
+  assert.match(asked()[0], / new-window -t =jorch: -d -n S2 HELLO -c /);
+  const found = (name) => `-L jorch-ab select-window -t =jorch:=${name}`;
+  const attach = '-L jorch-ab attach-session -t =jorch';
+  tmux.show(registry, session);
+  assert.deepEqual(asked(), [found('S2 HELLO'), attach]);
+  writeFileSync(lost, 'S2 HELLO');
+  tmux.show(registry, session);
+  assert.deepEqual(asked(), [found('S2 HELLO'), found('jorch-ab-S2-3'), attach]);
+  writeFileSync(lost, '=jorch:=');
+  assert.throws(() => tmux.show(registry, session), { code: 'no-window' });
+  assert.deepEqual(asked(), [found('S2 HELLO'), found('jorch-ab-S2-3')]);
+});
+
 test('a start: claimed by the window, reported by the harness, its launch file gone', async (t) => {
   const { fake, registry, state, repo, active } = setup(t);
   await active();

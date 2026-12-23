@@ -182,7 +182,7 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   await S.endTurn([{ id: 'a1', type: 'agent', status: 'running', description: 'x' }]);
   refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>: background of S2: .*a1/);
   await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
-  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported, no wait\n.*interactive: no\n.*turn over since [^,]+, background 0, files 0, commits 0\n  closure: jorch close S2\n$/);
+  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported, no wait\n.*interactive: no\n.*turn over since [^,]+, background 0, files 0, commits 0\n  closure: jorch close S2\nslots: 1 of 3, held by S2 \(hello\)\n$/);
   // An orchestrator that died between the two plays both again.
   ok(await O('ack', 'S2'));
   ok(await O('ack', 'S2'));
@@ -416,7 +416,7 @@ test('a harness that is dead has no turn: its run is closed, even when no resume
   refused(await O('close', 'S2'), 'turn-running', /jorch resume S2/); // what began that turn may be nowhere else
   project.fake.set({ start: 'die' });
   refused(await O('resume', 'S2'), 'start-failed');
-  assert.match(ok(await O('status')).stdout, /\n {2}closure: jorch close S2\n$/);
+  assert.match(ok(await O('status')).stdout, /\n {2}closure: jorch close S2\nslots: 1 of 3, held by S2 \(hello\)\n$/);
   // Only the turn is over: work not committed is still work.
   writeFileSync(join(project.path(), 'half.txt'), 'x');
   refused(await O('close', 'S2'), 'in-flight', /half\.txt/);
@@ -850,7 +850,7 @@ test('the worktree kept by a failed start is not removed by a closure, which nam
   refused(await launching, 'start-failed');
   assert.match(ok(await project.O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. Only the human .*${project.path()}`));
   project.closed({ kept: true });
-  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\nplan hello has its go and waits: jorch launch hello\n');
+  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\nslots: 0 of 3\nplan hello has its go and waits: jorch launch hello\n');
 });
 
 test('killed with files not committed: interrupted, then resumed at the same place, and nothing old can act', async (t) => {

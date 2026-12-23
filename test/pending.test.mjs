@@ -3,6 +3,7 @@
 // gives the time, counted from the recorded one: the test itself takes some.
 import { makeRepo, run, seed, CLI } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -11,6 +12,7 @@ import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.
 import { identity, isAlive, take as reserve } from '../src/hold.mjs';
 import { due, evaluate, take } from '../src/pending.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
+import { planText } from './helpers/e2e.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
@@ -120,6 +122,12 @@ function setUp(t) {
       killAtEnd(t, run(process.execPath, [CLI, 'wait', '--hook', hook], { env: env(address, attempt), cwd: made.repo })),
     listener: (address) => registry.get('SELECT listener FROM session WHERE address = ?', address).listener,
     events: () => registry.get('SELECT count(*) AS n FROM event').n,
+    // A plan of the queue, with its file on the trunk.
+    queue(name, header = {}) {
+      made.commit({ [`${name}.md`]: planText(name, header) });
+      const sql = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, ?, ?, ?, 'queued')";
+      fixture(sql, made.repo, name, `${name}.md`, made.git('rev-parse', `dev:${name}.md`));
+    },
   };
   return project;
 }
@@ -213,14 +221,15 @@ test('the orchestrator dead for a day: one signal for the human', (t) => {
   assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
 });
 
-test('a go that waits for the slot of a live run is not late; its delay starts once that run is closed', (t) => {
+test('a go that waits for the slot of a live run is not late; its delay starts once that run is closed and it is named', (t) => {
   const made = setUp(t);
   const go = (id, plan, target) => {
     made.fixture(`INSERT INTO gate (id, session, type, plan, target, question, options, state, decision)
       VALUES (?, 'S1', 'go', ?, ?, 'q', '[]', 'decided', 'go')`, id, plan, target);
     seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', `G${id}`, 'go', 'launch it'));
   };
-  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'q', 'q.md', 'queued')", made.repo);
+  writeFileSync(join(made.state, 'config.json'), '{"slots": 1}');
+  made.queue('q');
   go(1, 2, 'q');
   made.pass(S);
   made.look();
@@ -230,7 +239,12 @@ test('a go that waits for the slot of a live run is not late; its delay starts o
   const { closed_at: free } = made.one("SELECT closed_at FROM session WHERE address = 'S2'");
   made.look(free + D - 1);
   assert.deepEqual(made.signals(), []);
-  made.look(free + D);
+  // Named by `slot-free` just after the closure: the delay starts there. That notice is late too, from its `since`, which may be
+  // a moment before its `at`.
+  const { since: named } = made.one("SELECT since FROM notice WHERE kind = 'slot-free'");
+  made.look(named + D - 1);
+  assert.deepEqual(made.signals(), []);
+  made.look(named + D);
   assert.deepEqual(made.signals(), [['H', 'S1', 0]], 'the slot is free, and nothing was launched');
   // Another run takes the slot: the signal is over, and comes back once the slot is free again.
   made.fixture("UPDATE session SET state = 'active', closed_at = NULL WHERE address = 'S2'");
@@ -239,8 +253,28 @@ test('a go that waits for the slot of a live run is not late; its delay starts o
   made.look(); // what is over is seen at the next look
   assert.deepEqual(made.signals(), [['H', 'S1', 1]]);
   made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  made.look();
   made.look(Date.now() + D);
   assert.deepEqual(made.signals(), [['H', 'S1', 1], ['H', 'S1', 0]]);
+});
+
+test('a go told by its own notice alone is not late until a while after the last closure of a run', (t) => {
+  const made = setUp(t);
+  writeFileSync(join(made.state, 'config.json'), '{"slots": 1}');
+  made.queue('q');
+  made.fixture(`INSERT INTO gate (session, type, plan, target, question, options, state, decision)
+    VALUES ('S1', 'go', 2, 'q', 'q', '[]', 'decided', 'go')`);
+  // Its own notice says to launch it: `slot-free` never names it, and only the closure holds it back.
+  seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', 'G1', 'go', 'run jorch launch q'));
+  made.pass(S);
+  made.fixture("UPDATE plan SET state = 'done' WHERE id = 1");
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  const { closed_at: free } = made.one("SELECT closed_at FROM session WHERE address = 'S2'");
+  made.look(free + D - 1);
+  assert.deepEqual(made.signals(), []);
+  assert.equal(made.one("SELECT 1 FROM notice WHERE kind = 'slot-free'"), undefined);
+  made.look(free + D);
+  assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
 });
 
 test('during a run, what the orchestrator can do is late as before: the go of a talk, a go already used', (t) => {
@@ -560,4 +594,47 @@ test('an item of T for a run whose window died is told by any command', async (t
   made.fixture("UPDATE session SET process = ? WHERE address = 'S2'", HELD);
   await made.jorch(['status']);
   assert.equal(made.one('SELECT kind FROM notice').kind, 'interrupted');
+});
+
+// The item of a go whose plan `q` waits for its launch, as T writes it.
+function goOf(made, name = 'q') {
+  const { id } = made.one('SELECT id FROM plan WHERE name = ?', name);
+  made.fixture(`INSERT INTO gate (id, session, type, plan, target, question, options, state, decision)
+    VALUES (1, 'S1', 'go', ?, ?, 'q', '[]', 'decided', 'go')`, id, name);
+  seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', 'G1', 'go', `run jorch launch ${name}`));
+}
+
+test('a go that can start and is left beside a live run is late; without a free slot it never is', (t) => {
+  for (const [slots, expected] of [[2, [['H', 'S1', 0]]], [1, []]]) {
+    const made = setUp(t);
+    writeFileSync(join(made.state, 'config.json'), JSON.stringify({ slots }));
+    made.queue('q');
+    goOf(made);
+    made.pass(2 * D);
+    made.look();
+    assert.deepEqual(made.signals(), expected, `${slots} slots`);
+    made.fixture("UPDATE notice SET handled = 1 WHERE kind = 'late'");
+  }
+});
+
+test('a prerequisite done, its run still open, names the dependent plan, whose go is late only from then', (t) => {
+  const made = setUp(t);
+  made.queue('q', { requires: 'p' });
+  goOf(made);
+  const told = () => made.registry.all("SELECT object, at FROM notice WHERE kind = 'slot-free' AND handled = 0");
+  made.pass(S);
+  made.look();
+  assert.deepEqual([told(), made.signals()], [[], []]);
+  made.fixture("UPDATE plan SET state = 'done' WHERE name = 'p'");
+  made.look();
+  const [{ object, at }] = told();
+  assert.equal(object, '2');
+  made.fixture("UPDATE notice SET handled = 1 WHERE kind = 'slot-free'");
+  made.look(at + D - 1);
+  assert.deepEqual(made.signals(), []);
+  made.look(at + D);
+  assert.deepEqual(made.signals(), [['H', 'S1', 0]]);
+  made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  made.look(at + D);
+  assert.deepEqual(told(), [], 'closed, its run names it no second time');
 });

@@ -1,6 +1,7 @@
 // The real commands on the real Claude Code, tmux and systemd: npm run check:host, on a workstation only. A window killed with work
 // that is not committed, and what the resume finds.
 import { makeRepo, seed } from '../helpers/repo.mjs';
+import { assertPaid, hostSettings } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -35,7 +36,7 @@ Say hello.
 // The settings of the target repository: the model of the test, and a hook that leaves a detached child, as a command of the agent
 // may do. It ignores the polite signal, and writes for ever in a file of its attempt.
 const CHILD = `setsid sh -c 'trap "" TERM HUP; while echo x >> "$JORCH_OUT/child-$JORCH_ATTEMPT"; do sleep 0.05; done' > /dev/null 2>&1 &`;
-const SETTINGS = JSON.stringify({ model: 'haiku', hooks: { SessionStart: [{ hooks: [{ type: 'command', command: CHILD }] }] } });
+const SETTINGS = hostSettings({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: CHILD }] }] } });
 
 async function until(what, check, screen) {
   for (const end = Date.now() + 60_000; Date.now() < end; await pause(100)) if (check()) return;
@@ -53,7 +54,7 @@ test('a window killed with files not committed: resumed at the same place, the f
   try {
     // Trust is asked once, in the main checkout, and answered by the human, here the test.
     mkdirSync(join(repo, '.claude'));
-    writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify({ model: 'haiku' }));
+    writeFileSync(join(repo, '.claude/settings.json'), hostSettings());
     fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
     fixture("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
     fixture("INSERT INTO lease (session) VALUES ('S1')");
@@ -105,6 +106,7 @@ test('a window killed with files not committed: resumed at the same place, the f
     const last = size(2);
     await pause(300);
     assert.equal(size(2), last);
+    assertPaid(registry.all('SELECT path FROM transcript').map(({ path: file }) => file).filter(existsSync));
   } finally {
     for (const address of ['S1', 'S2']) await adapters.stop(registry, { address, attempt: Infinity });
     tmux('kill-server');

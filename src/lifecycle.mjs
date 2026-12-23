@@ -8,6 +8,7 @@ import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, s
 import { CLOSES, observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { currentReport, declared } from './report.mjs';
+import { holders, liveRuns, queued, shares, slotsOf, waits } from './slots.mjs';
 
 const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
 
@@ -255,6 +256,17 @@ function shown({ address, name, type, state, observed, since, noWait, run, ...it
   return [head, `  ${plan}interactive: ${it.interactive}`, flight, `  closure: ${it.closure}`];
 }
 
+// A plan of the queue: its command once it can start, else why it waits, and the live runs whose files it shares.
+function queuedPlan(registry, plan) {
+  const wait = waits(registry, plan, registry.dir);
+  return { name: plan.name, next: wait ? null : `jorch launch ${plan.name}`, waits: wait, shares: shares(registry, plan) };
+}
+function planLine({ name, next, waits: wait, shares: shared }) {
+  const files = shared.map(({ session, plan, files: list, more }) =>
+    `; shares files with ${session} (${plan}): ${list.join(', ')}${more ? ` and ${more} more` : ''}`);
+  return `plan ${name} has its go and waits: ${next ?? wait.reason.replace(/\s*\n\s*/g, ' ')}${files.join('')}`;
+}
+
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
 export async function status(words, { json } = {}) {
   const registry = openRegistry();
@@ -271,12 +283,22 @@ export async function status(words, { json } = {}) {
     AND handled = 0) AS failed FROM session LEFT JOIN worktree ON session = address
     WHERE session.state <> 'closed' OR worktree.state = 'removing' ORDER BY session.rowid`);
   const sessions = await Promise.all(rows.map((row) => facts(registry, row, human)));
+  human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
   // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.
-  const plans = registry.all("SELECT name, 'jorch launch ' || name AS next FROM plan WHERE state = 'queued' ORDER BY id");
-  if (json) return JSON.stringify({ human, sessions, plans, problems });
+  const plans = queued(registry).map((plan) => queuedPlan(registry, plan));
+  const live = liveRuns(registry);
+  const slots = { used: live.length, total: null };
+  try {
+    slots.total = slotsOf(registry.dir);
+  } catch (error) {
+    human.unshift({ kind: 'setting', about: 'config.json', text: error.message, since: null, closes: null });
+  }
+  if (json) return JSON.stringify({ human, sessions, plans, problems, slots });
+  const taken = live.length ? `, held by ${holders(live)}` : '';
+  const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
-    ...sessions.flatMap(shown), ...plans.map(({ name, next }) => `plan ${name} has its go and waits: ${next}`), ...problems,
+    ...sessions.flatMap(shown), ...count, ...plans.map(planLine), ...problems,
   ].join('\n') || 'no session is open';
 }

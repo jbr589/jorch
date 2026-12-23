@@ -1,6 +1,6 @@
 # Coverage of the failure classes
 
-The [scenarios](spec/scenarios.md) list 18 classes of failure. This version carries the eleven below. **Full**: the tests show
+The [scenarios](spec/scenarios.md) list 18 classes of failure. This version carries the thirteen below. **Full**: the tests show
 the whole expected outcome, for the acts that go through jorch. **Partial**: the rest comes with a later
 [increment](spec/increments.md), or stays out by design. The test suite fails if a test named here is missing, skipped or
 red.
@@ -12,14 +12,29 @@ red.
 | F3 | A finished session is never closed because it never reported | partial | `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled` | the orchestrator is told of the silence, but cannot yet ask for the report by a request that stays open until answered |
 | F5 | A talk closes on a relayed request | partial | `test/e2e/closure.test.mjs: a message that asks to close closes nothing, and what the machine writes leaves the closure to the orchestrator`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was` | there is no request yet: the relayed yes is shown with a message written in the conversation |
 | F6 | A message or a report never reaches the orchestrator, or a question is missed | partial | `test/e2e/delivery.test.mjs: an item is given at work, again 10 minutes after the turn, never a third time, and signalled once`, `test/e2e/delivery.test.mjs: an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness`, `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled` | requests, and the signal of their deadline, come with the next version |
+| F7 | Runs are launched before their prerequisites are done | partial | `test/e2e/parallel.test.mjs: a dead run keeps its slot; a plan waits for its prerequisite, then is named; a changed one waits for the human`, `test/slots.test.mjs: a plan waits until each plan that it requires is done, for the human too` | `requires` is checked at launch only, among the plans of the same repository: orphans and cycles are not looked for, and come with a later increment, as does the check again at the merge once a done plan can be undone. A dependency that no plan writes in `requires` is not seen |
 | F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
 | F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
 | F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. An empty test suite can pass for a test: see Integration below |
+| F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds` | only the checks and the merges that jorch plays take turns. A heavy command that an agent or its sub-agents start by themselves is not counted, and no command can be declared heavy: this comes with the next version |
 | F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota |
 | F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
 | F18 | An act moves the HEAD of a checkout that belongs to somebody else | full | `test/e2e/guard.test.mjs: a checkout that the session does not own: every act is refused before any HEAD changes`, `test/e2e/guard.test.mjs: a launch takes neither a branch nor a folder that is already there, nor a trunk that is checked out` | nothing |
 
 F18 is about the acts of jorch. An agent that runs git by itself in a checkout of somebody else is not stopped.
+
+## Several runs
+
+- **A command started by an agent is not counted.** jorch plays its checks and its merges one at a time. What an agent or its
+  sub-agents run by themselves starts at once, beside these and beside the commands of the other runs: nothing bounds the
+  memory that they take together. The number of slots is what holds it down.
+- **A fixed port.** Where the tests listen on a fixed port, two commands that run them cannot both be green: a command of an
+  agent can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more; a red
+  merge is not. Such a project makes the port free to choose, or keeps one slot.
+- **Red together, seen by the tests that are played only.** A merge is judged by the tests of the work, those that its
+  criterion names, the test files that the trunk has changed since the worktree of the run was made, those that the criteria
+  of the runs landed there name, and by the criterion itself when the merge holds other files than the checked head. What none
+  of these shows lands. A project that wants more names its whole suite in its criteria.
 
 ## Known limits
 
@@ -69,9 +84,11 @@ proof.
 - A preparation, a criterion or a test run that does not end is killed by jorch: the preparation after 10 minutes, the other
   two after 15. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
   cannot be run in this version.
-- A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit. Run again, it
-  starts a second one beside it, and removes the folder of the first under it. Both are stopped with the session.
-- So is a process that leaves the process group of its command on purpose (`setsid`): it lives on until then.
+- A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit, until the
+  next check or merge of a run, of any session: that one first kills the process group of the command, sees it gone and removes
+  the folder. If none comes, the command runs until its session is stopped.
+- A process that leaves the process group of its command on purpose (`setsid`) is not reached this way: it lives on until its
+  session is stopped.
 
 **Integration**
 

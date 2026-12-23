@@ -72,8 +72,14 @@ publication: no
 <The prompt: why, and what is expected.>
 ````
 
-The header has these six keys and no other; `status`, `size`, `requires`, `acceptance` and `publication` have these values. There are no
+The header has these six keys and no other; `status`, `size`, `acceptance` and `publication` have these values. There are no
 other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0. Commit.
+
+Plans run side by side:
+
+- cut the plan so that it shares no file with the other plans that wait or run: two that do gain nothing from running together;
+- `requires`: empty, or the ids of the plans that must be done first, separated by commas;
+- a criterion that runs the whole test suite, when that is short, also sees at the merge what this plan breaks of the others.
 
 ## 2. The review
 

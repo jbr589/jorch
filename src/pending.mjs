@@ -1,9 +1,10 @@
 // The items that wait for somebody (rows of `notice`): what is due for each, how it reaches its session, what T says when not.
 import { DELIVERY_DELAY, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr } from './config.mjs';
-import { judge } from './gates.mjs';
+import { judge, planOf } from './gates.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { looked, observedState } from './launch.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
+import { full, waits, wakeUp } from './slots.mjs';
 
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf'];
@@ -100,15 +101,20 @@ const ADDRESS = "iif(recipient = 'S0', ifnull((SELECT session FROM lease WHERE s
 const TO_LAUNCH = `kind = 'gate-decided' AND object IN (SELECT 'G' || gate.id FROM gate JOIN plan ON plan.id = plan
   WHERE type = 'go' AND decision = 'go' AND plan.state = 'queued')`;
 
-// One signal at a time for a session, whatever the number of its late items. A go cannot be launched while a run is live: its
-// delay starts once that run is closed.
+// One signal at a time for a session, whatever the number of its late items. A go is not late while its plan cannot start: its
+// delay starts at the last closure of a run, or when `slot-free` named the plan, whichever is later.
 function late(tx, now) {
   const items = tx.all(`SELECT *, ${ADDRESS} AS address, ${TO_LAUNCH} AS launch FROM notice WHERE handled = 0 AND recipient <> 'H'`);
-  const slot = tx.get('SELECT max(live) AS taken, max(closed_at) AS freed FROM run JOIN session ON address = session');
-  const held = slot.taken || now < slot.freed + DELIVERY_DELAY;
-  const overdue = items.filter((item) => !(item.launch && held) && due(item, sessionOf(tx, item.address), now).includes('signal'));
-  // Signalled before a run took the slot, it is late no more: `over` closes the signal, which can come back.
-  const back = items.filter((item) => item.launch && item.signalled && slot.taken);
+  const planFor = ({ object }) => tx.get("SELECT plan AS id FROM gate WHERE 'G' || id = ?", object).id;
+  const taken = full(tx, tx.dir); // no plan is read then
+  const stuck = (item) => taken || Boolean(waits(tx, planOf(tx, planFor(item)), tx.dir));
+  const since = (item) => tx.get(`SELECT max(ifnull((SELECT max(closed_at) FROM run JOIN session ON address = session), 0),
+    ifnull((SELECT max(at) FROM notice WHERE kind = 'slot-free' AND ' ' || object || ' ' LIKE '% ' || ? || ' %'), 0)) AS at`,
+  String(planFor(item))).at; // a number would be bound as a real one, `2.0`
+  const overdue = items.filter((item) => due(item, sessionOf(tx, item.address), now).includes('signal')
+    && !(item.launch && (now < since(item) + DELIVERY_DELAY || stuck(item))));
+  // Signalled before its plan had to wait again, it is late no more: `over` closes the signal, which can come back.
+  const back = items.filter((item) => item.launch && item.signalled && stuck(item));
   const reset = back.map(({ id }) => (own) => own.run('UPDATE notice SET signalled = 0 WHERE id = ?', id));
   return [...reset, ...overdue.map(({ id, recipient, address, kind, object }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
@@ -189,8 +195,11 @@ const CASES = [unseen, late, waiting, quiet, over];
 // Writes as T, never as the session that calls: the signals are no sign of its life.
 export function evaluate(registry, now = Date.now()) {
   prove(registry); // first: the other cases look at what it has decided
-  const found = (tx) => CASES.flatMap((look) => look(tx, now));
-  if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
+  // The queue is written before the rest is read: a go that `slot-free` has just named is not late.
+  for (const cases of [[wakeUp], CASES]) {
+    const found = (tx) => cases.flatMap((look) => look(tx, now));
+    if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
+  }
 }
 
 // For a command. First its sign of life, which one that only reads or is refused gives too, written when the last one is old:
@@ -206,7 +215,7 @@ export function observe(registry) {
 // Whose item it is, and what closes it: `over` ends the kinds of the list.
 export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the human' WHEN 'S0' THEN 'the orchestrator' ELSE recipient END
   || iif(handled, ', and is closed', ', who closes it with jorch ack ' || id || iif(recipient = 'H', ' in a terminal', '')
-  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting'),
+  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free'),
     ', unless its cause ends first', ''))`;
 
 // Closes an item of the caller.

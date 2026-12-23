@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+Several plans run at the same time, and the next one starts as soon as a slot is free.
+
+### Several runs
+
+- **Slots.** Each live run holds one, from its launch to its closure, whatever it does: dead, reported or waiting for you. The
+  number is `slots` of `config.json` in the state folder, 3 without it, read at each use. It holds back the orchestrator, not you:
+  you are warned. Talks, framings and the orchestrator take none.
+- **A queue.** Plans with their go start in the order of their gos, launched by the orchestrator, at any hour. jorch starts nothing
+  by itself. The new notice `slot-free` tells the orchestrator which plans can start, or wait for you.
+- **Prerequisites.** `requires` of a plan is read: it is launched once each of those plans is done.
+- **One check or merge at a time**, for all runs: the others wait, and say for whom. A check that is red beside another live run is
+  played once more.
+- **The trunk stays green.** A merge made beside what others landed is also judged by the criterion of the plan, and by the tests
+  that landed since its branch was made.
+- **`jorch status`** shows the slots, the queue with what each plan waits for, and the files that it shares with a live run. The
+  window of a session carries its address and the name of its plan.
+- A program that reads the status: `slots` is new, `{ used, total }`, as are `waits` and `shares` of each plan; `next` is `null`
+  while the plan cannot start. See [the registry](docs/registry.md).
+
+### For a registry made by the second version
+
+Nothing to upgrade: the registry does not change. End the live run before you install, as always. Then start the orchestrator
+again with `--replace`, so that it reads its new session sheet.
+
+### What it refuses
+
+Still: plans of several tasks, acceptance and publication; push, merge requests and releases; another agent than Claude Code; the
+handover of a session whose context is full; requests between sessions.
+
+### Known limits
+
+- A heavy command that an agent starts by itself is not counted: only the checks and merges of jorch are played one at a time.
+  A project whose tests use a fixed port needs that port made free to choose, or one slot.
+- Two works that are green alone and red together are seen only by the tests that are played at the merge.
+- A plan that waits can be named again when the start of another one fails. Nothing is lost: a start that fails frees its slot.
+- A launch refused for its repository (`trunk-checked-out`, a wrong `jorch.json`) is not foreseen: the status still gives its command.
+- Two repositories that each have a plan of the same name: `jorch launch <plan>` takes the one of the last orchestrator.
+
+### Size
+
+The core (`src/`, comments included) is 3,525 lines. It had 3,200 when this version started, for a mark of 3,450, which warns and blocks
+nothing.
+
+### Corrections since the second version
+
 - **A go given by Remote Control counts.** It was kept without a decision, and the launch was then refused with `no-go`. Who
   answered a gate is now read from the conversation, where it is written after the answer: the gate is decided then. An answer
   of a hook is refused, even one that writes what the dialog writes. When the conversation does not say who answered, the answer
@@ -9,10 +54,9 @@
 - **What a session declares is no anomaly.** Deviations and open points are shown in full to the orchestrator with the report, which
   is `OK` and closes without `jorch ack`; `jorch close` prints them again. A review with findings, a
   file outside the scope, an answer without proof and a verdict other than `done` still make it an `ANOMALY`.
-- **The ceiling of the core is a warning.** `scripts/core-size.mjs` prints it and fails nothing. The core is 3,200 lines, for a
-  ceiling of 3,000.
-- **A go given in advance is not late.** While another run is live, nobody could launch it, and the human was told that the
-  orchestrator was late. The delay now starts when that run is closed.
+- **The ceiling of the core is a warning.** `scripts/core-size.mjs` prints it and fails nothing.
+- **A go given in advance is not late.** While its plan cannot start, nobody can launch it, and the human was told that the
+  orchestrator was late. The delay now starts when it can.
 - **A run that is closed is no longer told as interrupted.** `jorch close` stops the agent first, and the orchestrator was told in
   between that the session "no longer runs". An agent that dies before its work is over is told as
   before, and one whose closure does not come is told after 10 minutes.

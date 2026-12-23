@@ -191,7 +191,7 @@ It asks you a question with two choices. **Give the go** allows this plan, at th
 into `dev` once it is green. Only an answer in this dialog counts, in the terminal or by Remote Control: words typed beside it decide nothing,
 and what a hook answers in your place is refused.
 
-The orchestrator then launches the run, `S2`, in a new window.
+The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`.
 
 ## 6. Follow the run
 
@@ -207,6 +207,7 @@ S2 GREET-BY-NAME: active
   plan greet-by-name: running, 1 of 5 attempts; interactive: no
   in flight: turn running, background 0, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
+slots: 1 of 3, held by S2 (greet-by-name)
 ```
 
 Meanwhile, the run:
@@ -244,8 +245,8 @@ jorch talk IDEAS "How should greet treat a list of names?"
 S3 is a talk. See it with: tmux -L jorch-1a2b3c4d attach
 ```
 
-It has its own worktree, and lives beside a run. Talk with it in its window. A choice that it asks you is a question with two to four
-answers. A decision that you write in your own words is recorded with those words, and `jorch gate list` shows it.
+It has its own worktree, lives beside the runs and takes no slot. Talk with it in its window. A choice that it asks you is
+a question with two to four answers. A decision that you write in your own words is recorded with those words, and `jorch gate list` shows it.
 
 When you are done, say so. It reports, then asks **Close session S3?**. Answer **Close it**: the orchestrator closes it. Nothing of a talk
 reaches the trunk. What it committed, if anything, stays in its worktree and branch. If a decision changes the project, start a framing.
@@ -285,7 +286,7 @@ S4 GROUPS: reported, waiting since <time>
 ```
 
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window.
-`no wait` means that nothing can reach an idle session. Below, a plan that has its go and was not launched is named with its command.
+`no wait` means that nothing can reach an idle session. Below, the slots and the plans that have their go and wait.
 `jorch show S4` opens the window of a session in your terminal.
 
 ## Reopen a session
@@ -320,6 +321,52 @@ run `git rebase dev` and push again.
 
 To correct a plan that already has its go, commit the new text in the same way. The go was given to the former text, so a new one is needed.
 
+## Several plans at once
+
+Give the orchestrator several plan files. It asks one go for each, and only just after you have written to it. A plan with its go starts as
+soon as it can, at any hour: the orchestrator launches it, and jorch starts nothing by itself. A plan without a go never starts.
+
+### Slots
+
+Each live run holds one **slot**, until it is closed. There are 3 by default. To change the number, at any time:
+
+```sh
+echo '{ "slots": 2 }' > "${JORCH_STATE_DIR:-$HOME/.local/state/jorch}/config.json"
+```
+
+Choose it from three things:
+
+- memory: each run may play your test suite, and jorch one more. Measure one suite;
+- fixed ports: if your tests use one, make it free to choose, or keep one slot;
+- you: how many conversations can you follow?
+
+Lowered, the number stops no run. A plan that you launch yourself with `jorch launch` goes over it, with a warning.
+
+### Which plans gain
+
+Plans that share no file. Two that do are both launched, and jorch names the files: the second merge may conflict, and its run solves it.
+A plan that builds on another one names it in `requires`, and waits until it is done.
+
+Checks and merges are played one at a time, for all runs: the others wait. A merge is also judged with what landed since the branch was
+made, so two works that are green alone and red together are refused when one of the tests played shows it.
+
+### What you see
+
+With three runs: three windows, each named after its plan, and the questions of each in its own window. `jorch status` lists every question
+that waits for you, the oldest first, then each session, the slots and the queue:
+
+```
+slots: 3 of 3, held by S2 (greet-by-name), S3 (farewell), S4 (shout)
+plan whisper has its go and waits: no slot is free, 3 taken of 3, by S2 (greet-by-name), S3 (farewell), S4 (shout)
+```
+
+A run that is dead, has reported or waits for your answer keeps its slot: its work is not over.
+
+### Stop the queue
+
+Withdraw the go of each plan that waits, from your own terminal: `jorch gate withdraw <plan>`. The runs that work go on. `jorch abandon` ends
+one of them.
+
 ## When something goes wrong
 
 A refusal is one line, `refused: <code>: <reason>`. What you asked was not done, and the reason says what to do. Some refusals also
@@ -330,6 +377,9 @@ ask you, and `integrate` keeps a trace of a request that it refused.
 | --- | --- |
 | `not-trusted` | run `claude` once in the main checkout, and accept |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
+| `prerequisite` | a plan that it `requires` is not done: run that one first |
+| a plan does not start | `jorch status` says on its line what it waits for |
+| `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, or if you want a fresh one, add `--replace` to `jorch start` |
 | `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again |
 | the machine has restarted | start the orchestrator again with `--replace`. It finds the sessions `interrupted`, and resumes them with their files |
@@ -354,8 +404,8 @@ git branch -D S2
 
 ## What this version refuses
 
-- a plan of more than one task, with prerequisites, an acceptance or a publication;
-- a second run before the first one is closed, even in another repository, and a second orchestrator. A talk or a framing takes no run;
+- a plan of more than one task, with an acceptance or a publication;
+- a second orchestrator;
 - anything landed by a talk, and code or rules landed by a framing;
 - a machine without a systemd user manager, and any agent other than Claude Code;
 - a push, a merge request, a release: do them yourself;

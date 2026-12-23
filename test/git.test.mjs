@@ -1,10 +1,12 @@
 import { makeRepo, run } from './helpers/repo.mjs';
+import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { git as gitIn } from '../src/config.mjs';
+import { git as gitIn, tryOr } from '../src/config.mjs';
 import * as jorch from '../src/git.mjs';
+import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
 
@@ -533,4 +535,36 @@ test('the checkout of a live process is left alone, the one of a dead process is
   await at(dev(), ['true'], () => {});
   assert.deepEqual(readdirSync(checkouts), []);
   assert.equal(git('worktree', 'list').split('\n').length, 2);
+});
+
+// A leader that leaves a member of its group behind, after a moment: it is read while it lives.
+const ORPHANS = 'sleep 30 &\nsleep 0.3';
+
+// A command in a group of its own, left by a call that was killed: its folder names it as `record` gives it. Resolves once the
+// folder has been cleared, to whether something of the group is still there.
+async function leftBehind(t, script, record = (leader) => leader) {
+  const { state, repo } = setUp(t);
+  const child = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  stopAtEnd(t, () => tryOr(() => process.kill(-child.pid, 'SIGKILL'), null));
+  const leader = JSON.parse(identity(child.pid));
+  if (script.endsWith('&\nsleep 0.3')) await new Promise((resolve) => child.on('exit', resolve)); // the leader is gone, not its group
+  const folder = join(state, 'checkouts', 'left');
+  mkdirSync(folder, { recursive: true });
+  const group = JSON.stringify(record(leader));
+  const owner = { process: JSON.stringify({ ...leader, pid: 2 ** 30 }), repo, group };
+  writeFileSync(join(folder, 'owner.json'), JSON.stringify(owner));
+  await jorch.discardLeftovers(state);
+  assert.ok(!existsSync(folder));
+  return tryOr(() => process.kill(-child.pid, 0), false);
+}
+
+test('the group of the command of a killed call is stopped and seen gone, its leader dead or not', async (t) => {
+  assert.equal(await leftBehind(t, 'sleep 30 & sleep 30'), false);
+  assert.equal(await leftBehind(t, ORPHANS), false);
+});
+
+test('a group of a former boot, or whose living leader is not the recorded one, is left alive', async (t) => {
+  assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, boot_id: 'a former one' })), true);
+  assert.equal(await leftBehind(t, ORPHANS, (leader) => ({ ...leader, boot_id: 'a former one' })), true);
+  assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, starttime: leader.starttime + 1 })), true);
 });

@@ -16,6 +16,8 @@ If your first message says that you are reopened, your run is over: go to the la
 - Stay in your worktree, on your branch. Never push, never move the trunk, never change branch.
 - `jorch task check` and `jorch integrate` may last more than 2 minutes: run them in the background, alone, and read their output when
   they end. Do nothing in the worktree meanwhile. Cut or killed, run the same command again.
+- One check or merge is played at a time, for all runs. `waiting for the check of S4`, or `for the merge of S4`, is not a refusal:
+  yours waits its turn, however long. Let it run, end your turn, and its end wakes you. Report only once you have its result.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what is missing. Never go around it.
 - Your notes, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after any `jorch` command, or wakes you: a withdrawn go may
@@ -61,7 +63,8 @@ If your first message says that you are reopened, your run is over: go to the la
 | Refusal | What to do |
 | --- | --- |
 | `not-checked`, `not-reviewed` | check or review the present head |
-| `tests-red`, `no-tests`, `tests-not-run` | have it corrected, then check and review again |
+| `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again |
+| `no-tests`, `tests-not-run` | have it corrected, then check and review again |
 | `dirty-worktree` | have the files it names committed or removed, then check and review the new head |
 | `prepare-failed`, `tests-unreadable`, `no-project-file`, `bad-project-file` | if your work is the cause, have it corrected. Else report `blocked`: the project file of the trunk judges, and your branch cannot change it |
 | `reported` | wait for a send-back |

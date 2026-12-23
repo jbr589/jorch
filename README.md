@@ -3,10 +3,11 @@
 An orchestrator for coding agents: it manages the sessions, their context, the order of the work and the execution queue.
 The human keeps only the gates.
 
-**Status: second version, one run at a time.** You write a plan of one task, or have a framing write it, and give the go. jorch starts a
-session of [Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the
-session once its report holds. Beside the run, you can open talks and framings. The rest of the model (several plans, prerequisites,
-requests between sessions, handover, push) is specified and not built yet.
+**Status: several runs at a time.** You write a plan of one task, or have a framing write it, and give the go. jorch starts a session of
+[Claude Code](https://code.claude.com) in its own worktree, checks its work, merges it into a local trunk, and closes the session once its
+report holds. Several plans run at once, as many as you set, and a plan can wait for others. Beside the runs, you can open talks and
+framings. The rest of the model (plans of several tasks, acceptance, requests between sessions, handover, push) is specified and not
+built yet.
 
 ## Read first
 
@@ -32,6 +33,9 @@ npm ci
 npm run check        # compiler, content, size of the core, tests
 npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
 ```
+
+`check:host` needs `HOST_CHECK_KEY_FILE`, the absolute path of a file that holds an Anthropic API key. That key pays for its sessions, a few
+cents each time, never the subscription of the person who runs it. Without it, the sessions are not started and the check is red.
 
 The session sheets and the typed agents are written in `setup/`. `npx magcc build` compiles them to `.claude/`, which is never edited by
 hand.
