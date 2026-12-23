@@ -40,16 +40,21 @@ export function refused(result, code, words = /./) {
   assert.match(result.stderr, words);
 }
 
+// The limits here count the turns of this process, not the time: a clock goes on while a machine without memory gives nothing to
+// anybody, and calls late what has not had its turn. 15 s of pauses here, to which each `check` adds its own time.
 export async function until(what, check) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
   assert.fail(`never seen: ${what}`);
 }
 
-// Fails instead of waiting for ever. What is still running then is killed at the end of the test.
-export function ends(promise, what = 'the end of a command') {
-  let timer;
-  const late = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`never seen: ${what}`)), 30_000)));
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+// Fails instead of waiting for ever, after `seconds` of turns. What is still running then is killed at the end of the test.
+export function ends(promise, what = 'the end of a command', seconds = 30) {
+  let over = false;
+  const late = async () => {
+    for (let turns = seconds * 10; turns > 0 && !over; turns--) await pause(100);
+    if (!over) throw new Error(`never seen: ${what}`);
+  };
+  return Promise.race([promise, late()]).finally(() => (over = true));
 }
 
 // The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
@@ -83,7 +88,7 @@ export function slowTest({ root }) {
 import { test } from 'node:test';
 test('slow', async () => {
   writeFileSync(${JSON.stringify(reached)}, '');
-  for (const end = Date.now() + 20_000; !existsSync(${JSON.stringify(freed)}) && Date.now() < end; ) {
+  for (let turns = 1000; !existsSync(${JSON.stringify(freed)}) && turns > 0; turns--) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 });

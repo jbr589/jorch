@@ -30,9 +30,13 @@ export function owes(tx, address, now = Date.now()) {
   return rows.filter((row) => covers(row, place) && !tx.get(signed, row.id, address));
 }
 
-// The first instruction on `plan` of `repo` that keeps it from being launched.
-export const holding = (tx, { repo, id }) =>
-  inForce(tx).find((row) => ['launch', 'all'].includes(row.blocks) && covers(row, { repo, plan: id }));
+// The first instruction that keeps the plan `id` of `repo` from being launched: on it, or on the orchestrator, who launches. Not one
+// that this one has only to acknowledge first: it is asked to by an item, and by the refusal.
+export function holding(tx, { repo, id }) {
+  const rows = inForce(tx).filter(({ blocks }) => ['launch', 'all'].includes(blocks));
+  const main = rows.length && tx.get("SELECT repo FROM lease JOIN session ON address = session WHERE lease.state = 'active'");
+  return rows.find((row) => covers(row, { repo, plan: id }) || (main && covers(row, main)));
+}
 export const said = ({ id, blocks, words }) => `instruction I${id} blocks ${BLOCKED[blocks]}: ${JSON.stringify(words)}`;
 
 // What forbids an act, or null: [code, instruction]. `target`: { session } or { repo, plan } of what the act starts or touches.

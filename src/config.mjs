@@ -32,7 +32,7 @@ export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 // The command that starts the orchestrator again as `row`, a session, was: without its key file, the payer would change.
 export const restartCommand = ({ repo, permission_mode: mode, key_file: key }) =>
-  `jorch start ${repo} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
+  `jorch start ${shellQuote(repo)} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
 
 // The same, where the reason does not matter.
 export function tryOr(act, otherwise) {

@@ -1,7 +1,7 @@
 // The real Claude Code, in a temporary repository: npm run check:host, on a workstation only. The test plays the
 // human: it types in the window of its own tmux server, which jorch never does. The prompts are tiny and the model small.
 import { makeRepo, seed } from '../helpers/repo.mjs';
-import { assertPaid, hostSettings } from '../helpers/host.mjs';
+import { assertPaid, hostSettings, trusting } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,7 +71,9 @@ test('started, stopped, resumed, then a human types during a turn', async (t) =>
     start('Use no tool. Answer with the single word ok.');
     await project.trust();
     await until('the end of the first turn', () => row().turn === 0, screen);
-    adapters.preflight(repo, 'manual');
+    const preflight = () => Promise.try(adapters.preflight, repo, 'manual')
+      .then(() => ({ stderr: '' }), ({ code, message }) => ({ stderr: `refused: ${code}: ${message}` }));
+    assert.equal((await trusting(repo, preflight)).stderr, '');
     const { harness_id: id, state, background, process: first } = row();
     assert.deepEqual([state, background, paths().length], ['active', '[]', 1]);
     assert.match(text(), /jorch:reviewer/);
@@ -175,9 +177,12 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
 
     // Nobody listens there: the harness sends `StopFailure`, and no `Stop`.
     configure({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_MAX_RETRIES: '1' } });
+    const { last } = registry.get('SELECT max(id) AS last FROM event');
     start('Answer with the single word ok.');
     await over('the end of the turn that fails');
-    assert.equal(registry.get('SELECT act FROM event ORDER BY id DESC').act, 'StopFailure');
+    // Not the last event of all: the `wait` of the session, a process of its own, may write that it listens at any moment.
+    const ends = registry.all("SELECT DISTINCT act FROM event WHERE id > ? AND act IN ('Stop', 'StopFailure', 'Interrupt')", last);
+    assert.deepEqual(ends.map(({ act }) => act), ['StopFailure']);
     assertPaid(paths());
   } finally {
     await project.end();

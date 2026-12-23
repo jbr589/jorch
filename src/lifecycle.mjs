@@ -1,6 +1,6 @@
 // How a run ends (closure, abandon) or goes on (resume), and what stands in the way: one verb each, which bears being run again.
 import { existsSync } from 'node:fs';
-import { Refusal, loadAdapters, orRefuse, refuse, restartCommand, tryOr } from './config.mjs';
+import { Refusal, loadAdapters, orRefuse, refuse, restartCommand, shellQuote, tryOr } from './config.mjs';
 import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
@@ -200,7 +200,8 @@ export async function reopen([address]) {
     if (session.state !== 'closed') refuse('not-closed', `${address} is "${session.state}": only a closed session is reopened`);
     const other = session.holder !== identity() && isAlive(session.holder); // not the removal that this call has just made
     if (other) refuse('in-progress', `the worktree of ${address} is being removed: try again later`);
-    if (isMaking(repo, path)) refuse('in-progress', `git still makes it: try later, or if none runs, git worktree remove -f -f ${path}`);
+    const undo = `git worktree remove -f -f ${shellQuote(path)}`;
+    if (isMaking(repo, path)) refuse('in-progress', `git still makes it: try later, or if none runs, ${undo}`);
     // What is there stays, should this start fail; what is missing is made again, from what was landed.
     const kept = existsSync(path) ? 'all' : commitOf(repo, `refs/heads/${branch}`) ? 'branch' : null;
     const landed = `SELECT "merge" AS it FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id DESC`;

@@ -39,7 +39,7 @@ Say hello.
 ${task}`;
 
 async function until(what, check) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
   assert.fail(`never seen: ${what}`);
 }
 

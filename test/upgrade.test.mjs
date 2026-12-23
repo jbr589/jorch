@@ -96,7 +96,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
 test('a session started before the upgrade can do nothing, and is told the way out', async (t) => {
   const made = old(t);
   const registry = made.registry();
-  const way = /jorch start \/tmp\/jorch-fixture\/repo --permission-mode manual --replace/;
+  const way = /jorch start '\/tmp\/jorch-fixture\/repo' --permission-mode manual --replace/;
   assert.throws(() => registry.write(MAIN, 'handled', () => assert.fail('it ran')), { code: 'old-hooks', message: way });
   const env = { JORCH_STATE_DIR: made.state, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
   const before = everyRow(made.state);
@@ -205,5 +205,5 @@ test('a conversation resumed by hand is told the way out by a registry that is n
   const made = old(t, '', THIRD);
   const id = onFile(made.state, (db) => db.prepare("SELECT harness_id FROM session WHERE address = 'S1'").get().harness_id);
   const done = await run(process.execPath, [CLI, 'status'], { env: { JORCH_STATE_DIR: made.state, CLAUDE_CODE_SESSION_ID: id } });
-  refused(done, 'resumed-by-hand', /jorch start \/tmp\/jorch-fixture\/repo --permission-mode manual --replace/);
+  refused(done, 'resumed-by-hand', /jorch start '\/tmp\/jorch-fixture\/repo' --permission-mode manual --replace/);
 });

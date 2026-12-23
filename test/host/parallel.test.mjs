@@ -3,7 +3,7 @@
 // has no tool and has next to nothing to say: the test makes the acts of each session from outside, and the harness does what
 // only it can do, start, listen, die and go on. The number of model calls is printed at the end.
 import { PROJECT, makeRepo, seed } from '../helpers/repo.mjs';
-import { assertPaid, hostSettings } from '../helpers/host.mjs';
+import { answerTrust, assertPaid, hostSettings, trusting } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,20 +58,10 @@ test('two runs at the same time, each woken by its own items, one killed and res
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const ok = ({ code, stderr, stdout }) => assert.equal(code, 0, `${stderr}\n${screens()}`) ?? stdout;
 
-  // Every Claude Code of the machine writes the trust in one file, and one may erase what another has written.
-  async function answerTrust() {
-    for (const name of tmux('list-windows', '-a', '-F', '#{window_name}').split('\n').filter(Boolean)) {
-      const window = `=jorch:=${name}`;
-      const shown = tmux('capture-pane', '-p', '-t', window);
-      if (!/Yes, I trust/.test(shown)) continue;
-      tmux('send-keys', '-t', window, /❯.*Yes, I trust/.test(shown) ? 'Enter' : 'Down');
-      await pause(700); // the question ignores keys for a moment after it shows
-    }
-  }
   async function until(what, check) {
     for (const end = Date.now() + 90_000; Date.now() < end; await pause(200)) {
       if (await check()) return;
-      await answerTrust();
+      await answerTrust(`jorch-${registry.id}`);
     }
     const events = registry.all('SELECT actor, act, object, detail FROM event ORDER BY id DESC LIMIT 15').reverse();
     assert.fail(`never seen: ${what}\n${JSON.stringify(events, null, 1)}\n${screens()}`);
@@ -106,7 +96,7 @@ test('two runs at the same time, each woken by its own items, one killed and res
     }
 
     // Two runs at the same time.
-    const launched = await Promise.all(['a', 'b'].map(async (name) => [name, ok(await jorch(['launch', name]))]));
+    const launched = await Promise.all(['a', 'b'].map(async (name) => [name, ok(await trusting(repo, () => jorch(['launch', name])))]));
     const [a, b] = launched.map(([name, out]) => ({ name, address: /^S\d+/.exec(out)[0] }));
     assert.deepEqual([a.address, b.address].sort(), ['S2', 'S3']);
     for (const { address } of [a, b]) await listening(address);
@@ -159,7 +149,7 @@ test('a is there', async () => {
     tmux('kill-window', '-t', `=jorch:=${b.address} ${name}`);
     await until('the end of the harness', () => observedState(registry, row(b.address)) === 'interrupted');
     assert.match(ok(await jorch(['status'])), /\nslots: 2 of 3, held by S2 \([ab]\), S3 \([ab]\)\n/);
-    ok(await jorch(['resume', b.address]));
+    ok(await trusting(repo, () => jorch(['resume', b.address])));
     assert.deepEqual([row(b.address).harness_id, row(b.address).attempt], [conversation, attempt + 1]);
     assert.equal(registry.get("SELECT state FROM integration WHERE session = ?", a.address).state, 'prepared');
     writeFileSync(free, '');

@@ -1,7 +1,7 @@
 // The real commands on the real Claude Code, tmux and systemd: npm run check:host, on a workstation only. A window killed with work
 // that is not committed, and what the resume finds.
 import { makeRepo, seed } from '../helpers/repo.mjs';
-import { KEY_FILE, assertPaid, hostSettings } from '../helpers/host.mjs';
+import { KEY_FILE, acceptTrust, assertPaid, hostSettings, trusting } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,6 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY, cleanEnv } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
-import { isTrusted } from '../../src/harness/claude-code.mjs';
 import { observedState } from '../../src/launch.mjs';
 
 const PLAN = `---
@@ -71,7 +70,7 @@ test('a window killed with files not committed: resumed at the same place, the f
 
     const revision = git('rev-parse', 'dev:p.md');
     fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'queued')", repo, revision);
-    ok(await jorch(['launch', 'hello']));
+    ok(await trusting(repo, () => jorch(['launch', 'hello'])));
     const paths = () => registry.all("SELECT path FROM transcript WHERE session = 'S2'").map(({ path }) => path).filter(existsSync);
     const answered = () => paths().some((path) => readFileSync(path, 'utf8').includes('"type":"assistant"'));
     await until('a first word of the model', answered, screen); // without one, there is no conversation to resume
@@ -92,7 +91,7 @@ test('a window killed with files not committed: resumed at the same place, the f
     await until('the orphan still writes', () => size(1) > orphan, screen);
 
     const { harness_id: id, attempt } = row();
-    ok(await jorch(['resume', 'S2']));
+    ok(await trusting(repo, () => jorch(['resume', 'S2'])));
     const silent = size(1);
     await until('the child of the second start', () => size(2) > 0, screen);
     await pause(500);
@@ -129,10 +128,8 @@ test('a key named at the start pays for the orchestrator and for its run, over t
   const advised = /^refused: not-trusted: write (\{.*\}) to a file, then run claude --settings <that file> once/.exec(refusal.stderr);
   assert.ok(advised, refusal.stderr);
   const registry = open();
-  const server = `jorch-${registry.id}`;
-  const tmux = (socket, ...args) => spawnSync('tmux', ['-L', socket, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
-  const trust = `${server}-trust`;
-  const screen = () => `${tmux(trust, 'capture-pane', '-p')}${tmux(server, 'capture-pane', '-p')}`;
+  const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
+  const screen = () => tmux('capture-pane', '-p');
   const sessions = () => registry.all('SELECT address, key_file FROM session ORDER BY rowid');
   const paths = (address) =>
     registry.all('SELECT path FROM transcript WHERE session = ?', address).map(({ path }) => path).filter(existsSync);
@@ -140,27 +137,21 @@ test('a key named at the start pays for the orchestrator and for its run, over t
     // The advised command, as the human runs it: it asks its trust question, which the test answers.
     const file = join(root, 'trust.json');
     writeFileSync(file, advised[1]);
-    tmux(trust, '-f', '/dev/null', 'new-session', '-d', '-c', repo, '--', 'claude', '--settings', file);
-    await until('the trust question', () => /Yes, I trust/.test(screen()), screen);
-    for (let round = 0; round < 20 && !isTrusted(repo); round++) {
-      tmux(trust, 'send-keys', /❯.*Yes, I trust/.test(screen()) ? 'Enter' : 'Down');
-      await pause(700);
-    }
-    await until('the trust of the repository', () => isTrusted(repo), screen);
-    tmux(trust, 'kill-server');
+    await acceptTrust(repo, '--settings', file);
 
-    const done = await jorch(start);
+    const trusted = (args) => trusting(repo, () => jorch(args), '--settings', file);
+    const done = await trusted(start);
     assert.equal(done.code, 0, `${done.stderr}\n${screen()}`);
     const revision = git('rev-parse', 'dev:p.md');
     const plan = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'queued')";
     seed(registry, (tx) => void tx.run(plan, repo, revision));
-    const launched = await jorch(['launch', 'hello']);
+    const launched = await trusted(['launch', 'hello']);
     assert.equal(launched.code, 0, `${launched.stderr}\n${screen()}`);
     assert.deepEqual(sessions().map(({ key_file }) => key_file), [KEY_FILE, KEY_FILE]);
     for (const { address } of sessions()) await until(`words of the model in ${address}`, () => paths(address).some(spoke), screen);
     assertPaid(sessions().flatMap(({ address }) => paths(address)));
   } finally {
     for (const address of ['S1', 'S2']) await adapters.stop(registry, { address, attempt: Infinity });
-    for (const socket of [trust, server]) tmux(socket, 'kill-server');
+    tmux('kill-server');
   }
 });

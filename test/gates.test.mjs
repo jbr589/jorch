@@ -11,6 +11,7 @@ import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
 import { caller } from '../src/registry.mjs';
 import { answer } from './helpers/answer.mjs';
+import { ends } from './helpers/e2e.mjs';
 
 const HUMAN = caller({});
 const as = (session, attempt = 1) => caller({ JORCH_SESSION: session, JORCH_ATTEMPT: String(attempt) });
@@ -805,8 +806,8 @@ test('a wait wakes the orchestrator once the row is there, without any other com
   t.after(() => waiting.child.kill('SIGKILL'));
   assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent', 'a wait does not conclude that no row comes');
   row(HUMAN_SAID);
-  const woken = await Promise.race([waiting, pause(15_000, {}, { ref: false })]);
-  assert.match(woken.stdout ?? '', /^notice 1: gate-decided G1\n[^]*Next: run jorch launch hello/);
+  const woken = await ends(waiting, 'the wake-up', 15); // some of its looks, one each second
+  assert.match(woken.stdout, /^notice 1: gate-decided G1\n[^]*Next: run jorch launch hello/);
 });
 
 test('a go taken back takes with it the answer that is still to be judged', async (t) => {

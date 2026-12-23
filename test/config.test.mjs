@@ -1,10 +1,11 @@
 import { makeRepo, PROJECT, run, tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
-import { cleanEnv, loadAdapters, readProject, runGit, stateDir } from '../src/config.mjs';
+import { cleanEnv, loadAdapters, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
 import { openRegistry } from '../src/registry.mjs';
 
 const refused = (code) => (error) => error.name === 'Error' && error.code === code;
@@ -13,6 +14,17 @@ test('the state folder comes from JORCH_STATE_DIR, else XDG_STATE_HOME, else the
   assert.equal(stateDir({ JORCH_STATE_DIR: '/a', XDG_STATE_HOME: '/b' }), '/a');
   assert.equal(stateDir({ XDG_STATE_HOME: '/b' }), '/b/jorch');
   assert.equal(stateDir({}), join(homedir(), '.local/state/jorch'));
+});
+
+test('the command that starts the orchestrator again gives its words to a shell, whatever its paths hold', () => {
+  const words = (row) => {
+    const script = `jorch() { printf '%s\\n' "$@"; }\n${restartCommand({ permission_mode: 'manual', ...row })}`;
+    return execFileSync('sh', ['-c', script], { encoding: 'utf8' }).trimEnd().split('\n');
+  };
+  const [repo, key] = ["/my code/it's  $HOME/repo", "/my keys/the key's file"];
+  assert.deepEqual(words({ repo, key_file: null }), ['start', repo, '--permission-mode', 'manual', '--replace']);
+  assert.deepEqual(words({ repo, key_file: key }),
+    ['start', repo, '--permission-mode', 'manual', '--api-key-file', key, '--replace']);
 });
 
 test('the clean environment is a closed list', (t) => {

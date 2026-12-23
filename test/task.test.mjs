@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
+import { ends } from './helpers/e2e.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 
@@ -32,7 +33,7 @@ Say hello.
 `;
 
 async function until(what, check) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
   assert.fail(`never seen: ${what}`);
 }
 
@@ -68,7 +69,7 @@ function setUp(t, { criterion, prepare } = {}) {
     // `jorch task check` whose long delays pass quickly; `delays` are those it has asked for, in ms.
     hurriedCheck() {
       const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', NODE_OPTIONS: `--import=${HURRY}`, DELAYS: file('delays') };
-      return ends(made.jorch(['task', 'check'], { cwd: path, env }));
+      return ends(made.jorch(['task', 'check'], { cwd: path, env }), 'the end of the check', 20);
     },
     delays: () => readFileSync(file('delays'), 'utf8').trim().split('\n').map(Number),
     commitWork(changes) {
@@ -82,14 +83,6 @@ function setUp(t, { criterion, prepare } = {}) {
     judged: () => (existsSync(file('log')) ? readFileSync(file('log'), 'utf8').split('\n').length - 1 : 0),
     gates: () => registry.all("SELECT id, state FROM gate WHERE type = 'arbitration'").map((row) => ({ ...row })),
   };
-}
-
-// The result of a command that must end by itself: one that nothing ends fails the test instead of blocking it.
-async function ends(running) {
-  const result = await Promise.race([running, pause(20_000, 'late', { ref: false })]);
-  if (result === 'late') running.child.kill('SIGKILL');
-  assert.notEqual(result, 'late', 'the command did not end');
-  return result;
 }
 
 const says = (result, pattern) => {
@@ -397,7 +390,7 @@ test('a criterion that does not exist is red at once', async (t) => {
   const { task, commitWork, row } = setUp(t, { criterion: ['no-such-command'] });
   await task(1, 'start');
   commitWork({ hello: 'x' });
-  says(await ends(task(1, 'check')), /^red: \w+: the criterion ended with no start\n.*ENOENT/);
+  says(await ends(task(1, 'check'), 'the end of the check', 20), /^red: \w+: the criterion ended with no start\n.*ENOENT/);
   assert.equal(row().failures, 1);
 });
 

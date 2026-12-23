@@ -285,7 +285,7 @@ test('every command that jorch gives to start the orchestrator again keeps its p
   writeFileSync(spaced, `${KEY}\n`, { mode: 0o600 });
   ok(await project.replace(spaced));
   await atWork(project, 'S2');
-  const again = `jorch start ${repo} --permission-mode manual --api-key-file ${quoted(spaced)} --replace`;
+  const again = `jorch start ${quoted(repo)} --permission-mode manual --api-key-file ${quoted(spaced)} --replace`;
 
   const held = (option) => H('start', repo, '--permission-mode', 'manual', ...option);
   const lease = 'refused: lease-held: S2 is the orchestrator: --replace closes it and starts another one';

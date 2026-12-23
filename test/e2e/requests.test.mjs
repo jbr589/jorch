@@ -1,7 +1,7 @@
 // Criteria 11, 12 and 16 of increment 2, 13 of increment 5 and 14, across several commands: what one asks of another stays open
 // until it is answered, whatever was delivered. Only `jorch` commands and the orders of the harness; a delay passes by moving the
 // recorded times back.
-import '../helpers/repo.mjs';
+import { makeRepo } from '../helpers/repo.mjs';
 import { NOTHING, ok, planText, refused, startProject, testFile, until } from '../helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -13,8 +13,10 @@ const work = (name) => ({ [`src/${name}.mjs`]: '', [`test/${name}.test.mjs`]: te
 
 const ask = (project, as, to, type, words, ...more) => as.jorch('request', to, type, '--file', project.text(words), ...more);
 const answer = (project, as, id, words) => as.jorch('answer', String(id), '--file', project.text(words));
-// What a command of a session hands it, on the error stream.
+// What a command of a session hands it, on the error stream. Not for an item of a session whose `wait` lives: the two would race, since
+// this one looks every second. Its `wait` alone gives it then, with no command of the session meanwhile.
 const handed = async (as) => ok(await as.jorch('status')).stderr;
+const woken = (as, what) => until(`a wake-up with ${what}`, async () => what.test((await as.woken()).join('\n')));
 const states = async (project) => (await project.rows('request')).map(({ id, state }) => `Q${id} ${state}`);
 const items = async (project, recipient, kind) => (await project.rows('notice'))
   .filter((row) => row.recipient === recipient && row.kind === kind);
@@ -139,7 +141,7 @@ test('two live runs ask and answer each other, the orchestrator sees it without 
 
     ok(await ask(project, S, 'other', 'question', 'which file is yours?'));
     ok(await ask(project, S, 'other', 'act', 'leave src/hello.mjs to me'));
-    assert.match(await handed(T), /request Q1\n[^]*request Q2\n/);
+    await woken(T, /request Q1\n[^]*request Q2\n/);
     // Each note reaches the run of its plan: the writer's own, at the command that adds it.
     const own = ok(await T.jorch('note', 'other', '--file', project.text('src is shared (other)'))).stderr;
     ok(await T.jorch('note', 'hello', '--file', project.text('src is shared (hello)')));
@@ -167,7 +169,7 @@ test('two live runs ask and answer each other, the orchestrator sees it without 
     ok(await O.jorch('close', 'S2'));
     assert.deepEqual(await states(project), ['Q1 answered', 'Q2 open']);
     ok(await answer(project, T, 2, 'agreed'));
-    assert.match(await handed(O), /other \(S3\) answers Q2, the act that hello \(S2\) asked:\n {2}> agreed\n/);
+    await woken(O, /other \(S3\) answers Q2, the act that hello \(S2\) asked:\n {2}> agreed\n/);
     assert.deepEqual((await items(project, 'S2', 'answer')).map(({ object }) => object), ['Q1']);
   });
 
@@ -257,6 +259,32 @@ test('an instruction given, enforced and lifted, through the commands alone', as
   assert.match(await handed(O), /instruction-over I1\n[^]*instruction I1 is lifted/);
   assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs hello/);
 });
+
+// Who launches counts as much as what is launched: the plan is of the first repository, the orchestrator of the second one.
+test('an instruction on the repository of the orchestrator: the plan of another one is not said to be ready, until it is lifted',
+  async (t) => {
+    const project = await startProject(t);
+    const { H } = project;
+    await project.go();
+    ok(await H('start', makeRepo(t).repo, '--permission-mode', 'manual', '--replace'));
+    project.O = project.harness('S2');
+    const { O } = project;
+    const plan = async () => /^plan hello has its go and waits: (.*)$/m.exec(ok(await H('status')).stdout)[1];
+    assert.equal(await plan(), 'jorch launch hello');
+
+    await project.instruct({ words: 'nothing starts tonight', scope: 'repo', blocks: 'launch' });
+    ok(await O.jorch('ack', 'I1'));
+    const held = 'instruction I1 blocks every start and resume of a session: "nothing starts tonight"';
+    refused(await O.jorch('launch', 'hello'), 'instructed', new RegExp(held));
+    assert.equal(await plan(), held);
+    const [go] = await items(project, 'S0', 'gate-decided');
+    assert.ok(go.text.endsWith(`\nNext: nothing to launch yet: ${held}. jorch tells when that changes: acknowledge this notice`), go.text);
+
+    await project.instruct({ lift: 'I1' });
+    assert.equal(await plan(), 'jorch launch hello');
+    assert.match(await handed(O), /instruction-over I1\n/);
+    assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs hello/);
+  });
 
 // Scenario I and F6: the orchestrator stops with everything in its hands.
 test('the orchestrator dies before answering: the human sees what waits, and the next one finds the report and the open requests',

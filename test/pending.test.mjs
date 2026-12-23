@@ -12,7 +12,7 @@ import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.
 import { identity, isAlive, take as reserve } from '../src/hold.mjs';
 import { due, evaluate, take } from '../src/pending.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
-import { planText } from './helpers/e2e.mjs';
+import { ends, planText } from './helpers/e2e.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
@@ -133,13 +133,8 @@ function setUp(t) {
 }
 
 async function until(what, check) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
   assert.fail(`never seen: ${what}`);
-}
-async function ends(running, time = 30_000) {
-  const result = await Promise.race([running, pause(time, 'late', { ref: false })]);
-  assert.notEqual(result, 'late', 'the command did not end');
-  return result;
 }
 const stays = async (running, time = 2500) => assert.equal(await Promise.race([running, pause(time, 'silent')]), 'silent');
 // What a wait started by a hook gives: exit code 2, and everything on the error stream.

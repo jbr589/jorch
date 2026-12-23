@@ -8,6 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { git as gitIn } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
+import { ends } from './helpers/e2e.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
@@ -39,7 +40,7 @@ const NONE = "console.log('nothing here');\n";
 const project = (changes) => JSON.stringify({ ...PROJECT, ...changes });
 
 async function until(what, check) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await pause(20)) if (await check()) return;
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
   assert.fail(`never seen: ${what}`);
 }
 
@@ -312,10 +313,7 @@ test('a word of the criterion that names no file here costs nothing: a range, a 
   const words = ['node', '-e', `/* ${'x'.repeat(70_000)} */`, 'echo {1..200000}', 'test/{1..200000}.mjs', `x${'{a,b}'.repeat(20)}`, 'test/old.test.mjs'];
   const made = setUp(t, {}, words);
   made.ready({ 'code.js': '2\n' });
-  const running = made.integrate();
-  const result = await Promise.race([running, pause(20_000, 'late', { ref: false })]);
-  assert.notEqual(result, 'late', 'the criterion is still being compared');
-  ok(result);
+  ok(await ends(made.integrate(), 'the end of the comparison of the criterion', 20));
   assert.deepEqual(last(made).evidence.tests, { files: ['test/old.test.mjs'], ran: 1 });
 });
 

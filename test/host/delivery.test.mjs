@@ -2,7 +2,7 @@
 // and the harness, whose hooks arm `wait`, has to do the rest. Each case has a repository, a state folder and a tmux server of
 // its own, so that they run at the same time. The model is small and its turns are few; their number is printed at the end.
 import { makeRepo, seed } from '../helpers/repo.mjs';
-import { assertPaid, hostSettings } from '../helpers/host.mjs';
+import { answerTrust, assertPaid, hostSettings } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -48,20 +48,10 @@ function setUp(t, settings = NO_COMMAND) {
   const sent = [];
   const events = (act) => registry.all('SELECT * FROM event WHERE act = ? ORDER BY id', act);
 
-  // Every Claude Code of the machine writes the trust in one file, and one may erase what another has written: asked again at a
-  // resume, the question is answered again, as the human would.
-  async function answerTrust() {
-    for (const window of tmux('list-windows', '-a', '-F', '#{window_id}').split('\n').filter(Boolean)) {
-      const shown = tmux('capture-pane', '-p', '-t', window);
-      if (!/Yes, I trust/.test(shown)) continue;
-      tmux('send-keys', '-t', window, /❯.*Yes, I trust/.test(shown) ? 'Enter' : 'Down');
-      await pause(700); // the question ignores keys for a moment after it shows
-    }
-  }
   async function until(what, check) {
     for (const end = Date.now() + 90_000; Date.now() < end; await pause(200)) {
       if (await check()) return;
-      await answerTrust();
+      await answerTrust(`jorch-${registry.id}`); // asked again at a resume, when another Claude Code has erased the answer
     }
     const last = registry.all('SELECT act, object, detail FROM event ORDER BY id DESC LIMIT 12');
     const items = registry.all('SELECT kind, handled, marks FROM notice');
@@ -223,8 +213,16 @@ answer ok: ${command} ${reply}`;
       // In the conversation of who asked, and of no other.
       const mine = () => registry.all("SELECT path FROM transcript WHERE session = 'S1'").map(({ path }) => path)
         .filter(existsSync).flatMap(project.rows);
-      await until('its sender woken by the answer', () =>
-        mine().some((one) => one.type === 'assistant' && JSON.stringify(one.message).includes('sorb')));
+      // Woken: the harness gives it the whole answer as a message of the machine, and the model answers after it. What it says then is
+      // its own business: the text also asks for `jorch ack`, and a small model may do that first.
+      const wakes = (one) => one.type === 'user' && one.origin?.kind === 'task-notification'
+        && /answers Q1, [^]*single word sorb/.test(JSON.stringify(one.message));
+      const spoke = (one) => one.type === 'assistant' && !one.isApiErrorMessage && one.message.model !== '<synthetic>';
+      await until('its sender woken by the answer', () => {
+        const rows = mine();
+        const at = rows.findIndex(wakes);
+        return at >= 0 && rows.slice(at).some(spoke);
+      });
       assertPaid(project.paths());
     } finally {
       await adapters.stop(registry, { address: 'S2', attempt: Infinity });

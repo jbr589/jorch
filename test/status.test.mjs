@@ -42,6 +42,7 @@ function setUp(t) {
   const signals = () => registry
     .all("SELECT recipient, kind, object, handled FROM notice WHERE kind IN ('silent', 'deaf') ORDER BY id")
     .map((row) => Object.values(row).join(' '));
+  const start = Date.now(); // of a dialog and of what is said around it: how long the test takes between the two does not count
   const project = {
     ...{ ...made, fake, registry, fixture, set, one, signals },
     look: (after = 0) => evaluate(registry, Date.now() + after),
@@ -49,11 +50,11 @@ function setUp(t) {
     // The harness shows a permission of `address`, `ms` ago, during a turn that began then.
     dialog(ms, address = 'S2') {
       set('turn', 1, address);
-      set('turn_at', Date.now() - ms, address);
-      set('dialog', JSON.stringify({ tool: 'Bash', since: Date.now() - ms }), address);
+      set('turn_at', start - ms, address);
+      set('dialog', JSON.stringify({ tool: 'Bash', since: start - ms }), address);
     },
     said(address, type, ms) {
-      const row = { type, timestamp: new Date(Date.now() - ms).toISOString() };
+      const row = { type, timestamp: new Date(start - ms).toISOString() };
       appendFileSync(join(made.root, `TALK-${address}.jsonl`), `${JSON.stringify(row)}\n`);
     },
     status: async (...words) => {
@@ -116,6 +117,7 @@ test('a dialog waits until the transcript says otherwise, inputs put in the queu
   made.said('S2', 'queue-operation', MIN);
   assert.match(await made.status(), /waits for you, S2: Bash waits for your answer since \S+Z\n[^]*S2 RUN: active, waiting since/);
   made.said('S2', 'user', MIN); // approved: the call has run
+  made.said('S2', 'queue-operation', MIN); // the last line is not the one that tells
   const shown = await made.status();
   assert.ok(!/waits for your answer/.test(shown), shown);
   assert.match(shown, /S2 RUN: active\n/);

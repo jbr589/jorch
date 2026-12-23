@@ -126,12 +126,12 @@ export function useFake(t, state) {
 
 // One order, one connection. A harness that is not there yet is waited for; one that dies while it answers gives `undefined`.
 async function send(socket, order) {
-  for (const end = Date.now() + 15_000; ; await pause(20)) {
+  for (let turns = 750; ; turns--, await pause(20)) {
     const client = connect(socket);
     try {
       await new Promise((resolve, reject) => client.once('connect', resolve).once('error', reject));
     } catch (error) {
-      if (Date.now() > end) throw new Error(`no fake harness listens on ${socket}: ${error.code}`);
+      if (turns < 1) throw new Error(`no fake harness listens on ${socket}: ${error.code}`);
       continue;
     }
     client.end(JSON.stringify(order));

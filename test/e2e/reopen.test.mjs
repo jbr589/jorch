@@ -305,7 +305,7 @@ test('a worktree that a git left alone still fills is not reopened', async (t) =
   starting.child.kill('SIGKILL');
   await starting;
   ok(await H('status'));
-  refused(await H('reopen', 'S2'), 'in-progress', /git still makes it: .*git worktree remove -f -f \S+S2$/m);
+  refused(await H('reopen', 'S2'), 'in-progress', new RegExp(`git still makes it: .*git worktree remove -f -f '${project.path()}'$`, 'm'));
   held.free();
   await until('the end of that git', () => !git('worktree', 'list', '--porcelain').includes('locked'));
   ok(await H('reopen', 'S2'));

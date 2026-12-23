@@ -1,6 +1,6 @@
 import { PROJECT, breakSubmodule, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -34,6 +34,7 @@ publication: no
 Say hello.
 `;
 const GREEN = "import { test } from 'node:test';\ntest('fine', () => {});\n";
+const HOUR = 60 * 60_000; // the deadline of a start that goes on, which a test ends itself
 const FIRST_READ = new URL('./helpers/first-read.mjs', import.meta.url).href;
 
 // `S1` is the orchestrator; `S2` runs the plan `hello` in its worktree, active, its task still to do. Neither has a harness:
@@ -124,18 +125,31 @@ function refused(result, code, words = /./) {
   assert.match(result.stderr, words);
 }
 
-// The result of a command that must end by itself. A `wait` that nothing wakes up fails the test instead of blocking it.
+// `what`, once the loop of a `wait` has gone round five more times. Its own rounds say that it is late, never the clock, which goes on
+// while a machine without memory gives nothing to anybody. One that hangs has no rounds: it is late after a minute of turns of this
+// process. How often it looks is not judged here: `gates.test.mjs` waits less for one.
+async function late(running, what) {
+  const { trace, child } = running;
+  const rounds = () => statSync(`${trace}.rounds`, { throwIfNoEntry: false })?.size ?? 0;
+  const last = rounds() + 5;
+  for (let turns = 3000; rounds() < last && turns > 0; turns--) {
+    if (child.exitCode !== null || child.signalCode !== null) return running;
+    await pause(20, null, { ref: false });
+  }
+  return what;
+}
+// The result of a `wait` that must end by itself. One that nothing wakes up fails the test instead of blocking it.
 async function ends(running) {
-  const result = await Promise.race([running, pause(15_000, 'late', { ref: false })]);
+  const result = await Promise.race([running, late(running, 'late')]);
   assert.notEqual(result, 'late', 'the command did not end');
   return result;
 }
 // A `wait` that has nothing to say: still there a while after its first read. The clock must not start with the command, whose
 // own start may take longer.
 async function quiet(running, time = 1200) {
-  const late = pause(15_000, 'no trace of a read by the wait', { ref: false });
+  const unread = late(running, 'no trace of a read by the wait');
   while (!existsSync(running.trace)) {
-    const over = await Promise.race([running, late, pause(20)]);
+    const over = await Promise.race([running, unread, pause(20)]);
     assert.equal(over, undefined, JSON.stringify(over));
   }
   const first = await Promise.race([running, pause(time, 'silent')]);
@@ -507,7 +521,7 @@ test('an interrupted session is told once per attempt, never during a start, and
   await silent(made.O('wait'));
   assert.deepEqual(told(), [['S0', 'interrupted', 'S2', 1]]);
 
-  session('attempt = 2, process = NULL, holder = ?, deadline = ?', identity(), Date.now() + 60_000); // a resume in progress
+  session('attempt = 2, process = NULL, holder = ?, deadline = ?', identity(), Date.now() + HOUR); // a resume in progress
   const waiting = made.O('wait');
   await quiet(waiting);
   session('deadline = 0'); // it never reported
@@ -526,7 +540,7 @@ test('an interrupted session is told once per attempt, never during a start, and
 test('a failed start is told once, also when its release has begun, and never while it goes on', async (t) => {
   const made = setUp(t);
   const session = (set, ...values) => made.fixture(`UPDATE session SET ${set} WHERE address = 'S2'`, ...values);
-  session("state = 'launched', process = NULL, holder = ?, deadline = ?", identity(), Date.now() + 60_000);
+  session("state = 'launched', process = NULL, holder = ?, deadline = ?", identity(), Date.now() + HOUR);
   const waiting = made.O('wait');
   await quiet(waiting);
   session('holder = ?', DEAD);
