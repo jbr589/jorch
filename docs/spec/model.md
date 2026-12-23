@@ -511,21 +511,21 @@ in its scope, acknowledged or not.
   signalled like any other item.
 - **Content.** The incoming session **reads** the state in the registry (sessions, queue, open gates, open requests, notes, active
   instructions); the outgoing one writes only a **short note** of what is nowhere else (intentions, leads), never a copy of state.
-  T limits its length and refuses a line that gives the state of an object of the registry. This stops a habit, not every sentence:
+  T warns both sessions of a note that is too long, and of a line that gives the state of an object of the registry. It refuses neither:
   what protects is that a note is never read to decide, and that T shows the state itself, read at the transfer, before it.
 - **Transitions.** Trigger: **T** signals (200k), the outgoing **S** chooses the moment; start the incoming session: outgoing
   **S**, **one** command, which records the note; confirm: the incoming **S**, by its first act, which shows that its agent works
   and not only its harness; transfer the lease (orchestrator) or the ownership of the worktree and plan (`run`): **T**, the
   outgoing session becomes `relieved`; close the outgoing session: **H** for an orchestrator, **T** for a run, deleting nothing.
-- **Transfer point.** S suspends writes and waits for its agents to stop, then ends its turn. The incoming session starts without
-  the right to act: until the transfer, T accepts only its confirmation. T transfers in one act, once the outgoing session is **at
-  rest**: its turn is over, and for a run nothing works in the background. A dead harness is at rest: the note is already in the
-  registry, and the transfer goes on. When a turn ends on an error, the harness says nothing of the background: the stop below
-  settles it. A question shown to the human is a turn that runs: their answer is recorded first, under the outgoing session. T
-  keeps `interactive`, hands over everything pending, whatever the outgoing session was already given, tells whether the human has
-  written there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any
-  answer. What was decided stays decided, and what is still to be carried out goes to the new holder. A new orchestrator asks
-  nothing before H writes in its window: a question that shows would hold every report back.
+- **Transfer point.** S suspends writes and waits for its agents to stop, then ends its turn. The incoming session starts without the
+  right to act: until the transfer, T accepts only its confirmation. T transfers in one act, once the outgoing session is **at rest**: its
+  turn is over, and for a run nothing works in the background. A dead harness is at rest: the note is already in the registry, and the
+  transfer goes on. When a turn ends on an error, the harness says nothing of the background: the stop below settles it. A question shown
+  to the human is a turn that runs: their answer is recorded first, under the outgoing session. T keeps `interactive`, hands over
+  everything pending, whatever the outgoing session was already given, shows what the human decided there, tells whether they have written
+  there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any answer. What was
+  decided stays decided, and what is still to be carried out goes to the new holder. A new orchestrator asks nothing before H writes in
+  its window: a question that shows would hold every report back.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
   a go withdrawn once the stop has begun reaches the new session, which commits and reports `blocked`. Files that are not committed
@@ -533,8 +533,9 @@ in its scope, acknowledged or not.
   not withdrawn, like a resume.
 - **Giving up.** The outgoing session keeps the job until the transfer. T gives a handover up when the incoming session fails to
   start, dies or has not taken over at a published deadline, or when the outgoing one has meanwhile reported, been resumed,
-  replaced or abandoned, or has lost its go before T began to stop it. It stops the incoming session, closes it, and tells the
-  outgoing one why (resume if dead). Past the deadline, any live `wait` or command does it, and the usual signals speak again: a
+  replaced or abandoned, or, before T began to stop it, has lost its go or been told by the human what becomes of a run that failed
+  twice. It stops the incoming session, closes it, and tells the outgoing one why (resume if dead). Past the deadline, any live `wait`,
+  `jorch status` or command of a handover does it, and the usual signals speak again: a
   handover never hides a dead session for longer. After the transfer, only the incoming one resumes.
 - **Invariant.** After the transfer, the outgoing session no longer acts (read only); one session holds a role, a plan or a
   worktree at a time.
