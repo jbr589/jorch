@@ -199,6 +199,21 @@ test('a late item is signalled once, to the orchestrator, whether or not the sig
   assert.deepEqual(made.signals(), [['S0', 'S2', 1], ['S0', 'S2', 1]]);
 });
 
+test('an acceptance that nobody answers is shown to the human at the silence delay, not before, and once', (t) => {
+  const made = setUp(t);
+  const asked = Date.now();
+  made.fixture(`INSERT INTO gate (session, type, plan, revision, target, subject, question, options, asked_at)
+    VALUES ('S2', 'acceptance', 1, 'r', 'p', 'c', 'q', '[]', ?)`, asked);
+  const shown = () => made.registry.all("SELECT recipient, object, text FROM notice WHERE kind = 'gate-waiting'");
+  made.look(asked + S - 1);
+  assert.deepEqual(shown(), []);
+  made.look(asked + S);
+  made.look(asked + 2 * S);
+  const text = 'G1 (acceptance) waits for your answer in S2\nNext: answer it in the window of S2';
+  assert.deepEqual(shown().map((one) => ({ ...one })), [{ recipient: 'H', object: 'G1', text }]);
+  assert.deepEqual(made.registry.all("SELECT object FROM notice WHERE kind = 'silent' AND object = 'S2'"), [], 'it is not stuck');
+});
+
 test('the orchestrator dead for a day: one signal for the human', (t) => {
   const made = setUp(t);
   made.fixture("UPDATE session SET process = ?, turn = 1 WHERE address = 'S1'", HELD);

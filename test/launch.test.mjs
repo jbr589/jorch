@@ -653,7 +653,7 @@ test('what is outside the profile, not authorized, or a second run of a plan lea
   const bad = {
     'plan-size': { size: 'M' },
     'plan-requires': { requires: ' plan-requires' },
-    'plan-acceptance': { acceptance: 'yes' },
+    'plan-acceptance': { acceptance: 'maybe' },
     'plan-publication': { publication: 'yes' },
     'plan-tasks': { task: '\n## Task 2\n\nMore.\n' },
     'plan-key': { header: 'type: talk\n' },

@@ -4,6 +4,7 @@ import { ask, withdraw } from '../gates.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
 export const usage = `jorch gate ask go <plan file> | gate ask go --type <talk|framing> --need <text>
+  | gate ask acceptance --file <what to try>
   | gate ask closure [--session <relieved orchestrator>] | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate list [--about <target>]`;
 export const options = Object.fromEntries(
@@ -19,6 +20,7 @@ export function valid([act, what, ...rest], values) {
   if (what === 'go' && (type ?? need) !== undefined) {
     return !rest.length && only('type', 'need') && ['talk', 'framing'].includes(type) && Boolean(need?.trim());
   }
+  if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
   if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
   return !given.length && rest.length === (what === 'go' ? 1 : 0);

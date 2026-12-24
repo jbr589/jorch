@@ -48,6 +48,7 @@ test('a size-S plan is read from the trunk, with its blob as revision', (t) => {
     revision,
     id: 'hello',
     requires: [],
+    acceptance: false,
     dod: [
       { id: 'D1', text: 'it says hello: always' },
       { id: 'D2', text: 'a test covers it' },
@@ -81,6 +82,11 @@ test('the prerequisites are the ids that requires lists', (t) => {
   assert.deepEqual(readPlan(repo, 'dev', 'p.md').requires, ['first', 'Second-2']);
 });
 
+test('a plan says whether the human tries the result before it is merged', (t) => {
+  const { repo } = makeRepo(t, { 'p.md': PLAN.replace('acceptance: no', 'acceptance: yes') });
+  assert.equal(readPlan(repo, 'dev', 'p.md').acceptance, true);
+});
+
 test('Windows line ends change nothing', (t) => {
   const { repo } = makeRepo(t, { 'p.md': PLAN.replaceAll('\n', '\r\n') });
   assert.deepEqual(readPlan(repo, 'dev', 'p.md').scope, ['src/**', 'test/**']);
@@ -106,7 +112,9 @@ const OUTSIDE = [
   ['a prerequisite that is no id', 'plan-requires', swap('requires:', 'requires: two words')],
   ['a prerequisite given twice', 'plan-requires', swap('requires:', 'requires: other, other')],
   ['a prerequisite left empty', 'plan-requires', swap('requires:', 'requires: other,')],
-  ['an acceptance', 'plan-acceptance', swap('acceptance: no', 'acceptance: yes')],
+  ['an acceptance neither yes nor no', 'plan-acceptance', swap('acceptance: no', 'acceptance: maybe')],
+  ['an acceptance both yes and no', 'plan-acceptance', swap('acceptance: no', 'acceptance: yes or no')],
+  ['an acceptance left empty', 'plan-acceptance', swap('acceptance: no', 'acceptance:')],
   ['a publication', 'plan-publication', swap('publication: no', 'publication: yes')],
   ['two tasks', 'plan-tasks', `${PLAN}\n${task}`],
   ['a numbered second task', 'plan-tasks', `${PLAN}\n${task.replace('Task', 'Task 2')}`],

@@ -18,8 +18,8 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session; both keep the name of the first one |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction` |
-| `integration` | a request to merge the work of a session into the trunk |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries |
+| `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
 | `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `MAIN`, or the address of a session |
@@ -163,7 +163,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | --- | --- | --- |
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
-| `gate-decided` | orchestrator | the human has decided a gate. The go of a need that an instruction held back is told again once nothing holds it |
+| `gate-decided` | orchestrator; the run that asked, for an `acceptance` | the human has decided a gate. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go |
 | `closure-needed` | the run | it must ask the human to close it |

@@ -1,15 +1,16 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { VERSION } from '../src/config.mjs';
+import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
 import { ask, pendingArbitration, withdraw, withdrawGo } from '../src/gates.mjs';
+import { commitOf, createWorktree } from '../src/git.mjs';
 import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
-import { caller } from '../src/registry.mjs';
+import { caller, notify } from '../src/registry.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends } from './helpers/e2e.mjs';
 
@@ -40,8 +41,8 @@ ${prompt}
 `;
 
 // A repository with the plan `p.md`, and the orchestrator S1, active under attempt 1.
-function setUp(t) {
-  const made = makeRepo(t, { 'p.md': plan() });
+function setUp(t, text = plan()) {
+  const made = makeRepo(t, { 'p.md': text });
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const session = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES (?, 'X', ?, ?, 'active', 1)";
@@ -55,7 +56,7 @@ function setUp(t) {
     revision: () => made.git('rev-parse', 'dev:p.md'),
     plan: () => registry.get('SELECT * FROM plan'),
     gate: (id = 1) => registry.get('SELECT * FROM gate WHERE id = ?', id),
-    notices: () => registry.all('SELECT recipient, kind, object, text FROM notice ORDER BY id'),
+    notices: (where = '') => registry.all(`SELECT recipient, kind, object, text FROM notice${where} ORDER BY id`),
     // The go is given, then S2 runs the plan at `revision`.
     launch(revision = made.git('rev-parse', 'dev:p.md')) {
       answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
@@ -690,6 +691,7 @@ test('the gate commands and their shapes', async (t) => {
   const wrong = [
     ['ask', 'go', '--type', 'run', '--need', 'x'], ['ask', 'go', '--type', 'talk'], ['ask', 'go', 'p.md', '--need', 'x'],
     ['ask', 'arbitration', '--again', 'x'], ['ask', 'closure', '--file', 'x'], ['list', 'G1'], ['withdraw', 'G1', '--about', 'x'],
+    ['ask', 'acceptance'], ['ask', 'acceptance', 'hello', '--file', 'x'], ['ask', 'acceptance', '--file', 'x', '--session', 'S2'],
   ];
   for (const args of wrong) {
     assert.equal((await jorch(['gate', ...args])).code, 2, args.join(' '));
@@ -1009,4 +1011,240 @@ test('the closure of another session is asked by the holder, of a relieved orche
   const last = of('S1');
   fixture("UPDATE session SET state = 'closed' WHERE address = 'S1'");
   assert.throws(() => answer(registry, as('S3'), reply(last, 0, 'toolu_3')), refused('gate-over'));
+});
+
+// The run S2 of a plan that asks the acceptance, its worktree at `head`, a commit checked green. `trial`: what to try.
+function accepting(t) {
+  const made = setUp(t, plan().replace('acceptance: no', 'acceptance: yes'));
+  const { root, repo, state, git, registry, fixture } = made;
+  made.launch();
+  mkdirSync(join(state, 'worktrees'));
+  const path = join(realpathSync(state), 'worktrees', 'S2');
+  const base = git('rev-parse', 'dev');
+  createWorktree(repo, { path, branch: 'S2', base });
+  fixture("INSERT INTO worktree (session, path, branch, base, state) VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
+  const trial = join(root, 'trial.md');
+  writeFileSync(trial, 'Open http://localhost:4000, then add a line.\nNew: the total.\n');
+  const work = (text) => {
+    writeFileSync(join(path, 'work.txt'), text);
+    gitIn(path, ['add', '-A']);
+    gitIn(path, ['commit', '-q', '-m', 'work']);
+    return commitOf(path, 'HEAD');
+  };
+  const check = (commit) => fixture("UPDATE task SET state = 'done', checked_commit = ?", commit) ?? commit;
+  const head = check(work('1\n'));
+  return { ...made, path, trial, work, check, head, ask: (by = RUN) => ask(registry, by, 'acceptance', trial) };
+}
+
+test('the acceptance is asked by the run about its checked commit: nothing is merged yet, then what to try', async (t) => {
+  const { jorch, trial, head, gate, revision } = accepting(t);
+  const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' };
+  const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance', '--file', trial], { env });
+  assert.equal(code, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout), {
+    questions: [
+      {
+        question: `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.
+
+Open http://localhost:4000, then add a line.
+New: the total.`,
+        header: 'G2',
+        options: [
+          { label: 'Accept it (Recommended)',
+            description: 'This commit, and no other, may be merged into the trunk once green there.' },
+          { label: 'Not as it is',
+            description: 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.' },
+        ],
+        multiSelect: false,
+      },
+    ],
+  });
+  const about = { plan: 1, revision: revision(), target: 'hello', subject: head };
+  const kept = { session: 'S2', type: 'acceptance', ...about, state: 'asked' };
+  assert.partialDeepStrictEqual(gate(2), kept);
+});
+
+test('no acceptance for another run, without the order of the plan or a go, for a head not checked or files left out', (t) => {
+  const { registry, fixture, repo, commit, git, path, trial, work, check, head, ask: asked } = accepting(t);
+  // S3 runs a plan that does not ask for it: it asks about its own run, never about the one of S2.
+  commit({ 'q.md': plan('Other.', 'other') });
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'X', ?, 'run', 'active', 1)", repo);
+  fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'other', 'q.md', 'running')", repo);
+  fixture("INSERT INTO run (plan, session, revision, version) VALUES (2, 'S3', ?, ?)", git('rev-parse', 'dev:q.md'), VERSION);
+  const no = (code, by, words = /./) => {
+    const before = registry.dump();
+    assert.throws(() => asked(by), (error) => error.code === code && words.test(error.message), code);
+    assert.deepEqual(registry.dump(), before, `${code} leaves nothing`);
+  };
+  no('no-session', HUMAN);
+  no('no-run', MAIN);
+  no('no-acceptance', as('S3'), /plan other/);
+  no('old-attempt', as('S2', 0));
+
+  writeFileSync(join(path, 'left.txt'), 'x');
+  no('not-checked', RUN, /files not committed.*left\.txt/);
+  rmSync(join(path, 'left.txt'));
+  const next = work('2\n');
+  no('not-checked', RUN, new RegExp(`not checked green at ${next}`));
+  check(next);
+  fixture("UPDATE task SET state = 'failed'");
+  no('not-checked', RUN);
+  check(next);
+
+  writeFileSync(trial, ' \n');
+  no('no-text', RUN);
+  writeFileSync(trial, `Log in with https://me:${'s3cret'}@localhost\n`);
+  no('secret', RUN);
+  writeFileSync(trial, 'Look.\n');
+  withdraw(registry, HUMAN, 'hello');
+  no('no-go', RUN);
+  fixture("UPDATE plan SET state = 'running'");
+  commit({ 'p.md': plan('Say goodbye.') });
+  no('revision-changed', RUN);
+  assert.notEqual(next, head);
+});
+
+test('a question about a former commit lapses with the next one, unless the human reads it or has answered it', async (t) => {
+  const made = accepting(t);
+  const { registry, gate, work, check, fixture, ask: asked } = made;
+  const states = () => registry.all("SELECT state FROM gate WHERE type = 'acceptance' ORDER BY id").map(({ state }) => state);
+  const next = (text) => check(work(text));
+  const first = asked();
+  assert.deepEqual(asked(), first, 'asked again about the same commit, it is the same gate');
+  next('2\n');
+  // The permission to run the very command that asks is a dialog too.
+  fixture(`UPDATE session SET dialog = '{"tool":"Bash","since":1}' WHERE address = 'S2'`);
+  asked();
+  assert.deepEqual(states(), ['lapsed', 'asked']);
+  assert.throws(() => answer(registry, RUN, reply(first, 0)), refused('gate-over'));
+
+  next('3\n');
+  fixture(`UPDATE session SET dialog = '{"tool":"AskUserQuestion","since":1}' WHERE address = 'S2'`);
+  asked();
+  assert.deepEqual(states(), ['lapsed', 'asked', 'asked']);
+  fixture("UPDATE session SET dialog = NULL WHERE address = 'S2'");
+  next('4\n');
+  const talk = conversation(made, 'S2', registry);
+  const last = asked();
+  assert.deepEqual(states(), ['lapsed', 'lapsed', 'lapsed', 'asked']);
+  const row = await talk.hook(last, 1, {});
+  next('5\n');
+  asked();
+  row(HUMAN_SAID);
+  await talk.goOn();
+  assert.partialDeepStrictEqual(gate(5), { state: 'decided', answer: 'Not as it is', decision: null });
+});
+
+test('the acceptance lapses with the go, also one given again while the question shows, and a late yes is refused', (t) => {
+  const { registry, gate, plan: row, notices, ask: asked } = accepting(t);
+  const go = (choice) => answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), choice));
+  const ways = [() => withdraw(registry, HUMAN, 'hello'), () => go(1)];
+  for (const way of ways) {
+    const question = asked();
+    const id = Number(question.questions[0].header.slice(1));
+    way();
+    assert.partialDeepStrictEqual(gate(id), { type: 'acceptance', state: 'lapsed' });
+    go(0);
+    assert.equal(row().state, 'running');
+    assert.throws(() => answer(registry, RUN, reply(question, 0)), refused('gate-over'));
+    assert.partialDeepStrictEqual(gate(id), { state: 'lapsed', decision: null });
+    assert.partialDeepStrictEqual(notices().at(-1), { recipient: 'S2', kind: 'gate-lapsed', object: `G${id}` });
+  }
+  // A go given again, never withdrawn, ends no question: the human answers after it.
+  const question = asked();
+  go(0);
+  answer(registry, RUN, reply(question, 0));
+  assert.partialDeepStrictEqual(gate(Number(question.questions[0].header.slice(1))), { state: 'decided', decision: 'accept' });
+});
+
+// Another run, S3, of the plan `other`, which asks the acceptance too. `question()`: it waits for an answer; `tell()`: it has it.
+function beside({ registry, fixture, repo, commit, git }) {
+  commit({ 'q.md': plan('Other.', 'other').replace('acceptance: no', 'acceptance: yes') });
+  const revision = git('rev-parse', 'dev:q.md');
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'X', ?, 'run', 'active', 1)", repo);
+  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'other', 'q.md', ?, 'running')", repo, revision);
+  fixture("INSERT INTO run (id, plan, session, revision, version) VALUES (2, 2, 'S3', ?, ?)", revision, VERSION);
+  const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, question, options)
+    VALUES ('S3', 'acceptance', 2, ?, 'other', 'abc', 'Q', '[]')`;
+  const id = () => registry.get("SELECT max(id) AS id FROM gate WHERE session = 'S3'").id;
+  const tell = () => seed(registry, (tx) => void notify(tx, 'S3', 'gate-decided', `G${id()}`, 'yes', 'go on'));
+  return { question: () => fixture(sql, revision), tell };
+}
+
+test('a commit that the run has merged is not asked about: it goes on to its report; its next commit is asked', (t) => {
+  const made = accepting(t);
+  beside(made);
+  const land = (run, session, state) =>
+    made.fixture('INSERT INTO integration (run, session, head, state) VALUES (?, ?, ?, ?)', run, session, made.head, state);
+  // Neither a merge that was refused, nor the one of another run, is a merge of this one.
+  land(1, 'S2', 'refused');
+  land(2, 'S3', 'integrated');
+  made.ask();
+  land(1, 'S2', 'integrated');
+  const before = made.registry.dump();
+  const words = `${made.head} is on dev already: go on to the report; what is missing is a new plan`;
+  assert.throws(() => made.ask(), { code: 'already-merged', message: words });
+  assert.deepEqual(made.registry.dump(), before);
+  const next = made.check(made.work('2\n'));
+  assert.match(made.ask().questions[0].question, new RegExp(`commit ${next.slice(0, 12)} of S2\\?`));
+});
+
+test('the question of a run about its next commit ends neither the question of another run nor what that one was told', (t) => {
+  const made = accepting(t);
+  const other = beside(made);
+  made.ask();
+  other.question();
+  other.tell();
+  seed(made.registry, (tx) => void notify(tx, 'S2', 'request', 'Q1', 'a question', 'answer it')); // no answer of the human
+  made.check(made.work('2\n'));
+  made.ask();
+  const gates = made.registry.all("SELECT session, state FROM gate WHERE type = 'acceptance' ORDER BY id");
+  assert.deepEqual(gates.map(({ session, state }) => `${session} ${state}`), ['S2 lapsed', 'S3 asked', 'S2 asked']);
+  assert.deepEqual(made.registry.all('SELECT object FROM notice WHERE handled = 0').map(({ object }) => object), ['G3', 'Q1']);
+});
+
+test('what a run was told of its yes ends with the go; what another plan was told, and the doubt about that yes, do not', (t) => {
+  const made = accepting(t);
+  const other = beside(made);
+  other.question();
+  other.tell();
+  answer(made.registry, RUN, reply(made.ask(), 0), null); // nothing proves who gave it
+  // What the human has decided of its failure, which the orchestrator has still to carry out.
+  made.fixture(`INSERT INTO gate (session, type, plan, target, subject, question, options, state, decision)
+    VALUES ('S2', 'arbitration', 1, 'S2', '', 'q', '[]', 'decided', 'abandon')`);
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'gate-decided', 'G4', 'run jorch abandon S2')");
+  const open = () => made.notices(' WHERE handled = 0').map(({ recipient, kind, object }) => `${recipient} ${kind} ${object}`);
+  const kept = ['S3 gate-decided G2', 'H gate-unproven G3', 'S0 gate-decided G4'];
+  assert.deepEqual(open().sort(), [...kept, 'S2 gate-decided G3'].sort());
+  withdraw(made.registry, HUMAN, 'hello');
+  assert.deepEqual(open().filter((one) => !/go-withdrawn/.test(one)), kept);
+});
+
+test('a yes that a hook gave accepts nothing; what the human answers, with a row or without, is told to the run', async (t) => {
+  const made = accepting(t);
+  const talk = conversation(made, 'S2', made.registry);
+  const question = made.ask();
+  (await talk.hook(question, 0, {}))(HOOK_SAID);
+  await talk.goOn();
+  assert.partialDeepStrictEqual(made.gate(2), { state: 'asked', answer: null, decision: null });
+  assert.partialDeepStrictEqual(talk.told('gate-unanswered'), [{ recipient: 'S2' }]);
+
+  await talk.hook(question, 0, {}, 'toolu_2');
+  await talk.goOn();
+  assert.partialDeepStrictEqual(made.gate(2), { state: 'asked', decision: null });
+  assert.throws(() => made.ask(), refused('answered'));
+  await talk.endTurn();
+  assert.partialDeepStrictEqual(made.gate(2), { state: 'decided', decision: 'accept' });
+  const text = 'G2 (acceptance, S2): "Accept it (Recommended)"\nNext: run jorch integrate';
+  assert.deepEqual(talk.told('gate-decided').map((one) => ({ ...one })), [{ recipient: 'S2', text }]);
+  assert.partialDeepStrictEqual(talk.told('gate-unproven'), [{ recipient: 'H' }]);
+
+  // Its next question closes it. The answer is read in the conversation, by whoever runs a command: it may come late too.
+  const open = () => made.registry.all("SELECT recipient, object FROM notice WHERE kind = 'gate-decided' AND handled = 0");
+  const again = made.ask();
+  assert.deepEqual(open(), []);
+  (await talk.hook(again, 1, {}, 'toolu_3'))(HUMAN_SAID);
+  assert.equal((await made.jorch(['status'])).code, 0);
+  assert.deepEqual(open().map((one) => ({ ...one })), [{ recipient: 'S2', object: 'G3' }]);
+  assert.match(talk.told('gate-decided').at(-1).text, /Not as it is"\nNext: have it corrected, then ask again$/);
 });

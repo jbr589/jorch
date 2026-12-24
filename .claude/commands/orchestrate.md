@@ -59,6 +59,9 @@ A plan with its go waits in the queue until a slot is free and its prerequisites
 - `jorch launch` or `jorch resume` refused `unacknowledged`: `jorch ack I<n>`, then run it again. Refused `instructed`: an instruction
   forbids it. Launch nothing over it; `instruction-over` tells when it ends.
 
+A run that asks the human to try its work (`acceptance: yes`) is not stuck. `jorch status` shows `waits for you, S<n>: G<m>
+(acceptance)`, and its plan stays `running`. Relaunch nothing and ask it nothing: it keeps its slot until it is closed.
+
 ## A talk or a framing
 
 A talk is an exchange with the human. A framing turns a need into a plan. The human starts one from a terminal with

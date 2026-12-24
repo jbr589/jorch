@@ -2,11 +2,11 @@
 import { relative, resolve } from 'node:path';
 import { git, isList, orRefuse, refuse, runGit, tryOr } from './config.mjs';
 
-// The one value accepted for each key that a later version will open, and the refusal of the others.
+// What is accepted for each key that a later version will open further, and the refusal of the others.
 const PROFILE = {
   status: ['ready', 'plan-not-ready'],
   size: ['S', 'plan-size'],
-  acceptance: ['no', 'plan-acceptance'],
+  acceptance: ['yes or no', 'plan-acceptance'],
   publication: ['no', 'plan-publication'],
 };
 const ROLES = ['implement', 'test', 'edit']; // those whose work ends with a commit
@@ -44,7 +44,8 @@ function parse(text) {
   exactly(header, ['id', 'requires', ...Object.keys(PROFILE)], 'header');
   if (!ID.test(header.id)) bad('header: id is made of letters, digits and hyphens');
   for (const [key, [accepted, code]] of Object.entries(PROFILE)) {
-    if (header[key] !== accepted) refuse(code, `${key} must be ${accepted || 'empty'} in this version, not "${header[key]}"`);
+    const known = accepted.split(' or ').includes(header[key]);
+    if (!known) refuse(code, `${key} must be ${accepted} in this version, not "${header[key]}"`);
   }
 
   // Whether each prerequisite is done is a question for the launch.
@@ -73,7 +74,8 @@ function parse(text) {
   const { role, scope, criterion } = given;
   if (!ROLES.includes(role)) bad(`task: role must be one of ${ROLES.join(', ')}`);
   if (!prompt) bad('task: the prompt is missing, after an empty line');
-  return { id: header.id, requires, dod, role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
+  const texts = { role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
+  return { id: header.id, requires, acceptance: header.acceptance === 'yes', dod, ...texts };
 }
 
 // The revision of a plan is the blob of its file on the trunk; null when the trunk has no such file.

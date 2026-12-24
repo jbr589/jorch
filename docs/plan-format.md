@@ -1,7 +1,7 @@
 # Plan format
 
-A plan is one Markdown file of the target repository. This version runs a plan of size S: one task, no acceptance, no
-publication. Anything else is refused, and nothing is written.
+A plan is one Markdown file of the target repository. This version runs a plan of size S: one task, no publication.
+Anything else is refused, and nothing is written.
 
 ````markdown
 ---
@@ -47,12 +47,16 @@ and there is no other key.
 | `status` | `ready` | `plan-not-ready` |
 | `size` | `S` | `plan-size` |
 | `requires` | empty, or the ids of other plans of the repository, separated by commas, each once | `plan-requires` |
-| `acceptance` | `no` | `plan-acceptance` |
+| `acceptance` | `no`, or `yes`: the human tries the result before it is merged | `plan-acceptance` |
 | `publication` | `no` | `plan-publication` |
 
 An unknown key is refused with `plan-key`, in the header as in the task.
 
 A plan is launched once every plan of its `requires` is done; until then, the launch is refused with `prerequisite`.
+
+With `acceptance: yes`, the run asks the human to try its work, in its worktree, once checked green and reviewed. It is merged only
+after a yes to that very commit: until then, the merge is refused with `not-accepted`. Another commit, a new `go` or a later no ends
+the yes, and the question is asked again. The plans that require this one wait.
 
 ## Body
 

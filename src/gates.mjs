@@ -3,10 +3,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
+import { headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
-import { findPlan, readPlan, revisionOf } from './plan.mjs';
+import { findPlan, planAt, readPlan, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
-import { jsonIn } from './secrets.mjs';
+import { jsonIn, textIn } from './secrets.mjs';
 import { goNext, waits } from './slots.mjs';
 
 // The question, then the options: label, act that it allows, description. The recommended one comes first, with the mark that
@@ -21,6 +22,12 @@ const TYPES = {
     ({ session }, plan) => `The task of plan ${plan.name} failed twice in ${session}. What now?`,
     ['Rewrite the plan (Recommended)', 'withdraw', 'The go is withdrawn and the session closed; its branch is kept.'],
     ['Abandon the plan', 'abandon', 'The plan is given up for good and the session closed; its branch is kept.'],
+  ],
+  acceptance: [
+    ({ session, subject }, plan, trial) => `Accept the work of plan ${plan.name}, commit ${subject.slice(0, 12)} of ${session}? \
+Nothing is merged yet.\n\n${trial}`,
+    ['Accept it (Recommended)', 'accept', 'This commit, and no other, may be merged into the trunk once green there.'],
+    ['Not as it is', null, 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.'],
   ],
   closure: [
     ({ session }, plan) => `Close session ${session} (plan ${plan.name})?`,
@@ -77,6 +84,40 @@ function choice(file) {
   return { about: about.trim(), subject: subject.trim(), question, options: marked };
 }
 
+// The work that the human is to try: the commit that the run would merge now. An unanswered question about another one is over,
+// unless the human is reading it. So is what the run was told of the former answers: it has acted on them.
+function trialOf(tx, actor) {
+  const { id, plan, name, revision, repo, trunk, worktree } = ownRun(tx, actor);
+  if (!planAt(repo, revision).acceptance) refuse('no-acceptance', `plan ${name} asks for none: once reviewed, jorch integrate`);
+  const head = headOf(worktree);
+  const merged = tx.get("SELECT 1 FROM integration WHERE run = ? AND head = ? AND state = 'integrated'", id, head);
+  if (merged) refuse('already-merged', `${head} is on ${trunk} already: go on to the report; what is missing is a new plan`);
+  const checked = tx.get("SELECT checked_commit AS at FROM task WHERE run = ? AND state = 'done'", id)?.at;
+  if (checked !== head) refuse('not-checked', `the task is not checked green at ${head}: jorch task check`);
+  const { files } = inFlight(repo, worktree, trunk, false);
+  if (files.length) refuse('not-checked', `files not committed: take them out, or commit and check them: ${files.join(', ')}`);
+  tx.run(`UPDATE gate SET state = 'lapsed' WHERE session = ? AND type = 'acceptance' AND state = 'asked' AND tool_use IS NULL
+    AND subject <> ? AND (SELECT dialog ->> 'tool' FROM session WHERE address = gate.session) IS NOT 'AskUserQuestion'`,
+  actor.session, head);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", actor.session);
+  return { plan, revision, target: name, subject: head };
+}
+
+// The gate by which the human accepts this very commit, when its plan asks for it. The last question about it counts, whatever
+// came of it: open, or answered and not judged yet, it already takes a former yes back. So does a go given since.
+export function checkAccepted(tx, { plan, name, repo, revision, head }) {
+  if (!planAt(repo, revision).acceptance) return undefined;
+  const about = "type = 'acceptance' AND plan = ? AND revision = ? AND subject = ?";
+  const last = tx.get(`SELECT * FROM gate WHERE ${about} ORDER BY id DESC`, plan, revision, head);
+  const { at } = tx.get("SELECT max(decided_at) AS at FROM gate WHERE type = 'go' AND decision = 'go' AND plan = ?", plan);
+  if (last?.decision === 'accept' && last.decided_at > at) return `G${last.id}`;
+  const again = 'run this again, and if nothing changes, end your turn: jorch tells you what it gives';
+  if (last?.state === 'asked' && last.answer) refuse('not-accepted', `the answer to G${last.id} is not judged yet: ${again}`);
+  const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state})` : '';
+  const needs = `plan ${name} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
+  return refuse('not-accepted', `${needs}${found}: jorch gate ask acceptance --file <what to try>`);
+}
+
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan of its
 // repository or of a need.
 function about(tx, actor, type, { file, need, kind, own, proposal, of }) {
@@ -85,6 +126,7 @@ function about(tx, actor, type, { file, need, kind, own, proposal, of }) {
     return { target: proposal.target, subject: proposal.subject };
   }
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
+  if (type === 'acceptance') return trialOf(tx, actor);
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
@@ -140,6 +182,7 @@ function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
   const { repo, trunk, path, name, state } = planOf(tx, id);
   if (['done', 'abandoned'].includes(state)) return ['plan-over', `plan ${name} is ${state}`];
   if (revisionOf(repo, trunk, path) !== revision) return ['revision-changed', `${path} has changed on ${trunk}`];
+  if (type === 'acceptance' && state !== 'running') return ['no-go', `plan ${name} has no go: it is ${state}`];
   const run = liveRun(tx, id);
   if (type !== 'go' || !run || run.revision === revision) return null;
   return ['other-revision-live', `${run.session} runs another revision of plan ${name}: abandon ${run.session} first`];
@@ -151,6 +194,7 @@ export function ask(registry, actor, type, file, { need, kind, again, proposal, 
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file) : null;
+  const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
     const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, kind, own, proposal, of }) };
     const gate = { type, session: actor.session, ...asked };
@@ -167,7 +211,7 @@ export function ask(registry, actor, type, file, { need, kind, again, proposal, 
     const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
     const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
     const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
-    const text = question(gate, plan && planOf(tx, plan));
+    const text = question(gate, plan && planOf(tx, plan), trial);
     const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, question, options)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT DO UPDATE SET asks = asks + 1, question = excluded.question, options = excluded.options`;
@@ -206,6 +250,9 @@ export function withdrawGo(tx, { id, repo, name, state }, why = `the human has w
   const dropped = drop(tx, 'plan', id, why, until);
   if (!['queued', 'running'].includes(state)) return dropped > 0;
   tx.run("UPDATE plan SET state = 'no go' WHERE id = ?", id);
+  tx.run("UPDATE gate SET state = 'lapsed' WHERE type = 'acceptance' AND state = 'asked' AND plan = ?", id);
+  const answers = "SELECT 'G' || id FROM gate WHERE type = 'acceptance' AND plan = ?"; // a yes ends with the go
+  tx.run(`UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object IN (${answers})`, id);
   const wait = 'nothing starts before a new go (jorch gate ask go <plan file>); only the human abandons its live run';
   const [run, object] = [liveRun(tx, id), `${name} in ${repo}`]; // two repositories may have a plan of this name
   // Landed or not: the call that was to say it may have been killed.
@@ -230,6 +277,7 @@ function apply(tx, gate, decision) {
     const held = holding(tx, {}); // then `followNeeds` keeps it true
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
+  if (type === 'acceptance') return decision ? 'run jorch integrate' : 'have it corrected, then ask again';
   if (decision === 'close') return `run jorch close ${target}`;
   if (decision === 'go') {
     const run = liveRun(tx, plan);
@@ -292,7 +340,9 @@ export function judge(tx, found, said) {
   // Without a row nothing tells it, and the answer is counted as it is.
   const alone = !said || !noted && tx.get('SELECT count(*) AS n FROM gate WHERE tool_use = ?', gate.tool_use).n === questions;
   set("state = 'decided', decision = ?, tool_use = ?", decision, alone ? gate.tool_use : null);
-  notify(tx, 'S0', 'gate-decided', id, `${id} (${gate.type}, ${gate.session}): "${gate.answer}"`, apply(tx, gate, decision));
+  // Of an acceptance, the run is told: its merge may have been refused until now, and its turn be over.
+  const reader = gate.type === 'acceptance' ? gate.session : 'S0';
+  notify(tx, reader, 'gate-decided', id, `${id} (${gate.type}, ${gate.session}): "${gate.answer}"`, apply(tx, gate, decision));
   if (source === 'user_temporary') return;
   const doubt = `${given} is counted, but nothing proves that you gave it (source: ${source ?? 'not read'})`;
   const back = gate.type === 'go' ? '; jorch gate withdraw takes the go back, as long as its plan is not done' : '';

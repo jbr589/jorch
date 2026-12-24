@@ -1,5 +1,5 @@
-// The tables of docs/coverage.md name every failure class of the increments so far, and scenario C, and tests that exist, run and
-// pass.
+// The tables of docs/coverage.md name every failure class of the increments so far, and scenarios C and F, and tests that exist,
+// run and pass.
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,19 +8,19 @@ import { fileURLToPath } from 'node:url';
 import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, and increment 3.
+// As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, increment 3 and version 4a.
 const CLASSES = {
   ...{ F1: 'full', F2: 'full', F3: 'full', F4: 'full', F5: 'full', F6: 'full', F7: 'partial' },
   ...{ F9: 'full', F11: 'full', F12: 'full', F13: 'partial' },
   ...{ F14: 'partial', F15: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
-  C: 'full',
+  ...{ C: 'full', F: 'partial' },
 };
 
 const text = readFileSync(`${ROOT}docs/coverage.md`, 'utf8');
-const rows = [...text.matchAll(/^\| (F\d+|C) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
+const rows = [...text.matchAll(/^\| (F\d*|C) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
 const named = (cell) => [...cell.matchAll(/`(test\/[\w./-]+\.test\.mjs): ([^`]+)`/g)].map(([, file, name]) => ({ file, name }));
 
-test('one line for scenario C and per failure class of the increment, with its tests and what a partial one misses', () => {
+test('one line per scenario followed and per failure class of the increment, with its tests and what a partial one lacks', () => {
   assert.deepEqual(Object.fromEntries(rows.map(([id, , coverage]) => [id, coverage])), CLASSES);
   assert.equal(rows.length, Object.keys(CLASSES).length);
   for (const [id, , coverage, tests, missing, ...more] of rows) {

@@ -1,5 +1,13 @@
 # Changes
 
+## [Unreleased]
+
+- **Try before the merge.** A plan may say `acceptance: yes`. Its run says what to try and asks you, and merges only after your
+  yes to that very commit. After a no, it corrects and asks again. It keeps its slot meanwhile.
+- The schema of the registry does not change. The version before refuses to read a plan that says `acceptance: yes`
+  (`plan-acceptance`).
+- The core, `src/`, has 5,197 lines, comments included, for a mark of 5,198 that only warns.
+
 ## [0.1.0]
 
 First public version. jorch manages several sessions of Claude Code side by side on a repository, checks their work and merges it into a

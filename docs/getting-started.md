@@ -149,7 +149,8 @@ which are not code, and which documents a session may write. [Your own project](
 
 One file, one task. The **definition of done** says what must be true at the end, `scope` which files may change, and the text under the
 task is what the agent reads. The `criterion` is the command that proves that the work is done: jorch runs it itself, and believes its exit
-code, not the agent. Leave the other lines as they are for now. The [plan format](plan-format.md) explains each one.
+code, not the agent. Leave the other lines as they are for now: the [plan format](plan-format.md) explains each one, and
+`acceptance: yes` lets you [try the work before it is merged](#try-the-work-before-it-is-merged).
 
 ```sh
 cat > plans/greet-by-name.md <<'END'
@@ -314,8 +315,9 @@ Meanwhile, the run:
 1. gives the task to a fresh agent, which commits;
 2. has the commit checked by the criterion of the plan, in a clean checkout. Red twice, it asks you what to do;
 3. has it reviewed by another fresh agent;
-4. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
-5. files its **report**, with one piece of evidence for each item of the definition of done.
+4. if the plan says `acceptance: yes`, which this one does not, [asks you to try it](#try-the-work-before-it-is-merged);
+5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
+6. files its **report**, with one piece of evidence for each item of the definition of done.
 
 Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
 to its closure question closes it. Approving an action does not count as writing, as long as you add no words; refusing one does.
@@ -471,6 +473,47 @@ it. Once the push has gone through, come back with `git switch main`. In the oth
 
 Answer the trust question in this repository, start the orchestrator, then let a [framing](#a-first-framing) write the first plan with you.
 It is easier than from an empty file.
+
+## Try the work before it is merged
+
+Some results you want to see or to handle first: a screen, the output of a command. Write `acceptance: yes` in the header of such
+a plan. A framing proposes it. Its run is checked and reviewed as any other, then **nothing is merged until you say yes**.
+
+The run starts what you need in its working copy, and asks you in its window:
+
+```
+Accept the work of plan greet-by-name, commit 73bf3aedd696 of S2? Nothing is merged yet.
+```
+
+Below, after an empty line, it says what to try: where, the steps, what is new, what is not done. The two answers are:
+
+- **Accept it**: "This commit, and no other, may be merged into the trunk once green there." The run stops what it had started,
+  merges, and goes on to its report.
+- **Not as it is**: "Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again." Write what
+  is missing. The run has it corrected, checked and reviewed, then asks again. This is no failed attempt. Since you wrote there,
+  the session is [yours](#6-follow-the-run): at the end, it asks you to close it.
+
+Words typed in `Type something else` decide nothing: the run takes them into account and asks again.
+
+While it waits, `jorch status` shows:
+
+```
+waits for you, S2: G2 (acceptance) waits for your answer since <time>
+```
+
+Go to its window with `jorch show S2`. If you close the question without an answer, it is asked once more, then the run ends its
+turn and waits. To be asked again, say so in that window. After 2 hours without an answer, `jorch status` says so once more, in a
+notice addressed to you.
+
+Your yes holds for **that commit only**. When the run changes its work after it, for a conflict to solve for example, or when the
+plan gets a new go, you are asked again. What other runs merge meanwhile asks nothing: the merge is tested with it.
+
+To take a yes back before the merge has landed, say so in the window of the run: it asks again, and you answer **Not as it is**.
+Or withdraw the go, from your own terminal: `jorch gate withdraw greet-by-name`. Then nothing more is merged, and the plan needs a
+new go. Once merged, the work stays on the trunk.
+
+The run keeps its [slot](#slots) while it waits, since it corrects at once after a no. The other runs go on, but a plan that
+`requires` this one waits. If you need more runs meanwhile, raise the number of slots.
 
 ## See what waits: `jorch status`
 

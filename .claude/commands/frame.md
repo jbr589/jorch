@@ -101,8 +101,12 @@ publication: no
 <The prompt: why, and what is expected.>
 ````
 
-The header has these six keys and no other; `status`, `size`, `acceptance` and `publication` have these values. There are no
-other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0. Commit.
+The header has these six keys and no other; `status`, `size` and `publication` have these values, and `acceptance` is `yes` or
+`no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
+Commit.
+
+Propose `acceptance: yes` when the result is something to see or to handle, such as a screen or the output of a command: its run
+then asks the human to try it before the merge. `acceptance: no`, as above, when the tests say it all.
 
 Plans run side by side:
 

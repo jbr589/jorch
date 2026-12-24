@@ -31,11 +31,12 @@ checked on a workstation only, with tmux, by `npm run check:host` (`test/host/ha
 
 ## Scenarios
 
-One of the adversarial [scenarios](spec/scenarios.md), interrupted or concurrent acts, is followed here as the classes are.
+Two of the adversarial [scenarios](spec/scenarios.md), of interrupted or concurrent acts, are followed here as the classes are.
 
 | Scenario | Case | Coverage | Tests | Missing |
 | --- | --- | --- | --- | --- |
 | C | The incoming session starts, then the handover is interrupted just before or just after the transfer | full | `test/e2e/scenario-c.test.mjs: scenario C: cut before the transfer the job stays, cut after it only the new holder is resumed, and nothing asked is lost`, `test/e2e/handover-main.test.mjs: the orchestrator hands over at its threshold with two runs alive: nothing is lost, and the open question is asked again` | nothing |
+| F | Two gates are required: the acceptance is refused, the publication not done | partial | `test/e2e/scenario-f.test.mjs: a yes that a hook gives merges nothing: the run is asked again, and only the yes of the human merges`, `test/e2e/scenario-f.test.mjs: the go withdrawn while the question shows, or after a yes: it lapses, and after a new go the human is asked again`, `test/e2e/scenario-f.test.mjs: a yes outlives a resume of its run: merged without a new question`, `test/e2e/scenario-f.test.mjs: a yes does not pass to a new run on the same commit, launched after an abandon`, `test/e2e/scenario-f.test.mjs: a handover while the question shows waits for the answer, and the new session merges on that yes`, `test/e2e/scenario-f.test.mjs: a question left unanswered lapses at the handover: the new session asks it again before it merges`, `test/e2e/acceptance.test.mjs: a yes holds for one commit and the last question counts; what others land without a conflict asks nothing`, `test/e2e/acceptance.test.mjs: a no while the merge is tested takes the yes back: nothing lands`, `test/e2e/acceptance.test.mjs: the go withdrawn and given again while the merge is tested takes the yes back: nothing lands` | publication, the second gate, comes with a later increment: the yes to the acceptance is the only one that a merge asks |
 
 ## Several runs
 
@@ -118,6 +119,18 @@ proof.
 - A test result of more than 64 million characters is cut, and refused as unreadable. A criterion with such an output is
   judged on its exit code alone.
 - A word of the criterion selects no test if it holds `..` or two `{`, or if it has about 1,000 characters or more.
+
+**Acceptance**
+
+- The yes is about a commit. What the human tries is what the session starts from its worktree: jorch does not see whether it is
+  that commit that runs, nor what files ignored by git add to it.
+- After a handover, `jorch takeover` does not list the last answer, yes or no: `jorch gate list --about <plan>` does.
+- After a **Not as it is** without a word, the run ends its turn to wait for what the human has to say, and `jorch status` does
+  not show that it waits for them. Two hours later, the orchestrator is told that the run stays silent.
+- While a run corrects after words written in the place of an answer, `jorch status` still says that the former question waits for
+  your answer.
+- `jorch integrate` killed after the trunk has moved and before the registry has recorded it: until it is run again, the question
+  can still be asked, and says "Nothing is merged yet". The evidence of that merge may name a yes that a later one had replaced.
 
 **Report**
 

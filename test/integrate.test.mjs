@@ -6,12 +6,13 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { git as gitIn } from '../src/config.mjs';
-import { ask } from '../src/gates.mjs';
+import { ask, answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends } from './helpers/e2e.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
+import { notify } from '../src/registry.mjs';
 
 const planText = (criterion = ['true']) => `---
 id: hello
@@ -867,4 +868,241 @@ test('a framing waits for nobody, and nobody waits for it', async (t) => {
   const run = await made.jorch(['integrate', '--review', made.review], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
   assert.equal(ok(run).stderr, '');
   assert.equal(made.merges(), 2);
+});
+
+// ---- A plan that asks the acceptance ----
+
+const RUN = { session: 'S1', attempt: 1 };
+const WORK = { 'code.js': '2\n', 'test/new.test.mjs': GREEN };
+const accepting = (t) => setUp(t, { 'p.md': planText().replace('acceptance: no', 'acceptance: yes') });
+// What the harness gives back once the human has chosen the option of that rank.
+const reply = (asked, rank) => {
+  const [{ question, options }] = asked.questions;
+  const answers = { [question]: options[rank].label };
+  return { tool_use_id: 'toolu_1', tool_input: asked, tool_response: { answers, annotations: {} } };
+};
+function question({ registry, root }) {
+  const trial = join(root, 'trial.md');
+  writeFileSync(trial, 'Open the page.\n');
+  return ask(registry, RUN, 'acceptance', trial);
+}
+// The human is asked about the head of the run, and says yes (0) or no (1).
+const say = (made, rank) => void answer(made.registry, RUN, reply(question(made), rank));
+// The go given again, by the orchestrator S2.
+function giveAgain({ registry, fixture, repo }) {
+  const session = `INSERT INTO session (address, name, repo, type, state, attempt)
+    VALUES ('S2', 'MAIN', ?, 'orchestrator', 'active', 1) ON CONFLICT DO NOTHING`;
+  fixture(session, repo);
+  fixture("INSERT INTO lease (session) SELECT 'S2' WHERE NOT EXISTS (SELECT 1 FROM lease)");
+  const main = { session: 'S2', attempt: 1 };
+  answer(registry, main, reply(ask(registry, main, 'go', 'p.md'), 0));
+}
+async function notAccepted(made, words = /: jorch gate ask acceptance --file <what to try>\n/) {
+  const trunk = made.dev();
+  const result = await made.integrate();
+  refused(result, 'not-accepted');
+  assert.match(result.stderr, words);
+  assert.equal(made.dev(), trunk);
+}
+
+test('a plan that asks for it is merged after the yes of the human to its commit; the evidence names the gate', async (t) => {
+  const made = accepting(t);
+  const head = made.ready(WORK);
+  await notAccepted(made, new RegExp(`plan hello needs .* ${head.slice(0, 12)}, since its last go: jorch gate ask acceptance --file`));
+  assert.deepEqual([last(made).state, last(made).holder, last(made).evidence.code], ['refused', null, 'not-accepted']);
+  say(made, 0);
+  // What was refused before is refused first, and the yes is still there after it.
+  made.write({ 'left.txt': 'x' });
+  refused(await made.integrate(), 'dirty-worktree');
+  rmSync(join(made.path, 'left.txt'));
+  made.judge(made.base);
+  refused(await made.integrate(), 'not-reviewed');
+  made.judge(head);
+  const { stdout } = ok(await made.integrate());
+  assert.deepEqual(last(made).evidence, {
+    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` },
+    accepted: 'G1',
+    tests: { files: ['test/new.test.mjs'], ran: 1 },
+  });
+  assert.equal(ok(await made.integrate()).stdout, stdout);
+  assert.equal(made.merges(), 1);
+});
+
+test('the last question about a commit counts: a no, or a question still open, takes a yes back', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 0);
+  say(made, 1);
+  await notAccepted(made, /\(last question: G2, Not as it is\): jorch gate ask acceptance/);
+  say(made, 0);
+  const open = question(made);
+  await notAccepted(made, /\(last question: G4, asked\): jorch gate ask acceptance/);
+  answer(made.registry, RUN, reply(open, 0));
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.accepted, 'G4');
+});
+
+test('a yes holds for one commit: a fix after a no, one more commit and a conflict solved are asked again', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 1);
+  made.ready({ 'code.js': '3\n' });
+  await notAccepted(made);
+  say(made, 0);
+  const tried = commitOf(made.path, 'HEAD');
+  made.ready({ 'code.js': '4\n' });
+  await notAccepted(made);
+  say(made, 0);
+  made.commit({ 'code.js': '9\n' });
+  refused(await made.integrate(), 'merge-conflict');
+  gitIn(made.path, ['merge', '-q', '-s', 'ours', '-m', 'solved', 'dev']);
+  made.ready({});
+  await notAccepted(made);
+  // Back at a commit that the human has accepted, nothing has to be asked: the trunk is what stops it.
+  gitIn(made.path, ['reset', '-q', '--hard', tried]);
+  made.check(tried);
+  made.judge(tried);
+  refused(await made.integrate(), 'merge-conflict');
+  assert.equal(made.merges(), 0);
+});
+
+test('what others land after the yes, without a conflict, asks nothing again', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 0);
+  const trunk = made.commit({ 'other.txt': 'x\n' });
+  ok(await made.integrate());
+  assert.deepEqual([last(made).expected, last(made).evidence.accepted, made.merges()], [trunk, 'G1', 1]);
+  assert.equal(made.registry.get('SELECT count(*) AS n FROM gate').n, 1);
+});
+
+test('a yes ends with the go: given again, withdrawn before or not, the human is asked again', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 0);
+  giveAgain(made);
+  await notAccepted(made, /since its last go \(last question: G1, Accept it \(Recommended\)\): jorch gate ask acceptance/);
+  say(made, 0);
+  ok(await made.jorch(['gate', 'withdraw', 'hello']));
+  refused(await made.integrate(), 'no-go');
+  giveAgain(made);
+  await notAccepted(made);
+  say(made, 0);
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('the yes taken back during the tests of the merge: nothing lands', async (t) => {
+  const ways = {
+    'a no': (made) => say(made, 1),
+    'a no that is not judged yet': (made) => receive(made.registry, RUN, reply(question(made), 1)),
+    'a question that waits': (made) => question(made),
+    'the go withdrawn and given again': async (made) => {
+      ok(await made.jorch(['gate', 'withdraw', 'hello']));
+      giveAgain(made);
+    },
+  };
+  for (const [way, act] of Object.entries(ways)) {
+    await t.test(way, async (t) => {
+      const made = accepting(t);
+      const slow = slowTest(made);
+      made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+      say(made, 0);
+      const first = made.integrate();
+      await slow.reached();
+      await act(made);
+      slow.free();
+      refused(await first, 'not-accepted');
+      assert.deepEqual([made.dev(), last(made).state], [made.base, 'refused']);
+    });
+  }
+});
+
+test('a yes taken back, then given again during the tests of the merge: the evidence names the one that counts', async (t) => {
+  const made = accepting(t);
+  const slow = slowTest(made);
+  made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
+  say(made, 0);
+  const merging = made.integrate();
+  await slow.reached();
+  say(made, 1);
+  say(made, 0);
+  // Told of it, the run asks again: refused while the first call is at work, that act leaves it told; after it, it is done.
+  const sql = "SELECT object FROM notice WHERE kind = 'gate-decided' AND handled = 0";
+  const open = () => made.registry.all(sql).map(({ object }) => object);
+  refused(await made.integrate(), 'in-progress');
+  assert.deepEqual(open(), ['G3']);
+  slow.free();
+  ok(await merging);
+  assert.deepEqual([last(made).evidence.accepted, last(made).evidence.tests.ran, made.merges()], ['G3', 1, 1]);
+  ok(await made.integrate());
+  assert.deepEqual([open(), made.merges()], [[], 1]);
+});
+
+test('the run that asks for its merge is told no more of its yes, landed or not, and still told of the rest', async (t) => {
+  for (const way of ['landed', 'refused']) {
+    await t.test(way, async (t) => {
+      const made = accepting(t);
+      made.ready(WORK);
+      say(made, 0);
+      seed(made.registry, (tx) => {
+        notify(tx, 'S0', 'gate-decided', 'G9', 'a go', 'launch it');
+        notify(tx, 'S1', 'request', 'Q1', 'a question', 'answer it');
+      });
+      if (way === 'refused') made.commit({ 'code.js': '9\n' });
+      const result = await made.integrate();
+      if (way === 'refused') refused(result, 'merge-conflict');
+      else ok(result);
+      assert.doesNotMatch(result.stderr, /gate-decided/);
+      assert.match(result.stderr, /request Q1/);
+      const sql = "SELECT object FROM notice WHERE handled = 0 AND kind IN ('gate-decided', 'request') ORDER BY id";
+      const open = made.registry.all(sql);
+      assert.deepEqual(open.map(({ object }) => object), ['G9', 'Q1']);
+    });
+  }
+});
+
+test('a merge found on the trunk after a kill names the yes in its evidence', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 0);
+  assert.equal((await made.integrate(fakeGit(made, 'update-ref', 'GIT; kill -9 $PPID; exit 0'))).signal, 'SIGKILL');
+  ok(await made.integrate());
+  assert.deepEqual([last(made).evidence.accepted, made.merges()], ['G1', 1]);
+});
+
+test('an answer that is not judged yet is neither a yes nor nothing: the run is told to wait for it', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  const wait = /the answer to G\d is not judged yet: run this again, and if nothing changes, end your turn/;
+  const endTurn = () => {
+    const input = JSON.stringify({ hook_event_name: 'Stop', session_id: 'a', transcript_path: 'b', background_tasks: [] });
+    return made.jorch(['hook'], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' }, input });
+  };
+  receive(made.registry, RUN, reply(question(made), 0));
+  await notAccepted(made, wait);
+  await endTurn();
+  receive(made.registry, RUN, reply(question(made), 1));
+  await notAccepted(made, wait);
+  await endTurn();
+  await notAccepted(made, /\(last question: G2, Not as it is\)/);
+  receive(made.registry, RUN, reply(question(made), 0));
+  await endTurn();
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.accepted, 'G3');
+});
+
+test('a yes about another plan, or another text of this one, is not the yes of this run', async (t) => {
+  const made = accepting(t);
+  made.ready(WORK);
+  say(made, 0);
+  made.fixture("INSERT INTO plan (repo, name, path) VALUES (?, 'other', 'q.md')", made.repo);
+  const others = { plan: 2, revision: made.git('rev-parse', 'dev:code.js') };
+  for (const [column, value] of Object.entries(others)) {
+    const own = made.registry.get(`SELECT ${column} AS it FROM gate`).it;
+    made.fixture(`UPDATE gate SET ${column} = ?`, value);
+    await notAccepted(made, /since its last go: jorch gate ask acceptance/);
+    made.fixture(`UPDATE gate SET ${column} = ?`, own);
+  }
+  ok(await made.integrate());
 });

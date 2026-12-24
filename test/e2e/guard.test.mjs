@@ -9,7 +9,7 @@ test('outside the profile: each case is refused, without a worktree nor a reserv
   const cases = {
     'plan-size': planText('large', { size: 'M' }),
     'plan-requires': planText('after', { requires: 'after' }),
-    'plan-acceptance': planText('shown', { acceptance: 'yes' }),
+    'plan-acceptance': planText('shown', { acceptance: 'maybe' }),
     'plan-publication': planText('public', { publication: 'yes' }),
     'plan-not-ready': planText('draft', { status: 'draft' }),
     'plan-key': planText('typed', { type: 'talk' }),

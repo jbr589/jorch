@@ -522,7 +522,8 @@ with it.
 - **The slot.** The run keeps it while it waits, as any live run does: its session and its worktree are in use, and it corrects at once
   after a no. Nothing else waits, but the plans that require this one.
 - **Refused**, without leftovers: the question for a plan that does not ask for it (`no-acceptance`), for a head not checked, or with
-  files not committed (`not-checked`). Still refused: plans of several tasks, publication.
+  files not committed (`not-checked`), and for a commit already merged (`already-merged`). Still refused: plans of several tasks,
+  publication.
 
 ### Full path of 4a
 

@@ -5,6 +5,7 @@ import { matchesGlob, normalize, relative, resolve } from 'node:path';
 import { INTEGRATION_DELAY, Refusal, git, loadAdapters, readProject, refuse, tryOr } from './config.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, list, observeMerge,
   prepareMerge } from './git.mjs';
+import { checkAccepted } from './gates.mjs';
 import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
@@ -187,7 +188,7 @@ async function work(registry, actor, row, now, review) {
   }
   const { files } = inFlight(repo, worktree, trunk, false);
   if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
-  const evidence = { review: readReview(review, head) };
+  const evidence = { review: readReview(review, head), accepted: type ? undefined : checkAccepted(registry, now) };
   const expected = commitOf(repo, `refs/heads/${trunk}`);
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
   const kept = row.expected === expected && commitOf(repo, row.merge);
@@ -200,6 +201,8 @@ async function work(registry, actor, row, now, review) {
   save('integrated', {}, (tx) => {
     if (type) checkFraming(tx, now, row);
     else checkGo(tx, now);
+    const accepted = type ? undefined : checkAccepted(tx, now); // taken back during the tests, or given again by another gate
+    if (accepted) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.accepted', ?) WHERE id = ?", accepted, row.id);
     land({ repo, trunk, commit: merge, expected });
   });
   return true;
@@ -247,6 +250,8 @@ export async function integrate(registry, actor, review) {
       const now = { ...run, head: headOf(run.worktree) };
       const row = registry.write(actor, 'integrate', (tx, event) => {
         event.object = actor.session;
+        // The run does what the answer to its acceptance asked, whatever becomes of the merge: its own output says the rest.
+        tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", actor.session);
         const answer = answered(tx, now.head);
         if (answer) return answer;
         if (run.type) goOn(tx, run);

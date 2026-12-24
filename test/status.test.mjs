@@ -481,6 +481,23 @@ test('several gates: all shown with their session, the oldest first; one answere
   assert.deepEqual(await shown(), ['S1']);
 });
 
+test('a run that waits for its acceptance: the status says it first, with its slot and the plan that requires it', async (t) => {
+  const files = { 'p.md': planText('hello', { acceptance: 'yes' }), 'q.md': planText('after', { requires: 'hello' }) };
+  const project = await startProject(t, files);
+  await project.launch();
+  await project.go('q.md');
+  await project.ready();
+  ok(await project.S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Open the page.')));
+  const { stdout } = ok(await project.H('status'));
+  assert.match(stdout, /^waits for you, S2: G3 \(acceptance\) waits for your answer since \S+\n/);
+  assert.match(stdout, /\nS2 HELLO: active, waiting since /);
+  assert.match(stdout, /\nslots: 1 of 3, held by S2 \(hello\)\nplan after has its go and waits: [^\n]*hello/);
+  const { human, sessions, plans } = JSON.parse(ok(await project.H('status', '--json')).stdout);
+  assert.deepEqual(human.map(({ kind, about }) => [kind, about]), [['gate', 'S2']]);
+  assert.equal(sessions.find(({ address }) => address === 'S2').observed, 'waiting');
+  assert.equal(plans[0].waits.code, 'prerequisite');
+});
+
 test('status: the slots, each plan with its command or why it waits and what it shares, whatever cannot be read', async (t) => {
   const project = await startProject(t, { 'p.md': planText(), 'other.md': planText('other') });
   await project.launch();
