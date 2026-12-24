@@ -497,7 +497,7 @@ test('another reason of a plan held for the human is told at once, the slots ful
 
 test('what cannot be read is named once: a setting, a lost text, a repository that is gone; a wait lives on', async (t) => {
   const made = queueing(t, ['a', 'b']);
-  const { state, told, ack, fixture, events, jorch, launch } = made;
+  const { state, told, ack, fixture, events, jorch } = made;
   made.free();
   told();
   ack();
@@ -526,10 +526,16 @@ test('what cannot be read is named once: a setting, a lost text, a repository th
   t.after(() => waiting.child.kill('SIGKILL'));
   assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent');
   const other = makeRepo(t, { 'x.md': planText('x') });
-  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'other')", other.repo);
-  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'x', 'x.md', ?, 'queued')", other.repo,
-    other.git('rev-parse', 'dev:x.md'));
-  const dead = launch('x');
+  const revision = other.git('rev-parse', 'dev:x.md');
+  const dead = 'S3';
+  // In one transaction: the wait would tell what it sees of a plan that is still queued.
+  seed(made.registry, (tx) => {
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'other')", other.repo);
+    const sql = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'x', 'x.md', ?, 'running')";
+    const { lastInsertRowid: plan } = tx.run(sql, other.repo, revision);
+    tx.run("INSERT INTO session (address, name, repo, type, state) VALUES (?, 'P', ?, 'run', 'active')", dead, other.repo);
+    tx.run('INSERT INTO run (plan, session, revision, version) VALUES (?, ?, ?, ?)', plan, dead, revision, VERSION);
+  });
   const woken = await ends(waiting);
   assert.match(woken.stderr, new RegExp(`interrupted ${dead} \\(other\\)\\n`));
   const status = ok(await jorch(['status'], { env }));

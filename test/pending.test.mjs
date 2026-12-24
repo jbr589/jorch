@@ -519,8 +519,11 @@ test('a registry locked for 20 seconds: the wait lives, and delivers', async (t)
   const made = setUp(t);
   const waiting = made.wait('S2');
   await until('the listener', () => made.listener('S2'));
-  made.tell('S2'); // before the lock, which the wait may meet first
-  made.fixture('UPDATE notice SET handled = 1');
+  // Before the lock, which the wait may meet first; closed by the transaction that creates it, or the wait may give it at once.
+  seed(made.registry, (tx) => {
+    notify(tx, 'S2', 'sent-back', 'S2', 'do it', 'do it');
+    tx.run('UPDATE notice SET handled = 1');
+  });
   const other = new DatabaseSync(join(made.state, 'registry.db'), { timeout: 5000 });
   t.after(() => other.close());
   other.exec('BEGIN EXCLUSIVE');
