@@ -239,8 +239,9 @@ With a key, a second line says that this key pays from now on, and that the agen
 without stopping anything. If you were in tmux already, press `Ctrl-b` twice. Keep a second terminal open for the other commands of this
 guide.
 
-The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then asks you in one line which plan file to
-run. It is then ready.
+The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then says in a few lines which plans
+are ready to run, in what order and why: here, `greet-by-name`. When no plan is ready, it asks what you need. It starts nothing
+without your go.
 
 The **permission mode**, required, is the one of Claude Code. It says what an agent may do without asking you, in the orchestrator and in
 the sessions started after it:
@@ -592,6 +593,36 @@ jorch idea "greet in other languages"
 It adds `docs/ideas/greet-in-other-languages.md` to the trunk, by one commit, without any checkout. Like a merge, it needs a trunk that is
 checked out nowhere.
 
+Ideas wait for nobody, and `jorch status` does not show them. List the open ones when you want to, the oldest first:
+
+```sh
+jorch idea --list
+```
+
+```
+2030-01-29  greet-in-other-languages  greet in other languages  by the human
+2030-01-30  colour-the-greeting  colour the greeting
+```
+
+Each line gives the day, the name and the title. `by the human` marks those that you captured. `jorch idea --show <name>` prints
+the whole file, and `jorch idea --list --all` adds those set aside, with the state of each.
+
+To sort a long list, ask a session, in a talk or in the window of the orchestrator: `Let us sort the ideas`. It goes through them
+with you, a few at a time. An idea that deserves to be built needs a [framing](#a-first-framing), which makes it a plan. jorch
+does not see that a plan has taken an idea up, so set that idea aside too. For those to set aside, the session gives you one line,
+and you type it in your own terminal:
+
+```sh
+jorch idea --drop greet-in-other-languages colour-the-greeting
+```
+
+```
+set aside on dev of <repository>, commit <commit>: greet-in-other-languages, colour-the-greeting
+```
+
+One commit changes the state of each file, and the files stay on the trunk. It is all or none: a wrong name, or an idea set aside
+already, stops the whole line. A session cannot run it.
+
 jorch refuses to record a text that looks like it holds a secret, and names the line and the form. It is a guard against a mistake, not
 against malice.
 
@@ -629,6 +660,9 @@ git push . HEAD:dev
 `git push .` pushes to your own repository, nowhere else, and only moves `dev` forward. **If it is refused**, a run was merged meanwhile:
 stay where you are, run `git rebase dev`, then the same push again. Once it has gone through, come back to your branch with
 `git switch main`. The new file is no longer in your folder: it is on `dev`, where jorch reads every plan.
+
+When a slot is free and no plan that has its go can start, the orchestrator says which ready plans could go, the one that it
+recommends first. You do not have to look for them.
 
 Then type `Run plans/<file>.md` in the window of the orchestrator, and give the go, as for the first plan.
 
@@ -780,12 +814,21 @@ S3 MAIN: active
 S1 MAIN: relieved by S3
   context: 212345
   closure: jorch close S1
+  next, for the orchestrator: say once, in one line, that it is still open, and ask when the human next writes in your window. Why: the human has not agreed to close S1: jorch gate ask closure --session S1, or the human runs jorch close S1
 slots: 1 of 3, held by S2 (greet-by-name)
 ```
 
-A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator waits
-until you write in its window. It then asks again what still matters, and whether to close the former one: **Close it** or **Keep
-it open**. You can also close it yourself, at any time. Its conversation is kept either way.
+The new orchestrator always proposes to close the former one: **Close it** or **Keep it open**. Kept open, it is not proposed
+again.
+
+- **When nothing runs**, the question shows in the new window at once, without a word from you.
+- **When something runs**, a question on the screen would hold it back. So the orchestrator says in one line that the former one
+  is still open, and asks when you next write in its window. Something runs when a run is live, when a framing is at work, or when
+  a plan or a need that has its go is about to start. A talk does not count.
+
+A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator asks
+again what still matters, once you have written in its window. You can also close the former one yourself, at any time. Its
+conversation is kept either way.
 
 ```sh
 jorch close S1
@@ -800,6 +843,49 @@ cannot hand over under an instruction that blocks `launch`: it says in its repor
 
 **If a handover fails**, because the new session does not start or has not taken over after 10 minutes, the former one keeps the
 job and is told why. After a second failure in a row, `jorch status` tells you too.
+
+### A night of handovers
+
+Over a long night, the orchestrator may hand its job over several times. To find one window in the morning, not five, give your
+yes ahead. Say it in the window of the orchestrator, with an end if you want one:
+
+```text
+Close the former orchestrators yourself until tomorrow at eight
+```
+
+It asks you to confirm it, in a question:
+
+```
+From now on, close each orchestrator that has handed its job over, without asking you? It holds until Thu Jan 31 2030 08:00:00 GMT+0000 (Coordinated Universal Time).
+```
+
+- **Close them**: "What each one left running is stopped, its conversation is kept, and you are told. You are asked all the same
+  if you wrote there after its note."
+- **Ask me each time**: "Nothing is closed without a question, and a yes given ahead before is over."
+
+The end is shown in your local time. Without an end, the question says `It holds until you take it back`.
+
+From then on, each new orchestrator closes the one that it relieves, even while a run is live, and says so in one line.
+`jorch status` shows the yes as long as it is in force, with its end in UTC:
+
+```
+yes given ahead G3: each orchestrator relieved since is closed without a question, until 2030-01-31T08:00:00.000Z: jorch gate withdraw G3 takes it back
+```
+
+**It ends** at the hour that you gave, without a word: from the next handover, you are asked about each former one again. **To
+take it back** before that, either:
+
+- say so in the window of the orchestrator. It asks the same question again, and the former yes is over as soon as it asks,
+  whatever you answer. Answer **Ask me each time**;
+- or run `jorch gate withdraw G3` in your own terminal, with the number that `jorch status` gives.
+
+**You are asked all the same** about a former orchestrator:
+
+- in which you have written since its note, since those words are not in the note, or where jorch cannot tell who wrote;
+- that had handed its job over before you gave your yes;
+- about which a question is open already, or was answered in words of your own.
+
+One that you have chosen to keep open stays open: your yes ahead does not close it.
 
 ## Stop everything now
 
@@ -851,9 +937,9 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 
-`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch reopen`, `jorch abandon` and the `jorch resume` of the
-orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry out what you have
-decided in a question.
+`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
+`jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
+out what you have decided in a question.
 
 An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them
 (after a handover, the branch has the address of the first session):

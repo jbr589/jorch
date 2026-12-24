@@ -269,14 +269,14 @@ export const caller = (env = process.env) =>
   env.JORCH_SESSION ? { session: env.JORCH_SESSION, attempt: Number(env.JORCH_ATTEMPT) } : { name: 'H' };
 
 // Only the human does these. A session may execute one of them when a decided gate says so.
-const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen'];
+const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'idea-drop'];
 
 // Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
 // of its own), `all`, or never, which also owes no acknowledgement. Nothing pushes yet. Every kind of notice follows. Both lists
 // are published in docs/registry.md: any other name is a defect.
 const CLASSES = {
   launch: 'talk frame reopen launch resume claim handover',
-  integration: 'integrate integrated idea',
+  integration: 'integrate integrated idea idea-drop',
   all: 'task-start',
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found

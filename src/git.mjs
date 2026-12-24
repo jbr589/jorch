@@ -254,14 +254,29 @@ export function prepareMerge({ repo, expected, head, run, session, attempt }) {
   return git(repo, ['commit-tree', tree, '-p', expected, '-p', head, '-F', '-'], message);
 }
 
-// A commit on top of `expected` that adds one file, built in an index of its own: no checkout and no index is touched.
-export function addFile({ repo, expected, path, text, message }) {
+// The content of each blob, by one call of git, one character for each byte: none is lost on the way back.
+export function blobs(repo, ids) {
+  const input = ids.map((id) => `${id}\n`).join('');
+  const { stdout } = runGit(repo, ['cat-file', '--batch'], [0], input, {}, 'latin1');
+  let at = 0;
+  return ids.map(() => {
+    const start = stdout.indexOf('\n', at) + 1;
+    at = start + Number(stdout.slice(at, start).split(' ')[2]) + 1; // `<id> blob <size>`, then the content and a line feed
+    return stdout.slice(start, at - 1);
+  });
+}
+
+// A commit on top of `expected` that adds or replaces files, one or several, built in an index of its own: no checkout and no
+// index is touched. `mode` of a file: the one of a plain file when it is left out.
+export function addFile({ repo, expected, path, text, files = [{ path, text }], message }) {
   const folder = mkdtempSync(join(tmpdir(), 'jorch-index-'));
   try {
     const run = (args, input) => git(repo, args, input, { GIT_INDEX_FILE: join(folder, 'index') });
     run(['read-tree', expected]);
-    const blob = run(['hash-object', '-w', '--stdin'], text);
-    run(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
+    for (const file of files) {
+      const blob = run(['hash-object', '-w', '--stdin'], file.text);
+      run(['update-index', '--add', '--cacheinfo', `${file.mode ?? '100644'},${blob},${file.path}`]);
+    }
     return run(['commit-tree', run(['write-tree']), '-p', expected, '-F', '-'], message);
   } finally {
     rmSync(folder, { recursive: true, force: true });

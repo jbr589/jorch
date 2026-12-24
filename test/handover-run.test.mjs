@@ -532,6 +532,21 @@ test('a question about the session that asked it, asked again by the new one, is
   assert.deepEqual(lapsed((await project.relieve('S4', 'S5')).stdout), ['G5', 'G6']);
 });
 
+test('the closure that a run had asked for itself, before it was sent back to work, is told to the next one as one to ask', async (t) => {
+  const project = await setUp(t);
+  const { O, S, N } = project;
+  ok(await S.jorch('task', 'start'));
+  ok(await project.report({ Verdict: 'blocked', 'Open points': 'no disk' }));
+  ok(await S.jorch('gate', 'ask', 'closure'));
+  ok(await O.jorch('ack', 'S2', '--send-back', 'there is room again'));
+  inOrder((await project.relieve()).stdout, /^lapsed at the transfer, .* at once /m, /^G2 closure lapsed, .*, S2, about "S2" /m,
+    /^ {2}question: "Close session S2 \(plan hello\)\?"$/m, /^ {2}option: "Keep it open": /m, /^files of S2: /m);
+  // Asked by the new one about itself, it is no longer to be asked.
+  ok(await project.report({ Verdict: 'blocked', 'Open points': 'no disk' }, 'S3'));
+  ok(await N.jorch('gate', 'ask', 'closure'));
+  assert.doesNotMatch(ok(await N.jorch('takeover')).stdout, /^lapsed at/m);
+});
+
 // ---- Who closes it ----
 
 test('where the human wrote, or nobody can tell, before the handover: only their closure gate closes the run', async (t) => {

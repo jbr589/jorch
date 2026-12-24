@@ -250,9 +250,11 @@ export async function takeover(registry, actor) {
   return ready(registry, session);
 }
 
-// Whether the question `?2` was asked again. About the session that asked it, it is then about the next one that has the job.
+// Whether the question `?2` was asked again. About the session that asked it, it is then about the next one that has the job. The
+// one that closes ahead is, whatever its new end: asked once more, the former one would end the yes in force.
 const later = () => `SELECT 1 FROM gate JOIN gate AS former ON former.id = ?2
-  WHERE gate.id > ?2 AND (gate.type, gate.subject) = (former.type, former.subject) AND (gate.target = former.target
+  WHERE gate.id > ?2 AND gate.type = former.type AND (gate.subject = former.subject
+  OR gate.type = 'closure' AND gate.target = 'S0') AND (gate.target = former.target
   OR gate.target = gate.session AND former.target = former.session AND gate.session IN (${LINE}))`;
 
 // A question to ask again, with what the human could choose.
@@ -288,7 +290,10 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
       OR ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0) ORDER BY decided_at, id`,
   JSON.stringify(from), Number(!run));
   const marked = (gate) => `${described(gate)}${gate.decided_at > at ? '\n  given after the note' : ''}`;
-  const again = JSON.parse(lapsed).filter((id) => !registry.get(later(), incoming, id));
+  // Not one about a former orchestrator, which another session asked: `formers` says what to do of each that is still open.
+  const again = JSON.parse(lapsed).map((id) => registry.get('SELECT * FROM gate WHERE id = ?', id))
+    .filter(({ id, type, session, target }) => (type !== 'closure' || [session, 'S0'].includes(target))
+      && !registry.get(later(), incoming, id));
   const who = wrote(registry, sessionOf(registry, outgoing), at);
   const written = `written at ${new Date(at).toISOString()}, ${Math.round((Date.now() - at) / 60_000)} minutes ago`;
   const when = run ? 'at once if the work cannot go on without it' : 'if it still matters, once the human writes in this window';
@@ -297,7 +302,7 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
     [`decided by the human in ${from.join(', ')}, beside the state above:`,
       ...(decided.length ? decided.map(marked) : ['nothing']), 'every gate, those of the earlier holders included: jorch gate list'].join('\n'),
     again.length && [`lapsed at the transfer, to be asked again ${when}:`,
-      ...again.map((id) => question(registry.get('SELECT * FROM gate WHERE id = ?', id)))].join('\n'),
+      ...again.map(question)].join('\n'),
     `files of ${outgoing}: ${join(registry.dir, 'out', outgoing)}`,
     who !== 'machine-only' && `the human ${who === 'human' ? 'wrote' : 'may have written'} in ${outgoing} after its note`,
     ...doubts(registry, note),

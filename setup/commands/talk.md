@@ -52,6 +52,9 @@ A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after
   gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
 - A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, say it in
   your report.
+- The ideas: `jorch idea --list` shows the open ones, `jorch idea --show <name>` one of them. To sort them, go through the list
+  with the human, a few at a time. One that becomes a plan needs a framing. The others are set aside by one line that you give
+  them to type, since a session may not run it: `jorch idea --drop <name>...`.
 - A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
 
 ## Questions and decisions

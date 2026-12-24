@@ -1,6 +1,7 @@
 import { makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -72,6 +73,13 @@ async function killedAt(t, state, code) {
   child.kill('SIGKILL');
   assert.equal((await end()).signal, 'SIGKILL');
 }
+
+test('a new registry is the one of schema 5, byte for byte', (t) => {
+  // Changed with a new schema only, never by an edit of one that was released.
+  const rows = makeRepo(t).registry().all('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name');
+  const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  assert.equal(digest, '44d62755e00190b00c5b7d75c17c567c5865cd550cd0e208bfa6fff983aa9f85');
+});
 
 test('five processes on a fresh registry: one reservation, four refusals, no lock error', async (t) => {
   for (let round = 0; round < 8; round++) {

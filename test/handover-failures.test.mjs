@@ -451,7 +451,7 @@ const RIGHTS = [
   [EVENTS, '11 11'],
   ['claim sign listen', '11 01'],
   ['stopping takeover', '11 01'], // of the outgoing one, refused by the command: it relieves nobody
-  ['start talk frame withdraw abandon reopen', '00 00'], // the human's
+  ['start talk frame withdraw abandon reopen idea-drop', '00 00'], // the human's
   [`launch resume handover integrate integrated idea task-start opening release released close removing removed abandoned ceiling
     gate-ask gate-answer task-check task-checked task-failed prepared merge-found integration-refused report ack decide handled
     observed interactive closure-needed deliver request answer request-withdraw request-lapse note give-up given-up`, '10 01'],

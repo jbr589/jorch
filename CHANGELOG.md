@@ -4,9 +4,18 @@
 
 - **Try before the merge.** A plan may say `acceptance: yes`. Its run says what to try and asks you, and merges only after your
   yes to that very commit. After a no, it corrects and asks again. It keeps its slot meanwhile.
+- **Closing the former orchestrator.** The new one always proposes it: at once when nothing runs, else at your next message.
+  `jorch takeover` and `jorch status` say what to do of each one still open.
+- **A yes given ahead.** Tell the orchestrator to close the former ones by itself, until an hour or until you take it back. Each
+  closure is said. You are still asked about one in which you wrote after its note. `jorch status` shows the yes, and
+  `jorch gate withdraw G<n>` takes it back.
+- **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`.
+- **What to launch next.** The orchestrator says which ready plans could go, in what order and why, instead of asking you which
+  plan to run.
 - The schema of the registry does not change. The version before refuses to read a plan that says `acceptance: yes`
   (`plan-acceptance`).
-- The core, `src/`, has 5,197 lines, comments included, for a mark of 5,198 that only warns.
+- The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
+- The core, `src/`, has 5,432 lines, comments included, for a mark of 5,367 that only warns.
 
 ## [0.1.0]
 

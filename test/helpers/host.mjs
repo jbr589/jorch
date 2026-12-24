@@ -19,9 +19,12 @@ try {
 export const KEY_FILE = FILE; // for the check of `--api-key-file`, which gives the path to jorch and reads nothing
 
 // The settings of the temporary repository. A worktree has them only when they are committed. The variable of the harness for a
-// key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it.
-export const hostSettings = (more = {}) =>
-  JSON.stringify({ model: 'haiku', apiKeyHelper: `cat '${FILE.replaceAll("'", "'\\''")}'`, remoteControlAtStartup: false, ...more });
+// key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it. What whoever runs the checks
+// has written for their own sessions is no part of them: neither their instructions, nor their language.
+export const hostSettings = (more = {}) => JSON.stringify({
+  model: 'haiku', apiKeyHelper: `cat '${FILE.replaceAll("'", "'\\''")}'`, remoteControlAtStartup: false,
+  claudeMdExcludes: ['**/.claude/CLAUDE.md', '**/.claude/rules/**'], language: 'english', ...more,
+});
 
 // Who has paid, by the conversations: `token` is the helper, `login` the subscription. Not documented, so seen at each check.
 export function assertPaid(paths) {

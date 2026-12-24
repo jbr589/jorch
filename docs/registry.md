@@ -18,7 +18,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session; both keep the name of the first one |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed |
 | `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
@@ -35,12 +35,11 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 One event for each act that was accepted, written with its effect. `actor` is `H` for the human, `T` for the tool, or the
 address of a session. A refused act usually leaves none.
 
-An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
-never the resume, the claim and the handover of the orchestrator;
-`integration` refuses `integrate`, `integrated` and `idea`; `all` refuses these and `task-start`; `push` and `none` refuse none. Until a
-session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
-merge the trunk already holds is not refused: nothing is left to land. No other act is ever refused. The human is reminded, never
-refused.
+An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and
+`handover`, but never the resume, the claim and the handover of the orchestrator; `integration` refuses `integrate`, `integrated`,
+`idea` and `idea-drop`; `all` refuses these and `task-start`; `push` and `none` refuse none. Until a session has acknowledged an
+instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose merge the trunk already holds is
+not refused: nothing is left to land. No other act is ever refused. The human is reminded, never refused.
 
 | `act` | What happened |
 | --- | --- |
@@ -48,7 +47,7 @@ refused.
 | `talk` | the human starts a talk |
 | `frame` | the human starts a framing |
 | `reopen` | the human reopens a closed session |
-| `withdraw` | the human withdraws the go of a plan or of a need, or a run is abandoned because they chose to rewrite its plan |
+| `withdraw` | the human withdraws the go of a plan or of a need, or the yes given ahead to close the former orchestrators, or a run is abandoned because they chose to rewrite its plan |
 | `abandon` | a session is abandoned: its rights are taken away |
 | `launch` | a run is reserved, or a talk or a framing on the go of a need |
 | `resume` | an interrupted session is reserved again |
@@ -61,7 +60,7 @@ refused.
 | `claim` | the window takes the start over, just before it runs the agent |
 | `release` | a start is looked at for its removal; `detail.failed` says whether it had failed |
 | `released` | a failed start is over: what it had created is removed, or kept when it cannot be. `detail.uncounted` is there when the command of the agent was missing: true if the go of a run got its attempt back |
-| `close` | a session is closed; a relieved orchestrator by the human, or by the holder on its `closure` gate |
+| `close` | a session is closed; a relieved orchestrator by the human, or by the holder on its `closure` gate, or on the one given ahead, whose number is then in `detail.ahead` |
 | `removing` | its worktree is being removed: the session is reserved for it, as long as the process that removes it lives |
 | `removed` | its worktree and its branch are removed |
 | `abandoned` | the processes of an abandoned session are gone, and it is closed |
@@ -99,6 +98,7 @@ refused.
 | `request-lapse` | the orchestrator, or the human, gives up an overdue request; `detail.reason` says why |
 | `note` | a note is attached to plans |
 | `idea` | an idea is added to the trunk, under `docs/ideas/`, by one commit that adds one file; jorch writes its `source` as `human` or `session`, and the `friction` of the model has no command yet |
+| `idea-drop` | the human sets one or several ideas aside, by one commit that writes `state: abandoned` in the head of each file; `detail.ideas` lists them |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
 ### In a handover
@@ -140,6 +140,14 @@ changes no state. A session that has been relieved, and an incoming one that nev
 (`relieved`, which names who took the job over, `given-up`, or `handing-over` until then). To abandon one of the two sessions of the
 open handover of a run gives it up: with the outgoing one, both end; without the incoming one, the outgoing one keeps the run. An
 orchestrator is never abandoned (`no-run`).
+
+The holder may also ask ahead, with `jorch gate ask closure --ahead [--until <date>]`: the yes closes, without another question,
+each orchestrator whose transfer comes after it. It does not count for one about which the human is being asked or has answered,
+nor for one where they, or nobody can tell who, have written since its note: `close` is then refused with `closure-needed`, as
+without it. The end is compared with the time when the closing begins, the rest is read again when `closed` is written. The last
+question counts: asked again, it ends the former yes, whatever comes of it. An end that is not a date, or that has passed, is
+refused with `bad-end`. The human takes the last one back with `jorch gate withdraw G<n>`, answered or not; a former one is
+refused with `no-go`, which names the last. The gate is never marked `executed`.
 
 ## No secret in a text
 
@@ -201,10 +209,12 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `instructions` | the instructions in force: `{ id, words, scope, targets, blocks, ends }` |
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
+| `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
 | `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason |
 
 The sessions are in the order of their addresses, the relieved ones last. A relieved session also has `relievedBy`, the session that
-took its job over, and `closure`, the command that closes it. The incoming session of an open handover has `relieves`, the session
+took its job over, `closure`, the command that closes it, and `next`, what the orchestrator does of it: one line, which the end of
+`jorch takeover` gives too, there with whether to ask at once. The incoming session of an open handover has `relieves`, the session
 that still holds the job.
 
 A session: `address`, `name`, `type`, `state`; `observed` (`waiting`, `interrupted`, `failed-start` or `null`); `since`, the time of

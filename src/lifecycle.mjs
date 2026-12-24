@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import {
   HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
 } from './config.mjs';
-import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
+import { aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { settle } from './handover.mjs';
-import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
+import { asks, holds, identity, isAlive, seen, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
 import {
   RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
@@ -146,32 +146,84 @@ function removeRest(registry, address) {
   return `${address} is closed${existsSync(path) ? `. Only the human removes what is kept: ${path} and its branch` : ''}`;
 }
 
+// The last answer about a former orchestrator, judged or not: an earlier yes does not stand against a later "Keep it open".
+const answerOn = (tx, address) => tx.get(`SELECT * FROM gate WHERE type = 'closure' AND target = ? AND decided_at IS NOT NULL
+  ORDER BY decided_at DESC, id DESC`, address);
+
 // The former orchestrator is closed by the human, or by the holder on their yes, whoever asked it: it has no right left, so
-// neither its turn nor what it runs counts. Returns `closed`, or `gate`, the yes to carry out.
-function checkFormer(tx, actor, address) {
+// neither its turn nor what it runs counts. Returns `closed`, or `gate`, the yes to carry out, or `ahead`, the one given for each
+// orchestrator relieved after it, when no answer is about this very one. `began`: when the closing did, for the end of that yes.
+function checkFormer(tx, actor, address, began) {
   const session = tx.get('SELECT * FROM session WHERE address = ?', address);
   if (session.state === 'closed') return { closed: true };
   if (!actor.session) return {}; // the command of the human is the yes
-  // The last answer about it, judged or not: an earlier yes does not stand against a later "Keep it open".
-  const sql = `SELECT * FROM gate WHERE type = 'closure' AND target = ? AND decided_at IS NOT NULL
-    ORDER BY decided_at DESC, id DESC`;
-  const gate = tx.get(sql, address);
+  const gate = answerOn(tx, address);
+  // Nor while they are asked about this one, or once they have answered with words of their own.
+  const asked = tx.get(`SELECT 1 FROM gate WHERE type = 'closure' AND target = ? AND (state = 'asked' OR note IS NOT NULL)`, address);
+  const ahead = gate || asked ? undefined : aheadOf(tx, began);
   const again = `jorch gate ask closure --session ${address}, or the human runs jorch close ${address}`;
   const yes = gate?.state === 'decided' && gate.decision === 'close';
-  if (!yes) refuse('closure-needed', `the human has not agreed to close ${address}: ${again}`);
-  const who = wrote(tx, session, gate.decided_at);
-  if (who !== 'machine-only') refuse('closure-needed', `wrote in ${address} after the yes: ${who}. Ask again: ${again}`);
-  return { gate };
+  if (!yes && !ahead) refuse('closure-needed', `the human has not agreed to close ${address}: ${again}`);
+  const relief = tx.get("SELECT at, ended_at FROM handover WHERE outgoing = ? AND state = 'transferred'", address);
+  if (ahead && !(ahead.decided_at < relief?.ended_at)) {
+    refuse('closure-needed', `G${ahead.id}, the yes given ahead, does not count for ${address}, relieved before it: ${again}`);
+  }
+  // For that one, since the note: what the human wrote after it is in none, and its reader does not know it.
+  const [since, at] = ahead ? ['its note', relief.at] : ['the yes', gate.decided_at];
+  const who = wrote(tx, session, at);
+  if (who !== 'machine-only') refuse('closure-needed', `wrote in ${address} after ${since}: ${who}. Ask again: ${again}`);
+  return { gate, ahead };
 }
 
 async function closeFormer(registry, actor, { address, attempt }) {
-  checkFormer(registry, actor, address);
+  const began = Date.now();
+  checkFormer(registry, actor, address, began);
   await stop(registry, { address, attempt });
   registry.write(actor, 'close', (tx, event) => {
-    const { closed, gate } = checkFormer(tx, actor, (event.object = address));
+    const { closed, gate, ahead } = checkFormer(tx, actor, (event.object = address), began);
+    if (ahead) event.detail = { ahead: ahead.id };
     if (!closed) end(tx, address, attempt, gate);
   });
   return `${address} is closed: its conversation is kept`; // it owns no worktree
+}
+
+// What the holder has to do of a former orchestrator. `now`, given at the end of a transfer only: whether a question may show at
+// once. Read at any other time, this leaves the question for the words of the human.
+function orderFor(tx, address, now) {
+  const open = tx.get("SELECT id FROM gate WHERE type = 'closure' AND target = ? AND state = 'asked'", address);
+  if (open) return `G${open.id} asks the human about it already: ask nothing more`;
+  try {
+    const { closed, gate, ahead } = checkFormer(tx, { session: 'S0' }, address, Date.now());
+    if (closed) return 'it is closed, nothing to do';
+    const yes = ahead ? `G${ahead.id}, the yes given ahead` : `G${gate.id}, the yes of the human`;
+    return `close it${now === undefined ? '' : ' now'}, on ${yes}: jorch close ${address}. Then say so in one line`;
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    const last = answerOn(tx, address);
+    if (last?.state === 'decided' && !last.decision) return `the human chose to keep it open (G${last.id}): ask nothing more`;
+    const later = 'say once, in one line, that it is still open, and ask when the human next writes in your window';
+    return `${now ? 'ask the human now' : later}. Why: ${error.message}`;
+  }
+}
+
+// Whether a question on the screen of the orchestrator would hold back a report or a launch. A talk reports nothing to carry out.
+function isBusy(tx) {
+  const framings = tx.all("SELECT * FROM session WHERE type = 'framing' AND state <> 'closed'").map(seen);
+  const works = (row) => turnRuns(row, Date.now()) || (row.alive && JSON.parse(row.background ?? '[]').length > 0);
+  const need = tx.get("SELECT 1 FROM gate WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0");
+  const due = (plan) => [undefined, 'instructed'].includes(waits(tx, plan, tx.dir)?.code);
+  return liveRuns(tx).length > 0 || framings.some(works) || Boolean(need) || queued(tx).some(due);
+}
+
+// For the session that has taken the role over, the end of what it reads: one line for each former holder still open. Those to close
+// come first: a question holds the turn, and the yes ahead may end before its answer.
+export function formers(tx, { incoming }) {
+  if (holderOf(tx) !== incoming) return [];
+  const now = !isBusy(tx);
+  const closes = (line) => line.includes(': close it now, ');
+  return tx.all("SELECT address FROM session WHERE type = 'orchestrator' AND state = 'relieved' ORDER BY rowid")
+    .map(({ address }) => `former orchestrator ${address}: ${orderFor(tx, address, now)}`)
+    .sort((one, other) => closes(other) - closes(one));
 }
 
 // By the orchestrator, when the run is over or the human agrees. Nobody can write any more when the conditions are read again.
@@ -351,7 +403,7 @@ async function facts(registry, row, human) {
   if (command) human.push(orchestratorGone(row, command));
   if (state === 'relieved') {
     const by = registry.get("SELECT incoming FROM handover WHERE outgoing = ? AND state = 'transferred'", address)?.incoming;
-    return { ...found, relievedBy: by ?? null, closure: `jorch close ${address}` };
+    return { ...found, relievedBy: by ?? null, closure: `jorch close ${address}`, next: orderFor(registry, address) };
   }
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
@@ -365,12 +417,13 @@ async function facts(registry, row, human) {
 }
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
-function shown({ address, name, type, state, observed, since, noWait, payer, run, ...it }) {
+function shown({ address, name, type, state, observed, since, noWait, payer, run, ...it }, orders) {
   const held = it.relievedBy ? `${state} by ${it.relievedBy}` : state;
   const marks = [held, it.relieves && `relieves ${it.relieves}`, observed && `${observed}${when(since)}`, noWait && 'no wait'];
   const head = `${address} ${name}: ${[...marks, payer === 'key' && 'paid by a key'].filter(Boolean).join(', ')}`;
   const context = `  context: ${it.context ?? 'unknown'}`;
-  if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : [])];
+  const next = orders && it.next ? [`  next, for the orchestrator: ${it.next}`] : [];
+  if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : []), ...next];
   const plan = run ? `; plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts` : '';
   const [turn, tasks, files, commits] = [it.turn, it.background, it.files, it.commits].map((value) => value ?? 'unknown');
   const sign = it.turn === 'running' ? '' : when(it.lastSign);
@@ -396,8 +449,12 @@ const instructionLine = ({ id, blocks, scope, ends, words }) =>
   `instruction I${id} (blocks ${blocks}, scope ${scope}${ends ? `, ends ${new Date(ends).toISOString()}` : ''}): \
 ${JSON.stringify(words)}`;
 
+const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each orchestrator relieved since is closed without a question, \
+until ${ends ? new Date(ends).toISOString() : 'you take it back'}: jorch gate withdraw G${gate} takes it back`;
+
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
-export async function status(words, { json } = {}) {
+// `orders` false: the text leaves out what to do of the former orchestrators, which `takeover` says by itself.
+export async function status(words, { json, orders = true } = {}) {
   const registry = openRegistry();
   const problems = [...await settle(registry), ...await releaseFailed(registry)];
   observe(registry); // before the reading, which shows what is due now
@@ -426,12 +483,15 @@ export async function status(words, { json } = {}) {
   const requests = openRequests(registry);
   const instructions = inForce(registry).map(({ id, words, scope, targets, blocks, ends }) =>
     ({ id, words, scope, targets: JSON.parse(targets), blocks, ends }));
-  if (json) return JSON.stringify({ human, sessions, plans, requests, instructions, problems, slots });
+  const yes = aheadOf(registry);
+  const ahead = yes ? { gate: yes.id, ends: yes.subject ? Date.parse(yes.subject) : null } : null;
+  if (json) return JSON.stringify({ human, sessions, plans, requests, instructions, problems, slots, ahead });
   const taken = live.length ? `, held by ${holders(live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
-    ...sessions.flatMap(shown), ...instructions.map(instructionLine), ...requests.map(requestLine), ...count, ...plans.map(planLine), ...problems,
+    ...sessions.flatMap((one) => shown(one, orders)), ...(ahead ? [aheadLine(ahead)] : []), ...instructions.map(instructionLine),
+    ...requests.map(requestLine), ...count, ...plans.map(planLine), ...problems,
   ].join('\n') || 'no session is open';
 }

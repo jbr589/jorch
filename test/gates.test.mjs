@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
-import { ask, pendingArbitration, withdraw, withdrawGo } from '../src/gates.mjs';
+import { aheadOf, ask, pendingArbitration, withdraw, withdrawGo } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
@@ -1247,4 +1247,89 @@ test('a yes that a hook gave accepts nothing; what the human answers, with a row
   assert.equal((await made.jorch(['status'])).code, 0);
   assert.deepEqual(open().map((one) => ({ ...one })), [{ recipient: 'S2', object: 'G3' }]);
   assert.match(talk.told('gate-decided').at(-1).text, /Not as it is"\nNext: have it corrected, then ask again$/);
+});
+
+// The yes given ahead to close each former orchestrator. `end`: '' when it has none.
+const ahead = (made, end = '', by = MAIN) => ask(made.registry, by, 'closure', undefined, { until: end });
+const FAR = '2099-06-01T06:00:00.000Z';
+
+test('the closure ahead is asked by the holder, until a date to come or taken back; refused, it leaves nothing', async (t) => {
+  const made = setUp(t);
+  const { gate, jorch } = made;
+  made.launch();
+  const count = () => made.registry.get('SELECT count(*) AS n FROM gate').n;
+  for (const end of ['tomorrow', '2020-01-01', new Date(Date.now() - 1).toISOString()]) {
+    assert.throws(() => ahead(made, end), refused('bad-end'), end);
+  }
+  assert.throws(() => ahead(made, '', RUN), refused('not-orchestrator'));
+  assert.throws(() => ahead(made, '', HUMAN), refused('no-session'));
+  // The name of the role is no address: without `--ahead`, it is not a yes for every one.
+  assert.throws(() => ask(made.registry, MAIN, 'closure', undefined, { of: 'S0' }), refused('not-relieved'));
+  assert.equal(count(), 1, 'the go alone');
+  for (const args of [['--until', FAR], ['--ahead', '--until', ' '], ['--ahead', '--session', 'S1'], ['--ahead', 'S1']]) {
+    assert.equal((await jorch(['gate', 'ask', 'closure', ...args])).code, 2, args.join(' '));
+  }
+
+  const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', TZ: 'Asia/Tokyo' };
+  const asked = async (...end) =>
+    JSON.parse((await jorch(['gate', 'ask', 'closure', '--ahead', ...end], { env })).stdout).questions[0];
+  const first = await asked('--until', '2099-06-01 08:00');
+  assert.match(first.question, /^From now on, .* It holds until Mon Jun 01 2099 08:00:00 GMT\+0900/);
+  assert.deepEqual(first.options.map(({ label }) => label), ['Close them (Recommended)', 'Ask me each time']);
+  assert.partialDeepStrictEqual(gate(2), { target: 'S0', plan: null, subject: '2099-05-31T23:00:00.000Z' });
+  assert.equal((await asked('--until', '2099-06-01 08:00')).header, 'G2', 'the open question is asked again, not a second one');
+  // Another end: the open question is over, unless its answer is there.
+  const endless = await asked();
+  assert.match(endless.question, /It holds until you take it back\.$/);
+  assert.deepEqual([gate(2).state, gate(3).state, gate(3).subject], ['lapsed', 'asked', '']);
+  const talk = conversation(made, 'S1', made.registry);
+  await talk.hook({ questions: [endless] }, 0, {});
+  ahead(made, FAR);
+  assert.partialDeepStrictEqual(gate(3), { state: 'asked', answer: 'Close them (Recommended)' });
+});
+
+test('a yes ahead that a hook gave is none, one without proof is signalled with the command that takes it back', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const question = ahead(made, FAR);
+  (await talk.hook(question, 0, {}))(HOOK_SAID);
+  await talk.goOn();
+  assert.partialDeepStrictEqual(made.gate(), { state: 'asked', decision: null });
+  assert.equal(aheadOf(made.registry), undefined);
+
+  await talk.hook(question, 0, {}, 'toolu_2');
+  await talk.endTurn();
+  assert.equal(aheadOf(made.registry).id, 1);
+  const [{ recipient, text }] = talk.told('gate-unproven');
+  assert.equal(recipient, 'H');
+  assert.match(text, /nothing proves that you gave it[^]*AskUserQuestion; jorch gate withdraw G1 takes it back$/);
+  assert.match(talk.told('gate-decided')[0].text, /"Close them \(Recommended\)"\nNext: nothing to do yet: .*jorch takeover/);
+  assert.equal((await made.jorch(['gate', 'withdraw', 'G1'])).stdout, 'G1 is withdrawn\n');
+  assert.equal(aheadOf(made.registry), undefined);
+});
+
+test('the human takes the closure ahead back by its number, before its answer is judged too; a session cannot', async (t) => {
+  const made = setUp(t);
+  const talk = conversation(made, 'S1', made.registry);
+  const back = (id) => made.jorch(['gate', 'withdraw', id]);
+  const row = await talk.hook(ahead(made), 0, {});
+  assert.match((await talk.command('gate', 'withdraw', 'G1')).stderr, /^refused: human-only: /);
+  assert.equal((await back('G1')).stdout, 'G1 is withdrawn\n');
+  row(HUMAN_SAID); // too late
+  await talk.endTurn();
+  assert.partialDeepStrictEqual(made.gate(), { state: 'lapsed', decision: null });
+  assert.equal(aheadOf(made.registry), undefined);
+
+  // Asked again since, the former yes is not the one to take back: the human is told which one is.
+  answer(made.registry, MAIN, reply(ahead(made), 0));
+  answer(made.registry, MAIN, reply(ahead(made, FAR), 0));
+  const former = made.gate(2);
+  assert.match((await back('G2')).stderr, /^refused: no-go: G2 allows nothing: G3 was asked since\n/);
+  assert.deepEqual([made.gate(2), aheadOf(made.registry).id], [former, 3]);
+  assert.equal((await back('G3')).stdout, 'G3 is withdrawn\n');
+
+  // Refused by the human, it allows nothing to take back.
+  answer(made.registry, MAIN, reply(ahead(made), 1));
+  assert.match((await back('G4')).stderr, /^refused: no-go: G4 allows nothing\n/);
+  assert.match((await back('G1')).stderr, /^refused: no-go: G1 allows nothing/);
 });

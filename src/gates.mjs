@@ -1,7 +1,7 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { refuse } from './config.mjs';
+import { orRefuse, refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
 import { headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
@@ -64,6 +64,14 @@ Look at its window first: jorch show ${target}`,
   ['Close it (Recommended)', 'close', 'Its harness, and what it left running, are stopped. Nothing is deleted.'],
   ['Keep it open', null, 'It stays relieved: it has no right left.'],
 ];
+// The same, given ahead for each one relieved from then on: its target is the role, its subject its end, or nothing.
+const AHEAD = [
+  ({ subject }) => `From now on, close each orchestrator that has handed its job over, without asking you? \
+It holds until ${subject ? new Date(subject) : 'you take it back'}.`,
+  ['Close them (Recommended)', 'ahead', 'What each one left running is stopped, its conversation is kept, and you are told. \
+You are asked all the same if you wrote there after its note.'],
+  ['Ask me each time', null, 'Nothing is closed without a question, and a yes given ahead before is over.'],
+];
 
 const liveRun = (tx, plan) => tx.get('SELECT * FROM run WHERE plan = ? AND live = 1', plan);
 const shown = (gate) => JSON.parse(gate.options).map(([label, , description]) => ({ label, description }));
@@ -118,9 +126,17 @@ export function checkAccepted(tx, { plan, name, repo, revision, head }) {
   return refuse('not-accepted', `${needs}${found}: jorch gate ask acceptance --file <what to try>`);
 }
 
+// The last question counts, whatever came of it: asked again, it has ended the former yes.
+const lastAhead = (tx) => tx.get("SELECT * FROM gate WHERE type = 'closure' AND target = 'S0' ORDER BY id DESC");
+// The yes given ahead that is in force at `now`, or undefined.
+export function aheadOf(tx, now = Date.now()) {
+  const last = lastAhead(tx);
+  return last?.decision === 'ahead' && !(Date.parse(last.subject) <= now) ? last : undefined;
+}
+
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan of its
 // repository or of a need.
-function about(tx, actor, type, { file, need, kind, own, proposal, of }) {
+function about(tx, actor, type, { file, need, kind, own, proposal, of, until }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -131,8 +147,16 @@ function about(tx, actor, type, { file, need, kind, own, proposal, of }) {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
   }
+  if (type === 'closure' && until !== undefined) {
+    checkOrchestrator(tx, actor);
+    const subject = until && orRefuse('bad-end', `${until} is not a date`, () => new Date(until).toISOString());
+    tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND target = 'S0' AND state = 'asked' AND tool_use IS NULL
+      AND subject <> ?`, subject);
+    return { target: 'S0', subject };
+  }
   if (type === 'closure' && of) {
     checkOrchestrator(tx, actor);
+    if (of === 'S0') refuse('not-relieved', `${of} is not a relieved orchestrator`); // the target of the one ahead
     return { target: of };
   }
   if (type === 'closure') {
@@ -161,6 +185,9 @@ export const pendingArbitration = (tx, session) =>
 // Why this gate cannot be asked, or can no longer be decided: [code, reason]. Checked again when the answer comes.
 function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
   if (type === 'instruction') return outdated(tx, { target, subject });
+  if (type === 'closure' && target === 'S0') {
+    return Date.parse(subject) <= Date.now() ? ['bad-end', `its end, ${subject}, has passed`] : null;
+  }
   if (type === 'closure' && target !== session) {
     const relieved = "SELECT 1 FROM session WHERE address = ? AND type = 'orchestrator' AND state = 'relieved'";
     return tx.get(relieved, target) ? null : ['not-relieved', `${target} is not a relieved orchestrator`];
@@ -189,14 +216,14 @@ function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
 }
 
 // Records the gate and returns the input of the question tool, to be passed on as it is. An open gate is asked again unchanged.
-export function ask(registry, actor, type, file, { need, kind, again, proposal, of } = {}) {
+export function ask(registry, actor, type, file, { need, again, proposal, ...more } = {}) {
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file) : null;
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, kind, own, proposal, of }) };
+    const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, own, proposal, ...more }) };
     const gate = { type, session: actor.session, ...asked };
     const why = obstacle(tx, gate);
     if (why) refuse(...why);
@@ -207,7 +234,7 @@ export function ask(registry, actor, type, file, { need, kind, again, proposal, 
     const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
     if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
     const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
-    const end = target === session ? END : FORMER;
+    const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
     const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
     const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
     const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
@@ -278,6 +305,7 @@ function apply(tx, gate, decision) {
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
   if (type === 'acceptance') return decision ? 'run jorch integrate' : 'have it corrected, then ask again';
+  if (decision === 'ahead') return 'nothing to do yet: from now on, jorch takeover tells each new holder what to close';
   if (decision === 'close') return `run jorch close ${target}`;
   if (decision === 'go') {
     const run = liveRun(tx, plan);
@@ -345,7 +373,8 @@ export function judge(tx, found, said) {
   notify(tx, reader, 'gate-decided', id, `${id} (${gate.type}, ${gate.session}): "${gate.answer}"`, apply(tx, gate, decision));
   if (source === 'user_temporary') return;
   const doubt = `${given} is counted, but nothing proves that you gave it (source: ${source ?? 'not read'})`;
-  const back = gate.type === 'go' ? '; jorch gate withdraw takes the go back, as long as its plan is not done' : '';
+  const taken = decision === 'ahead' ? `; jorch gate withdraw ${id} takes it back` : '';
+  const back = gate.type === 'go' ? '; jorch gate withdraw takes the go back, as long as its plan is not done' : taken;
   notify(tx, 'H', 'gate-unproven', id, doubt, `if it was not you, remove the hook that answers AskUserQuestion${back}`);
 }
 
@@ -390,7 +419,8 @@ export function answer(registry, actor, payload) {
   return outcomes;
 }
 
-// The act of the human outside any gate: takes back the go of a plan, by its name, or of a need, by the number of its gate.
+// The act of the human outside any gate: takes back the go of a plan, by its name, or by the number of its gate the go of a need
+// or the yes given ahead to close, whose question may still be open.
 export function withdraw(registry, actor, name) {
   return registry.write(actor, 'withdraw', (tx, event) => {
     if (!/^G[1-9]\d*$/.test(name)) {
@@ -399,9 +429,13 @@ export function withdraw(registry, actor, name) {
       event.object = plan.name;
       return undefined;
     }
-    const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL";
+    const sql = "SELECT * FROM gate WHERE id = ? AND (type = 'go' AND plan IS NULL OR type = 'closure' AND target = 'S0')";
     const gate = tx.get(sql, Number(name.slice(1))) ?? refuse('unknown-gate', `${name} is not the go of a need: jorch gate list`);
-    if (!drop(tx, 'id', gate.id, 'the human has withdrawn it') && !gate.decision) refuse('no-go', `${name} allows nothing`);
+    const { id: last } = gate.type === 'closure' ? lastAhead(tx) : gate;
+    if (last !== gate.id) refuse('no-go', `${name} allows nothing: G${last} was asked since`); // it may be in force
+    const why = 'the human has withdrawn it';
+    if (gate.type === 'closure' && gate.state === 'asked') lapse(tx, gate, why);
+    else if (!drop(tx, 'id', gate.id, why) && !gate.decision) refuse('no-go', `${name} allows nothing`);
     takeBack(tx, gate.id);
     event.object = name;
     // Once its session is reserved, a start that goes on is not stopped.

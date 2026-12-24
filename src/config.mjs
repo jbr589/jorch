@@ -96,11 +96,11 @@ export function cleanEnv(extra = {}) {
 
 // The only call to git, with a clean environment: a GIT_DIR of the caller would silently send it elsewhere. Any other status than
 // the `expected` ones throws. GIT_OPTIONAL_LOCKS: looking at a worktree must not make a commit of its session fail.
-export function runGit(target, args, expected = [0], input = '', extra = {}) {
+export function runGit(target, args, expected = [0], input = '', extra = {}, encoding = 'utf8') {
   const env = cleanEnv({ GIT_OPTIONAL_LOCKS: '0', LANGUAGE: 'en', ...extra }); // what git writes is read: not translated
   // The removal of a worktree or a branch stops with this process: left alone, it would go on in what a reopening makes there.
   const [command, ...before] = args[1] === 'remove' || args.includes('-D') ? ['setpriv', '--pdeathsig', 'TERM', 'git'] : ['git'];
-  const done = spawnSync(command, [...before, '-C', target, ...args], { env, encoding: 'utf8', input, maxBuffer: 2 ** 28 });
+  const done = spawnSync(command, [...before, '-C', target, ...args], { env, encoding, input, maxBuffer: 2 ** 28 });
   if (expected.includes(done.status)) return done;
   throw new Error(`git ${args.join(' ')} failed in ${target}: ${done.error?.message ?? done.stderr.trim()}`);
 }

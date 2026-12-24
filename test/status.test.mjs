@@ -274,6 +274,30 @@ test('status: what waits for the human first, then the sessions and the plans th
   assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
+test('a yes given ahead shows as long as it is in force, and not once its end has come', async (t) => {
+  const made = setUp(t);
+  made.fixture(`INSERT INTO gate (session, type, target, subject, question, options, state, decision, decided_at)
+    VALUES ('S1', 'closure', 'S0', ?, '?', '[]', 'decided', 'ahead', 1)`, '');
+  const until = (end) => made.fixture('UPDATE gate SET subject = ?', end);
+  const line = async () => (await made.status()).match(/^yes given ahead .*$/m)?.[0];
+  const ahead = async () => JSON.parse(await made.status('--json')).ahead;
+  const says = (end) => `yes given ahead G1: each orchestrator relieved since is closed without a question, until ${end}: `
+    + 'jorch gate withdraw G1 takes it back';
+  assert.equal(await line(), says('you take it back'));
+  assert.deepEqual(await ahead(), { gate: 1, ends: null });
+  const end = new Date(Date.now() + HOUR);
+  until(end.toISOString());
+  assert.equal(await line(), says(end.toISOString()));
+  assert.deepEqual(await ahead(), { gate: 1, ends: end.getTime() });
+
+  // Relieved without its handover, it is not known to have been so after the yes, and the status still shows.
+  made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode)
+    VALUES ('S4', 'MAIN', ?, 'orchestrator', 'relieved', 1, 'manual')`, made.repo);
+  assert.match(await made.status(), /^S4 MAIN: relieved\n[^]*next, for the orchestrator: say once.* does not count for S4/m);
+  until(new Date().toISOString());
+  assert.deepEqual([await line(), await ahead()], [undefined, null]);
+});
+
 test('status says which sessions a key pays, and only the commands and notices for the human name its file', async (t) => {
   const made = setUp(t);
   for (const address of ['S1', 'S3']) made.set('key_file', '/nowhere/the-key', address);

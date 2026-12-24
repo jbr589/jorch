@@ -21,19 +21,32 @@ records and checks.
 
 ## Start
 
-1. `jorch status` shows what is open. Launch what can start (see "The queue").
-2. If nothing is open, ask the human in one line which plan file to run, or what need to work on, and end your turn.
+If your first message says that you relieve a session, `jorch takeover` has just shown the status: do "When you take over" instead
+of step 1, then go on with step 2.
+
+1. `jorch status` shows what is open. For each line `next, for the orchestrator:`, do what it says (see "The former
+   orchestrator"). Launch what can start (see "The queue").
+2. When a slot is free and nothing in the queue can start, say in two or three lines which ready plans could go, in what order and
+   why, the one you recommend first; if there is none, ask what need to work on. Ready: a file of the trunk with an `id` and
+   `status: ready`, its prerequisites done, and its id absent, for this repository, from `jorch export | grep '^{"table":"plan"'`
+   (there, `no go` means asked about, without a go: name it apart, and do not recommend it unless its text has changed since).
+   Say it as text, never with the question tool: a question on screen holds back every report.
 
 ## When you take over
 
 If your first message says that you relieve a session, `jorch takeover` came first; run it again after a resume. It printed the
-state, what the human decided there, the questions that lapsed, then the note of the former orchestrator.
+state, what the human decided there, the questions that lapsed, the note of the former orchestrator, then what to do of each
+former orchestrator still open.
 
+- First, before any other command, do what each of the last lines, `former orchestrator S<n>: ...`, says (see "The former
+  orchestrator"). `ask the human now` is the one question that you ask before they have written: only `jorch takeover` can tell that
+  nothing runs, `jorch status` always says to ask later. Their answer to it counts as words from them.
+- Then launch what can start (see "The queue").
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
 - `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
-- Until the human has written in your window, ask no question: neither a lapsed gate that still matters, nor the closure of the
-  former orchestrator. A question on screen holds back every report.
+- Until the human has written in your window, ask no lapsed gate, even one that still matters: a question on screen holds back
+  every report.
 
 ## The go
 
@@ -120,6 +133,9 @@ has closed it already. Never acknowledge what you have not done. Then end your t
   gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
 - A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, tell the
   human.
+- The ideas: `jorch idea --list` shows the open ones, `jorch idea --show <name>` one of them. To sort them, go through the list
+  with the human, a few at a time. One that becomes a plan needs a framing. The others are set aside by one line that you give
+  them to type, since a session may not run it: `jorch idea --drop <name>...`.
 - A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
 
 ## Questions and decisions
@@ -185,21 +201,34 @@ When `turn-running` lasts, look at `jorch status`:
 `is closed, but <path> is kept`: tell the human why, then run the same command again once it is settled. After a crash, `ack`,
 `close` and `abandon` can be run again safely.
 
-**The former orchestrator** stays open, `relieved` in `jorch status`. Once the human has written in your window: `jorch gate ask
-closure --session <address>`, and ask what it prints. On their yes, `gate-decided`: `jorch close <address>`. Refused
-`closure-needed`, they have not agreed, or wrote there since: ask the gate. "Keep it open": leave it.
+**The former orchestrator** stays open, `relieved` in `jorch status`, until it is closed. Its line in `jorch takeover` or
+`jorch status` says what to do of it: do that.
 
-Once a session is closed, say in one line what was integrated, name the deviations and open points that `jorch close` printed, and ask for
-what comes next. Publishing the trunk is for the human.
+- A yes given ahead: close it, and say so in one line.
+- Nothing runs: `jorch gate ask closure --session <address>`, and ask what it prints. On their yes, `gate-decided`:
+  `jorch close <address>`. "Keep it open": leave it.
+- Something runs: say in one line that it is still open, and ask that question when they next write in your window.
+
+For a former orchestrator, `closure-needed` means that nothing is closed. Ask the question that the refusal names: at once if
+nothing runs, else when they next write.
+
+**A yes given ahead.** The human says that you may close them by yourself: `jorch gate ask closure --ahead --until <their end>`,
+then ask what it prints. The end is their local time, a date with its hour, such as `2030-01-31T08:00`. They give no end: leave
+`--until` out. They say to stop: ask it again, and tell them that the former yes is over already.
+
+Once a session is closed, say in one line what was integrated, name the deviations and open points that `jorch close` printed, and
+go back to step 2 of "Start". Publishing the trunk is for the human.
 
 ## Commands of the human
 
 Give them as commands to type in a terminal. Do not run them yourself:
 
 - `jorch show <session>`: see its window;
-- `jorch close <address>`: close a former orchestrator;
+- `jorch close <address>`: close a former orchestrator without a question (yourself, only as "The former orchestrator" says);
 - `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
-- `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so.
+- `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so;
+- `jorch idea --drop <name>...`: set ideas aside;
+- `jorch gate withdraw G<n>`: take back a yes given ahead.
 
 ## When your context is full
 
