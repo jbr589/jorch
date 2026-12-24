@@ -2,8 +2,8 @@
 
 ## [0.1.0]
 
-First public version. jorch runs several sessions of Claude Code side by side on a repository, checks their work and merges it into a local
-branch.
+First public version. jorch manages several sessions of Claude Code side by side on a repository, checks their work and merges it into a
+local branch.
 
 - **Runs.** A plan of one task, launched with your go, is done by an agent in its own worktree, checked by the command that the plan names,
   reviewed by a fresh agent, merged into the trunk once the tests of the change are green, reported and closed.

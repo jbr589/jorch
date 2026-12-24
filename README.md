@@ -1,8 +1,8 @@
 # jorch
 
-jorch runs several coding agents side by side on your repository, each in its own copy of the code, and merges the work of each one once its
-tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts the agents, watches them, and
-keeps track of what is done, what is stuck and what waits for you.
+jorch manages several coding agents side by side on your repository, each in its own copy of the code, and merges the work of each one once
+its tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts the agents, watches them,
+and keeps track of what is done, what is stuck and what waits for you.
 
 ## What it needs
 
