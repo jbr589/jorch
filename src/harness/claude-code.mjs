@@ -38,6 +38,23 @@ export function checkKey(file) {
   if (stat.mode & 0o044) return `others can read ${file}: chmod 600 it`;
 }
 
+// What the `env` of a settings file may set that wins over the key of jorch, or sends it elsewhere: it has only its own setting.
+const PROVIDERS = 'BEDROCK|VERTEX|FOUNDRY|MANTLE|ANTHROPIC_AWS|ANTHROPIC_GOOGLE_CLOUD';
+const RIVALS = new RegExp(`^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_(${PROVIDERS}))$`);
+
+// One warning for each settings file that sets some, never with a value. A file that cannot be read as expected says nothing.
+export function keyRivals(repo) {
+  const own = ['settings.json', 'settings.local.json'].map((name) => join(repo, '.claude', name));
+  return [join(homedir(), '.claude', 'settings.json'), ...own].flatMap((file) => {
+    const env = tryOr(() => Object(JSON.parse(readFileSync(file, 'utf8')).env), {});
+    const off = (name) => name.startsWith('CLAUDE_CODE_USE_') && /^(0|false|no|off)$/i.test(env[name]);
+    const names = Object.keys(env).filter((name) => RIVALS.test(name) && String(env[name] ?? '') && !off(name)).join(', ');
+    const risk = 'another account may pay, or your key may be sent elsewhere';
+    const act = 'If you do not want that, take it out of env, then run jorch start again with --replace';
+    return names ? [`${file} sets ${names} under env: ${risk}. ${act}`] : [];
+  });
+}
+
 // The files that every session reads as its rules, at any depth: a framing never lands them. Whatever the letter case, since a
 // file system that ignores it would give the harness the same file.
 export const isRules = (path) => /(^|\/)(claude(\.local)?\.md|agents\.md|\.claude)(\/|$)/i.test(path);

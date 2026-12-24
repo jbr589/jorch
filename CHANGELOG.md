@@ -20,12 +20,5 @@ branch.
 - **A record.** `jorch status` for the present, `jorch export` for the whole history, `jorch version` for a report of a problem.
 
 It needs Linux with a systemd user manager, tmux, git 2.38, Node 24.15 and Claude Code. The README says what this version refuses, and its
-known limits. The schema of the registry is number 5. The core, `src/`, has 5,122 lines, comments included, for a mark of 4,883 that only
+known limits. The schema of the registry is number 5. The core, `src/`, has 5,138 lines, comments included, for a mark of 4,883 that only
 warns; the whole package is about 2.4 MB, tests and documents included.
-
-If you ran jorch from its sources before this version, with a registry of an earlier schema:
-
-1. Close the live runs: the registry is not upgraded while one is live.
-2. Have the jorch console, or any other program that reads the registry, ready for schema 5.
-3. Install this version.
-4. Close the window of the orchestrator, `MAIN`, then bring it back with `jorch resume <its address>`.

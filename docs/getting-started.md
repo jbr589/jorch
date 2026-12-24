@@ -96,7 +96,8 @@ now, then come back here. The key changes two commands of this guide, `claude` a
 
 **The sessions do not get the variables of your terminal**, but for a few such as `PATH`, `HOME` and `LANG`:
 
-- a key that is only in `ANTHROPIC_API_KEY` does not count;
+- a key that is only in the `ANTHROPIC_API_KEY` of your terminal does not count. One set under `env` in `~/.claude/settings.json` does
+  reach them: see [What to know about the key](#what-to-know-about-the-key);
 - write a proxy or a certificate, `HTTPS_PROXY` or `NODE_EXTRA_CA_CERTS`, under `env` in `~/.claude/settings.json`;
 - `CLAUDE_CONFIG_DIR` is not supported: the sessions use `~/.claude`. If you set it, log in and answer the question of the next part with
   `env -u CLAUDE_CONFIG_DIR claude`.
@@ -679,12 +680,25 @@ for these sessions.
    ```
 
    A second line says who pays: `the key of <path> pays for this session and for those started from now on. The agents can read this file.`
+   If a line that starts with `warning: ` comes before, read it first: another account may pay, or others can read the file.
 
 ### What to know about the key
 
-- **A repository can win over it.** When its `.claude/settings.json` sets `ANTHROPIC_API_KEY` under `env`, that other key pays, although
-  `jorch start` says that yours does. One that sets another provider there, such as `CLAUDE_CODE_USE_BEDROCK`, may win too: this was not
-  tried.
+- **A settings file of Claude Code can win over it**: your own `~/.claude/settings.json`, or the `.claude/settings.json` or
+  `.claude/settings.local.json` of a repository. This is what was seen with each variable set under `env` in one of them:
+  - `ANTHROPIC_BASE_URL`, the address that Claude Code calls: everything goes to that address, **your key included**.
+  - `CLAUDE_CODE_USE_BEDROCK`: your key is not sent, and your AWS account pays. The variables that choose another provider, such as
+    `CLAUDE_CODE_USE_VERTEX`, were not tried.
+  - `ANTHROPIC_AUTH_TOKEN`: this token is sent beside your key. Who pays was not tried.
+  - `ANTHROPIC_API_KEY`: Claude Code asks once, `Do you want to use this API key?`. After **No**, the default, your key alone is sent.
+    After **Yes**, both are, and in the one try that was made, the other key paid.
+- **`jorch start` warns you** when one of these three files sets such a variable, and starts all the same. It names the variable and the
+  file. It does not see the settings that an organization manages, those that are only on the trunk, which the runs read, nor those of
+  another repository where you open a talk or a framing.
+- **To let your key pay**, take the variable out of `env`, on the trunk too if the repository sets it, then start the orchestrator again
+  with `--replace`. If your company wants its own address there, keep it only if this address may have your key.
+- **A start that waits, then fails after 2 minutes** (`start-failed`), may be this question about `ANTHROPIC_API_KEY`, left without an
+  answer in the window. Run the command of [Trust](#trust) once more in the repository, answer, type `/exit`, and start again.
 - **A session keeps its payer** until its end, even resumed or reopened, and the one that takes over from it pays the same way. To
   change the payer of the next sessions, start the orchestrator again with `--replace`, with the option or without it. The
   commands that jorch gives you repeat the option.
@@ -786,7 +800,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | the orchestrator is gone | `jorch resume S1`, with its address, brings it back with its conversation; `jorch status` gives the command. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
 | the orchestrator forgets what you said or repeats itself | say `Hand over` in its window. If it cannot, start a new one with that `--replace` command. The plans, the gos, the runs and their questions are in the registry; only a question of the former one itself is lost: name that plan again |
 | `relieved` | that session has handed its job over: go to the one that the reason names |
-| `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again |
+| `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again. After a wait of 2 minutes, with a key, see [What to know about the key](#what-to-know-about-the-key) |
 | the machine has restarted | `jorch resume S1`, with the address of the orchestrator: it finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
 | `waiting` in `jorch status` | a question is open in the window of that session |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |

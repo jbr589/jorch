@@ -102,7 +102,7 @@ each run from its go to its closure. It only reads. It is a separate project, an
 
 - [Getting started](docs/getting-started.md): the guide.
 - [Plan format](docs/plan-format.md): each line of a plan.
-- [Concepts](docs/concepts/README.md): the ideas, one short page each.
+- [Concepts](docs/concepts/README.md): the ideas, one short page each, including some that are not built yet.
 - [Events and notices](docs/events-and-notices.md) and [the registry](docs/registry.md): what is recorded, for a program or a curious
   reader.
 - The specification: [the model](docs/spec/model.md), [the scenarios](docs/spec/scenarios.md) that it must pass, [the

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import * as real from '../src/adapters.mjs';
 import { CHECK_DELAY, VERSION } from '../src/config.mjs';
 import { execFileSync } from 'node:child_process';
-import { checkKey, launchArgs } from '../src/harness/claude-code.mjs';
+import { checkKey, keyRivals, launchArgs } from '../src/harness/claude-code.mjs';
 import { isAlive, take, takeRights } from '../src/hold.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
 import * as scope from '../src/runner/scope.mjs';
@@ -132,6 +132,54 @@ test('a key file that cannot pay is refused, and one that others can read is a w
   }
 });
 
+test('a settings file that sets what can win over the key is named, without its value', (t) => {
+  const { HOME } = process.env;
+  t.after(() => (process.env.HOME = HOME));
+  const [home, repo] = [tempDir(t), tempDir(t)];
+  process.env.HOME = home;
+  const files = [join(home, '.claude', 'settings.json'), ...['settings.json', 'settings.local.json'].map((n) => join(repo, '.claude', n))];
+  for (const file of files) mkdirSync(join(file, '..'), { recursive: true });
+  const text = (file, names) => `${file} sets ${names} under env: another account may pay, or your key may be sent elsewhere. `
+    + 'If you do not want that, take it out of env, then run jorch start again with --replace';
+  assert.deepEqual(keyRivals(repo), []); // none of the files is there
+  const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+    ...['BEDROCK', 'VERTEX', 'FOUNDRY', 'MANTLE', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD'].map((n) => `CLAUDE_CODE_USE_${n}`)];
+  for (const file of files) {
+    for (const name of names) {
+      writeFileSync(file, JSON.stringify({ env: { [name]: 'false-value', HTTPS_PROXY: 'x' } }));
+      assert.deepEqual(keyRivals(repo), [text(file, name)], `${name} in ${file}`);
+    }
+    rmSync(file);
+  }
+  const [user] = files;
+  const said = (content) => {
+    writeFileSync(user, content);
+    return keyRivals(repo);
+  };
+  const env = (values) => JSON.stringify({ env: values });
+  for (const name of names) assert.deepEqual(said(env({ [name]: '' })), [], name);
+  for (const name of names.slice(3)) {
+    const words = ['0', 'false', 'no', 'off', 'FALSE', 'No', 'Off', false, 0];
+    for (const off of words) assert.deepEqual(said(env({ [name]: off })), [], `${name}: ${off}`);
+  }
+  // Only a provider is turned off by these words: anywhere else, they are a value.
+  for (const name of names.slice(0, 3)) {
+    for (const value of ['0', 'false', 'no', 'off']) {
+      assert.deepEqual(said(env({ [name]: value })), [text(user, name)], `${name}: ${value}`);
+    }
+  }
+  // Only the whole word turns off, and only a whole name counts.
+  assert.deepEqual(said(env({ CLAUDE_CODE_USE_VERTEX: 'none' })), [text(user, 'CLAUDE_CODE_USE_VERTEX')]);
+  assert.deepEqual(said(env({ CLAUDE_CODE_USE_POWERSHELL_TOOL: '1', OLD_ANTHROPIC_API_KEY: 'x', ANTHROPIC_BASE_URL_OLD: 'x' })), []);
+  const shapes = ['', '{', 'null', '[]', '"env"', '{}', '{"env":null}', '{"env":"ANTHROPIC_API_KEY"}'];
+  for (const broken of [...shapes, env({ ANTHROPIC_API_KEY: null })]) {
+    assert.deepEqual(said(broken), [], broken);
+  }
+  rmSync(user);
+  mkdirSync(user); // cannot be read as a file
+  assert.deepEqual(keyRivals(repo), []);
+});
+
 test('preflight says what is missing', (t) => {
   const { HOME, PATH } = process.env;
   t.after(() => Object.assign(process.env, { HOME, PATH }));
@@ -173,7 +221,31 @@ test('preflight says what is missing', (t) => {
   tool('systemctl', 0);
   writeFileSync(key, KEY, { mode: 0o644 });
   chmodSync(key, 0o644);
-  assert.equal(real.preflight(repo, 'manual', key), `others can read ${key}: chmod 600 it`);
+  // What `preflight` says to `start` about the key, as it says it.
+  const warned = (file) => {
+    const said = [];
+    real.preflight(repo, 'manual', file, (...words) => said.push(words.join(' ')));
+    return said;
+  };
+  const unread = `others can read ${key}: chmod 600 it`;
+  assert.deepEqual(warned(key), [unread]);
+  const own = join(home, 'own');
+  writeFileSync(own, KEY, { mode: 0o600 });
+  assert.deepEqual(warned(own), []);
+  // What a settings file sets is said with a key only, after what is said of its file, and before the refusals that follow.
+  const settings = join(repo, '.claude', 'settings.json');
+  mkdirSync(join(repo, '.claude'));
+  writeFileSync(settings, '{"env":{"ANTHROPIC_API_KEY":"x"}}');
+  const [first, second, ...more] = warned(key);
+  assert.deepEqual([first, more], [unread, []]);
+  assert.ok(second.startsWith(`${settings} sets ANTHROPIC_API_KEY `), second);
+  assert.deepEqual(warned(undefined), []);
+  const said = [];
+  trust(repo, false);
+  assert.throws(() => real.preflight(repo, 'manual', key, (text) => said.push(text)), refused('not-trusted'));
+  assert.deepEqual(said, [first, second]);
+  trust(repo, true);
+  real.preflight(repo, 'manual', key); // nobody to tell
   trust(repo, false);
   assert.throws(() => real.preflight(repo, 'manual', key), (error) => {
     const [, json] = /^write (\{.*\}) to a file, then run claude --settings <that file> once in (\S+) and accept/.exec(error.message);

@@ -15,6 +15,8 @@ is how you and the other sessions tell who said what.
 
 A session is paid for as your harness is set up, or by an API key if you named one when you started the
 [orchestrator](orchestrator.md). It keeps the same payer for its whole life, even when it is started again.
+Other settings of your harness can still win over that key: jorch warns you of those that it sees when you start the
+orchestrator.
 
 ## Example
 

@@ -168,10 +168,10 @@ test('the holder killed: its command is stopped and seen gone, then the next one
   const [, , leader] = made.log().at(-1).split(' ');
   const second = made.check('S3');
   await made.waits(second);
-  const killedAt = Date.now();
+  const killedAt = performance.now(); // the monotonic clock: the wall one can be set forward meanwhile, by 3 seconds on WSL2
   first.child.kill('SIGKILL');
   await made.began('criterion', 2);
-  assert.ok(Date.now() - killedAt < 5000);
+  assert.ok(performance.now() - killedAt < 5000);
   assert.throws(() => process.kill(-Number(leader), 0), { code: 'ESRCH' });
   made.free('criterion');
   ok(await second);

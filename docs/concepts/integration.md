@@ -41,12 +41,12 @@ The work is now part of the trunk.
 
 ### `pushed`
 
-The trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project. Sending it is
-called a **push**, and jorch does it after each merge when you have named a private server.
+Not built yet: the trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project.
+Sending it is called a **push**, and today you do it yourself.
 
 ### `reverted`
 
-The work has been taken back out of the trunk by a new change that undoes it. The history still shows both.
+Not built yet: the work has been taken back out of the trunk by a new change that undoes it. The history still shows both.
 
 ## In the model
 

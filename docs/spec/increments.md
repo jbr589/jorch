@@ -24,9 +24,9 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 ## Order
 
-Built so far: 1, 2a, 5a, 2b. Then, in the order decided by H on 23 December 2026: **3**, the first public release, which does not wait for
-3, **4a**, four pieces (items 6 to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they stay
-in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers name the increments,
+Built so far: 1, 2a, 5a, 2b, 3. Then, in the order decided by H on 23 December 2026: the first public release, **4a**, four pieces (items 6
+to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they stay in this spec, and a piece of them
+is built only if its absence is a hindrance several times in real use. The numbers name the increments,
 not their rank. The order follows what the human misses every day.
 
 1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a criterion,
@@ -36,8 +36,7 @@ not their rank. The order follows what the human misses every day.
    talk or a framing on the new system depends on it. Requests (2b) came after 5a, which gives them several runs.
 3. **Several runs (5a)**: the one lack felt in real use, over nine plans in a row. It needs 2a and nothing of 2b, 3 or 4, but for the
    `requires` field of increment 4, of which it takes the check at launch and no more.
-4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again). In the first public release if it is
-   ready in time, else in the next version.
+4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
 5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
 6. **Several repositories under one orchestrator**: one window, one queue and common slots. Launching, closing and queueing do it
    already, but only for a repository where an orchestrator was started once, and not for two plans of the same name. The go of a

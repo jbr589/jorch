@@ -10,7 +10,7 @@ import { text } from 'node:stream/consumers';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv, refuse, stateDir } from '../../src/config.mjs';
-import { checkKey, checkMode, launchArgs } from '../../src/harness/claude-code.mjs';
+import { checkKey, checkMode, keyRivals, launchArgs } from '../../src/harness/claude-code.mjs';
 import { groupName } from '../../src/runner/scope.mjs';
 import { launchFile, outDir } from '../../src/runner/tmux.mjs';
 import { stopAtEnd } from './cleanup.mjs';
@@ -24,14 +24,13 @@ export {
   answeredBy, callerConversation, contextSize, dialogWaits, fingerprint, humanSaid, isRules, whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
-export function preflight(repo, permissionMode, keyFile) {
+export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
   // The one point of a launch before its reservation: a test stops two of them here, then lets them race.
   if (process.env.POINT === 'preflight:SIGSTOP') process.kill(process.pid, 'SIGSTOP');
   checkMode(permissionMode);
-  const warning = checkKey(keyFile);
+  if (keyFile) [checkKey(keyFile), ...keyRivals(repo)].filter(Boolean).forEach((text) => warn(text));
   const { preflight: code } = options(stateDir());
   if (code) refuse(code, 'the test said so');
-  return warning;
 }
 
 export function open(registry, session, { cwd, prompt }) {

@@ -225,7 +225,8 @@ export async function startOrRelease(registry, ...start) {
 // `before`: who paid for a new session until then; undefined at the first start.
 export async function startOrchestrator(registry, actor, { path, trunk: asked, mode, replace, keyFile = null }) {
   const repo = mainCheckout(path);
-  const warning = (await loadAdapters()).preflight(repo, mode, keyFile);
+  // Said at once: the start may then fail, or wait long for a question of the harness in its window.
+  (await loadAdapters()).preflight(repo, mode, keyFile, (text) => console.error(`warning: ${text}`));
   let before;
   const started = await startOrRelease(registry, actor, 'start', (tx) => {
     const former = tx.get(`SELECT session.* ${HOLDERS} WHERE ${HOLDS_LEASE}`);
@@ -252,7 +253,7 @@ You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
     return { address, prompt };
   });
-  return { ...started, before, warning };
+  return { ...started, before };
 }
 
 // The row of a new session, and the one of its worktree, to be made from `base`: without it, the session owns none. Who pays is

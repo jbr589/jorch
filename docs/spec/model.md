@@ -271,8 +271,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   takes the payer of the last orchestrator, of whatever repository, while a resume and a reopening keep that of the session,
   whatever the orchestrator has since. An orchestrator whose start failed does not count, unless there was no other. A start, a resume or a reopening whose key file is missing, empty, unreadable or not a
   regular file is refused before the reservation: the session could only fail at once, and would use an attempt of the go. An
-  orchestrator started with another payer than the former one is not refused: T tells **H**. A command that T proposes to start the
-  orchestrator again names its key file. The agents can read that file.
+  orchestrator started with another payer than the former one is not refused: T tells **H**. Nor is one whose key the settings of the
+  harness may set aside or send elsewhere: T warns **H** before the start, naming the setting and its file, never its value. It looks
+  at the file of the user and at those of the checkout, not at the trunk nor at what an organization manages. A command that T proposes to
+  start the orchestrator again names its key file. The agents can read that file.
 - **Stored states**: `launched`, `active`, `reported`, `relieved`, `closed`. **Observed states**, computed at each reading and
   never stored: `waiting` (a blocking gate is open, an identified answer is missing, or the harness shows the human a permission or a question outside any gate) and `interrupted` (the session is
   `active` or `reported`, no start is in progress, and either its **harness process** is gone, whether or not descendants survive

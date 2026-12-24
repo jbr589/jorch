@@ -14,13 +14,12 @@ const paidBy = (key) => (key ? `the key of ${key} paid` : 'Claude Code paid as i
 
 export async function run([path], { trunk, 'permission-mode': mode, 'api-key-file': keyFile = null, replace }) {
   const asked = { path, trunk, mode, replace, keyFile };
-  const { session, look, before, warning } = await startOrchestrator(openRegistry(), caller(), asked);
+  const { session, look, before } = await startOrchestrator(openRegistry(), caller(), asked);
   const pays = `the key of ${keyFile} pays for this session and for those started from now on. The agents can read this file.`;
   const changed = before && before.key_file !== keyFile;
   return [
     `${session.address} is the orchestrator. See it with: ${look}`,
     ...(keyFile ? [pays] : []),
-    ...(warning ? [`warning: ${warning}`] : []),
     ...(changed ? [`the payer has changed: until now ${paidBy(before.key_file)}. The open sessions keep theirs.`] : []),
   ].join('\n');
 }

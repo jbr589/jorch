@@ -536,10 +536,10 @@ test('a folder that is gone gives the error of a missing command: it is an attem
   const launch = project.launch();
   await until('the window', () => existsSync(join(project.state, 'out', 'S2', 'launch-1.json')));
   rmSync(project.path(), { recursive: true });
-  const at = Date.now();
+  const at = performance.now();
   project.fake.set({});
   const failed = await launch;
-  assert.ok(Date.now() - at < 9000, 'tried again');
+  assert.ok(performance.now() - at < 9000, 'tried again');
   refused(failed, 'start-failed');
   assert.match(failed.stderr, /ENOENT\n/);
   assert.deepEqual([project.plan().state, project.plan().attempts], ['queued', 1]);

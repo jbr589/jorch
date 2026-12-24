@@ -5,7 +5,7 @@ import { ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
 import { useFake } from '../helpers/fake-harness.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -18,6 +18,10 @@ const quoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
 // The project of `startProject`, its orchestrator S1 paid by the account, with two key files outside the state folder.
 async function setUp(t) {
   const project = await startProject(t, files);
+  // `start` reads the settings of the user in their home folder: here, one of the test.
+  const { HOME } = process.env;
+  t.after(() => (process.env.HOME = HOME));
+  process.env.HOME = join(project.root, 'home');
   const [key, other] = ['key', 'other key'].map((name) => join(project.root, name));
   for (const file of [key, other]) writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
   // Another orchestrator, by the human: `file` names the key, and without it the account pays.
@@ -266,7 +270,9 @@ test('start says who pays, that the agents can read the file, and a payer that c
   assert.deepEqual(await said(key), [pays(key), was(account)]);
 
   chmodSync(key, 0o644);
-  assert.deepEqual(await said(key), [pays(key), `warning: others can read ${key}: chmod 600 it`]);
+  const open = await project.replace(key);
+  assert.equal(ok(open).stderr, `warning: others can read ${key}: chmod 600 it\n`);
+  assert.deepEqual(open.stdout.trimEnd().split('\n').slice(1), [pays(key)]);
 
   // The first start has nothing to compare with.
   const made = makeRepo(t);
@@ -276,6 +282,45 @@ test('start says who pays, that the agents can read the file, and a payer that c
   });
   assert.equal(ok(first).stdout.trimEnd().split('\n').length, 2);
   assert.equal(made.registry().get('SELECT key_file FROM session').key_file, other);
+});
+
+test('start warns at once when a settings file of Claude Code can win over the key, even when it then fails', async (t) => {
+  const project = await setUp(t);
+  const { key, repo, root, fake } = project;
+  const secret = 'false-value-of-a-settings-file';
+  const user = join(root, 'home', '.claude', 'settings.json');
+  const [shared, local] = ['settings.json', 'settings.local.json'].map((name) => join(repo, '.claude', name));
+  const set = (file, env) => {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, JSON.stringify({ env }));
+  };
+  const rival = (file, names) => `warning: ${file} sets ${names} under env: another account may pay, or your key may be sent elsewhere. `
+    + 'If you do not want that, take it out of env, then run jorch start again with --replace';
+  set(user, { ANTHROPIC_BASE_URL: secret, CLAUDE_CODE_USE_BEDROCK: '1' });
+  set(shared, { ANTHROPIC_API_KEY: secret });
+  set(local, { ANTHROPIC_AUTH_TOKEN: secret });
+  chmodSync(key, 0o644);
+  const warnings = [
+    `warning: others can read ${key}: chmod 600 it`,
+    rival(user, 'ANTHROPIC_BASE_URL, CLAUDE_CODE_USE_BEDROCK'),
+    rival(shared, 'ANTHROPIC_API_KEY'),
+    rival(local, 'ANTHROPIC_AUTH_TOKEN'),
+  ];
+  // The lines of the error stream, the refusal cut to its reason. No value on either stream.
+  const said = async (file, code) => {
+    const result = await project.replace(file);
+    assert.equal(result.code, code, result.stderr);
+    assert.ok(!(result.stdout + result.stderr).includes(secret));
+    assert.ok(!result.stdout.includes('warning: '), result.stdout);
+    return result.stderr.split('\n').filter(Boolean).map((line) => line.replace(/^(refused: [a-z-]+): .*/, '$1'));
+  };
+  assert.deepEqual(await said(key, 0), warnings);
+  fake.set({ start: 'die' });
+  assert.deepEqual(await said(key, 3), [...warnings, 'refused: start-failed']);
+  fake.set({ preflight: 'not-trusted' });
+  assert.deepEqual(await said(key, 3), [...warnings, 'refused: not-trusted']);
+  fake.set({});
+  assert.deepEqual(await said(null, 0), []); // without the option, nothing to warn about
 });
 
 test('every command that jorch gives to start the orchestrator again keeps its payer', async (t) => {
