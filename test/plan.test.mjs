@@ -1,10 +1,12 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { caller } from '../src/registry.mjs';
 import { ask } from '../src/gates.mjs';
-import { findPlan, planAt, readPlan, revisionOf } from '../src/plan.mjs';
+import { findPlan, locate, planAt, readPlan, revisionOf } from '../src/plan.mjs';
+import { refOf, repoFor, split } from '../src/repo.mjs';
 
 const refused = (code) => (error) => error.code === code;
 const PLAN = `---
@@ -87,6 +89,18 @@ test('a plan says whether the human tries the result before it is merged', (t) =
   assert.equal(readPlan(repo, 'dev', 'p.md').acceptance, true);
 });
 
+test('a plan may ask a tier, an effort or both beside its role; whether the tier has a model is not asked here', (t) => {
+  const asked = [['- tier: deep', { tier: 'deep' }], ['- effort: max', { effort: 'max' }],
+    ['- effort: low\n- tier: later', { tier: 'later', effort: 'low' }]];
+  const files = asked.map(([lines], index) => [`${index}.md`, PLAN.replace('- role: implement', `${lines}\n- role: implement`)]);
+  const { repo } = makeRepo(t, { ...Object.fromEntries(files), 'p.md': PLAN });
+  const { path, revision, ...plain } = readPlan(repo, 'dev', 'p.md');
+  for (const [index, [, level]] of asked.entries()) {
+    assert.partialDeepStrictEqual(readPlan(repo, 'dev', `${index}.md`), { ...plain, ...level });
+  }
+  assert.deepEqual([plain.tier, plain.effort], [undefined, undefined]);
+});
+
 test('Windows line ends change nothing', (t) => {
   const { repo } = makeRepo(t, { 'p.md': PLAN.replaceAll('\n', '\r\n') });
   assert.deepEqual(readPlan(repo, 'dev', 'p.md').scope, ['src/**', 'test/**']);
@@ -122,6 +136,10 @@ const OUTSIDE = [
   ['another type', 'plan-key', swap('size: S', 'size: S\ntype: talk')],
   ['a key that hides in a prototype', 'bad-plan', swap('size: S', 'size: S\n__proto__: x')],
   ['an epic', 'plan-key', swap('size: S', 'size: S\nepic: big')],
+  ['an effort that nobody knows', 'plan-effort', swap('- role: implement', '- role: implement\n- effort: huge')],
+  ['an effort left empty', 'plan-effort', swap('- role: implement', '- role: implement\n- effort:')],
+  ['a tier given twice', 'bad-plan', swap('- role: implement', '- role: implement\n- tier: deep\n- tier: fast')],
+  ['a model in the place of a tier', 'plan-key', swap('- role: implement', '- role: implement\n- model: x')],
   ['an unknown task field', 'plan-key', swap('- role: implement', '- role: implement\n- depends: T1')],
 ];
 const BROKEN = [
@@ -152,7 +170,7 @@ test('each thing outside the profile has its own refusal, and a mistake of forma
   const { repo, registry: open } = makeRepo(t, { ...files, 'good.md': PLAN });
   const registry = open();
   seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     tx.run("INSERT INTO session (address, name, repo, type, attempt) VALUES ('S1', 'MAIN', ?, 'orchestrator', 1)", repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
   });
@@ -167,23 +185,96 @@ test('each thing outside the profile has its own refusal, and a mistake of forma
   assert.notDeepEqual(registry.dump(), before);
 });
 
-test('a plan of the registry is found by its id or by its path', (t) => {
+const says = (code, message) => (error) => error.code === code && (assert.equal(error.message, message), true);
+
+test('a plan of the registry is found by its id or by its path, with or without its repository, and never guessed', (t) => {
   const registry = makeRepo(t).registry();
   seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES ('/r', 'dev'), ('/s', 'dev')");
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r'), ('/s', 'dev', 's')");
     tx.run("INSERT INTO plan (repo, name, path) VALUES ('/r', 'P', 'p.md'), ('/r', 'Q', 'q.md'), ('/s', 'Q', 'other.md')");
   });
   assert.equal(findPlan(registry, 'P').path, 'p.md');
   assert.equal(findPlan(registry, 'p.md').name, 'P');
-  assert.throws(() => findPlan(registry, 'X'), refused('unknown-plan'));
-  assert.throws(() => findPlan(registry, 'Q'), refused('ambiguous-plan'));
-  // The repository of the last orchestrator comes first, also once its lease is over; a plan of another one is still found.
-  for (const [address, repo, path] of [['S1', '/s', 'other.md'], ['S2', '/r', 'q.md']]) {
-    seed(registry, (tx) => {
-      tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'MAIN', ?, 'orchestrator')", address, repo);
-      tx.run("INSERT INTO lease (session, state) VALUES (?, 'closed')", address);
-    });
-    assert.equal(findPlan(registry, 'Q').path, path);
-    assert.equal(findPlan(registry, 'P').path, 'p.md');
-  }
+  assert.equal(findPlan(registry, 'r:Q').path, 'q.md');
+  assert.equal(findPlan(registry, 's:Q').path, 'other.md');
+  assert.equal(findPlan(registry, 's:other.md').name, 'Q');
+  assert.throws(() => findPlan(registry, 'X'), says('unknown-plan', 'no go was ever asked for X'));
+  assert.throws(() => findPlan(registry, 's:P'), says('unknown-plan', 'no go was ever asked for s:P'));
+  assert.throws(() => findPlan(registry, 't:Q'), says('unknown-plan', 'no go was ever asked for t:Q. No repository is named t: r, s'));
+  const both = says('ambiguous-plan', 'Q is the name of several plans: give one of r:Q, s:Q');
+  assert.throws(() => findPlan(registry, 'Q'), both);
+  // The repository of the orchestrator settles nothing.
+  seed(registry, (tx) => {
+    tx.run("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', '/s', 'orchestrator')");
+    tx.run("INSERT INTO lease (session) VALUES ('S1')");
+  });
+  assert.throws(() => findPlan(registry, 'Q'), both);
+});
+
+test('a plan has its repository in its name only from the second one on; before a colon, only a known name counts', (t) => {
+  const registry = makeRepo(t).registry();
+  const sql = "INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', ?)";
+  const add = (path, label) => seed(registry, (tx) => tx.run(sql, path, label));
+  add('/r', 'r');
+  assert.equal(refOf(registry, { repo: '/r', name: 'P' }), 'P');
+  assert.partialDeepStrictEqual(split(registry, 'r:P'), { repo: { path: '/r' }, name: 'P', unknown: '' });
+  add('/s', 's');
+  assert.equal(refOf(registry, { repo: '/r', name: 'P' }), 'r:P');
+  assert.partialDeepStrictEqual(split(registry, 's:docs/a:b.md'), { repo: { path: '/s' }, name: 'docs/a:b.md', unknown: '' });
+  const known = '. No repository is named fix: r, s';
+  assert.deepEqual(split(registry, 'fix: the thing\nand r:P'), { repo: null, name: 'fix: the thing\nand r:P', unknown: known });
+  assert.deepEqual(split(registry, 'plain text'), { repo: null, name: 'plain text', unknown: '' });
+});
+
+test('the file of a go is the one that a single trunk has, or that its repository names; it is not guessed otherwise', (t) => {
+  const one = makeRepo(t, { 'both.md': PLAN, 'one.md': PLAN });
+  const two = makeRepo(t, { 'both.md': PLAN, 'two.md': PLAN, 'x:y.md': PLAN });
+  const registry = one.registry();
+  const fixture = (sql, ...values) => seed(registry, (tx) => tx.run(sql, ...values));
+  const at = (word) => { const { label, file } = locate(registry, word); return `${label} ${file}`; };
+  const add = "INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', ?)";
+  assert.throws(() => at('one.md'), refused('no-plan'), 'no repository yet');
+  fixture(add, one.repo, 'one');
+  assert.equal(at('one.md'), 'one one.md');
+  fixture(add, two.repo, 'two');
+  assert.deepEqual(['one.md', 'two.md', 'x:y.md', 'two:both.md', join(two.repo, 'both.md')].map(at),
+    ['one one.md', 'two two.md', 'two x:y.md', 'two both.md', 'two both.md']);
+  assert.throws(() => at('both.md'), says('ambiguous-plan', 'both.md is on several trunks: give one of one:both.md, two:both.md'));
+  assert.throws(() => at('no.md'), says('no-plan', 'no trunk that can be read has no.md, among those of one, two'));
+  assert.throws(() => at('web:both.md'),
+    says('no-plan', 'no trunk that can be read has web:both.md, among those of one, two. No repository is named web: one, two'));
+  // One that cannot be read may have the file too, which counts as long as work is open there.
+  const place = `${two.repo}-gone`;
+  renameSync(two.repo, place);
+  assert.equal(at('both.md'), 'one both.md');
+  fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'hello', 'both.md', 'queued')", two.repo);
+  assert.throws(() => at('both.md'), says('which-repository',
+    'two cannot be read and may have both.md too: write which one you mean: one:both.md, two:both.md'));
+  assert.equal(at('one:both.md'), 'one both.md');
+  assert.throws(() => at('two:both.md'), refused('moved'));
+});
+
+test('without a name, the repository is the one of the session at work, else the only one, else the folder of the human', (t) => {
+  const [one, two] = [makeRepo(t), makeRepo(t)];
+  const registry = one.registry();
+  const fixture = (sql, ...values) => seed(registry, (tx) => tx.run(sql, ...values));
+  const [human, main, run] = [{}, { session: 'S1' }, { session: 'S2' }];
+  const from = (folder, ...args) => {
+    const before = process.cwd();
+    process.chdir(folder);
+    try { return repoFor(registry, ...args).label; } finally { process.chdir(before); }
+  };
+  assert.throws(() => from(one.repo, human), refused('unknown-repository'));
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'one')", one.repo);
+  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', ?, 'orchestrator')", one.repo);
+  assert.deepEqual([from('/', human), from('/', main)], ['one', 'one']);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'two')", two.repo);
+  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S2', 'HELLO', ?, 'run')", two.repo);
+  assert.deepEqual([from(one.repo, run), from(two.repo, human)], ['two', 'two']);
+  assert.deepEqual([from('/', human, 'one'), from('/', main, two.repo)], ['one', 'two']);
+  const which = says('which-repository', 'say which one, with --repo <name>: one, two');
+  assert.throws(() => from('/', human), which);
+  assert.throws(() => from(one.repo, main), which, 'neither its folder nor its own repository');
+  assert.throws(() => from(one.repo, human, 'web'),
+    says('unknown-repository', 'no repository is named web: one, two. The human adds one: jorch repo add <path>'));
 });

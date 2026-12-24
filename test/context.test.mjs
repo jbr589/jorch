@@ -55,7 +55,7 @@ function setUp(t) {
   const made = makeRepo(t);
   const registry = made.registry();
   const write = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  write("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  write("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, listener, turn, turn_at, harness_id,
     permission_mode) VALUES (?, ?, ?, ?, 'active', 1, ?, ?, 0, ?, 'one', 'manual')`;
   const file = (address, conversation = 'one') => join(made.root, `${address}-${conversation}.jsonl`);

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { DELIVERY_DELAY, VERSION } from '../src/config.mjs';
 import { forget, identity } from '../src/hold.mjs';
-import { guard, inForce, obstructed, owes } from '../src/instruction.mjs';
+import { guard, holding, inForce, obstructed, owes } from '../src/instruction.mjs';
 import { evaluate } from '../src/pending.mjs';
 import { pendingFor } from '../src/request.mjs';
 import { ACTS, TOOL } from '../src/registry.mjs';
@@ -32,7 +32,7 @@ function setUp(t) {
   const made = makeRepo(t, { 'p.md': planText(), 'q.md': planText('other'), 'r.md': planText('idle') });
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode,
     started_by) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, 'manual', 'S1')`;
   const rows = [['S1', 'orchestrator'], ['S2', 'run'], ['S3', 'run'], ['S4', 'talk'], ['S5', 'talk', 'closed']];
@@ -86,7 +86,7 @@ const CELLS = {
   [`start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit Stop
     StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found integration-refused
     report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver request answer
-    request-withdraw request-lapse note stopping takeover give-up given-up`]: [],
+    request-withdraw request-lapse note stopping takeover give-up given-up repo`]: [],
 };
 const cells = new Map(Object.entries(CELLS).flatMap(([acts, values]) => acts.split(/\s+/).map((act) => [act, values])));
 
@@ -137,6 +137,27 @@ test('the actor or what it touches is in the scope; MAIN and what the human star
   assert.equal(code('S4', 'claim', { session: 'S4' }), 'instructed');
   fixture("UPDATE session SET started_by = 'H' WHERE address = 'S4'");
   assert.equal(code('S4', 'claim', { session: 'S4' }), null, 'a talk that the human opens');
+});
+
+test('on one repository, what MAIN does counts by its target alone, wherever it runs; a session at work keeps its own', (t) => {
+  const { registry, fixture, repo } = setUp(t);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  const code = (session, act, target) => obstructed(registry, { session, attempt: 1 }, act, target)?.[0] ?? null;
+  confirm(registry, { scope: 'repo', targets: [repo] });
+  assert.equal(code('S1', 'launch', { repo: '/web', plan: 9 }), 'unacknowledged', 'it is in the scope all the same');
+  fixture("INSERT INTO acknowledgement (instruction, session, acknowledged_at) VALUES (1, 'S1', 1)");
+  for (const act of ['launch', 'talk', 'idea']) {
+    assert.equal(code('S1', act, { repo: '/web' }), null, `${act} elsewhere`);
+    assert.equal(code('S1', act, { repo }), 'instructed', `${act} there`);
+  }
+  assert.equal(code('S1', 'idea'), 'instructed', 'without a target, where it runs');
+  assert.equal(holding(registry, { repo: '/web', id: 9 }), undefined);
+  assert.equal(holding(registry, { repo, id: 3 }).id, 1);
+  assert.equal(code('S4', 'idea', { repo: '/web' }), 'instructed', 'a session at work, by where it is');
+  fixture("UPDATE session SET repo = '/web' WHERE address = 'S1'");
+  assert.equal(code('S1', 'launch', { repo, plan: 3 }), 'instructed', 'from another repository');
+  assert.equal(code('S1', 'resume', { session: 'S2' }), 'instructed');
+  assert.deepEqual(owes(registry, 'S1'), []);
 });
 
 test('a refusal leaves nothing but that it happened; the human is reminded in one line', async (t) => {
@@ -196,6 +217,31 @@ test('the gate confirms what the human has said, and states what it applies to a
   const payload = { tool_input: { questions }, tool_response: { questions, answers } };
   assert.throws(() => answer(registry, { session: 'S1', attempt: 1 }, payload), { code: 'instruction-over' });
   assert.match(items('S1', 'gate-lapsed').concat(items('S0', 'gate-lapsed'))[0].text, /ask it again with jorch instruct$/);
+});
+
+test('with several repositories, an instruction names its own one and its plans in full, and guesses neither', async (t) => {
+  const { O, K, fixture, says, file, decide, rows, items, repo, root } = setUp(t);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  fixture("INSERT INTO plan (repo, name, path) VALUES ('/web', 'hello', 'p.md')");
+  fixture("UPDATE session SET repo = '/web' WHERE address = 'S3'");
+  says(WORDS);
+  const written = (more) => file({ words: WORDS, blocks: 'launch', ...more });
+  refused(await O('instruct', '--file', written({ scope: 'repo' })), 'which-repository',
+    /: say which one, with the field "repo" of the file: repo, web$/m);
+  refused(await O('instruct', '--file', written({ scope: 'repo', repo: 'api' })), 'unknown-repository', /: repo, web\. /);
+  refused(await O('instruct', '--file', written({ scope: ['idle', 'hello'] })), 'ambiguous-plan', /repo:hello, web:hello$/m);
+  assert.match(await decide('Confirm it (Recommended)', '--file', written({ scope: 'repo', repo: 'web' })),
+    /^Applies to every session of web\. Blocks every start/m);
+  assert.match(await decide('Confirm it (Recommended)', '--file', written({ scope: ['web:hello', 'idle'] })),
+    /^Applies to the plans web:hello, repo:idle\. /m);
+  assert.deepEqual(rows().map(({ scope, targets }) => [scope, targets]), [['repo', '["/web"]'], ['plans', '[4,3]']]);
+  assert.deepEqual(['S1', 'S2', 'S3', 'S4'].map((address) => items(address, 'instruction').length), [0, 0, 1, 0]);
+  assert.match(items('S3', 'instruction')[0].text, /\nApplies to every session of web\. /);
+  // A session at work has its own one.
+  fixture("INSERT INTO transcript VALUES ('S4', 'b', ?)", join(root, 'S1.jsonl'));
+  assert.match(JSON.parse(ok(await K('instruct', '--file', written({ scope: 'repo' }))).stdout).questions[0].question,
+    /^Applies to every session of repo\. /m);
+  assert.notEqual(repo, '/web');
 });
 
 test('the item is owed until acknowledged; a done report waits for it', async (t) => {
@@ -308,7 +354,9 @@ test('the status shows what is in force, and MAIN starts and the human opens a t
   const registry = project.registry();
   for (const blocks of ['all', 'none']) confirm(registry, { blocks });
   assert.match(ok(await project.H('status')).stdout, /^instruction I1 \(blocks all, scope all\): "nothing starts tonight"$/m);
-  assert.equal(JSON.parse(ok(await project.H('status', '--json')).stdout).instructions.length, 2);
+  confirm(registry, { scope: 'repo', targets: [project.repo], blocks: 'none' });
+  assert.match(ok(await project.H('status')).stdout, /^instruction I3 \(blocks none, scope repo\): "nothing starts tonight"$/m);
+  assert.equal(JSON.parse(ok(await project.H('status', '--json')).stdout).instructions.length, 3);
   const talk = ok(await project.H('talk', 'CHAT'));
   assert.match(talk.stderr, /^reminder: instruction I1 blocks every act/m);
   ok(await project.H('start', project.repo, '--permission-mode', 'manual', '--replace'));

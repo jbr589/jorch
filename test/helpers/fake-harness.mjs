@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv, refuse, stateDir } from '../../src/config.mjs';
+import { cleanEnv, loadAdapters, refuse, stateDir } from '../../src/config.mjs';
 import { checkKey, checkMode, keyRivals, launchArgs } from '../../src/harness/claude-code.mjs';
 import { groupName } from '../../src/runner/scope.mjs';
 import { launchFile, outDir } from '../../src/runner/tmux.mjs';
@@ -21,7 +21,7 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 // ---- The interface of src/adapters.mjs ----
 
 export {
-  answeredBy, callerConversation, contextSize, dialogWaits, fingerprint, humanSaid, isRules, whoWrote,
+  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, humanSaid, isRules, whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
@@ -31,17 +31,23 @@ export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
   if (keyFile) [checkKey(keyFile), ...keyRivals(repo)].filter(Boolean).forEach((text) => warn(text));
   const { preflight: code } = options(stateDir());
   if (code) refuse(code, 'the test said so');
+  // As the real one: a folder that is gone is not one that somebody has approved.
+  if (!existsSync(repo) || !isTrusted(repo)) refuse('not-trusted', `run claude once in ${repo} and accept its trust question`);
 }
 
-export function open(registry, session, { cwd, prompt }) {
+export function open(registry, session, { cwd, prompt, level }) {
   const group = { FAKE_GROUP: `${groupName(registry, session)}@${registry.dir}` };
-  const command = [options(registry.dir).command ?? process.execPath, SELF, 'harness', session.harness_id ?? '', prompt];
-  launchArgs(session, outDir(registry, session.address), prompt); // for the settings file alone, which a test reads
+  // Not run, but read by a test, with the files that it names.
+  const real = JSON.stringify(launchArgs(session, outDir(registry, session.address), prompt, level).slice(0, -1));
+  const command = [options(registry.dir).command ?? process.execPath, SELF, 'harness', session.harness_id ?? '', prompt, real];
   const file = launchFile(registry, session, { cwd, command, env: group });
   const args = [SELF, 'window', file, registry.dir];
   spawn(process.execPath, args, { cwd: '/', detached: true, stdio: 'ignore', env: cleanEnv(group) }).unref();
   return 'no window to look at';
 }
+
+// Every folder is approved, but those of the option `untrusted`.
+export const isTrusted = (repo) => !options(stateDir()).untrusted?.includes(repo);
 
 export { takeFailure } from '../../src/runner/tmux.mjs';
 
@@ -91,6 +97,14 @@ function options(state) {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 }
 
+// For a test that calls jorch in its own process, or a command without `useFake`: nobody has approved the folders of the tests in the
+// harness of this machine, and all of them are in this one. Returns the variable that its commands need.
+export async function approveAll() {
+  process.env.JORCH_ADAPTERS = SELF;
+  await loadAdapters();
+  return { JORCH_ADAPTERS: SELF };
+}
+
 // `state`: the state folder of `makeRepo`. Everything it started is killed at the end of the test.
 export function useFake(t, state) {
   const dir = join(state, 'fake');
@@ -102,7 +116,8 @@ export function useFake(t, state) {
     // Replaces the options, read when they are needed; `set({})` goes back to a harness that starts at once.
     // `claimDelay` (ms) or `hold` (until it is no longer set): before the window claims. `startDelay` (ms): before the harness
     // reports its start. `start`: `silent` never reports it, `die` ends at once. `preflight`: the code of a refusal.
-    // `stuck`: the address whose group does not stop. `command`: what the window runs in the place of node.
+    // `stuck`: the address whose group does not stop. `command`: what the window runs in the place of node. `untrusted`: the
+    // folders that are not approved.
     // Renamed into place: a window that waits reads the file all the time, and would die on one half written.
     set(values) {
       writeFileSync(join(dir, 'options.new'), JSON.stringify(values));
@@ -111,7 +126,8 @@ export function useFake(t, state) {
     // From now on, the harness of each session starts a `wait` as the background hook does; `timeout`, in seconds, is the one of
     // the hook: it is given to `wait`, and the harness kills it then. Without this call, no hook starts any.
     listen: (timeout = 86_400) => writeFileSync(join(dir, 'listen'), String(timeout)),
-    // Every harness that ever ran, in order: { address, attempt, pid, cwd, resumed, id, prompt }.
+    // Every harness that ever ran, in order: { address, attempt, pid, cwd, resumed, id, prompt, args }, whose `args` is
+    // the command of the real one, without its prompt.
     runs() {
       const file = join(dir, 'runs.jsonl');
       return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
@@ -301,13 +317,14 @@ const ACTS = {
   die: async () => process.exit(1),
 };
 
-async function harness(known, prompt) {
+async function harness(known, prompt, args) {
   const { JORCH_STATE_DIR: state, JORCH_SESSION: address, JORCH_ATTEMPT: attempt } = process.env;
   const { start = 'report', startDelay = 0 } = options(state);
   converse(known || randomUUID());
   process.on('SIGTERM', stopped);
   Object.assign(me, { prompt, resumed: known !== '' });
-  const run = { address, attempt: Number(attempt), pid: process.pid, cwd: process.cwd(), resumed: me.resumed, id: me.id, prompt };
+  const own = { address, attempt: Number(attempt), pid: process.pid, cwd: process.cwd() };
+  const run = { ...own, resumed: me.resumed, id: me.id, prompt, args: JSON.parse(args) };
   appendFileSync(join(state, 'fake', 'runs.jsonl'), `${JSON.stringify(run)}\n`);
   if (start === 'die') process.exit(1);
   await pause(startDelay);

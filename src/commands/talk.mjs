@@ -2,12 +2,14 @@
 import { startSession } from '../launch.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
-export const usage = 'jorch talk <NAME> [need] [--repo <path>] [--permission-mode <mode>]';
-export const options = { repo: { type: 'string' }, 'permission-mode': { type: 'string' } };
+export const usage = `jorch talk <NAME> [need] [--repo <name>] [--permission-mode <mode>]
+  [--tier <tier>] [--effort <effort>]`;
+export const options = Object.fromEntries(
+  ['repo', 'permission-mode', 'tier', 'effort'].map((name) => [name, { type: 'string' }]));
 export const named = ([name, need]) => /^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(name ?? '') && need?.trim() !== '';
 export const valid = (words) => words.length < 3 && named(words);
-export const starts = (act, type) => async ([name, need], { repo: path, 'permission-mode': mode }) => {
-  const { session, look } = await startSession(openRegistry(), caller(), act, { type, name, need: need?.trim(), path, mode });
+export const starts = (act, type) => async ([name, need], { 'permission-mode': mode, ...asked }) => {
+  const { session, look } = await startSession(openRegistry(), caller(), act, { type, name, need: need?.trim(), mode, ...asked });
   return `${session.address} is a ${type}. See it with: ${look}`;
 };
 export const run = starts('talk', 'talk');

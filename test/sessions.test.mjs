@@ -1,6 +1,6 @@
 // Talks and framings: a session with a worktree and no run, started by the human or on the go of a need.
 import { PROJECT } from './helpers/repo.mjs';
-import { KEPT, NOTHING, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
+import { KEPT, NOTHING, addWeb, begun, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
@@ -83,6 +83,19 @@ test('the go of a need starts one session, even after its orchestrator was repla
   assert.match(ok(await H('gate', 'withdraw', 'G1')).stdout, /S3 runs on it/);
 });
 
+test('a framing whose go was given in one repository works there, though the orchestrator that launches it runs in another', async (t) => {
+  const project = await startProject(t, LANDS);
+  const { H, git, repo } = project;
+  const web = await addWeb(t, project, LANDS); // documents in both: only the repository tells them apart
+  await project.gate(project.O, YES, 'go', '--type', 'framing', '--need', NEED, '--repo', 'repo');
+  ok(await H('start', web.repo, '--permission-mode', 'auto', '--replace'));
+  assert.match(ok(await project.harness('S2').jorch('launch', '--gate', '1')).stdout, /^S3 is a framing/);
+  assert.equal((await project.session('S3')).repo, repo);
+  assert.equal(git('rev-parse', 'S3'), git('rev-parse', 'dev'));
+  assert.equal(web.git('branch', '--list', 'S3'), '');
+  assert.match(project.startedIn('S3')[0].prompt, /, made from the trunk dev of repo: write nowhere else\.$/m);
+});
+
 test('a start killed after its reservation is cleared by the next start, or by status', async (t) => {
   const project = await startProject(t, LANDS);
   const { H, fake } = project;
@@ -160,6 +173,7 @@ test('a conversation of a session, resumed by hand, cannot act', async (t) => {
   const former = await by('S2');
   await S.clear();
   assert.notDeepEqual(await by('S2'), former);
+  await begun(project);
   const before = (await project.rows()).length;
   refused(await H('abandon', 'S2', former), 'resumed-by-hand', /jorch resume S2/);
   refused(await H('talk', 'MORE', await by('S2')), 'resumed-by-hand');

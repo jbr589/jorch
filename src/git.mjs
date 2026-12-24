@@ -154,9 +154,14 @@ export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
   // what these branches hold; if it is older than the worktree, since nothing that the session has made is.
   const alone = ['--git-dir=.', '--work-tree=.', 'rev-list'];
   const lost = whole && entry ? lostRepositories(repo, path, trees) : [];
-  // Written once, at its creation. A removal that was stopped may have deleted it: nothing is older than 0, while -1 would be no limit.
-  const madeAt = () => Math.floor(statSync(join(keptFolders(repo, path)[0], 'commondir')).mtimeMs / 1000);
-  const old = `--min-age=${lost.length && tryOr(() => madeAt() - 1, 0)}`;
+  // Two marks of its creation: a file written once, which a copy of the repository dates again, and the first line of its log, which git
+  // drops with age, down to an empty log: the file alone then. The earlier one. When one is gone, as after a stopped removal, nothing is
+  // older than 0; -1 would be no limit.
+  const madeAt = (kept) => {
+    const [, logged = Infinity] = /^(?:[^\t\n]*> (\d+) |$)/.exec(readFileSync(join(kept, 'logs/HEAD'), 'utf8'));
+    return Math.min(statSync(join(kept, 'commondir')).mtimeMs / 1000, logged);
+  };
+  const old = `--min-age=${lost.length && tryOr(() => Math.floor(madeAt(keptFolders(repo, path)[0])) - 1, 0)}`;
   for (const dir of lost) {
     const names = existsSync(join(dir, 'shallow')) ? ['--all', '--reflog'] : ['--tags'];
     const known = list(dir, [...alone, '--no-walk', ...names, old], '\n').map((id) => `^${id}\n`).join('');

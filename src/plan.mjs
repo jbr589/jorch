@@ -1,6 +1,8 @@
 // The size-S plan file, as docs/plan-format.md describes it: what this version runs, and a refusal for everything else.
 import { relative, resolve } from 'node:path';
 import { git, isList, orRefuse, refuse, runGit, tryOr } from './config.mjs';
+import { modelOf } from './policy.mjs';
+import { checkTrunk, isOpen, refOf, split } from './repo.mjs';
 
 // What is accepted for each key that a later version will open further, and the refusal of the others.
 const PROFILE = {
@@ -27,8 +29,9 @@ function pairs(text, pattern, where) {
 // `- key: value`, which may go on over indented lines.
 const items = (text, where) => pairs(text.replace(/\n {2,}(?=\S)/g, ' '), /^- ([a-zA-Z0-9]+):(?: (.*))?$/, where);
 
-function exactly(found, keys, where) {
-  for (const key of Object.keys(found)) if (!keys.includes(key)) refuse('plan-key', `${where}: unknown key ${key}`);
+function exactly(found, keys, where, optional = []) {
+  const known = [...keys, ...optional];
+  for (const key of Object.keys(found)) if (!known.includes(key)) refuse('plan-key', `${where}: unknown key ${key}`);
   for (const key of keys) if (!Object.hasOwn(found, key)) bad(`${where}: ${key} is missing`);
 }
 
@@ -70,12 +73,13 @@ function parse(text) {
   const [fields] = task.split(/\n\s*\n/, 1);
   const prompt = task.slice(fields.length).trim();
   const given = items(fields, 'task');
-  exactly(given, ['role', 'scope', 'criterion'], 'task');
-  const { role, scope, criterion } = given;
+  exactly(given, ['role', 'scope', 'criterion'], 'task', ['tier', 'effort']);
+  const { role, scope, criterion, ...level } = given;
   if (!ROLES.includes(role)) bad(`task: role must be one of ${ROLES.join(', ')}`);
+  modelOf({ effort: level.effort }); // whether its tier has a model is asked at the go and at each start: the policy changes
   if (!prompt) bad('task: the prompt is missing, after an empty line');
   const texts = { role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
-  return { id: header.id, requires, acceptance: header.acceptance === 'yes', dod, ...texts };
+  return { id: header.id, requires, acceptance: header.acceptance === 'yes', dod, ...texts, ...level };
 }
 
 // The revision of a plan is the blob of its file on the trunk; null when the trunk has no such file.
@@ -86,21 +90,52 @@ export const revisionOf = (repo, trunk, path) =>
 export const planAt = (repo, revision) =>
   parse(orRefuse('no-plan', `cannot read the plan ${revision}`, () => git(repo, ['cat-file', 'blob', revision])));
 
-// The plan as the trunk has it now, refused if it is outside the profile.
-export function readPlan(repo, trunk, file) {
+// The level at which the work of a plan is written, `text` being what it says at this revision: each field is the one of `go`, a
+// gate, else the one of the text, never the one of a former go. The go that counts is the last one given on this revision; once
+// withdrawn, it takes its level with it.
+const LAST = `SELECT tier, effort FROM gate JOIN plan ON plan.id = plan WHERE type = 'go' AND decision = 'go' AND plan.state <> 'no go'
+  AND plan = ? AND gate.revision = ? ORDER BY decided_at DESC, gate.id DESC`;
+export const levelOf = (tx, { id, revision }, { role, tier, effort }, go = tx.get(LAST, id, revision)) =>
+  ({ role, tier: go?.tier ?? tier ?? null, effort: go?.effort ?? effort ?? null });
+
+// The plan as the trunk has it now, refused if it is outside the profile. `shown`: how a refusal names its file.
+export function readPlan(repo, trunk, file, shown = (path) => path) {
   const path = relative(repo, resolve(repo, file));
   if (path.startsWith('..')) refuse('no-plan', `${file} is outside ${repo}`);
-  const revision = revisionOf(repo, trunk, path) ?? refuse('no-plan', `there is no ${path} on ${trunk}`);
+  const revision = revisionOf(repo, trunk, path) ?? refuse('no-plan', `there is no ${shown(path)} on ${trunk}`);
   return { path, revision, ...planAt(repo, revision) };
 }
 
-// The row of a plan that has already been submitted to a go, by its id or by the path of its file. When several repositories
-// have one, it is the one of the last orchestrator.
-export function findPlan(tx, name) {
-  const found = tx.all('SELECT * FROM plan WHERE name = ? OR path = ?', name, name);
-  const last = tx.get('SELECT repo FROM lease JOIN session ON address = session ORDER BY id DESC')?.repo;
-  const here = found.filter(({ repo }) => repo === last);
-  const [plan, other] = here.length ? here : found;
-  if (other) refuse('ambiguous-plan', `${name} is a plan in ${plan.repo} and in ${other.repo}`);
-  return plan ?? refuse('unknown-plan', `no go was ever asked for ${name}`);
+// The row of the repository whose trunk has the file of a go, and this `file` in it: the one that the word names, else the only one
+// known, else the only one that has it. One that cannot be read may have it too: as long as work is open there, it is not guessed.
+export function locate(tx, word) {
+  const { repo: named, name, unknown } = split(tx, word);
+  const known = named ? [named] : tx.all('SELECT * FROM repo ORDER BY label');
+  if (known.length === 1 && !unknown) {
+    checkTrunk(known[0]);
+    return { ...known[0], file: name };
+  }
+  const at = (row) => ({ ...row, file: relative(row.path, resolve(row.path, name)) });
+  const inside = known.map(at).filter(({ file }) => !file.startsWith('..'));
+  const lost = inside.filter((row) => !tryOr(() => (checkTrunk(row), true), false));
+  const found = inside.filter((row) => !lost.includes(row) && revisionOf(row.path, row.trunk, row.file));
+  const full = (rows) => rows.map(({ label, file }) => `${label}:${file}`);
+  if (found.length > 1) refuse('ambiguous-plan', `${word} is on several trunks: give one of ${full(found).join(', ')}`);
+  const hidden = lost.find(({ path }) => isOpen(tx, path));
+  if (hidden) {
+    const say = `write which one you mean: ${full([...found, hidden]).join(', ')}`;
+    refuse('which-repository', `${hidden.label} cannot be read and may have ${word} too: ${say}`);
+  }
+  const all = known.map(({ label }) => label).join(', ');
+  return found[0] ?? refuse('no-plan', `no trunk that can be read has ${word}, among those of ${all}${unknown}`);
+}
+
+// The row of a plan that has already been submitted to a go, by its id or by the path of its file, with or without its repository.
+// When several repositories have one, none is guessed. `none`: what to do without any.
+export function findPlan(tx, word, none = (unknown) => refuse('unknown-plan', `no go was ever asked for ${word}${unknown}`)) {
+  const { repo, name, unknown } = split(tx, word);
+  const found = tx.all('SELECT * FROM plan WHERE (name = ?1 OR path = ?1) AND repo = ifnull(?2, repo)', name, repo?.path ?? null);
+  const full = found.map((plan) => refOf(tx, plan)).join(', ');
+  if (found.length > 1) refuse('ambiguous-plan', `${word} is the name of several plans: give one of ${full}`);
+  return found[0] ?? none(unknown);
 }

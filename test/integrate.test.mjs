@@ -8,7 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
 import { ask, answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
-import { ends } from './helpers/e2e.mjs';
+import { ends, startProject, planText as wholePlan } from './helpers/e2e.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
@@ -56,7 +56,7 @@ function setUp(t, files = {}, criterion) {
   mkdirSync(join(state, 'worktrees'));
   const path = join(realpathSync(state), 'worktrees', 'S1');
   createWorktree(repo, { path, branch: 'S1', base });
-  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
   fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", repo, revision);
   fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S1', 'HELLO', ?, 'run', 'active', 1)", repo);
   fixture("INSERT INTO run (plan, session, revision, version) VALUES (1, 'S1', ?, '0.0.0')", revision);
@@ -1281,4 +1281,55 @@ test('a yes about another plan, or another text of this one, is not the yes of t
     made.fixture(`UPDATE gate SET ${column} = ?`, own);
   }
   ok(await made.integrate());
+});
+
+// ---- Several repositories ----
+
+test('each merge is made on the trunk of its repository, prepared and tested by its own jorch.json', async (t) => {
+  const project = await startProject(t);
+  const web = makeRepo(t, { 'p.md': wholePlan() });
+  web.git('branch', '-m', 'dev', 'next');
+  const log = join(project.root, 'log');
+  const says = (words, then = '') => ['sh', '-c', `echo ${words} >> ${log}${then}`, 'sh'];
+  const own = (name) => JSON.stringify({ ...PROJECT, prepare: says(`${name} prepared`),
+    test: { ...PROJECT.test, command: says(`${name} tested`, '; exec node --test --test-reporter=junit "$@"') } });
+  project.commitOnTrunk({ 'jorch.json': own('repo') });
+  web.git('checkout', '-q', 'next');
+  writeFileSync(join(web.repo, 'jorch.json'), own('web'));
+  web.git('commit', '-q', '-a', '-m', 'its own rules');
+  web.git('checkout', '-q', '--detach');
+  ok(await project.H('repo', 'add', web.repo, '--name', 'web', '--trunk', 'next'));
+  for (const file of ['repo:p.md', 'web:p.md']) await project.go(file);
+  for (const name of ['repo:hello', 'web:hello']) ok(await project.O.jorch('launch', name));
+  const played = () => { const lines = readFileSync(log, 'utf8'); rmSync(log); return new Set(lines.trim().split('\n')); };
+  for (const [address, name, git, trunk] of [['S3', 'web', web.git, 'next'], ['S2', 'repo', project.git, 'dev']]) {
+    const before = git('rev-parse', trunk);
+    await project.finish(address);
+    assert.deepEqual(played(), new Set([`${name} prepared`, `${name} tested`]));
+    assert.equal(git('rev-parse', `${trunk}^1`), before);
+    assert.equal(git('rev-parse', `${trunk}^2`), git('rev-parse', address));
+  }
+  assert.equal(web.git('branch', '--list', 'dev'), '');
+  assert.deepEqual((await project.rows('plan')).map(({ state }) => state), ['done', 'done']);
+});
+
+test('with several repositories, what a merge refuses names the plan and the project file with theirs', async (t) => {
+  const made = framing(t, {}, null);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  made.ready({ 'docs/new.md': 'x\n' });
+  const says = async (words, env) => assert.match((await made.integrate(env)).stderr, words);
+  await says(/^refused: no-documents: jorch\.json of repo has no documents key: /);
+  made.commit({ 'jorch.json': project({ documents: DOCUMENTS }) });
+  made.ready({ 'code.js': '2\n' });
+  await says(/^refused: not-a-document: code\.js matches no pattern of documents in jorch\.json of repo$/m);
+  made.ready({ 'code.js': '1\n', 'p.md': 'x\n' });
+  await says(/^refused: plan-held: p\.md is the plan repo:hello, which is running: /);
+  made.fixture("UPDATE plan SET state = 'no go'");
+  await says(/^refused: no-go: plan repo:hello has no go: it is no go$/m, { JORCH_SESSION: 'S1' });
+
+  const other = accepting(t);
+  other.fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  other.ready(WORK);
+  await notAccepted(other, /: plan repo:hello needs the yes of the human to this very commit, /);
+  assert.match(question(other).questions[0].question, /^Accept the work of plan repo:hello, commit /);
 });

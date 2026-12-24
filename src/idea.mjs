@@ -2,7 +2,7 @@
 // The ideas are listed and read on the trunk, and the human sets several aside by one commit.
 import { refuse, shellQuote } from './config.mjs';
 import { addFile, blobs, commitOf, land, list } from './git.mjs';
-import { lastHolder } from './launch.mjs';
+import { checkTrunk, labelOf, repoFor } from './repo.mjs';
 import { textIn } from './secrets.mjs';
 
 const FOLDER = 'docs/ideas';
@@ -18,18 +18,15 @@ const shown = (text) => text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '\uFFFD');
 // A name of the list is typed again after `--drop`.
 const typed = (name) => (/^[\p{L}\d._/-]+$/u.test(name) ? name : shellQuote(name));
 
-// Of the repository of the session, or for the human, of the last orchestrator.
-function placeOf(registry, actor) {
-  const own = actor.session && registry.get('SELECT repo FROM session WHERE address = ?', actor.session);
-  const { repo } = own || lastHolder(registry);
-  return { repo, ...registry.get('SELECT trunk FROM repo WHERE path = ?', repo) };
+// Read again at each round: gone meanwhile, the repository or its trunk is refused.
+function tipOf(place) {
+  checkTrunk(place);
+  return commitOf(place.path, `refs/heads/${place.trunk}`);
 }
-const tipOf = ({ repo, trunk }) =>
-  commitOf(repo, `refs/heads/${trunk}`) ?? refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
 
 // Lands, under the act `act`, what `make` gives for the tip of the trunk: made again when it has moved. Returns the commit.
 function onTrunk(registry, actor, act, place, make) {
-  const { repo, trunk } = place;
+  const { path: repo, trunk } = place;
   for (let round = 1; ; round++) {
     const expected = tipOf(place);
     const { object, detail, ...change } = make(expected);
@@ -46,20 +43,21 @@ function onTrunk(registry, actor, act, place, make) {
   }
 }
 
-export function capture(registry, actor, title, file) {
+// `where`, here and below: the repository, by its name.
+export function capture(registry, actor, title, file, where) {
   const body = file ? `\n${textIn(file)}\n` : '';
   const [heading, source] = [title.trim().replace(/\s+/g, ' '), actor.session ? 'session' : 'human'];
   const text = `---\ntitle: ${heading}\nsource: ${source}\nstate: open\n---\n${body}`;
-  const place = placeOf(registry, actor);
+  const place = repoFor(registry, actor, where);
   const message = `Idea: ${heading}\n\nJorch-Idea: ${actor.session ?? actor.name}\n`;
   let path;
   const commit = onTrunk(registry, actor, 'idea', place, (expected) => {
-    const taken = new Set(list(place.repo, ['ls-tree', '--name-only', '-z', expected, `${FOLDER}/`]));
+    const taken = new Set(list(place.path, ['ls-tree', '--name-only', '-z', expected, `${FOLDER}/`]));
     path = `${FOLDER}/${slug(heading)}.md`;
     for (let n = 2; taken.has(path); n++) path = `${FOLDER}/${slug(heading)}-${n}.md`;
     return { path, text, message, object: path };
   });
-  return `${path} is on ${place.trunk} of ${place.repo}, commit ${commit}`;
+  return `${path} is on ${place.trunk} of ${place.path}, commit ${commit}`;
 }
 
 // The ideas at `commit`, by path: the files in `.md`, since an image beside one is none. `bytes`: one character for each byte of
@@ -88,41 +86,43 @@ function broughtAt(repo, commit) {
   return at;
 }
 
-export function listed(registry, actor, { all, json }) {
-  const place = placeOf(registry, actor);
+export function listed(registry, actor, { all, json, repo: where }) {
+  const place = repoFor(registry, actor, where);
   const tip = tipOf(place);
-  const at = broughtAt(place.repo, tip);
-  const ideas = ideasAt(place.repo, tip).filter(({ state }) => all || state === 'open')
+  const at = broughtAt(place.path, tip);
+  const ideas = ideasAt(place.path, tip).filter(({ state }) => all || state === 'open')
     .map(({ name, path, title, source, state }) => ({ name, title, source, state, at: at.get(path) }))
     .sort((one, other) => one.at - other.at);
   if (json) return JSON.stringify(ideas);
   const line = ({ name, title, source, state, at: time }) => [new Date(time).toLocaleDateString('sv'), typed(name),
     all && state, title, source === 'human' && 'by the human'].filter(Boolean).map(shown).join('  ');
-  return ideas.map(line).join('\n') || `no ${all ? '' : 'open '}idea on ${place.trunk} of ${place.repo}`;
+  return ideas.map(line).join('\n') || `no ${all ? '' : 'open '}idea on ${place.trunk} of ${place.path}`;
 }
 
 // Only ever looked for among the files of the folder: no path is made of it. A name of the list wins over the one of a file.
-function named(ideas, given, { repo, trunk }) {
+function named(tx, ideas, given, { path: repo, trunk }) {
+  const label = labelOf(tx, repo);
   const at = (path) => ideas.find((idea) => idea.path === path);
   return at(given) ?? ideas.find(({ name }) => name === given) ?? at(`${FOLDER}/${given}`)
-    ?? refuse('unknown-idea', `there is no idea ${given} on ${trunk} of ${repo}: jorch idea --list --all names them`);
+    ?? refuse('unknown-idea', `there is no idea ${given} on ${trunk} of ${repo}: \
+jorch idea --list --all${label ? ` --repo ${label}` : ''} names them`);
 }
 
-export function show(registry, actor, given) {
-  const place = placeOf(registry, actor);
-  const { bytes } = named(ideasAt(place.repo, tipOf(place)), given, place);
+export function show(registry, actor, given, where) {
+  const place = repoFor(registry, actor, where);
+  const { bytes } = named(registry, ideasAt(place.path, tipOf(place)), given, place);
   return utf8(bytes).replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
     .map((one) => one.split('\t').map(shown).join('\t')).join('\n');
 }
 
 // All or none, read on the commit that it starts from. Only the state of the head changes, not one other byte.
-export function drop(registry, actor, names) {
-  const place = placeOf(registry, actor);
+export function drop(registry, actor, names, where) {
+  const place = repoFor(registry, actor, where);
   let aside;
   const commit = onTrunk(registry, actor, 'idea-drop', place, (expected) => {
-    const ideas = ideasAt(place.repo, expected);
+    const ideas = ideasAt(place.path, expected);
     const chosen = new Set(names.map((given) => {
-      const idea = named(ideas, given, place);
+      const idea = named(registry, ideas, given, place);
       // A path that is not UTF-8 was read with loss: written back, it would add another file.
       const own = idea.source && !idea.path.includes('\uFFFD');
       if (!own) refuse('not-an-idea', `${idea.path} is not a file that jorch wrote: give the others, and change it by hand`);
@@ -136,5 +136,5 @@ export function drop(registry, actor, names) {
 Jorch-Idea: ${actor.session ?? actor.name}\n`;
     return { files, message, object: FOLDER, detail: { ideas: files.map(({ path }) => path) } };
   });
-  return `set aside on ${place.trunk} of ${place.repo}, commit ${commit}: ${aside.join(', ')}`;
+  return `set aside on ${place.trunk} of ${place.path}, commit ${commit}: ${aside.join(', ')}`;
 }

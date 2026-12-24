@@ -283,7 +283,7 @@ test('the go of a need under an instruction is not said to be ready; its end han
   assert.deepEqual(await advices(project), []);
 });
 
-test('an instruction given after the go of a need holds its notice back; another orchestrator that it does not reach is given the command',
+test('an instruction given after the go of a need holds its notice back, for an orchestrator started in another repository too',
   async (t) => {
     const project = await startProject(t);
     const { H, O } = project;
@@ -295,10 +295,15 @@ test('an instruction given after the go of a need holds its notice back; another
     ok(await O.jorch('ack', String((await items(project, 'S0', 'gate-decided'))[0].id)));
     assert.deepEqual(await advices(project), []);
 
+    // The need is of the first repository, which the instruction covers, wherever the orchestrator is.
     ok(await H('start', makeRepo(t).repo, '--permission-mode', 'manual', '--replace'));
-    const next = project.harness('S2');
-    assert.match(await handed(next) + project.startedIn('S2')[0].prompt, /gate-decided G1\n[^\n]+\nNext: run jorch launch --gate 1\n/);
+    const next = (project.O = project.harness('S2'));
+    refused(await next.jorch('launch', '--gate', '1'), 'instructed');
+    assert.deepEqual(await advices(project), []);
+    await project.instruct({ lift: 'I1' });
+    assert.match(await handed(next), /gate-decided G1 \(repo\)\n[^\n]+\nNext: run jorch launch --gate 1\n/);
     assert.match(ok(await next.jorch('launch', '--gate', '1')).stdout, /^S3 is a talk/);
+    assert.equal((await project.session('S3')).repo, project.repo);
   });
 
 test('the go of a need that a failed start has given back is told again once an instruction no longer holds it', async (t) => {
@@ -319,8 +324,8 @@ test('the go of a need that a failed start has given back is told again once an 
   assert.deepEqual(await advices(project), []);
 });
 
-// Who launches counts as much as what is launched: the plan is of the first repository, the orchestrator of the second one.
-test('an instruction on the repository of the orchestrator: the plan of another one is not said to be ready, until it is lifted',
+// What is launched counts, not where who launches runs: the plan is of the first repository, the orchestrator of the second one.
+test('an instruction on the repository of the orchestrator alone: the plan of another one is said to be ready, and starts',
   async (t) => {
     const project = await startProject(t);
     const { H } = project;
@@ -328,21 +333,18 @@ test('an instruction on the repository of the orchestrator: the plan of another 
     ok(await H('start', makeRepo(t).repo, '--permission-mode', 'manual', '--replace'));
     project.O = project.harness('S2');
     const { O } = project;
-    const plan = async () => /^plan hello has its go and waits: (.*)$/m.exec(ok(await H('status')).stdout)[1];
-    assert.equal(await plan(), 'jorch launch hello');
+    const plan = async () => /^plan repo:hello has its go and waits: (.*)$/m.exec(ok(await H('status')).stdout)[1];
+    assert.equal(await plan(), 'jorch launch repo:hello');
 
-    await project.instruct({ words: 'nothing starts tonight', scope: 'repo', blocks: 'launch' });
+    const { label } = (await project.rows('repo')).at(-1);
+    await project.instruct({ words: 'nothing starts tonight', scope: 'repo', repo: label, blocks: 'launch' });
+    // It is in the scope: it is given the instruction, and acknowledges it before anything else.
+    refused(await O.jorch('launch', 'hello'), 'unacknowledged', /jorch ack I1$/m);
     ok(await O.jorch('ack', 'I1'));
-    const held = 'instruction I1 blocks every start and resume of a session: "nothing starts tonight"';
-    refused(await O.jorch('launch', 'hello'), 'instructed', new RegExp(held));
-    assert.equal(await plan(), held);
+    assert.equal(await plan(), 'jorch launch repo:hello');
     const [go] = await items(project, 'S0', 'gate-decided');
-    assert.ok(go.text.endsWith(`\nNext: nothing to launch yet: ${held}. jorch tells when that changes: acknowledge this notice`), go.text);
-
-    await project.instruct({ lift: 'I1' });
-    assert.equal(await plan(), 'jorch launch hello');
-    assert.match(await handed(O), /instruction-over I1\n/);
-    assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs hello/);
+    assert.match(go.text, /\nNext: run jorch launch (repo:)?hello$/);
+    assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S3 runs repo:hello/);
   });
 
 // Scenario I and F6: the orchestrator stops with everything in its hands.

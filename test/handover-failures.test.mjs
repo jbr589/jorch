@@ -10,7 +10,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { Refusal } from '../src/config.mjs';
 import { isAlive } from '../src/hold.mjs';
 import { ACTS } from '../src/registry.mjs';
-import { ok, refused, startProject, until } from './helpers/e2e.mjs';
+import { begun, ok, refused, startProject, until } from './helpers/e2e.mjs';
 
 const GO = 'Give the go (Recommended)';
 const ID = (address, attempt) => ({ JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) });
@@ -208,6 +208,7 @@ test('a replacement or a resume killed at any point is ended by the same command
 test('a turn that never ends: given up at the deadline, not one millisecond before, and the outgoing session goes on', async (t) => {
   const project = await setUp(t);
   const { H, O, hand } = project;
+  await begun(project); // it says below that this turn runs
   ok(await hand());
   const [{ deadline }] = await project.rows('handover');
   const status = (now) => H('status', preload(CLOCK(now)));
@@ -451,7 +452,7 @@ const RIGHTS = [
   [EVENTS, '11 11'],
   ['claim sign listen', '11 01'],
   ['stopping takeover', '11 01'], // of the outgoing one, refused by the command: it relieves nobody
-  ['start talk frame withdraw abandon reopen idea-drop', '00 00'], // the human's
+  ['start talk frame withdraw abandon reopen repo idea-drop', '00 00'], // the human's
   [`launch resume handover integrate integrated idea task-start opening release released close removing removed abandoned ceiling
     gate-ask gate-answer task-check task-checked task-failed prepared merge-found integration-refused report ack decide handled
     observed interactive closure-needed deliver request answer request-withdraw request-lapse note give-up given-up`, '10 01'],

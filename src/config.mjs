@@ -79,7 +79,7 @@ export const HOLDS_LEASE = "lease.state IN ('active', 'handing-over')";
 
 // The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
 // session that was given an older one can no longer act.
-export const HOOKS = 5;
+export const HOOKS = 6;
 
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
@@ -109,18 +109,23 @@ export function runGit(target, args, expected = [0], input = '', extra = {}, enc
 export const git = (target, args, input, env) => runGit(target, args, [0], input, env).stdout.replace(/\n$/, '');
 
 // The harness, the window and the process group. Imported on demand: most verbs need none of them.
-export function loadAdapters() {
+export async function loadAdapters() {
   const file = process.env.JORCH_ADAPTERS;
-  return import(file ? pathToFileURL(resolve(file)).href : new URL('./adapters.mjs', import.meta.url).href);
+  const adapters = await import(file ? pathToFileURL(resolve(file)).href : new URL('./adapters.mjs', import.meta.url).href);
+  approved = adapters.isTrusted;
+  return adapters;
 }
+// Whether the harness may start in a folder without a question. Known once a command has loaded the adapters, and asked only by those
+// that have: the modules that the registry reaches cannot wait for them, nor can a transaction.
+let approved = () => true;
+export const isTrusted = (path) => approved(path);
 
 const isWords = (value) => Array.isArray(value) && value.every((word) => typeof word === 'string' && word !== '');
 export const isList = (value) => isWords(value) && value.length > 0;
 const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords, documents: isWords };
 
-// Read at a commit, never in a worktree: a run must not be able to change what judges it.
-export function readProject(repo, commit) {
-  const where = `jorch.json at ${commit}`;
+// Read at a commit, never in a worktree: a run must not be able to change what judges it. `where`: how a refusal names the file.
+export function readProject(repo, commit, where = `jorch.json at ${commit}`) {
   const read = () => git(repo, ['cat-file', 'blob', `${commit}:jorch.json`]);
   const text = orRefuse('no-project-file', `cannot read ${where}`, read);
   const project = orRefuse('bad-project-file', `${where} is not JSON`, () => JSON.parse(text));

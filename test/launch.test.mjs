@@ -1,7 +1,7 @@
-import { makeRepo, run, seed } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -12,8 +12,10 @@ import { identity, isAlive, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';
 import { TOOL } from '../src/registry.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
+import { MODELS, PLUGIN, addWeb, planText as leveled, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
+const GO = 'Give the go (Recommended)';
 const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
 const src = (name) => new URL(`../src/${name}`, import.meta.url).href;
 const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
@@ -70,7 +72,7 @@ function setUp(t, files = { 'p.md': planText() }) {
     const sql = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, ?, ?, ?, 'queued')";
     fixture(sql, made.repo, name, path, made.git('rev-parse', `dev:${path}`));
   };
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
     VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
   fixture(main, made.repo, identity());
@@ -140,7 +142,7 @@ test('the whole way by the commands: start, go, launch by the orchestrator', asy
     {
       ...{ address: 'S2', name: 'HELLO', repo, type: 'run', state: 'active', attempt: 1, holder: null, deadline: null },
       ...{ permission_mode: 'manual', interactive: 0, turn: 1, background: null, hooks: HOOKS },
-      ...{ need: null, kept: null, noted: null, key_file: null },
+      ...{ need: null, kept: null, noted: null, key_file: null, tier: null, effort: null },
       ...{ gate: null, started_by: 'S1', listener: null, deaf_since: null, dialog: null, closed_at: null },
     },
   );
@@ -858,6 +860,79 @@ test('a run takes the permission mode of the last orchestrator', async (t) => {
   assert.equal(project.session('S3').permission_mode, 'plan');
 });
 
+test('what the orchestrator starts has its own permission mode, whichever repository it is in', async (t) => {
+  const project = await startProject(t);
+  const { H, repo, rows } = project;
+  const web = await addWeb(t, project);
+  // Another one led `web` before, in another mode.
+  ok(await H('start', web.repo, '--permission-mode', 'plan', '--replace'));
+  ok(await H('start', repo, '--permission-mode', 'acceptEdits', '--replace'));
+  const O = project.harness('S3');
+  await project.gate(O, GO, 'go', 'web:p.md');
+  assert.match(ok(await O.jorch('launch', 'web:hello')).stdout, /^S4 runs web:hello/);
+  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'x', '--repo', 'web');
+  ok(await O.jorch('launch', '--gate', '2'));
+  ok(await H('talk', 'CHAT', '--repo', 'web'));
+  const modes = (await rows('session')).slice(3).map(({ address, repo: at, permission_mode: mode }) => [address, at, mode]);
+  assert.deepEqual(modes, ['S4', 'S5', 'S6'].map((address) => [address, web.repo, 'acceptEdits']));
+});
+
+test('a repository where no orchestrator was ever started: its plans, its talks and its framings start there', async (t) => {
+  const project = await startProject(t, { 'p.md': planText() });
+  const { H, O, root, fake, repo } = project;
+  const web = makeRepo(t, { 'jorch.json': JSON.stringify({ ...PROJECT, documents: ['**/*.md'] }) });
+  web.git('branch', '-m', 'dev', 'next');
+  ok(await H('repo', 'add', web.repo, '--name', 'web', '--trunk', 'next'));
+  // As the human, from a folder.
+  const from = (cwd, ...args) => project.jorch(args, { cwd, env: fake.env });
+  refused(await from(root, 'talk', 'CHAT'), 'which-repository', /say which one, with --repo <name>: repo, web$/m);
+  refused(await from(root, 'talk', 'CHAT', '--repo', 'api'), 'unknown-repository', /no repository is named api: repo, web\./);
+  ok(await from(web.repo, 'talk', 'CHAT'));
+  ok(await from(root, 'frame', 'IDEA', 'a need', '--repo', 'web'));
+  ok(await from(root, 'talk', 'HERE', '--repo', 'repo'));
+  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'speak', '--repo', 'web');
+  ok(await O.jorch('launch', '--gate', '1'));
+  const sessions = (await project.rows('session')).slice(1).map(({ address, repo: at }) => [address, at]);
+  assert.deepEqual(sessions, [['S2', web.repo], ['S3', web.repo], ['S4', repo], ['S5', web.repo]]);
+  for (const address of ['S2', 'S3', 'S5']) {
+    assert.equal(web.git('rev-parse', address), web.git('rev-parse', 'next'));
+    const [{ prompt }] = project.startedIn(address);
+    assert.match(prompt, new RegExp(`, on the branch ${address}, made from the trunk next of web: write nowhere else\\.$`, 'm'));
+  }
+  assert.match(project.startedIn('S4')[0].prompt, /, made from the trunk dev of repo: write nowhere else\.$/m);
+  assert.equal(project.git('branch', '--list', 'S2', 'S3', 'S5'), '');
+  // A framing needs documents there, whatever the other one has.
+  refused(await from(repo, 'frame', 'IDEA', 'a need'), 'no-documents', /: jorch\.json of repo has no documents$/m);
+});
+
+test('the first message of the orchestrator gives every repository, and its folder as the place where it runs', async (t) => {
+  const project = await startProject(t);
+  const [{ prompt }] = project.startedIn('S1');
+  assert.equal(prompt, `You are session S1 of jorch, named MAIN: the orchestrator of every repository that jorch repo list gives. \
+${project.repo}, whose trunk is dev, is only where you run.
+You only read this checkout, you never write in it.
+Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`);
+  await project.O.die();
+  ok(await project.H('resume', 'S1'));
+  const again = project.startedIn('S1')[1].prompt.split('\n')[0];
+  assert.equal(again, prompt.split('\n')[0].replace('named MAIN:', 'named MAIN, resumed:'));
+});
+
+test('a bare name that two repositories have starts nothing', async (t) => {
+  const project = await startProject(t);
+  const web = await addWeb(t, project);
+  for (const file of ['repo:p.md', 'web:p.md']) await project.go(file);
+  for (const word of ['hello', 'p.md']) {
+    refused(await project.O.jorch('launch', word), 'ambiguous-plan', /: give one of repo:hello, web:hello$/m);
+    refused(await project.H('launch', word), 'ambiguous-plan');
+  }
+  assert.match(ok(await project.O.jorch('launch', 'web:p.md')).stdout, /^S2 runs web:p\.md/);
+  assert.match(project.startedIn('S2')[0].prompt, /^You are session S2 of jorch\. You run the plan web:hello \(p\.md, revision /);
+  assert.equal((await project.session()).repo, web.repo);
+  refused(await project.O.jorch('launch', 'web:hello'), 'run-live', /plan web:hello has its run already: S2 /);
+  assert.deepEqual((await project.rows('plan')).map(({ state }) => state), ['queued', 'running']);
+});
+
 test('an orchestrator replaced during its launch reserves nothing', async (t) => {
   const project = setUp(t);
   await project.launch({ POINT: 'stop:SIGKILL' });
@@ -930,4 +1005,69 @@ test('the end of a session changes nothing once its rights were taken again, and
   project.fixture("UPDATE plan SET state = 'running'"); // by another run, since
   assert.equal(end(attempt), false);
   assert.equal(project.plan().state, 'running');
+});
+
+test('a plan without a level is launched with the command of always; at a level, a start that failed gives it to the next one', async (t) => {
+  const texts = { 'p.md': leveled(), 'q.md': leveled('other', { level: ['tier: deep'] }) };
+  const project = await startProject(t, texts);
+  const { O, fake } = project;
+  await project.launch();
+  const args = ['claude', '--name', 'S2 HELLO', '--permission-mode', 'manual', '--settings', project.out('settings.json')];
+  assert.deepEqual(project.startedIn('S2')[0].args, [...args, '--plugin-dir', PLUGIN, '--']);
+  await project.gate(O, GO, 'go', 'q.md', '--effort', 'max');
+  fake.set({ start: 'die' });
+  assert.equal((await O.jorch('launch', 'other')).code, 3);
+  fake.set({});
+  ok(await O.jorch('launch', 'other'));
+  for (const address of ['S3', 'S4']) assert.deepEqual(project.level(address), ['none none', `${MODELS.deep} max`, true], address);
+});
+
+test('each start takes the model that the policy gives that day; a tier that has none any more makes its plan wait, and starts nothing', async (t) => {
+  const project = await startProject(t, { 'p.md': leveled('hello', { level: ['tier: deep'] }) });
+  const { root, state, fake, O } = project;
+  // jorch as it is installed elsewhere, with the policy of the test. The other provider is not the one in use.
+  const own = join(root, 'jorch');
+  for (const name of ['src', 'setup', '.claude', 'package.json']) {
+    cpSync(new URL(`../${name}`, import.meta.url), join(own, name), { recursive: true });
+  }
+  const policy = (tiers) => writeFileSync(join(own, 'setup/model-policy.toml'), `# A comment: deep = "wrong"
+default_provider = "mine" # this one
+
+[tiers.other]
+deep = "wrong"
+
+[tiers.mine]
+fast = "model-a"
+${tiers}
+[tiers.last]
+deep = "wrong"
+`);
+  const as = (identity) => (...args) =>
+    run(process.execPath, [join(own, 'src/cli.mjs'), ...args], { env: { JORCH_STATE_DIR: state, ...fake.env, ...identity } });
+  const [H, main] = [as({}), as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' })];
+  const plan = async () => JSON.parse(ok(await H('status', '--json')).stdout).plans[0];
+  const reason = 'no model for the tier "deep" in setup/model-policy.toml of jorch: ask one of fast, or give it one there';
+
+  policy('deep = "model-b"\n');
+  const asked = JSON.parse(ok(await main('gate', 'ask', 'go', 'p.md')).stdout);
+  assert.match(asked.questions[0].question, /\nWrites the work: implement, tier deep \(model-b today\), usual effort\.$/);
+  await O.answer(asked, GO);
+  policy('');
+  assert.deepEqual((await plan()).waits, { code: 'plan-tier', reason });
+  for (const who of [main, H]) refused(await who('launch', 'hello'), 'plan-tier', /ask one of fast, or give it one there$/m);
+  assert.deepEqual([(await project.rows('session')).length, (await project.plan()).attempts], [1, 0]);
+  const told = (await project.rows('notice')).filter(({ kind }) => kind === 'slot-free').at(-1);
+  assert.match(told.text, /waits for the human: no model for the tier "deep"/);
+
+  policy("deep = 'model-c'\n");
+  assert.equal((await plan()).waits, null);
+  ok(await main('launch', 'hello'));
+  assert.deepEqual(project.level(), ['none none', 'model-c none', true]);
+  await project.dies();
+  policy('');
+  refused(await main('resume', 'S2'), 'plan-tier');
+  assert.deepEqual([(await project.plan()).attempts, project.startedIn('S2').length], [1, 1], 'no attempt is spent');
+  policy('deep = "model-d"\n');
+  ok(await main('resume', 'S2'));
+  assert.deepEqual(project.level(), ['none none', 'model-d none', true]);
 });

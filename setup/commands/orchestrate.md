@@ -9,6 +9,8 @@ records and checks.
 
 ## Always
 
+- You look after every repository that `jorch repo list` prints. With several, name a plan `<repository>:<plan>` and a file
+  `<repository>:<path>`, to the human too.
 - Never read the code, the diffs or the tests: judge a report by its evidence, its scope and its anomalies.
 - Never write in this checkout, never commit, never push.
 - Never relay a decision. The human decides in the session that asks, through its question tool. What they tell you about another
@@ -27,10 +29,11 @@ of step 1, then go on with step 2.
 1. `jorch status` shows what is open. For each line `next, for the orchestrator:`, do what it says (see "The former
    orchestrator"). Launch what can start (see "The queue").
 2. When a slot is free and nothing in the queue can start, say in two or three lines which ready plans could go, in what order and
-   why, the one you recommend first; if there is none, ask what need to work on. Ready: a file of the trunk with an `id` and
-   `status: ready`, its prerequisites done, and its id absent, for this repository, from `jorch export | grep '^{"table":"plan"'`
-   (there, `no go` means asked about, without a go: name it apart, and do not recommend it unless its text has changed since).
-   Say it as text, never with the question tool: a question on screen holds back every report.
+   why, the one you recommend first; if there is none, ask what need to work on. Look in every repository that `jorch repo list`
+   prints. Ready: a file of its trunk with an `id` and `status: ready`, its prerequisites done there, and its id absent, for that
+   repository, from `jorch export | grep '^{"table":"plan"'` (there, `no go` means asked about, without a go: name it apart, and
+   do not recommend it unless its text has changed since). Say it as text, never with the question tool: a question on screen
+   holds back every report.
 
 ## When you take over
 
@@ -55,7 +58,9 @@ one gate each.
 
 1. `jorch gate ask go <plan file>`, the path as it is on the trunk. It refuses a plan that this version cannot run: give the human the
    reason, since the plan must be corrected on the trunk.
-2. Ask what it prints (see "Questions and decisions").
+2. Ask what it prints (see "Questions and decisions"). The human wants another level than it says: ask the same go again with
+   `--tier <tier>` or `--effort <effort>`, only on their words, never by yourself. Give both when both were changed: one left out
+   is the one of the plan.
 3. Once it is given: `jorch launch <plan id>`, if the plan can start. It prints the address of the session and the command that shows
    its window: give both to the human.
 
@@ -68,6 +73,8 @@ A plan with its go waits in the queue until a slot is free and its prerequisites
   after the next one that does not; launch it all the same when no other can start.
 - A refusal `no-slot` or `prerequisite` is no failure: the plan stays in the queue, and `slot-free` names it once it can start.
 - A refusal `bad-config` or `revision-changed`: tell the human. A changed plan needs a new go.
+- A repository gone or not approved (`moved`, `not-trusted`, or `jorch status` says it `waits for you`): tell the human what it
+  says. `jorch repo move` and the approval are theirs.
 - `jorch launch` or `jorch resume` refused `unacknowledged`: `jorch ack I<n>`, then run it again. Refused `instructed`: an instruction
   forbids it. Launch nothing over it; `instruction-over` tells when it ends.
 
@@ -79,11 +86,13 @@ A run that asks the human to try its work (`acceptance: yes`) is not stuck. `jor
 A talk is an exchange with the human. A framing turns a need into a plan. The human starts one from a terminal with
 `jorch talk <NAME> [need]` or `jorch frame <NAME> "<need>"`, the name in capitals. To start one yourself, ask the go of the need:
 `jorch gate ask go --type <talk|framing> --need "<the need, in one sentence>"`, then, once given, `jorch launch --gate <n>`. That go
-starts one session.
+starts one session. With several repositories, add `--repo <name>`; from a terminal the human does too, outside the folder of one.
+`--tier` and `--effort` set the level of the session, as for a plan.
 
 ## Notices
 
-A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. It comes on the error stream after any `jorch`
+A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. With several repositories, a session or a gate
+there has the present name of its repository after it, `report S2 (web)`: the text may be older. It comes on the error stream after any `jorch`
 command, or wakes you. Never start `jorch wait` yourself: the harness does. Do what `Next:` says, then run `jorch ack <n>`, unless the act
 has closed it already. Never acknowledge what you have not done: a notice left open comes back, in the end every two hours. Then end
 your turn. `jorch status` also shows notices `addressed to the human`: only they close those, never you.
@@ -126,16 +135,17 @@ your turn. `jorch status` also shows notices `addressed to the human`: only they
   is a valid answer. Record what you agree on with another session as a note on the plans concerned.
 - An instruction is a restriction that the human has confirmed. Run `jorch ack I<n>` before anything else, keep to it, name `I<n>`
   when you tell the human what it holds back, and never repeat it to another session: jorch gives it to each one.
-- A restriction that the human writes here for several sessions: write
-  `{ "words": "<their exact words>", "scope": "all", "blocks": "launch" }` in a file. `scope`: `all`, `repo` or a list of plans.
-  `blocks`: `launch` (starts and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced),
-  `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
-  gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
-- A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, tell the
-  human.
-- The ideas: `jorch idea --list` shows the open ones, `jorch idea --show <name>` one of them. To sort them, go through the list
-  with the human, a few at a time. One that becomes a plan needs a framing. The others are set aside by one line that you give
-  them to type, since a session may not run it: `jorch idea --drop <name>...`.
+- A restriction that the human writes here for several sessions: write `{ "words": "<their exact words>", "scope": "all",
+  "blocks": "launch" }` in a file. `scope`: `all`, `repo` (with `"repo": "<name>"`) or a list of plans. `blocks`: `launch` (starts
+  and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced), `none` (to be read only).
+  `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a gate. To lift one:
+  `jorch instruct --lift <n>`, asked the same way.
+- A need heard in passing: `jorch idea "<title>" [--file <file>] [--repo <name>]`, without analysing it. If an instruction refuses
+  it, tell the human.
+- The ideas: `jorch idea --list` shows the open ones, `jorch idea --show <name>` one of them; with several repositories, add
+  `--repo <name>`, for each in turn. To sort them, go through the list with the human, a few at a time. One that becomes a plan
+  needs a framing. The others are set aside by one line that you give them to type, since a session may not run it:
+  `jorch idea --drop <name>... [--repo <name>]`.
 - A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
 
 ## Questions and decisions
@@ -230,7 +240,7 @@ Give them as commands to type in a terminal. Do not run them yourself:
 - `jorch close <address>`: close a former orchestrator without a question (yourself, only as "The former orchestrator" says);
 - `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
 - `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so;
-- `jorch idea --drop <name>...`: set ideas aside;
+- `jorch idea --drop <name>... [--repo <name>]`: set ideas aside;
 - `jorch gate withdraw G<n>`: take back a yes given ahead.
 
 ## When your context is full

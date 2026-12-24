@@ -1,9 +1,10 @@
 // What the human has decided for several sessions: it only adds refusals. A row is one that was confirmed by its gate; it is in
 // force until lifted or past its end, whether or not T has recorded that yet. A session in its scope owes it an acknowledgement.
-import { HOLDS_LEASE, Refusal, loadAdapters, quoted, refuse } from './config.mjs';
+import { Refusal, loadAdapters, quoted, refuse } from './config.mjs';
 import { ask } from './gates.mjs';
 import { findPlan } from './plan.mjs';
 import { BLOCKS, notify } from './registry.mjs';
+import { labelOf, refOf, repoFor } from './repo.mjs';
 import { jsonIn } from './secrets.mjs';
 
 const BLOCKED = {
@@ -30,13 +31,10 @@ export function owes(tx, address, now = Date.now()) {
   return rows.filter((row) => covers(row, place) && !tx.get(signed, row.id, address));
 }
 
-// The first instruction that keeps the plan `id` of `repo` from being launched: on it, or on the orchestrator, who launches. Not one
-// that this one has only to acknowledge first: it is asked to by an item, and by the refusal.
-export function holding(tx, { repo, id }) {
-  const rows = inForce(tx).filter(({ blocks }) => ['launch', 'all'].includes(blocks));
-  const main = rows.length && tx.get(`SELECT repo FROM lease JOIN session ON address = session WHERE ${HOLDS_LEASE}`);
-  return rows.find((row) => covers(row, { repo, plan: id }) || (main && covers(row, main)));
-}
+// The first instruction that keeps the plan `id` of `repo` from being launched. Not one that the orchestrator has only to
+// acknowledge first: it is asked to by an item, and by the refusal.
+export const holding = (tx, { repo, id }) =>
+  inForce(tx).find((row) => ['launch', 'all'].includes(row.blocks) && covers(row, { repo, plan: id }));
 export const said = ({ id, blocks, words }) => `instruction I${id} blocks ${BLOCKED[blocks]}: ${JSON.stringify(words)}`;
 
 // What forbids an act, or null: [code, instruction]. `target`: { session } or { repo, plan } of what the act starts or touches.
@@ -51,7 +49,9 @@ export function obstructed(tx, actor, act, target, now = Date.now()) {
   // MAIN can always start, and be relieved; what the human has started, they have started over the instruction.
   if (aim?.type === 'orchestrator' && ['resume', 'claim', 'handover'].includes(act)) return null;
   if (act === 'claim' && me?.started_by === 'H') return null;
-  const held = rows.find((row) => [kind, 'all'].includes(row.blocks) && [me, aim].some((one) => one && covers(row, one)));
+  // The folder of MAIN gives it no right: an instruction on one repository judges what it does by its target alone.
+  const ends = ({ scope }) => (scope === 'repo' && me?.type === 'orchestrator' ? [aim] : [me, aim]);
+  const held = rows.find((row) => [kind, 'all'].includes(row.blocks) && ends(row).some((one) => one && covers(row, one)));
   if (held) return ['instructed', held];
   const [owed] = actor.session && act !== 'claim' ? owes(tx, actor.session, now) : [];
   return owed ? ['unacknowledged', owed] : null;
@@ -75,8 +75,9 @@ export const refused = (tx, instruction, session) =>
 const scopeOf = (tx, { scope, targets }) => {
   if (scope === 'all') return 'every session, MAIN included';
   const [first, ...more] = JSON.parse(targets);
-  if (scope === 'repo') return `every session of ${first}`;
-  return `the plans ${[first, ...more].map((id) => tx.get('SELECT name FROM plan WHERE id = ?', id).name).join(', ')}`;
+  if (scope === 'repo') return `every session of ${labelOf(tx, first) ?? first}`;
+  const ref = (id) => refOf(tx, tx.get('SELECT repo, name FROM plan WHERE id = ?', id));
+  return `the plans ${[first, ...more].map(ref).join(', ')}`;
 };
 const terms = (tx, row) => `Applies to ${scopeOf(tx, row)}. Blocks ${BLOCKED[row.blocks]}. \
 Ends ${row.ends ? new Date(row.ends).toISOString() : 'when the human lifts it'}.`;
@@ -137,9 +138,9 @@ export function acknowledgeInstruction(tx, { session }, id) {
     session, `I${id}`);
 }
 
-// What the file of a proposal holds, as the registry will keep it. `repo`: of the session that asks.
-function read(tx, file, repo) {
-  const { words, scope, blocks, end: last = null } = jsonIn('bad-instruction', file);
+// What the file of a proposal holds, as the registry will keep it.
+function read(tx, actor, file) {
+  const { words, scope, repo, blocks, end: last = null } = jsonIn('bad-instruction', file);
   const plans = Array.isArray(scope) && scope.length > 0 && scope.every((name) => typeof name === 'string');
   const ends = last === null ? null : Date.parse(last);
   const wrong = typeof words !== 'string' || !words.trim() || !(plans || ['all', 'repo'].includes(scope))
@@ -148,7 +149,8 @@ function read(tx, file, repo) {
     refuse('bad-instruction', `${file} gives words; scope: all, repo or a list of plans; blocks: \
 ${Object.keys(BLOCKED).join(', ')}; and, unless it holds until lifted, end: a date to come`);
   }
-  const targets = plans ? scope.map((name) => findPlan(tx, name).id) : scope === 'repo' ? [repo] : [];
+  const place = () => repoFor(tx, actor, repo, 'the field "repo" of the file').path;
+  const targets = plans ? scope.map((name) => findPlan(tx, name).id) : scope === 'repo' ? [place()] : [];
   return { words: words.trim(), scope: plans ? 'plans' : scope, targets: JSON.stringify(targets), blocks, ends };
 }
 
@@ -161,8 +163,7 @@ export async function instruct(registry, actor, { file, lift }) {
     return ask(registry, actor, 'instruction', null, { proposal: { target: `I${lift}`, subject: '', question, lift: true } });
   }
   const { humanSaid } = await loadAdapters();
-  const { repo } = registry.get('SELECT repo FROM session WHERE address = ?', actor.session);
-  const row = read(registry, file, repo);
+  const row = read(registry, actor, file);
   const all = (column, table) =>
     registry.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
   if (!humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), row.words)) {

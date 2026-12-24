@@ -34,7 +34,7 @@ async function onHost(t, fn) {
   const { state, repo, ...project } = makeRepo(t);
   const registry = project.registry();
   const sessions = seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     return ['S1', 'S2'].map((address) => {
       tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'P', ?, 'run')", address, repo);
       return take(tx, 'session', address, CHECK_DELAY);

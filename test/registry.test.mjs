@@ -23,7 +23,7 @@ const src = new URL('../src/', import.meta.url).href;
 // A run as a launch reserves it, by this process: plan P, session S1, attempt 1.
 function reserve(registry, delay = START_DELAY) {
   return seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES ('/r', 'dev')");
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r')");
     tx.run("INSERT INTO plan (id, repo, name, path, revision, state) VALUES (1, '/r', 'P', 'p.md', 'r1', 'running')");
     const address = newAddress(tx);
     tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'P', '/r', 'run')", address);
@@ -74,11 +74,11 @@ async function killedAt(t, state, code) {
   assert.equal((await end()).signal, 'SIGKILL');
 }
 
-test('a new registry is the one of schema 5, byte for byte', (t) => {
+test('a new registry is the one of schema 6, byte for byte', (t) => {
   // Changed with a new schema only, never by an edit of one that was released.
   const rows = makeRepo(t).registry().all('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name');
   const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  assert.equal(digest, '44d62755e00190b00c5b7d75c17c567c5865cd550cd0e208bfa6fff983aa9f85');
+  assert.equal(digest, 'f928dfa8d938f6a1a5dd81c30e40e53daaad743d288678bc6e44d692c8dbefc8');
 });
 
 test('five processes on a fresh registry: one reservation, four refusals, no lock error', async (t) => {
@@ -89,7 +89,7 @@ test('five processes on a fresh registry: one reservation, four refusals, no loc
       const registry = openRegistry();
       try {
         registry.write(TOOL, 'launch', (tx) => {
-          tx.run("INSERT INTO repo VALUES ('/r', 'dev') ON CONFLICT DO NOTHING");
+          tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r') ON CONFLICT DO NOTHING");
           tx.run("INSERT INTO plan (id, repo, name, path) VALUES (1, '/r', 'P', 'p.md') ON CONFLICT DO NOTHING");
           tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'P', '/r', 'run')", 'S' + process.pid);
           tx.run("INSERT INTO run (plan, session, revision, version) VALUES (1, ?, 'r1', '0.0.0')", 'S' + process.pid);
@@ -119,7 +119,7 @@ test('the folder and the file are for their owner only', (t) => {
 
 test('an accepted act leaves one event, a refused or failed one leaves nothing', (t) => {
   const registry = makeRepo(t).registry();
-  const add = (tx) => tx.run("INSERT INTO repo VALUES ('/r', 'dev')");
+  const add = (tx) => tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r')");
   const done = registry.write(HUMAN, 'ack', (tx, event) => {
     add(tx);
     Object.assign(event, { object: 'repo', detail: { why: 'test' } });
@@ -145,7 +145,7 @@ test('an accepted act leaves one event, a refused or failed one leaves nothing',
 
 test('nothing writes outside `write`', (t) => {
   const registry = makeRepo(t).registry();
-  const insert = "INSERT INTO repo VALUES ('/r', 'dev') RETURNING path";
+  const insert = "INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r') RETURNING path";
   assert.throws(() => registry.get(insert), /readonly/);
   registry.write(TOOL, 'opening', (tx) => tx.get(insert));
   assert.throws(() => registry.all("DELETE FROM repo RETURNING path"), /readonly/);
@@ -317,6 +317,19 @@ test('the database itself refuses a second holder and a state that is not stored
     const stored = (tx) => tx.run('UPDATE session SET state = ?', state);
     assert.throws(() => registry.write(TOOL, 'opening', stored), /CHECK constraint/);
   }
+});
+
+test('the same question may be open for two repositories, once for each; two repositories never have the same name', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  const act = (sql) => () => registry.write(TOOL, 'opening', (tx) => tx.run(sql));
+  const add = (path, label) => act(`INSERT INTO repo (path, trunk, label) VALUES ('${path}', 'dev', '${label}')`);
+  assert.throws(add('/s', 'r'), refused('taken'));
+  add('/s', 's')();
+  const ask = (repo) => act(`INSERT INTO gate (session, type, target, question, options, repo) VALUES ('S1', 'go', 'P', '?', '[]', '${repo}')`);
+  ask('/r')();
+  ask('/s')();
+  for (const repo of ['/r', '/s']) assert.throws(ask(repo), refused('taken'), repo);
 });
 
 test('one session holds the lease, whatever the state of its handover; the one it has relieved may still be there', (t) => {
@@ -533,7 +546,7 @@ test('the export gives every table, in a stable order', async (t) => {
   assert.equal(code, 0);
   const rows = stdout.trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(rows.map(({ table }) => table), ['meta', 'plan', 'repo', 'run', 'session', 'task']);
-  assert.deepEqual(rows.find(({ table }) => table === 'repo'), { table: 'repo', path: '/r', trunk: 'dev' });
+  assert.deepEqual(rows.find(({ table }) => table === 'repo'), { table: 'repo', path: '/r', trunk: 'dev', label: 'r', root: null });
   assert.equal((await jorch(['export'])).stdout, stdout);
   assert.equal(events(registry).length, 0, 'an export is not an act');
 });

@@ -5,6 +5,7 @@ import { refuse } from './config.mjs';
 import { changedFiles, headOf, inFlight } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
+import { refOf, split } from './repo.mjs';
 import { openQuestions, pendingFor } from './request.mjs';
 import { screened } from './secrets.mjs';
 
@@ -56,9 +57,12 @@ export function report(registry, actor, file) {
     const merges = tx.all("SELECT * FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id", session);
     const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));
     if (done && type === 'framing') {
-      const { path } = readPlan(run.repo, run.trunk, fields.Plan);
+      const { repo: named, name: file } = split(tx, fields.Plan);
+      const full = (name) => refOf(tx, { repo: run.repo, name });
+      if (named && named.path !== run.repo) refuse('plan-not-landed', `${fields.Plan} is not of the repository of ${session}`);
+      const { path } = readPlan(run.repo, run.trunk, file, full);
       if (commits.length) refuse('not-integrated', `${commits.join(', ')} not landed: jorch integrate`);
-      if (!changed.includes(path)) refuse('plan-not-landed', `nothing that ${session} has landed touches ${path}`);
+      if (!changed.includes(path)) refuse('plan-not-landed', `nothing that ${session} has landed touches ${full(path)}`);
     }
     if (proven) {
       const states = 'SELECT plan.state AS plan, task.state AS task FROM plan, task WHERE plan.id = ? AND run = ?';

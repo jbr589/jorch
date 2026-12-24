@@ -12,13 +12,19 @@ import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
 import { caller, notify } from '../src/registry.mjs';
 import { answer } from './helpers/answer.mjs';
-import { ends } from './helpers/e2e.mjs';
+import { MODELS, ends } from './helpers/e2e.mjs';
+import { approveAll } from './helpers/fake-harness.mjs';
+
+const APPROVED = await approveAll();
 
 const HUMAN = caller({});
 const as = (session, attempt = 1) => caller({ JORCH_SESSION: session, JORCH_ATTEMPT: String(attempt) });
 const MAIN = as('S1');
 const RUN = as('S2');
 const refused = (code) => (error) => error.code === code;
+// The levels as a question writes them: that of the role, and one that is asked.
+const ROLE = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.`;
+const tier = (name, effort = 'usual effort') => `tier ${name} (${MODELS[name] ?? 'no model'} today), ${effort}`;
 const plan = (prompt = 'Say hello.', id = 'hello') => `---
 id: ${id}
 status: ready
@@ -46,7 +52,7 @@ function setUp(t, text = plan()) {
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   const session = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES (?, 'X', ?, ?, 'active', 1)";
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   fixture(session, 'S1', made.repo, 'orchestrator');
   fixture("INSERT INTO lease (session) VALUES ('S1')");
   return {
@@ -83,7 +89,7 @@ test('a go asked by the command is a closed question that quotes the revision, r
   assert.deepEqual(JSON.parse(stdout), {
     questions: [
       {
-        question: `Give the go to plan hello (p.md, revision ${revision().slice(0, 12)})?`,
+        question: `Give the go to plan hello (p.md, revision ${revision().slice(0, 12)})?\n${ROLE}`,
         header: 'G1',
         options: [
           {
@@ -173,7 +179,7 @@ test('a go takes back what was decided and told of its own plan only', (t) => {
   const { repo, registry, launch, fixture } = setUp(t);
   launch();
   // The plan 2 is of another repository, under the same name; the plan 3 is beside.
-  fixture("INSERT INTO repo VALUES ('/other', 'dev')");
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/other', 'dev', 'other')");
   fixture("INSERT INTO plan (id, repo, name, path, state) VALUES (2, '/other', 'hello', 'p.md', 'no go'), (3, ?, 'more', 'q.md', 'no go')", repo);
   const gate = `INSERT INTO gate (id, session, type, plan, revision, target, question, options, state, decision)
     VALUES (?, 'S2', ?, ?, '', 'S2', '', '[]', 'decided', ?)`;
@@ -646,24 +652,30 @@ test('the human withdraws the go of a need by its number; a session cannot, and 
 
 test('a plan named like a question: the word alone withdraws neither, and the refusal says how to write each', async (t) => {
   const made = setUp(t, plan('Say hello.', 'G1'));
-  const { registry, gate, jorch, fixture, plan: row } = made;
-  fixture("INSERT INTO repo VALUES ('/other', 'dev')"); // its plan has the same name, and comes first in the registry
-  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES ('/other', 'G1', 'other.md', 'r', 'queued')");
+  const { registry, gate, jorch, fixture } = made;
   answer(registry, MAIN, reply(need(registry, MAIN), 0)); // G1, the go of a need
   answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
   const states = () => [gate(1).decision, ...registry.all('SELECT state FROM plan ORDER BY id').map(({ state }) => state)];
   const { code, stderr } = await jorch(['gate', 'withdraw', 'G1']);
-  assert.deepEqual([code, states()], [3, ['go', 'queued', 'queued']]);
+  assert.deepEqual([code, states()], [3, ['go', 'queued']]);
   assert.match(stderr, /^refused: ambiguous-name: .*jorch gate withdraw G1 --plan.*jorch gate withdraw G1 --gate/m);
   assert.equal((await jorch(['gate', 'withdraw', 'G1', '--plan'])).code, 0);
-  assert.deepEqual(states(), ['go', 'queued', 'no go'], 'the plan of the repository of the orchestrator');
+  assert.deepEqual(states(), ['go', 'no go']);
   assert.throws(() => withdraw(registry, HUMAN, 'G1'), refused('ambiguous-name'), 'nothing left to withdraw of the plan');
+  // Another repository has a plan of this name too: which one is said, and never guessed.
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/other', 'dev', 'other')");
+  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES ('/other', 'G1', 'other.md', 'r', 'queued')");
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'repo:p.md'), 0));
+  const several = await jorch(['gate', 'withdraw', 'G1', '--plan']);
+  assert.match(several.stderr, /^refused: ambiguous-plan: .* repo:G1/m);
+  assert.deepEqual(states(), ['go', 'queued', 'queued']);
+  assert.equal((await jorch(['gate', 'withdraw', 'repo:G1'])).code, 0);
+  assert.deepEqual(states(), ['go', 'no go', 'queued']);
   assert.equal((await jorch(['gate', 'withdraw', 'G1', '--gate'])).stdout, 'G1 is withdrawn\n');
-  assert.deepEqual(states(), [null, 'queued', 'no go']);
-  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
+  assert.deepEqual(states(), [null, 'no go', 'queued']);
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'repo:p.md'), 0));
   assert.equal((await jorch(['gate', 'withdraw', 'p.md'])).code, 0, 'the path of the plan goes on working');
-  assert.equal(row().state, 'queued');
-  assert.equal(states().at(-1), 'no go');
+  assert.deepEqual(states(), [null, 'no go', 'queued']);
   for (const words of [['p.md', '--gate'], ['--gate'], ['G1', '--gate', '--plan']]) {
     assert.equal((await jorch(['gate', 'withdraw', ...words])).code, 2, words.join(' '));
   }
@@ -716,6 +728,7 @@ test('the gate commands and their shapes', async (t) => {
   const wrong = [
     ['ask', 'go', '--type', 'run', '--need', 'x'], ['ask', 'go', '--type', 'talk'], ['ask', 'go', 'p.md', '--need', 'x'],
     ['ask', 'arbitration', '--again', 'x'], ['ask', 'closure', '--file', 'x'], ['list', 'G1'], ['withdraw', 'G1', '--about', 'x'],
+    ['ask', 'closure', '--tier', 'deep'], ['ask', 'go', '--tier', 'deep'], ['ask', 'go', 'p.md', '--tier', 'deep', '--repo', 'repo'],
     ['ask', 'acceptance'], ['ask', 'acceptance', 'hello', '--file', 'x'], ['ask', 'acceptance', '--file', 'x', '--session', 'S2'],
   ];
   for (const args of wrong) {
@@ -902,7 +915,7 @@ test('a wait wakes the orchestrator once the row is there, without any other com
   const made = setUp(t);
   const talk = conversation(made, 'S1', made.registry);
   const row = await talk.hook(ask(made.registry, MAIN, 'go', 'p.md'), 0, undefined);
-  const waiting = made.jorch(['wait'], { env: talk.env });
+  const waiting = made.jorch(['wait'], { env: { ...talk.env, ...APPROVED } });
   t.after(() => waiting.child.kill('SIGKILL'));
   assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent', 'a wait does not conclude that no row comes');
   row(HUMAN_SAID);
@@ -1357,4 +1370,225 @@ test('the human takes the closure ahead back by its number, before its answer is
   answer(made.registry, MAIN, reply(ahead(made), 1));
   assert.match((await back('G4')).stderr, /^refused: no-go: G4 allows nothing\n/);
   assert.match((await back('G1')).stderr, /^refused: no-go: G1 allows nothing/);
+});
+
+// ---- Several repositories ----
+
+// `web`, a second repository whose trunk has a plan of the same name, with the same text.
+function several(t) {
+  const made = setUp(t);
+  const web = makeRepo(t, { 'p.md': plan() });
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'web')", web.repo);
+  const states = () => Object.fromEntries(made.registry.all('SELECT repo, state FROM plan').map(({ repo, state }) =>
+    [repo === web.repo ? 'web' : 'repo', state]));
+  const asked = (file) => ask(made.registry, MAIN, 'go', file);
+  const yes = (question, id) => answer(made.registry, MAIN, reply(question, 0, id));
+  return { ...made, web, states, asked, yes };
+}
+const says = (code, message) => (error) => error.code === code && (assert.equal(error.message, message), true);
+
+test('two repositories with the same plan: two gates and two gos, each named in full, and what ends one leaves the other', (t) => {
+  const { registry, web, states, asked, yes, revision, gate, notices, repo } = several(t);
+  assert.throws(() => asked('p.md'), says('ambiguous-plan', 'p.md is on several trunks: give one of repo:p.md, web:p.md'));
+  const [one, two] = [asked('repo:p.md'), asked('web:p.md')];
+  assert.deepEqual([one, two].map(({ questions }) => questions[0].question.split(' (')[0]),
+    ['Give the go to plan repo:hello', 'Give the go to plan web:hello']);
+  assert.deepEqual([gate(1), gate(2)].map((row) => [row.repo, row.target, row.revision, row.state]),
+    [[repo, 'hello', revision(), 'asked'], [web.repo, 'hello', revision(), 'asked']]);
+  const header = (file) => asked(file).questions[0].header;
+  assert.deepEqual([header('repo:p.md'), header('web:p.md'), gate(3)], ['G1', 'G2', undefined], 'asked again, each is the same one');
+  yes(one, 'toolu_1');
+  assert.deepEqual(states(), { repo: 'queued', web: 'no go' });
+  yes(two, 'toolu_2');
+  assert.deepEqual(states(), { repo: 'queued', web: 'queued' });
+  assert.deepEqual(notices().map(({ text }) => text.split('\n').at(-1)),
+    ['Next: run jorch launch repo:hello', 'Next: run jorch launch web:hello']);
+
+  // "Not now" and a withdrawal, each on its own.
+  answer(registry, MAIN, reply(asked('web:p.md'), 1, 'toolu_3'));
+  assert.deepEqual(states(), { repo: 'queued', web: 'no go' });
+  yes(asked('web:p.md'), 'toolu_4');
+  for (const word of ['hello', 'p.md']) {
+    assert.throws(() => withdraw(registry, HUMAN, word),
+      says('ambiguous-plan', `${word} is the name of several plans: give one of repo:hello, web:hello`));
+  }
+  withdraw(registry, HUMAN, 'repo:hello');
+  assert.deepEqual(states(), { repo: 'no go', web: 'queued' });
+  assert.throws(() => withdraw(registry, HUMAN, 'repo:p.md'), says('no-go', 'plan repo:hello has no go: it is no go'));
+  withdraw(registry, HUMAN, 'web:p.md');
+  assert.deepEqual(states(), { repo: 'no go', web: 'no go' });
+});
+
+test('the go of a need names its repository, never guessed; the same need for two repositories is two gates', async (t) => {
+  const { registry, web, yes, gate, notices, repo, jorch } = several(t);
+  const inIt = (where) => ask(registry, MAIN, 'go', undefined, { need: 'Tidy the docs.', kind: 'talk', repo: where });
+  assert.throws(() => inIt(), says('which-repository', 'say which one, with --repo <name>: repo, web'));
+  assert.throws(() => inIt('api'),
+    says('unknown-repository', 'no repository is named api: repo, web. The human adds one: jorch repo add <path>'));
+  const [one, two] = [inIt('repo'), inIt('web')];
+  assert.equal(two.questions[0].question, 'Give the go to start a talk in web for this need?\nTidy the docs.');
+  assert.deepEqual([gate(1), gate(2)].map((row) => [row.repo, row.target, row.state]),
+    [[repo, 'Tidy the docs.', 'asked'], [web.repo, 'Tidy the docs.', 'asked']]);
+  yes(one, 'toolu_1');
+  // The answer about one takes nothing back of the other.
+  answer(registry, MAIN, reply(two, 1, 'toolu_2'));
+  assert.deepEqual([gate(1).decision, gate(2).decision], ['go', null]);
+  yes(inIt('web'), 'toolu_3');
+  assert.deepEqual([gate(1).decision, gate(3).decision], ['go', 'go']);
+  // A new answer on the same one does.
+  yes(inIt('web'), 'toolu_4');
+  assert.deepEqual([1, 3, 4].map((id) => gate(id).decision), ['go', null, 'go']);
+  assert.match(notices().at(-1).text, /\nNext: run jorch launch --gate 4$/);
+  const { stdout } = await jorch(['gate', 'list']);
+  assert.match(stdout, /^G1 go decided, .*"Tidy the docs\." in repo on "talk": not used$/m);
+  assert.match(stdout, /^G4 go decided, .*"Tidy the docs\." in web on "talk": not used$/m);
+
+  // By the command, from the folder of a repository: the orchestrator says which one all the same.
+  const command = (...more) => jorch(['gate', 'ask', 'go', '--type', 'talk', '--need', 'x', ...more],
+    { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
+  assert.match((await command()).stderr, /^refused: which-repository: /);
+  assert.match(JSON.parse((await command('--repo', 'web')).stdout).questions[0].question, /^Give the go to start a talk in web /);
+});
+
+test('every question about a run names its plan in full', async (t) => {
+  const { registry, fixture, launch } = setUp(t);
+  launch();
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  const asks = (actor, type, ...more) => ask(registry, actor, type, ...more).questions[0].question.split(/[?,]/)[0];
+  fixture("UPDATE task SET state = 'failed', failures = 2");
+  assert.equal(asks(RUN, 'arbitration'), 'The task of plan repo:hello failed twice in S2. What now');
+  fixture("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S2', 1, 'done', '{}', '', 'OK')");
+  fixture("UPDATE session SET state = 'reported' WHERE address = 'S2'");
+  assert.equal(asks(RUN, 'closure'), 'Close session S2 (plan repo:hello)');
+});
+
+// The lines of a question under the first one, and a plan whose task asks a level.
+const under = ({ questions }) => questions[0].question.split('\n').slice(1).join('\n');
+const leveled = (...lines) => plan().replace('- role: implement', ['- role: implement', ...lines].join('\n'));
+
+test('the question of a go says at which level the work will be written, what this replaces, and until when that holds', (t) => {
+  const { registry, commit, gate, revision, plan: row } = setUp(t);
+  const asked = (level) => ask(registry, MAIN, 'go', 'p.md', level);
+  const says = (level, line) => {
+    const question = asked(level);
+    assert.equal(under(question), `Writes the work: implement, ${line}.`);
+    return question;
+  };
+  // What the text asks, or does not.
+  says({}, tier('standard'));
+  for (const [lines, line] of [[['- tier: deep'], tier('deep')],
+    [['- effort: low'], tier('standard', 'effort low')], [['- effort: high', '- tier: deep'], tier('deep', 'effort high')]]) {
+    commit({ 'p.md': leveled(...lines) });
+    says({}, line);
+  }
+  // Another one at the go, field by field: what is not given is what the text says.
+  const text = tier('deep', 'effort high');
+  const at = revision();
+  says({ tier: 'fast' }, `${tier('fast', 'effort high')}, instead of ${text}`);
+  says({ effort: 'low' }, `${tier('deep', 'effort low')}, instead of ${text}`);
+  says({ tier: 'deep' }, text);
+  const { id } = gate(registry.get('SELECT max(id) AS id FROM gate').id);
+  const [former, fast] = [asked({}), says({ tier: 'fast', effort: 'max' }, `${tier('fast', 'effort max')}, instead of ${text}`)];
+  assert.partialDeepStrictEqual(gate(id), { tier: 'fast', effort: 'max', state: 'asked' }, 'the same gate');
+  assert.throws(() => answer(registry, MAIN, reply(former, 0, 'toolu_0')), refused('unknown-gate'), 'the level seen is not this one');
+  answer(registry, MAIN, reply(fast, 0));
+  assert.deepEqual([row().state, row().revision, revision()], ['queued', at, at], 'the text does not change');
+  // Asked again, it replaces the last go given, and a field left out is never the one of that go.
+  says({ effort: 'low' }, `${tier('deep', 'effort low')}, instead of ${tier('fast', 'effort max')}`);
+  says({ tier: 'fast', effort: 'max' }, tier('fast', 'effort max'));
+  // Withdrawn or refused, then given without a level: the one of the plan again.
+  withdraw(registry, HUMAN, 'hello');
+  answer(registry, MAIN, reply(says({}, text), 0, 'toolu_2'));
+  answer(registry, MAIN, reply(says({ tier: 'standard' }, `${tier('standard', 'effort high')}, instead of ${text}`), 1, 'toolu_3'));
+  says({}, text);
+  // A go on another revision says nothing of this one.
+  answer(registry, MAIN, reply(asked({ tier: 'fast' }), 0, 'toolu_4'));
+  commit({ 'p.md': leveled('- effort: high', '- tier: deep').replace('Say hello.', 'Say goodbye.') });
+  assert.notEqual(revision(), at);
+  says({}, text);
+});
+
+test('a level that cannot be is refused at the go, whoever asks it, and nothing is asked', async (t) => {
+  const { registry, commit, fixture, gate, jorch, notices } = setUp(t, leveled('- tier: huge'));
+  const known = Object.keys(MODELS).join(', ');
+  const none = (name) => (error) => error.code === 'plan-tier'
+    && error.message === `no model for the tier "${name}" in setup/model-policy.toml of jorch: ask one of ${known}, or give it one there`;
+  const go = (level) => ask(registry, MAIN, 'go', 'p.md', level);
+  const need = (level) => ask(registry, MAIN, 'go', undefined, { need: 'Talk.', kind: 'talk', ...level });
+  for (const level of [{}, { tier: 'deep' }]) assert.throws(() => go(level), none('huge'), 'the text asks it, whatever is given');
+  for (const name of ['small', '', 'inherit', 'constructor', MODELS.deep]) {
+    for (const act of [go, need]) assert.throws(() => act({ tier: name }), none(name), name);
+  }
+  const effort = { code: 'plan-effort', message: 'effort must be one of low, medium, high, xhigh, max, not "huge"' };
+  for (const act of [go, need]) assert.throws(() => act({ tier: 'deep', effort: 'huge' }), effort);
+  assert.deepEqual([gate(1), notices()], [undefined, []]);
+  const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const { code, stderr } = await jorch(['gate', 'ask', 'go', 'p.md'], { env });
+  assert.deepEqual([code, stderr.startsWith('refused: plan-tier: no model for the tier "huge" ')], [3, true]);
+  // One that had a model when the go was given can only be replaced.
+  commit({ 'p.md': plan() });
+  answer(registry, MAIN, reply(go({ tier: 'deep' }), 0));
+  fixture("UPDATE gate SET tier = 'huge'");
+  assert.equal(under(go({})), `Writes the work: implement, ${tier('standard')}, instead of ${tier('huge')}.`);
+  commit({ 'p.md': leveled('- effort: huge') });
+  assert.throws(() => go({ effort: 'low' }), effort);
+});
+
+test('the go of a run at work, given at another level, says that the run has it from its next resume', (t) => {
+  const { registry, launch } = setUp(t);
+  launch();
+  const asked = (level) => under(ask(registry, MAIN, 'go', 'p.md', level));
+  assert.equal(asked({ tier: 'deep' }),
+    `Writes the work: implement, ${tier('deep')}, instead of ${tier('standard')}. S2 has it from its next resume.`);
+  assert.equal(asked({}), ROLE);
+});
+
+test('the question for a need gives the level asked for its session, and only then', async (t) => {
+  const { registry, gate, jorch } = setUp(t);
+  const asked = (level) => ask(registry, MAIN, 'go', undefined, { need: 'Talk.', kind: 'talk', ...level });
+  assert.equal(under(asked({})), 'Talk.');
+  for (const [level, line] of [[{ tier: 'deep' }, tier('deep')], [{ effort: 'low' }, 'usual model, effort low'],
+    [{ tier: 'fast', effort: 'max' }, tier('fast', 'effort max')]]) {
+    assert.equal(under(asked(level)), `The session: ${line}.\nTalk.`);
+    assert.partialDeepStrictEqual(gate(), { tier: null, effort: null, ...level });
+  }
+  asked({});
+  assert.partialDeepStrictEqual(gate(), { tier: null, effort: null, asks: 5 });
+  const args = ['gate', 'ask', 'go', '--type', 'framing', '--need', 'x', '--tier', 'deep', '--effort', 'high'];
+  const { stdout } = await jorch(args, { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
+  assert.equal(under(JSON.parse(stdout)), `The session: ${tier('deep', 'effort high')}.\nx`);
+});
+
+test('an effort set by a variable in the settings of the trunk or of the human is said in the question, which it does not stop', async (t) => {
+  const { root, repo, commit, jorch } = setUp(t, leveled('- effort: high'));
+  const name = 'CLAUDE_CODE_EFFORT_LEVEL';
+  const settings = (value) => JSON.stringify({ env: { OTHER: 'x', ...(value !== undefined && { [name]: value }) } });
+  const HOME = join(root, 'home');
+  const mine = join(HOME, '.claude', 'settings.json');
+  mkdirSync(join(HOME, '.claude'), { recursive: true });
+  const asked = async (...what) => {
+    const { code, stdout, stderr } = await jorch(['gate', 'ask', 'go', ...what], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', HOME } });
+    assert.equal(code, 0, stderr);
+    return under(JSON.parse(stdout));
+  };
+  const line = `Writes the work: implement, ${tier('standard', 'effort high')}.`;
+  const wins = (where, value) => `${line}\n${name}, in ${where}, wins over this effort: "${value}".`;
+  assert.equal(await asked('p.md'), line);
+  for (const text of ['{', 'null', settings(), settings('')]) {
+    writeFileSync(mine, text);
+    assert.equal(await asked('p.md'), line, text);
+  }
+  writeFileSync(mine, settings('low'));
+  assert.equal(await asked('p.md'), wins('~/.claude/settings.json', 'low'));
+  // A session works in what the trunk has, and that wins over the file of the human. Not in what the main checkout holds.
+  mkdirSync(join(repo, '.claude'));
+  writeFileSync(join(repo, '.claude', 'settings.json'), settings('max'));
+  assert.equal(await asked('p.md'), wins('~/.claude/settings.json', 'low'));
+  rmSync(join(repo, '.claude'), { recursive: true });
+  commit({ '.claude/settings.json': settings('medium') });
+  assert.equal(await asked('p.md'), wins('.claude/settings.json on dev', 'medium'));
+  // For a need, beside its level only.
+  const need = ['--type', 'talk', '--need', 'Talk.'];
+  assert.equal(await asked(...need), 'Talk.');
+  assert.match(await asked(...need, '--effort', 'high'), new RegExp(`^The session: usual model, effort high\\.\n${name}, in .*"medium"\\.\nTalk\\.$`));
 });

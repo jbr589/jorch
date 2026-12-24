@@ -5,8 +5,10 @@ import { join, matchesGlob } from 'node:path';
 import { HOLDS_LEASE, Refusal, orRefuse, refuse, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './instruction.mjs';
-import { planAt, revisionOf } from './plan.mjs';
+import { levelOf, planAt, revisionOf } from './plan.mjs';
+import { modelOf } from './policy.mjs';
 import { notify } from './registry.mjs';
+import { checkReady, refOf } from './repo.mjs';
 
 // The setting of the human, in the state folder `dir`: read at each call, so that it holds at once.
 export function slotsOf(dir) {
@@ -35,7 +37,7 @@ export const queued = (tx) =>
     LEFT JOIN gate ON gate.plan = plan.id AND type = 'go' AND decision = 'go' WHERE plan.state = 'queued'
     GROUP BY plan.id ORDER BY max(decided_at), plan.id`);
 
-export const holders = (live) => live.map(({ session, name }) => `${session} (${name})`).join(', ');
+export const holders = (tx, live) => live.map((run) => `${run.session} (${refOf(tx, run)})`).join(', ');
 
 // Asked before any plan is read from git. A setting that cannot be read fills nothing: each plan then says why it waits.
 export const full = (tx, dir) => tryOr(() => liveRuns(tx).length >= slotsOf(dir), false);
@@ -46,22 +48,30 @@ export const goNext = (name, reason) => (reason
   ? `${WAIT}${reason.replace(/\s*\n\s*/g, ' ')}. jorch tells when that changes: acknowledge this notice`
   : `run jorch launch ${name}`);
 
+const failure = (check) => { try { return void check(); } catch (error) { return error; } };
+
 // Null, or why the plan cannot start: { code, reason }. It throws nothing: what cannot be read is one more reason to wait, for
-// this plan and no other. The slot comes last: a caller who goes over it has passed everything else. `instructed` false: the
-// launch itself, whose instructions `write` has judged.
-export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instructed = true) {
+// this plan, or for all those of its repository, and for no other. The slot comes last: a caller who goes over it has passed
+// everything else. `instructed` false: the launch itself, whose instructions `write` has judged. `seen`: for one look at several
+// plans, what each repository already read has said.
+export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instructed = true, seen = new Map()) {
   try {
+    if (!seen.has(repo)) seen.set(repo, failure(() => checkReady(tx, tx.get('SELECT * FROM repo WHERE path = ?', repo))));
+    if (seen.get(repo)) throw seen.get(repo);
+    const named = (name) => refOf(tx, { repo, name });
     if (revisionOf(repo, trunk, path) !== revision) {
-      return { code: 'revision-changed', reason: `${path} is no longer on ${trunk} as authorized: it needs a new go` };
+      return { code: 'revision-changed', reason: `${named(path)} is no longer on ${trunk} as authorized: it needs a new go` };
     }
+    const text = planAt(repo, revision);
+    modelOf(levelOf(tx, { id: plan, revision }, text));
     const done = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'done'";
-    const missing = planAt(repo, revision).requires.filter((id) => !tx.get(done, repo, id));
-    if (missing.length) return { code: 'prerequisite', reason: `not done yet: ${missing.join(', ')}` };
+    const missing = text.requires.filter((id) => !tx.get(done, repo, id));
+    if (missing.length) return { code: 'prerequisite', reason: `not done yet: ${missing.map(named).join(', ')}` };
     const held = instructed && holding(tx, { repo, id: plan });
     if (held) return { code: 'instructed', reason: said(held) };
     const [slots, live] = [slotsOf(dir), liveRuns(tx)];
     if (live.length < slots) return null;
-    return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(live)}` };
+    return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(tx, live)}` };
   } catch (error) {
     return { code: error instanceof Refusal ? error.code : 'unreadable', reason: error.message };
   }
@@ -80,7 +90,7 @@ export const shares = (tx, { id, repo, trunk, revision }) =>
       const both = [...tracked.filter(within(theirs)), ...mine.filter(within(theirs)), ...theirs.filter(within(mine))];
       const files = [...new Set(both)];
       const more = Math.max(files.length - 5, 0);
-      return files.length ? [{ session: run.session, plan: run.name, files: files.slice(0, 5), more }] : [];
+      return files.length ? [{ session: run.session, plan: refOf(tx, run), files: files.slice(0, 5), more }] : [];
     });
   }, []);
 
@@ -90,20 +100,21 @@ function needs(tx, { repo, revision }, { code, reason }) {
   if (code !== 'prerequisite') return { code, reason };
   const given = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'abandoned'";
   const lost = tryOr(() => planAt(repo, revision).requires.filter((id) => tx.get(given, repo, id)), []);
-  return lost.length ? { code, reason: `abandoned: ${lost.join(', ')}` } : null;
+  return lost.length ? { code, reason: `abandoned: ${lost.map((name) => refOf(tx, { repo, name })).join(', ')}` } : null;
 }
 
-const lineOf = ({ name, repo }) => `plan ${name} (${repo}) `;
+const lineOf = (tx, plan) => `plan ${refOf(tx, plan)} (${plan.repo}) `;
 
 // The text of `slot-free`, from [{ token, plan, line }] in the order of the queue.
-function news(entries) {
-  const can = entries.filter(({ token }) => !token.includes(':')).map(({ plan }) => `jorch launch ${plan.name}`);
+function news(tx, entries) {
+  const can = entries.filter(({ token }) => !token.includes(':')).map(({ plan }) => `jorch launch ${refOf(tx, plan)}`);
   const human = 'tell the human what waits for them; a changed plan needs a new go: jorch gate ask go <plan file>';
   const launch = can.length > 1 ? `${can.join(', then ')}, until no-slot` : can[0];
   const next = [launch, can.length < entries.length && human].filter(Boolean).join('; ');
   return [['the queue, in order:', ...entries.map(({ line }) => line)].join('\n'), next];
 }
 
+const TOLD = `\nNext: ${goNext('')}`;
 const GO = `SELECT id, text FROM notice WHERE kind = 'gate-decided' AND handled = 0
   AND object IN (SELECT 'G' || id FROM gate WHERE type = 'go' AND plan = ?)`;
 const STARTING = `SELECT plan.* FROM run JOIN session ON address = session JOIN plan ON plan.id = plan
@@ -113,12 +124,12 @@ const STARTING = `SELECT plan.* FROM run JOIN session ON address = session JOIN 
 // launching it. One not acknowledged yet says what is true now; a new one gives the command once nothing holds it any more. One that
 // is closed says that it was launched: it is left as it is, unless a session was made of that go, whose start failed and gave it back.
 export function followNeeds(tx) {
-  const held = holding(tx, {}); // it starts in the repository of the orchestrator, which `holding` always looks at
-  const sql = `SELECT gate.id AS gate, max(notice.id) AS id, text,
+  const sql = `SELECT gate.id AS gate, repo, max(notice.id) AS id, text,
     handled AND NOT EXISTS (SELECT 1 FROM session WHERE session.gate = gate.id) AS over FROM gate JOIN notice ON kind = 'gate-decided'
     AND object = 'G' || gate.id WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0
     AND EXISTS (SELECT 1 FROM lease WHERE ${HOLDS_LEASE}) GROUP BY gate.id`;
-  return tx.all(sql).flatMap(({ gate, id, text, over }) => {
+  return tx.all(sql).flatMap(({ gate, repo, id, text, over }) => {
+    const held = holding(tx, { repo });
     const [what, former = ''] = text.split('\nNext: ');
     const next = goNext(`--gate ${gate}`, held && said(held));
     if (held) return over || former === next ? [] : [(own) => own.run('UPDATE notice SET text = ? WHERE id = ?', `${what}\nNext: ${next}`, id)];
@@ -141,28 +152,29 @@ export function wakeUp(tx) {
   const taken = full(tx, tx.dir);
   const before = last?.object.split(' ').filter(Boolean) ?? [];
   const was = (id) => before.find((token) => parseInt(token) === id);
-  const writes = [];
+  const [writes, seen] = [[], new Map()];
   const now = plans.flatMap((plan) => {
     // While the slots are full, only the plans held for the human are read: a new go, or a repair, may have ended their wait.
     const unread = taken && !was(plan.id)?.includes(':');
-    const wait = unread ? { code: 'no-slot', reason: 'no slot is free' } : waits(tx, plan, tx.dir);
-    // A go that says to launch names its plan, as long as it can: then it says what the plan waits for.
-    const open = tx.all(GO, plan.id).filter(({ text }) => text.endsWith(`\nNext: ${goNext(plan.name)}`));
+    const wait = unread ? { code: 'no-slot', reason: 'no slot is free' } : waits(tx, plan, tx.dir, true, seen);
+    // A go that says to launch names its plan, as long as it can: then it says what the plan waits for. Whatever the name that it
+    // gives: a repository may have been added, or named otherwise, since.
+    const open = tx.all(GO, plan.id).filter(({ text }) => text.includes(TOLD));
     if (wait) {
       for (const { id, text } of open) {
-        const said = text.replace(goNext(plan.name), () => goNext(plan.name, wait.reason));
+        const said = `${text.slice(0, text.indexOf(TOLD))}\nNext: ${goNext('', wait.reason)}`;
         writes.push((own) => own.run('UPDATE notice SET text = ? WHERE id = ?', said, id));
       }
     }
     const entry = (token, line) => [{ token, plan, line, told: !wait && open.length > 0 }];
-    if (!wait) return entry(String(plan.id), `${lineOf(plan)}can start`);
+    if (!wait) return entry(String(plan.id), `${lineOf(tx, plan)}can start`);
     const act = needs(tx, plan, wait);
     const why = act?.reason.replace(/\s*\n\s*/g, ' ');
-    return act ? entry(`${plan.id}:${act.code}`, `${lineOf(plan)}waits for the human: ${why}`) : [];
+    return act ? entry(`${plan.id}:${act.code}`, `${lineOf(tx, plan)}waits for the human: ${why}`) : [];
   });
   // One whose start is under way stays, or each failed start would name it again. So does its line, until it is acknowledged: a
   // start that fails makes it true again, and the human may be the one who made it.
-  const lineIn = (plan) => last.text.split('\n').find((line) => line.startsWith(lineOf(plan)));
+  const lineIn = (plan) => last.text.split('\n').find((line) => line.startsWith(lineOf(tx, plan)));
   const starting = tx.all(STARTING).filter(({ id }) => was(id)).map((plan) => ({ token: was(plan.id), plan, line: lineIn(plan) }));
   const object = (entries) => [...entries, ...starting].map(({ token }) => token).join(' ');
   const lines = (entries) => (last?.handled ? entries : [...entries, ...starting.filter(({ line }) => line)]);
@@ -170,13 +182,13 @@ export function wakeUp(tx) {
     // Replaced, not rewritten: the acknowledgement of the former one, already given out, must not close what is new.
     return [...writes, (own) => {
       own.run("UPDATE notice SET handled = 1 WHERE kind = 'slot-free' AND handled = 0");
-      notify(own, 'S0', 'slot-free', object(now), ...news(lines(now)));
+      notify(own, 'S0', 'slot-free', object(now), ...news(own, lines(now)));
     }];
   }
   if (!last) return writes;
   const kept = now.filter(({ token }) => before.includes(token));
   const [left, handled] = [object(kept), lines(kept).length ? last.handled : 1];
-  const text = handled ? last.text : news(lines(kept)).join('\nNext: ');
+  const text = handled ? last.text : news(tx, lines(kept)).join('\nNext: ');
   if (left === last.object && text === last.text && handled === last.handled) return writes;
   const sql = 'UPDATE notice SET object = ?, text = ?, handled = ? WHERE id = ?';
   return [...writes, (own) => own.run(sql, left, text, handled, last.id)];

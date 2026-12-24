@@ -66,7 +66,7 @@ function setUp(t) {
   const made = makeRepo(t, { 'p.md': planText() });
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode)
     VALUES (?, ?, ?, ?, 'active', 1, ?, 0, ?, 'manual')`;
   for (const [address, type] of [['S1', 'orchestrator'], ['S4', 'talk']]) {

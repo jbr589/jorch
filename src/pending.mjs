@@ -9,6 +9,7 @@ import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
 import { looked, observedState, transcriptOf } from './launch.mjs';
 import { giveNotes, newNotes } from './note.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
+import { labelOf, refOf } from './repo.mjs';
 import { moved, overdue } from './request.mjs';
 import { followNeeds, full, waits, wakeUp } from './slots.mjs';
 
@@ -67,6 +68,34 @@ function toDeliver(tx, { session: address, attempt }, now, all) {
   return items.filter((item) => all || due(item, session, now).some((what) => what !== 'signal'));
 }
 
+// The object of an item as a text gives it. The one of `go-withdrawn` is a key, `<plan> in <path>`.
+function objectOf(tx, { kind, object }) {
+  const plan = kind === 'go-withdrawn' && tx.get("SELECT name, repo FROM plan WHERE name || ' in ' || repo = ?", object);
+  return plan && labelOf(tx, plan.repo) ? refOf(tx, plan) : object;
+}
+
+// As it is handed over: a session or a gate comes with the name that its repository has now, never kept in a text, which may be older
+// than the second repository or than that name. Not the orchestrator, nor what it asks but a go: its folder says nothing.
+function given(tx, item) {
+  const row = tx.get(`SELECT repo FROM session WHERE address = ?1 AND type <> 'orchestrator' UNION ALL SELECT gate.repo FROM gate
+    JOIN session ON address = session WHERE 'G' || id = ?1 AND (gate.type = 'go' OR session.type <> 'orchestrator')`, item.object);
+  const label = row && labelOf(tx, row.repo);
+  return { ...item, object: label ? `${item.object} (${label})` : objectOf(tx, item) };
+}
+
+// The commands that name a plan in the items still open, those of `slot-free` apart, take the name that it has now: the former one may
+// be nobody's, or the one of a plan of another repository.
+const NAMED = /(?<=\nNext: [^\n]*jorch (?:launch|request) )[^\s,]+(?=$|, which clears| act --file )/;
+function renamed(tx) {
+  const items = tx.all(`SELECT notice.id, text, name, repo FROM notice JOIN plan ON plan.id = iif(kind = 'gate-decided',
+    (SELECT plan FROM gate WHERE 'G' || gate.id = object), (SELECT plan FROM run WHERE session = object))
+    WHERE handled = 0 AND kind IN ('gate-decided', 'silent', 'failed-start')`);
+  return items.flatMap(({ id, text, ...plan }) => {
+    const now = text.replace(NAMED, () => refOf(tx, plan));
+    return now === text ? [] : [(own) => own.run('UPDATE notice SET text = ? WHERE id = ?', now, id)];
+  });
+}
+
 // Marks what is to be given to the session that calls, and returns it. It reads first: a `wait` that polls takes no lock and
 // leaves no event.
 export function take(registry, actor, now = Date.now(), all = false) {
@@ -78,7 +107,7 @@ export function take(registry, actor, now = Date.now(), all = false) {
       marked_at = ?, mark_attempt = ?, handled = kind = 'instruction-again' WHERE id = ?`; // a reminder is closed once given
     for (const { id } of items) tx.run(sql, actor.attempt, actor.attempt, now, actor.attempt, id);
     Object.assign(event, { object: actor.session, detail: items.map(({ id }) => id) });
-    return items;
+    return items.map((item) => given(tx, item));
   });
 }
 
@@ -115,7 +144,8 @@ function unseen(tx, now) {
     const stuck = `the human runs jorch abandon ${address}`;
     const resumed = plan ? `resume ${address}` : `resume ${address}; if that does not work, ${stuck}`;
     const on = over ? `close ${address}, or jorch resume ${address} if it is refused; if neither works, ${stuck}` : resumed;
-    const cleared = `${plan ? `launch ${plan}` : 'status'}, which clears what is left of this start`;
+    const again = plan ? `launch ${refOf(tx, { repo: session.repo, name: plan })}` : 'status';
+    const cleared = `${again}, which clears what is left of this start`;
     const next = `jorch ${kind === 'interrupted' ? on : cleared}`;
     return [(own) => notify(own, 'S0', kind, address, `${address} no longer runs, or never started`, next, attempt)];
   });
@@ -144,12 +174,13 @@ function late(tx, now) {
   // Signalled before its plan had to wait again, it is late no more: `over` closes the signal, which can come back.
   const back = items.filter((item) => item.launch && item.signalled && stuck(item));
   const reset = back.map(({ id }) => (own) => own.run('UPDATE notice SET signalled = 0 WHERE id = ?', id));
-  return [...reset, ...overdue.map(({ id, recipient, address, kind, object }) => (own) => {
+  return [...reset, ...overdue.map(({ id, recipient, address, kind, object: key }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
     const unsigned = kind === 'instruction'; // to the human, whoever has not acknowledged, and not to MAIN as well
     const main = unsigned || recipient === 'S0' || own.get(`SELECT 1 FROM lease WHERE ${HOLDS_LEASE} AND session = ?`, address);
     const to = main ? 'H' : 'S0';
     if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND recipient = ? AND handled = 0", address, to)) return;
+    const object = objectOf(own, { kind, object: key });
     const what = unsigned ? `has not acknowledged instruction ${object}` : `is late: ${kind} ${object} has waited too long for it`;
     const next = unsigned ? `see its window: jorch show ${address}` : `tell the human what jorch status says of ${address}`;
     notify(own, to, 'late', address, `${address} ${what}`, next);
@@ -177,9 +208,9 @@ function quiet(tx, now) {
     const told = (kind, from) => tx.get('SELECT 1 FROM notice WHERE kind = ? AND object = ? AND at >= ?', kind, address, from);
     const human = `tell the human: jorch show ${address}`;
     const tell = (kind, to, what, next = human) => (own) => notify(own, to, kind, address, `${address} ${what}`, next);
-    const plan = () => tx.get('SELECT name FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address)?.name;
+    const plan = () => tx.get('SELECT name, repo FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address);
     // Without a run, it waits for the human: asked for its report, it would only speak, then be silent again, for ever.
-    const asks = () => (plan() ? `ask for its report: jorch request ${plan()} act --file <text>; then ${human}` : human);
+    const asks = () => (plan() ? `ask for its report: jorch request ${refOf(tx, plan())} act --file <text>; then ${human}` : human);
     // Awaited by the human, it is not silent; gone or being started, it is told otherwise.
     const silent = type !== 'orchestrator' && state === 'active' && !row.holder && at !== null && now >= at + SILENCE_DELAY;
     const unheard = silent && !observedState(tx, session) && !told('silent', at);
@@ -261,7 +292,7 @@ const CASES = [unseen, overdue, uninformed, late, waiting, quiet, context, over]
 export function evaluate(registry, now = Date.now()) {
   prove(registry); // first: the other cases look at what it has decided
   // The queue and the lapses are written before the rest is read: a go that `slot-free` has just named is not late.
-  for (const cases of [[wakeUp, followNeeds, moved, expired], CASES]) {
+  for (const cases of [[renamed, wakeUp, followNeeds, moved, expired], CASES]) {
     const found = (tx) => cases.flatMap((look) => look(tx, now));
     if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
   }

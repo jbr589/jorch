@@ -12,7 +12,7 @@ import { answer } from './helpers/answer.mjs';
 import { holds, identity, isAlive } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
 import { evaluate } from '../src/pending.mjs';
-import { KEPT, NOTHING, startProject } from './helpers/e2e.mjs';
+import { KEPT, MODELS, NOTHING, addWeb, planText as leveled, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
@@ -68,7 +68,7 @@ function setUp(t) {
   const env = { JORCH_ADAPTERS: withPoints(root) };
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
   const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
     VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
   fixture(main, repo, identity());
@@ -1681,4 +1681,151 @@ test('the human closes a relieved orchestrator without a question, and it is nev
   assert.partialDeepStrictEqual((await project.rows('gate'))[0], { target: 'S1', state: 'lapsed' });
   await sent();
   assert.equal(project.startedIn('S1').length, 1);
+});
+
+// ---- Several repositories ----
+
+test('a run whose repository has moved is not resumed before the repository is, and loses no attempt', async (t) => {
+  const project = await startProject(t, { 'p.md': planText('hello') });
+  const { O, H, root, plan } = project;
+  await project.launch();
+  await project.harness('S2').die();
+  await dead(project, 'S2');
+  const place = project.moveTo(join(root, 'elsewhere'));
+  refused(await O.jorch('resume', 'S2'), 'moved', /: repo is no longer in \S+: jorch repo move repo <its new path>$/m);
+  assert.equal((await plan()).attempts, 1);
+  ok(await H('repo', 'move', 'repo', place));
+  ok(await H('resume', 'S2'));
+  assert.equal((await plan()).attempts, 2);
+});
+
+test('with several repositories, the messages and the refusals of a session give its plan in full, and its own trunk', async (t) => {
+  const files = { 'p.md': planText('hello') };
+  const project = await startProject(t, files);
+  const { O, H, startedIn } = project;
+  const web = await addWeb(t, project, files);
+  await project.go('web:p.md');
+  ok(await O.jorch('launch', 'web:hello'));
+  await project.harness('S2').die();
+  await dead(project, 'S2');
+  ok(await O.jorch('resume', 'S2'));
+  assert.match(startedIn('S2')[1].prompt, /^You are session S2 of jorch, resumed\. You run the plan web:hello \(revision /);
+  // The go withdrawn: the session is told, with the full name in the place of the key.
+  ok(await H('gate', 'withdraw', 'web:hello'));
+  const { stderr } = ok(await project.S.jorch('status'));
+  assert.match(stderr, /^notice \d+: go-withdrawn web:hello\nthe human has withdrawn the go of plan web:hello\n/m);
+  assert.ok(!stderr.includes(web.repo), stderr);
+  await project.harness('S2').die();
+  await dead(project, 'S2');
+  refused(await O.jorch('resume', 'S2'), 'no-go', /: plan web:hello is "no go": /);
+  ok(await H('talk', 'CHAT', '--repo', 'web'));
+  await project.harness('S3').die();
+  await dead(project, 'S3');
+  ok(await O.jorch('resume', 'S3'));
+  assert.match(startedIn('S3')[1].prompt, /, on the branch S3, made from the trunk dev of web: write nowhere else\.$/m);
+});
+
+const GO = 'Give the go (Recommended)';
+const ROLE = ['none none', `${MODELS.standard} none`, false]; // the folder of always, and no option
+
+test('each start of a run writes at the level of its last go: a resume, a new go, a reopening', async (t) => {
+  const project = await startProject(t, { 'p.md': leveled('hello', { level: ['tier: deep', 'effort: high'] }) });
+  const { O, H } = project;
+  const go = (...level) => project.gate(O, GO, 'go', 'p.md', ...level);
+  const agent = (tier, effort) => assert.deepEqual(project.level(), ['none none', `${MODELS[tier]} ${effort}`, true]);
+  const resume = async () => {
+    await project.dies();
+    ok(await O.jorch('resume', 'S2'));
+    await heard(project);
+  };
+  await go('--tier', 'fast');
+  ok(await O.jorch('launch', 'hello'));
+  agent('fast', 'high');
+  await resume();
+  agent('fast', 'high');
+  // Given again without a level, on the same text: what the text says, once resumed.
+  await go();
+  assert.equal(project.startedIn('S2').length, 2);
+  await resume();
+  agent('deep', 'high');
+  await go('--effort', 'low');
+  await resume();
+  agent('deep', 'low');
+  // Closed, then reopened: its run is over, and its agents keep the level.
+  await project.finish();
+  ok(await O.jorch('ack', 'S2'));
+  ok(await close(project));
+  ok(await H('reopen', 'S2'));
+  agent('deep', 'low');
+  assert.partialDeepStrictEqual(project.startedIn('S2').at(-1), { resumed: true });
+});
+
+test('a run whose last go asks no level any more starts with the folder of always', async (t) => {
+  const project = await startProject(t);
+  await project.gate(project.O, GO, 'go', 'p.md', '--tier', 'deep', '--effort', 'max');
+  ok(await project.O.jorch('launch', 'hello'));
+  assert.deepEqual(project.level(), ['none none', `${MODELS.deep} max`, true]);
+  await project.go();
+  await project.dies();
+  ok(await project.O.jorch('resume', 'S2'));
+  assert.deepEqual(project.level(), ROLE);
+  assert.equal(existsSync(project.out('plugin')), false);
+});
+
+test('a talk or a framing has its own level, at its start, at a resume and at a reopening, and its agents have theirs', async (t) => {
+  const project = await startProject(t, { 'jorch.json': JSON.stringify({ ...PROJECT, documents: ['docs/**'] }) });
+  const { O, H } = project;
+  ok(await H('talk', 'CHAT', '--tier', 'deep', '--effort', 'high'));
+  ok(await H('frame', 'IDEA', 'Tidy the docs.', '--effort', 'low'));
+  const need = async (...level) => {
+    const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--need', 'Why.', ...level)).stdout);
+    await O.answer(asked, GO);
+    ok(await H('gate', 'list'));
+    return ok(await O.jorch('launch', '--gate', asked.questions[0].header.slice(1)));
+  };
+  await need('--tier', 'fast');
+  await need(); // another go on the same need: nothing is left of the former one
+  ok(await H('talk', 'PLAIN'));
+  const [, agent] = ROLE;
+  const levels = { S2: `${MODELS.deep} high`, S3: 'none low', S4: `${MODELS.fast} none`, S5: 'none none', S6: 'none none' };
+  const check = () => {
+    for (const [address, own] of Object.entries(levels)) assert.deepEqual(project.level(address), [own, agent, false], address);
+  };
+  check();
+  for (const address of Object.keys(levels)) {
+    await project.dies(address);
+    ok(await O.jorch('resume', address));
+  }
+  check();
+  for (const address of Object.keys(levels)) {
+    ok(await H('abandon', address));
+    ok(await H('reopen', address));
+    assert.equal(project.startedIn(address).length, 3);
+  }
+  check();
+  const [one, two] = [await project.session('S2'), await project.session('S5')];
+  assert.deepEqual([one.tier, one.effort, two.tier, two.effort], ['deep', 'high', null, null]);
+  assert.deepEqual(project.level('S1'), ROLE, 'the orchestrator has none');
+});
+
+test('a talk at a level that cannot be is refused, and leaves nothing', async (t) => {
+  const project = await startProject(t);
+  const before = (await project.rows('session')).length;
+  refused(await project.H('talk', 'CHAT', '--tier', 'huge'), 'plan-tier', /no model for the tier "huge"/);
+  refused(await project.H('talk', 'CHAT', '--effort', 'huge'), 'plan-effort', /not "huge"/);
+  assert.deepEqual([(await project.rows('session')).length, project.left()], [before, NOTHING]);
+});
+
+test('a run whose text is lost is not resumed at another level than the one seen; once over, it is reopened, and that is said', async (t) => {
+  const project = await startProject(t, { 'p.md': leveled('hello', { level: ['tier: deep'] }) });
+  const { O, H, repo, git } = project;
+  await project.launch();
+  await project.dies();
+  const revision = git('rev-parse', 'dev:p.md');
+  rmSync(join(repo, '.git/objects', revision.slice(0, 2), revision.slice(2)), { force: true });
+  refused(await O.jorch('resume', 'S2'), 'no-plan', new RegExp(`cannot read the plan ${revision}`));
+  assert.equal((await project.plan()).attempts, 1);
+  ok(await H('abandon', 'S2'));
+  assert.match(ok(await H('reopen', 'S2')).stderr, new RegExp(`^warning: S2 starts at the usual level: cannot read the plan ${revision}`));
+  assert.deepEqual(project.level(), ROLE);
 });

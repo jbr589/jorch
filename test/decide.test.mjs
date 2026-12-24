@@ -21,7 +21,7 @@ function setUp(t) {
   const made = makeRepo(t, { 'p.md': 'x' });
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES (?, 'X', ?, ?, 'active', 1)";
   fixture(session, 'S1', made.repo, 'orchestrator');
   fixture(session, 'S2', made.repo, 'talk');
@@ -98,6 +98,39 @@ test('after an answer to a question, the refusal gives it with what was recorded
   assert.throws(() => choose(RUN, 0), (error) => error.message.includes(`Recorded since: [${AT}] "rather not red"`));
   choose(MAIN, 1, 'it was repainted');
   assert.throws(() => choose(RUN, 0), /G4 answered "no"/);
+});
+
+test('two plans of the same name: a decision and the log are about the one named in full, and each keeps its repository', async (t) => {
+  const { registry, repo, git, fixture, write, file, gates, jorch } = setUp(t);
+  const web = makeRepo(t, { 'p.md': 'y' });
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'web')", web.repo);
+  fixture("INSERT INTO plan (repo, name, path) VALUES (?, 'hello', 'p.md')", web.repo);
+  write('S1', human('red is fine'));
+  const both = (error) => error.code === 'ambiguous-plan' && error.message.endsWith(': give one of repo:hello, web:hello');
+  await assert.rejects(decide(registry, MAIN, said('red')), both);
+  assert.throws(() => ask(registry, MAIN, 'arbitration', file), both, 'a choice that a session words');
+  await assert.rejects(decide(registry, MAIN, said('red', 'api:hello')),
+    (error) => error.code === 'unknown-target' && error.message.endsWith('. No repository is named api: repo, web'));
+  await decide(registry, MAIN, said('red', 'web:hello'));
+  await decide(registry, MAIN, said('red', 'repo:p.md'));
+  fixture("UPDATE session SET repo = ? WHERE address = 'S1'", web.repo);
+  await decide(registry, MAIN, said('red', 'S2'));
+  assert.deepEqual(gates().map((gate) => [gate.target, gate.plan, gate.revision, gate.repo]), [
+    ['hello', 2, web.git('rev-parse', 'dev:p.md'), web.repo],
+    ['hello', 1, git('rev-parse', 'dev:p.md'), repo],
+    ['S2', null, null, web.repo], // of the session where it was written
+  ]);
+
+  // The log: a plan by its full name, any other target as it is.
+  fixture(`INSERT INTO gate (session, type, repo, target, subject, question, options)
+    VALUES ('S1', 'go', ?, 'web: tidy the docs', 'talk', '', '[]')`, repo);
+  const listed = async (about) => (await jorch(['gate', 'list', '--about', about])).stdout.match(/^G\d+ .* about "[^"]*"/gm)
+    ?.map((line) => line.replace(/^(G\d+) .* about /, '$1 ')) ?? [];
+  assert.deepEqual(await listed('web:hello'), ['G1 "web:hello"']);
+  assert.deepEqual(await listed('repo:p.md'), ['G2 "repo:hello"']);
+  assert.deepEqual(await listed('S2'), ['G3 "S2"']);
+  assert.deepEqual(await listed('web: tidy the docs'), ['G4 "web: tidy the docs"']);
+  assert.match((await jorch(['gate', 'list', '--about', 'hello'])).stderr, /^refused: ambiguous-plan: .*repo:hello, web:hello$/m);
 });
 
 test('the command records, and says that it opens no right', async (t) => {

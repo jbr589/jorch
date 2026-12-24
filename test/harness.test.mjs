@@ -1,7 +1,7 @@
 import { makeRepo, run, tempDir, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -35,7 +35,7 @@ function setup(t) {
     seed(registry, (tx) => {
       let key = address;
       if (!key) {
-        tx.run("INSERT INTO repo VALUES (?, 'dev') ON CONFLICT DO NOTHING", project.repo);
+        tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo') ON CONFLICT DO NOTHING", project.repo);
         tx.run("INSERT INTO plan (repo, name, path, state) VALUES (?, 'P', 'p.md', 'running') ON CONFLICT DO NOTHING", project.repo);
         key = newAddress(tx);
         tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES (?, 'P', ?, 'run', 'manual')", key, project.repo);
@@ -86,6 +86,41 @@ test('the arguments of a start and of a resume', (t) => {
   for (const mode of ['bypassPermissions', 'dontAsk', undefined]) {
     assert.throws(() => launchArgs({ ...session, permission_mode: mode }, dir, 'x'), refused('permission-mode'));
   }
+});
+
+// The files of a folder, by their path in it.
+const filesOf = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+  .map(({ parentPath, name }) => [relative(dir, join(parentPath, name)), readFileSync(join(parentPath, name), 'utf8')]));
+
+test('the level of a role is in a copy of the definitions, made for one start: its own lines, and nothing else', (t) => {
+  const dir = tempDir(t);
+  const session = { address: 'S1', name: 'P', permission_mode: 'plan', harness_id: null };
+  const start = (level, who = session) => launchArgs(who, dir, 'Go on.', level);
+  const plain = start();
+  const at = plain.indexOf('--plugin-dir') + 1;
+  const [shipped, copy] = [plain[at], join(dir, 'plugin')];
+  const before = filesOf(shipped);
+  const file = 'agents/implement.md';
+  const [model] = /^model: .*$/m.exec(before[file]);
+  for (const [level, lines] of [
+    [{ model: 'model-a', effort: 'high' }, ['model: model-a', 'effort: high']], [{ model: 'model-b' }, ['model: model-b']],
+    [{ model: null, effort: 'low' }, [model, 'effort: low']], // and nothing is left of the start before
+  ]) {
+    const args = start({ role: 'implement', ...level });
+    assert.deepEqual(args, plain.with(at, copy), 'the session itself has no other option');
+    assert.deepEqual(filesOf(copy), { ...before, [file]: before[file].replace(model, lines.join('\n')) });
+  }
+  assert.deepEqual(start({ role: 'test', effort: 'max' }), plain.with(at, copy));
+  assert.deepEqual(filesOf(copy)[file], before[file], 'another role keeps its own');
+  // Without a level any more, the folder of always, and no copy that something could still read.
+  assert.deepEqual([start(null), existsSync(copy), filesOf(shipped)], [plain, false, before]);
+
+  // The level of a session is an option, at a resume too.
+  const more = (...args) => assert.deepEqual(args[0].filter((word) => !plain.includes(word)), args.slice(1));
+  more(start({ model: 'model-a', effort: 'high' }), '--model', 'model-a', '--effort', 'high');
+  more(start({ model: null, effort: 'low' }), '--effort', 'low');
+  more(start({ model: 'model-a', effort: null }, { ...session, harness_id: 'abc' }), '--model', 'model-a', '--resume', 'abc');
+  assert.equal(existsSync(copy), false);
 });
 
 const KEY = 'false-key-of-the-harness-tests';

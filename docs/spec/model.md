@@ -103,7 +103,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     started in. Its trunk, its checks and its list of documents are its own, and are read there at each use.
   - A plan is named `<repository>:<plan>` as soon as there are several repositories. A bare name stands for the only plan that has it;
     when two have it, or when one with open work cannot be read and may have it, T refuses and says how to write it. It never guesses from
-    who asks or from the folder of `MAIN`.
+    who asks or from the folder of `MAIN`. An item handed over names the repository of its session or gate, and the plan in its
+    command, as they are named now: its text may have been written before.
   - The folder where `MAIN` runs gives it no right and no preference. An act that needs a repository and names none is refused, except in
     a session at work, whose own one it is, and for H, who may type it inside the folder.
   - A repository that is absent, has no trunk or is not approved in the harness makes its own plans wait; the status shows it to H as long
@@ -559,11 +560,12 @@ in its scope, acknowledged or not.
     instructions still apply, a go withdrawn meanwhile stays withdrawn.
   - `active → expired`: **T**, at the end date.
   - A free sentence never creates or lifts an instruction: the gate is asked, and T checks the human origin both times.
-- **What `blocks` refuses.** An act whose actor **or** target is in the scope. `launch` covers a resume; `all` covers every act
-  that starts, changes or lands work, the start of a task included, but not the commit and the check of a task already running. T
-  checks it in the transaction of each act, the claim of a start and the move of the trunk included. Never refused: an
-  acknowledgement, a request, an answer, a gate, a report, a closure, the start or resume of the role `MAIN`, and an act of H,
-  whom T reminds of the instruction.
+- **What `blocks` refuses.** An act whose actor **or** target is in the scope; when the scope is a repository, an act of `MAIN` that
+  has a target counts by that target alone, wherever `MAIN` runs. `launch` covers a resume; `all` covers every act that starts,
+  changes or lands work, the start of a task included, but not the commit and the check of a task already running. T checks it in
+  the transaction of each act, the claim of a start and the move of the trunk included. Never refused: an acknowledgement, a
+  request, an answer, a gate, a report, a closure, the start or resume of the role `MAIN`, and an act of H, whom T reminds of the
+  instruction.
 - **Who receives it.** Every session in the scope, whenever it is or becomes `active`, receives the text from T, not from another
   agent, and acknowledges it by an explicit act. Until then T refuses its new acts, except those that `blocks` never refuses.
   Past a delay without acknowledgement, T signals the session to **H**. Once lifted or expired, an instruction owes no
@@ -650,7 +652,7 @@ in its scope, acknowledged or not.
     them, however old. Red, it refuses, and S merges the trunk into its
     branch and corrects.
   - **Project file.** The one of the expected trunk judges the merge. The one that the merge brings must be readable too, else a refusal:
-    on the trunk, it would stop every start and every merge.
+    on the trunk, it would stop every start of a plan and every merge of its repository.
   - **Work of others.** The review judges the work against the merge base of the trunk and the head, so that it shows what a merge of
     the trunk into the branch, badly solved, takes out. T looks at it too, and says it in the report, after the merge: it refuses
     nothing.

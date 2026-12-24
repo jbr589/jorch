@@ -83,7 +83,7 @@ test('two runs at the same time, each woken by its own items, one killed and res
     mkdirSync(join(repo, '.claude'));
     writeFileSync(join(repo, '.claude/settings.json'), SETTINGS);
     writeFileSync(join(repo, 'CLAUDE.md'), RULES);
-    fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+    fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     fixture("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
     fixture("INSERT INTO lease (session) VALUES ('S1')");
     const main = seed(registry, (tx) => take(tx, 'session', 'S1', CHECK_DELAY));

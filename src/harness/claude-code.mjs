@@ -1,11 +1,13 @@
 // Claude Code: how to start it, and how to read who wrote in its conversations.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, cpSync, fstatSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv, refuse, shellQuote, tryOr } from '../config.mjs';
+import { cleanEnv, git, refuse, shellQuote, tryOr } from '../config.mjs';
 
 const MODES = ['acceptEdits', 'auto', 'manual', 'plan'];
 const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
@@ -55,6 +57,19 @@ export function keyRivals(repo) {
   });
 }
 
+// The setting that wins over the effort of a definition and of an option, in what a session of this repository reads: a sentence.
+export function effortRival(repo, trunk) {
+  const name = 'CLAUDE_CODE_EFFORT_LEVEL';
+  const files = {
+    [`.claude/settings.json on ${trunk}`]: () => git(repo, ['cat-file', 'blob', `refs/heads/${trunk}:.claude/settings.json`]),
+    '~/.claude/settings.json': () => readFileSync(join(homedir(), '.claude', 'settings.json'), 'utf8'),
+  };
+  for (const [file, read] of Object.entries(files)) {
+    const value = tryOr(() => JSON.parse(read()).env[name], null);
+    if (value) return `${name}, in ${file}, wins over this effort: ${JSON.stringify(value)}.`;
+  }
+}
+
 // The files that every session reads as its rules, at any depth: a framing never lands them. Whatever the letter case, since a
 // file system that ignores it would give the harness the same file.
 export const isRules = (path) => /(^|\/)(claude(\.local)?\.md|agents\.md|\.claude)(\/|$)/i.test(path);
@@ -66,9 +81,26 @@ export const isTrusted = (repo) =>
     return projects[realpathSync(repo)].hasTrustDialogAccepted === true;
   }, false);
 
+// The plugin folder, or a copy of it in `dir` whose definition of a role has the level asked: nothing else differs. The one of a
+// former start goes in any case.
+function pluginFor(dir, { role, ...level }) {
+  const copy = join(dir, 'plugin');
+  rmSync(copy, { recursive: true, force: true });
+  if (!role) return PLUGIN;
+  cpSync(PLUGIN, copy, { recursive: true });
+  const file = join(copy, 'agents', `${role}.md`);
+  let text = readFileSync(file, 'utf8');
+  for (const [key, value] of Object.entries(level).filter(([, asked]) => asked)) {
+    // In the place of its line in the header, else at the end of it.
+    text = text.replace(new RegExp(`^(---\\n(?:(?!---\\n|${key}:).*\\n)*)(?:${key}:.*\\n)?`), `$1${key}: ${value}\n`);
+  }
+  writeFileSync(file, text);
+  return copy;
+}
+
 // The command of a start, or of a resume when the session already has a conversation. The hooks travel in a settings file written
-// in `dir`: nothing is installed in the target repository.
-export function launchArgs(session, dir, prompt) {
+// in `dir`: nothing is installed in the target repository. `level`: the one of a role, or, without any, of the session itself.
+export function launchArgs(session, dir, prompt, level) {
   checkMode(session.permission_mode);
   const settings = join(dir, 'settings.json');
   const jorch = `${shellQuote(process.execPath)} ${shellQuote(CLI)}`;
@@ -80,9 +112,11 @@ export function launchArgs(session, dir, prompt) {
   [events.PermissionRequest, events.PostToolUse] = [told, [{ matcher: 'AskUserQuestion', hooks }]];
   const key = session.key_file && keySettings(session.key_file);
   writeFileSync(settings, JSON.stringify({ hooks: events, ...key }), { mode: 0o600 });
+  const own = level && !level.role ? level : {};
   return [
     ...['claude', '--name', `${session.address} ${session.name}`, '--permission-mode', session.permission_mode],
-    ...['--settings', settings, '--plugin-dir', PLUGIN],
+    ...['--settings', settings, '--plugin-dir', pluginFor(dir, level ?? {})],
+    ...(own.model ? ['--model', own.model] : []), ...(own.effort ? ['--effort', own.effort] : []),
     ...(session.harness_id ? ['--resume', session.harness_id] : []),
     ...['--', prompt], // after `--`, a prompt that looks like an option stays a prompt
   ];

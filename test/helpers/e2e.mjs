@@ -6,13 +6,18 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../../src/config.mjs';
 import { useFake } from './fake-harness.mjs';
 
 const FAKE = new URL('./fake-harness.mjs', import.meta.url).href;
+// The model of each tier. No test names one: the human changes them.
+const [, TIERS] = readFileSync(new URL('../../setup/model-policy.toml', import.meta.url), 'utf8').split('[tiers.anthropic]');
+export const MODELS = Object.fromEntries([...TIERS.matchAll(/^(\w+) = "(.+)"$/gm)].map(([, tier, model]) => [tier, model]));
+export const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 
-// `changes`: other values of the header, or `criterion`, `dod`, `more` (text added at the end).
-export function planText(id = 'hello', { criterion = ['true'], dod = ['it says hello'], more = '', ...header } = {}) {
+// `changes`: other values of the header, or `criterion`, `dod`, `more` (text added at the end), `level` (lines of the task).
+export function planText(id = 'hello', { criterion = ['true'], dod = ['it says hello'], more = '', level = [], ...header } = {}) {
   const head = { id, status: 'ready', size: 'S', requires: '', acceptance: 'no', publication: 'no', ...header };
   return `---
 ${Object.entries(head).map(([key, value]) => `${key}: ${value}`.trimEnd()).join('\n')}
@@ -23,7 +28,7 @@ ${dod.map((text, index) => `- D${index + 1}: ${text}`).join('\n')}
 
 ## Task
 
-- role: implement
+${['role: implement', ...level].map((line) => `- ${line}`).join('\n')}
 - scope: ["src/**", "test/**"]
 - criterion: ${JSON.stringify(criterion)}
 
@@ -144,9 +149,9 @@ export async function startProject(t, files = { 'p.md': planText() }) {
       tx.run('UPDATE request SET deadline = deadline - ?', ms);
     }),
     // The human says `words` to the orchestrator, which asks for their confirmation, and they give it, or lift `lift`.
-    async instruct({ words, scope = 'all', blocks = 'none', lift }) {
+    async instruct({ words, scope = 'all', repo: named, blocks = 'none', lift }) {
       if (words) await project.O.type(words);
-      const args = lift ? ['--lift', lift] : ['--file', project.text(JSON.stringify({ words, scope, blocks }))];
+      const args = lift ? ['--lift', lift] : ['--file', project.text(JSON.stringify({ words, scope, repo: named, blocks }))];
       const asked = JSON.parse(ok(await project.O.jorch('instruct', ...args)).stdout);
       await project.O.answer(asked, lift ? 'Lift it (Recommended)' : 'Confirm it (Recommended)');
       ok(await project.H('gate', 'list'));
@@ -223,10 +228,34 @@ export async function startProject(t, files = { 'p.md': planText() }) {
     }),
     heads: () => git('worktree', 'list', '--porcelain'),
     startedIn: (address) => fake.runs().filter((run) => run.address === address),
+    // The model and the effort that the last start of a session gives, to itself then to the agent that writes, and whether the
+    // definitions of its agents are a copy.
+    level(address = 'S2') {
+      const { args } = project.startedIn(address).at(-1);
+      const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : 'none');
+      const [, header] = readFileSync(join(option('--plugin-dir'), 'agents/implement.md'), 'utf8').split('---\n');
+      const line = (key) => new RegExp(`^${key}: (.*)$`, 'm').exec(header)?.[1] ?? 'none';
+      const both = (read, dash = '') => `${read(`${dash}model`)} ${read(`${dash}effort`)}`;
+      return [both(option, '--'), both(line), option('--plugin-dir') !== PLUGIN];
+    },
+    // The harness of a session dies: jorch sees it interrupted.
+    async dies(address = 'S2') {
+      await harness(address).die();
+      await until(`the end of ${address}`, () => !fake.groups().some((name) => name.startsWith(`${address}-`)));
+    },
     read: (name, address = 'S2') => readFileSync(join(project.path(address), name), 'utf8'),
   };
   ok(await project.H('start', repo, '--permission-mode', 'manual'));
   return project;
 }
+// A second repository, `web`, that the human adds; the first one is named `repo`. From then on a plan is written with its repository.
+export async function addWeb(t, project, files = { 'p.md': planText() }) {
+  const web = makeRepo(t, files);
+  ok(await project.H('repo', 'add', web.repo, '--name', 'web'));
+  return web;
+}
+// The first turn of a session is told after its start, by another process: whatever is compared before would change by itself.
+export const begun = (project) => until('the first turn of every session at work', async () =>
+  !(await project.rows('session')).some(({ state, turn }) => ['launched', 'active'].includes(state) && turn === null));
 export const NOTHING = { folder: false, branch: false, listed: false, groups: 0 };
 export const KEPT = { folder: true, branch: true, listed: true, groups: 0 };

@@ -2,7 +2,7 @@
 // notes of a plan. A delay passes as the time given to the function that compares it, or by moving the recorded one back.
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { REQUEST_DEADLINE, VERSION } from '../src/config.mjs';
@@ -19,7 +19,7 @@ function setUp(t) {
   const made = makeRepo(t, { 'p.md': planText(), 'q.md': planText('other'), 'r.md': planText('idle') });
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode)
     VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, 'manual')`;
   const rows = [['S1', 'orchestrator'], ['S2', 'run'], ['S3', 'run'], ['S4', 'talk'], ['S5', 'talk', 'closed'],
@@ -266,6 +266,111 @@ test('notes: by the next command of the run of the plan, once per attempt, again
   assert.deepEqual(registry.all('SELECT * FROM notice'), []);
   seed(registry, (tx) => forget(tx, 'S2'));
   assert.match(ok(await S('gate', 'list')).stderr, /note 1,[^]*note 3, by hello \(S2\)/);
+});
+
+// ---- Several repositories ----
+
+// `web`, whose trunk is `next`, has a plan `hello` too, with the same file: `S7` runs it.
+function several(t) {
+  const made = setUp(t);
+  const web = makeRepo(t, { 'p.md': planText(), 'src/web.mjs': '' });
+  web.git('branch', 'next', 'dev');
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'next', 'web')", web.repo);
+  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'hello', 'p.md', 'running')", web.repo);
+  made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode)
+    VALUES ('S7', 'HELLO', ?, 'run', 'active', 1, ?, 0, ?, 'manual')`, web.repo, identity(), Date.now());
+  made.fixture("INSERT INTO run (plan, session, revision, version) SELECT max(id), 'S7', 'r', ? FROM plan", VERSION);
+  const land = (changes) => {
+    web.commit(changes);
+    web.git('branch', '-f', 'next', 'dev');
+  };
+  return { ...made, web, land, W: made.as('S7') };
+}
+const HELLOS = /: hello is the name of several plans: give one of repo:hello, web:hello$/m;
+
+test('a plan that runs, named like a session, when two repositories have the same file: the file to ask is named in full', async (t) => {
+  const { send, request, fixture } = several(t);
+  fixture("UPDATE plan SET name = 'S4' WHERE name = 'hello' AND path = 'p.md' AND id = (SELECT max(id) FROM plan)");
+  refused(await send('S2', 'S4', 'question'), 'ambiguous-addressee', /ask web:p\.md for its run, or MAIN /);
+  ok(await send('S2', 'web:p.md', 'question'));
+  assert.equal(request().addressee, 'S7');
+});
+
+test('two plans of the same name: a request and a note go to the one named in full, and a bare name is refused', async (t) => {
+  const { send, answer, request, items, file, S, W, O, H } = several(t);
+  refused(await send('S2', 'hello', 'question'), 'ambiguous-plan', HELLOS);
+  refused(await O('note', 'other', 'hello', '--file', file('x')), 'ambiguous-plan', HELLOS);
+  refused(await send('S2', 'api:hello', 'question'), 'unknown-addressee', /a run\. No repository is named api: repo, web$/m);
+  refused(await send('S2', 'S7', 'question'), 'by-plan', /S7 is the run of plan web:hello: address it as web:hello$/m);
+  refused(await send('S7', 'idle', 'act'), 'no-live-run', /plan repo:idle has .* jorch note repo:idle --file <text>$/m);
+
+  assert.match(ok(await send('S2', 'web:hello', 'question')).stdout, /^Q1 is sent to web:hello \(S7\)\. /);
+  assert.equal(request().addressee, 'S7');
+  assert.match(items('S7', 'request')[0].text, /^Q1, a question from repo:hello \(S2\):\n/);
+  assert.match(ok(await H('status')).stdout, /^request Q1 \(question\) from repo:hello \(S2\) to web:hello \(S7\): open/m);
+  ok(await answer('S7', 1));
+  assert.match(items('S2', 'answer')[0].text, /^web:hello \(S7\) answers Q1, the question that repo:hello \(S2\) asked:\n/);
+  assert.match(ok(await send('S7', 'other', 'act')).stdout, /^Q2 is sent to repo:other \(S3\)/, 'only one plan has this name');
+
+  ok(await S('gate', 'list')); // what waits for S2 is given, and only the note is left to come
+  assert.equal(ok(await O('note', 'web:hello', 'other', '--file', file('use port 80'))).stdout,
+    'note 1 is attached to web:hello, repo:other\n');
+  assert.match(ok(await W('gate', 'list')).stderr, /^Notes on your plan web:hello, quoted: [^]*> use port 80$/m);
+  assert.doesNotMatch(ok(await S('gate', 'list')).stderr, /port 80/);
+});
+
+test('a request about a file of another repository holds for the revision on that trunk, and lapses when that one changes', async (t) => {
+  const { send, answer, request, items, registry, web, land, repo, commit, O, fixture } = several(t);
+  const blob = (path = 'p.md') => web.git('rev-parse', `next:${path}`);
+  const about = (object, revision = blob()) => send('S2', 'other', 'question', 'x', '--object', object, '--revision', revision);
+  // The same file is on both trunks, with the same text: neither the revision nor who asks settles it.
+  refused(await about('jorch.json', blob('jorch.json')), 'ambiguous-plan',
+    /: jorch\.json is on several trunks: give one of repo:jorch\.json, web:jorch\.json$/m);
+  refused(await about('p.md'), 'ambiguous-plan', /give one of repo:hello, web:hello$/m);
+  refused(await about('hello'), 'ambiguous-plan', HELLOS);
+  refused(await about('web:no.md'), 'revision-changed', /: web:no\.md on next is not there, not /);
+
+  ok(await about('web:p.md'));
+  assert.deepEqual([request().repo, request().object, request().revision, request().seen],
+    [web.repo, 'p.md', blob(), web.git('rev-parse', 'next')]);
+  assert.match(items('S3', 'request')[0].text, /^Q1, a question from repo:hello \(S2\), about "web:p\.md" at [0-9a-f]{12}:/);
+  assert.match(ok(await O('request', '--list')).stdout, /^Q1 .* about "web:p\.md" at /m);
+  ok(await about('web:hello')); // a plan stands for its file
+  ok(await about('src/web.mjs', blob('src/web.mjs'))); // only one trunk has it
+  ok(await about('repo:p.md'));
+  assert.deepEqual([2, 3, 4].map((id) => [request(id).repo, request(id).object]),
+    [[web.repo, 'p.md'], [web.repo, 'src/web.mjs'], [repo, 'p.md']]);
+
+  const states = () => registry.all('SELECT state FROM request ORDER BY id').map(({ state }) => state);
+  land({ 'p.md': planText('hello', { more: 'changed\n' }) });
+  evaluate(registry);
+  assert.deepEqual(states(), ['lapsed', 'lapsed', 'open', 'open']);
+  assert.match(items('S2', 'request-lapsed')[0].text, /> web:p\.md has changed on next$/m);
+  commit({ 'p.md': planText('hello', { more: 'here\n' }) });
+  evaluate(registry);
+  assert.deepEqual(states(), ['lapsed', 'lapsed', 'open', 'lapsed']);
+  assert.match(items('S2', 'request-lapsed')[2].text, /> repo:p\.md has changed on dev$/m);
+
+  // Its folder has moved: nothing says that the file has changed, not even another repository put there, and the answer is taken. A
+  // new request says what to do.
+  fixture("UPDATE repo SET root = ? WHERE label = 'web'", web.git('rev-list', '--max-parents=0', 'next'));
+  renameSync(web.repo, `${web.repo}-gone`);
+  const other = makeRepo(t, { 'p.md': planText('hello', { more: 'of another one\n' }) });
+  other.git('branch', 'next', 'dev');
+  other.moveTo(web.repo);
+  evaluate(registry);
+  assert.deepEqual(states(), ['lapsed', 'lapsed', 'open', 'lapsed']);
+  ok(await answer('S3', 3));
+  refused(await send('S2', 'other', 'question', 'x', '--object', 'web:p.md', '--revision', '0000000'), 'moved', /jorch repo move web /);
+});
+
+test('an object without a revision is any text, taken as it is, a colon and the name of a repository included', async (t) => {
+  const { send, request, items, repo } = several(t);
+  const texts = ['fix: the port', 'web: its colours', 'hello', 'web:no.md'];
+  for (const object of texts) ok(await send('S2', 'other', 'question', 'x', '--object', object));
+  assert.deepEqual(texts.map((_, index) => request(index + 1).object), texts);
+  assert.equal(request().repo, repo, 'of the session that asks');
+  assert.deepEqual(items('S3', 'request').map(({ text }) => /, about (".*"):$/m.exec(text)[1]), texts.map((text) => JSON.stringify(text)));
 });
 
 // ---- Through the harness ----

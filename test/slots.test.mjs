@@ -1,7 +1,8 @@
 // Criteria 2 to 5 and 9 of increment 5: the slots of the live runs, the queue, the prerequisites, the warning of files that
 // two runs share and the wake-up of the orchestrator.
-import { makeRepo, seed } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +10,10 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION } from '../src/config.mjs';
 import { evaluate } from '../src/pending.mjs';
 import { liveRuns, queued, shares, slotsOf, waits } from '../src/slots.mjs';
-import { ends, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
+import { addWeb, ends, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
+import { approveAll } from './helpers/fake-harness.mjs';
+
+const APPROVED = await approveAll();
 
 const setting = (state, text) => writeFileSync(join(state, 'config.json'), text);
 const slots = (state, value) => setting(state, JSON.stringify({ slots: value }));
@@ -39,7 +43,7 @@ function seeded(t, files) {
   const made = makeRepo(t, files);
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', ?, 'orchestrator')", made.repo);
   const plan = (name) => registry.get('SELECT plan.*, trunk FROM plan JOIN repo ON repo.path = repo WHERE name = ?', name);
   function add(name, state = 'queued', repo = made.repo) {
@@ -80,22 +84,23 @@ test('why a plan cannot start: a changed text, then a prerequisite, then the slo
   add('free');
   add('first', 'running');
   add('gone', 'abandoned');
-  fixture("INSERT INTO repo VALUES ('/nowhere', 'dev')");
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/nowhere', 'dev', 'nowhere')");
   add('elsewhere', 'done', '/nowhere'); // done, but in another repository
   const why = (name) => waits(registry, plan(name), state);
   assert.equal(why('free'), null);
   runs('first', 'S2');
   slots(state, 1);
   assert.deepEqual(liveRuns(registry).map(({ session, name }) => [session, name]), [['S2', 'first']]);
-  assert.deepEqual(why('free'), { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (first)' });
-  assert.deepEqual(why('after'), { code: 'prerequisite', reason: 'not done yet: first, gone, never, elsewhere' });
+  assert.deepEqual(why('free'), { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (repo:first)' });
+  const missing = (...names) => `not done yet: ${names.map((name) => `repo:${name}`).join(', ')}`;
+  assert.deepEqual(why('after'), { code: 'prerequisite', reason: missing('first', 'gone', 'never', 'elsewhere') });
   fixture("UPDATE plan SET state = 'done' WHERE name = 'first'");
-  assert.equal(why('after').reason, 'not done yet: gone, never, elsewhere');
+  assert.equal(why('after').reason, missing('gone', 'never', 'elsewhere'));
   setting(state, '{');
   assert.equal(why('free').code, 'bad-config');
   commit({ 'after.md': planText('after') });
   assert.equal(why('after').code, 'revision-changed');
-  assert.equal(waits(registry, { ...plan('free'), repo: '/nowhere' }, state).code, 'unreadable');
+  assert.equal(waits(registry, { ...plan('free'), repo: '/nowhere' }, state).code, 'moved');
   assert.equal(waits(registry, { ...plan('free'), revision: null, path: 'none.md' }, state).code, 'no-plan');
   assert.deepEqual(shares(registry, { ...plan('free'), repo: '/nowhere' }), []);
 });
@@ -119,7 +124,8 @@ test('the files that two scopes share are named, five at most, and never across 
   assert.deepEqual(named('new'), found(['src/later.mjs']), 'a file that is not there yet');
   assert.deepEqual(named('apart'), []);
   assert.deepEqual(named('all'), [], 'not with its own run');
-  fixture("INSERT INTO repo VALUES ('/other', 'dev')");
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/other', 'dev', 'other')");
+  assert.equal(named('one')[0].plan, 'repo:all');
   fixture("UPDATE plan SET repo = '/other' WHERE name = 'all'");
   assert.deepEqual(shares(registry, { ...plan('same'), repo }), []);
 });
@@ -330,18 +336,16 @@ test('a plan that an instruction holds waits with its own code, is named to nobo
   assert.deepEqual(told().lines, ['plan a can start', 'plan b can start']);
 });
 
-test('an instruction on the repository of the orchestrator alone holds the plans of another one, also while it hands over', (t) => {
-  const { registry, state, plan, fixture } = queueing(t);
-  fixture("INSERT INTO repo VALUES ('/main', 'dev')");
+test('an instruction on the repository of the orchestrator alone holds no plan of another one', (t) => {
+  const { registry, state, plan, fixture, repo } = queueing(t);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/main', 'dev', 'main')");
   fixture("UPDATE session SET repo = '/main' WHERE address = 'S1'");
   fixture("INSERT INTO gate (session, type, target, question, options, state) VALUES ('S1', 'instruction', '', '', '[]', 'decided')");
   fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session) VALUES ('not here', 'repo', '["/main"]', 'launch',
     (SELECT max(id) FROM gate), 'S1')`);
-  const code = () => waits(registry, plan('a'), state)?.code;
-  for (const [lease, held] of [['active', 'instructed'], ['handing-over', 'instructed'], ['closed', 'no-slot']]) {
-    fixture('UPDATE lease SET state = ?', lease);
-    assert.equal(code(), held, lease);
-  }
+  assert.equal(waits(registry, plan('a'), state).code, 'no-slot');
+  fixture("UPDATE instruction SET targets = json_array(?)", repo);
+  assert.equal(waits(registry, plan('a'), state).code, 'instructed');
 });
 
 test('a start made by the human that fails: the open notice still names the plan, renewed meanwhile or not', (t) => {
@@ -504,11 +508,12 @@ test('what cannot be read is named once: a setting, a lost text, a repository th
   slots(state, 1);
   assert.deepEqual(told().lines, ['plan a can start', 'plan b can start']);
   ack();
-  fixture("INSERT INTO repo VALUES ('/nowhere', 'dev')");
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/nowhere', 'dev', 'nowhere')");
   fixture("UPDATE plan SET repo = '/nowhere' WHERE name = 'a'");
   fixture("UPDATE plan SET path = 'none.md', revision = NULL WHERE name = 'b'"); // git has no text of it
   const lost = told();
-  assert.match(lost.lines.join('\n'), /^plan a waits for the human: [^\n]+\nplan b waits for the human: cannot read the plan/);
+  assert.match(lost.lines.join('\n'), new RegExp('^plan nowhere:a waits for the human: nowhere is no longer in /nowhere: '
+    + 'jorch repo move nowhere <its new path>\\nplan repo:b waits for the human: cannot read the plan'));
   ack();
   setting(state, '{"slots":');
   assert.equal(told(), null, 'neither plan has passed to another reason');
@@ -516,17 +521,17 @@ test('what cannot be read is named once: a setting, a lost text, a repository th
   assert.equal(told(), null);
   assert.equal(events(), seen);
   // The armed wait of the orchestrator lives, then tells a dead run of another plan.
-  const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const env = { ...APPROVED, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
   const waiting = jorch(['wait', '--hook', '86400'], { env });
   t.after(() => waiting.child.kill('SIGKILL'));
   assert.equal(await Promise.race([waiting, pause(2500, 'silent')]), 'silent');
   const other = makeRepo(t, { 'x.md': planText('x') });
-  fixture("INSERT INTO repo VALUES (?, 'dev')", other.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'other')", other.repo);
   fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'x', 'x.md', ?, 'queued')", other.repo,
     other.git('rev-parse', 'dev:x.md'));
   const dead = launch('x');
   const woken = await ends(waiting);
-  assert.match(woken.stderr, new RegExp(`interrupted ${dead}\\n`));
+  assert.match(woken.stderr, new RegExp(`interrupted ${dead} \\(other\\)\\n`));
   const status = ok(await jorch(['status'], { env }));
   assert.match(status.stdout, /^waits for you, config\.json: \S+config\.json cannot be read/);
   assert.match(status.stdout, /\nslots: 1 of unknown, held by /);
@@ -535,13 +540,43 @@ test('what cannot be read is named once: a setting, a lost text, a repository th
 test('the same name in two repositories: each one is named', (t) => {
   const made = queueing(t, ['a']);
   const other = makeRepo(t, { 'a.md': planText('a') });
-  made.fixture("INSERT INTO repo VALUES (?, 'dev')", other.repo);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'other')", other.repo);
   made.fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'a', 'a.md', ?, 'queued')", other.repo,
     other.git('rev-parse', 'dev:a.md'));
   made.free();
   made.look();
   const [{ text }] = made.notices();
-  for (const path of [made.repo, other.repo]) assert.ok(text.includes(`plan a (${path}) can start`), text);
+  for (const [name, path] of [['repo:a', made.repo], ['other:a', other.repo]]) {
+    assert.ok(text.includes(`plan ${name} (${path}) can start`), text);
+  }
+  assert.ok(text.endsWith('\nNext: jorch launch repo:a, then jorch launch other:a, until no-slot'), text);
+});
+
+test('one look at the queue reads each repository once, however many plans it has there', async (t) => {
+  // How many times a status reads the `jorch.json` of the trunk, with these plans in the queue.
+  const reads = async (names) => {
+    const { root, jorch, free } = queueing(t, names);
+    free();
+    ok(await jorch(['status'], { env: APPROVED })); // it writes what is new; the next one only looks
+    const [bin, log] = [join(root, 'bin'), join(root, 'git.log')];
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o700 });
+    const { stdout } = ok(await jorch(['status'], { env: { ...APPROVED, PATH: `${bin}:${process.env.PATH}` } }));
+    assert.equal(stdout.match(/^plan . has its go and waits: jorch launch .$/gm).length, names.length);
+    return readFileSync(log, 'utf8').split('\n').filter((line) => line.endsWith(':jorch.json')).length;
+  };
+  const one = await reads(['a']);
+  assert.ok(one > 0);
+  assert.equal(await reads(['a', 'b', 'c', 'd', 'e']), one);
+});
+
+test('an abandoned prerequisite is named with its repository', (t) => {
+  const { fixture, told, free } = queueing(t, ['a', 'b'], { 'a.md': planText('a', { requires: 'b' }) });
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/other', 'dev', 'other')");
+  fixture("UPDATE plan SET state = 'abandoned' WHERE name = 'b'");
+  free();
+  assert.deepEqual(told().lines, ['plan repo:a waits for the human: abandoned: repo:b']);
 });
 
 // An abandon withdraws the go at once, and frees the slot only once the processes are gone: it is held between the two, or the wait
@@ -593,4 +628,70 @@ test('a go that can start is its own notice; left without a launch once acknowle
   await project.go('other.md');
   const judged = (await rows('notice')).filter((row) => row.kind === 'gate-decided').at(-1);
   assert.match(judged.text, /\nNext: nothing to launch yet: \S+config\.json cannot be read: [^\n]+acknowledge this notice$/);
+});
+
+// ---- A repository that is not ready ----
+
+const NOT_READY = [
+  ['it is not approved in the harness', 'not-trusted', /: run claude once in \S+ and accept its trust question$/m,
+    ({ fake }, { repo }) => fake.set({ untrusted: [repo] }), ({ fake }) => fake.set({})],
+  ['its jorch.json is missing', 'no-project-file', /: cannot read jorch\.json of web: /,
+    (_, web) => web.commit({ 'jorch.json': null }), (_, web) => web.commit({ 'jorch.json': JSON.stringify(PROJECT) })],
+  ['its jorch.json is wrong', 'bad-project-file', /: jorch\.json of web: prepare must be a list of non-empty strings$/m,
+    (_, web) => web.commit({ 'jorch.json': '{"prepare": 1}' }), (_, web) => web.commit({ 'jorch.json': JSON.stringify(PROJECT) })],
+  ['its trunk is gone', 'no-trunk', /: there is no branch dev in \S+$/m,
+    (_, { git }) => git('branch', '-m', 'dev', 'other'), (_, { git }) => git('branch', '-m', 'other', 'dev')],
+  ['its folder is gone', 'moved', /: web is no longer in \S+: jorch repo move web <its new path>$/m,
+    ({ root }, web) => web.moveTo(join(root, 'elsewhere')), (_, web) => web.moveTo(web.repo)],
+];
+for (const [what, code, words, spoil, repair] of NOT_READY) {
+  test(`the plans of a repository wait when ${what}: told once, without a slot or an attempt; those of the other one start`, async (t) => {
+    const project = await startProject(t);
+    const { H, O, rows, state, session } = project;
+    const web = await addWeb(t, project, { 'p.md': planText(), 'q.md': planText('q') });
+    for (const file of ['web:p.md', 'web:q.md', 'repo:p.md']) await project.go(file);
+    slots(state, 1);
+    spoil(project, web);
+    const queue = async () => (await rows('notice')).filter(({ kind }) => kind === 'slot-free');
+    ok(await H('status'));
+    const [first, ...others] = await queue();
+    assert.deepEqual([others, first.text.match(/^plan \S+ .* waits for the human: /gm).map((line) => line.split(' ')[1])],
+      [[], ['web:hello', 'web:q']]);
+    ok(await O.jorch('ack', first.id.toString()));
+    refused(await O.jorch('launch', 'web:hello'), code, words);
+    refused(await H('launch', 'web:q'), code, words);
+    assert.match(ok(await O.jorch('launch', 'repo:hello')).stdout, /^S2 runs repo:hello/, 'the slot is free');
+    assert.deepEqual([(await queue()).length, await session('S3')], [1, undefined], 'nothing more is said, nothing was reserved');
+    const attempts = async () => (await rows('plan')).map(({ repo, attempts: used }) => [repo === web.repo, used]);
+    assert.deepEqual(await attempts(), [[true, 0], [true, 0], [false, 1]]);
+
+    slots(state, 3);
+    repair(project, web);
+    ok(await H('status'));
+    const last = (await queue()).at(-1);
+    assert.match(last.text, /^plan web:hello \S+ can start\nplan web:q \S+ can start\n/m);
+    assert.match(last.text, /\nNext: jorch launch web:hello, then jorch launch web:q, until no-slot$/);
+    assert.match(ok(await O.jorch('launch', 'web:hello')).stdout, /^S3 runs web:hello/);
+  });
+}
+
+test('the notice of a go given when there was one repository still says what its plan waits for once there are two', async (t) => {
+  const project = await startProject(t);
+  await project.go();
+  const last = async () => (await project.rows('notice')).findLast(({ kind }) => kind === 'gate-decided').text.split('\n').at(-1);
+  assert.equal(await last(), 'Next: run jorch launch hello');
+  await addWeb(t, project);
+  project.fake.set({ untrusted: [project.repo] });
+  ok(await project.H('status'));
+  assert.match(await last(), /^Next: nothing to launch yet: repo is not approved in the harness: /);
+});
+
+test('the prerequisites of a plan are those of its own repository, named in full', async (t) => {
+  const files = { 'p.md': planText(), 'next.md': planText('next', { requires: 'hello' }) };
+  const project = await startProject(t, files);
+  await addWeb(t, project, files);
+  for (const file of ['repo:p.md', 'web:next.md']) await project.go(file);
+  ok(await project.O.jorch('launch', 'repo:hello'));
+  await project.finish();
+  refused(await project.O.jorch('launch', 'web:next'), 'prerequisite', /: not done yet: web:hello$/m);
 });

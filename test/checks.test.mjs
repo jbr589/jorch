@@ -146,12 +146,12 @@ test('private terms: without the file, a failure in CI and a clear notice elsewh
   assert.doesNotMatch(absent.output, /zebra/);
 });
 
-test('core size: 5,367 lines pass in silence, the next one is warned about and fails nothing', (t) => {
-  const dir = repo(t, { 'src/a.mjs': '\n'.repeat(4867), 'src/commands/b.mjs': `${'\n'.repeat(499)}last`, 'test/c.mjs': '\n' });
+test('core size: 5,822 lines pass in silence, the next one is warned about and fails nothing', (t) => {
+  const dir = repo(t, { 'src/a.mjs': '\n'.repeat(5322), 'src/commands/b.mjs': `${'\n'.repeat(499)}last`, 'test/c.mjs': '\n' });
   const full = run('core-size.mjs', dir);
   assert.equal(full.status, 0, full.output);
   assert.match(full.output, /^ +500 src\/commands\/b\.mjs$/m);
-  assert.match(full.output, /^ *5367 total/m);
+  assert.match(full.output, /^ *5822 total/m);
   assert.doesNotMatch(full.output, /warning/);
   writeFileSync(join(dir, 'src/c.mjs'), '// one more');
   const over = run('core-size.mjs', dir);

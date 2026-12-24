@@ -9,10 +9,12 @@ import { settle } from './handover.mjs';
 import { asks, holds, identity, isAlive, seen, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
 import {
-  RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
+  RESUMED, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
 } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
+import { levelOf, planAt } from './plan.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
+import { checkFolder, isOpen, labelOf, lacks, refOf } from './repo.mjs';
 import { currentReport, declared } from './report.mjs';
 import { openRequests, pendingFor } from './request.mjs';
 import { holders, liveRuns, queued, shares, slotsOf, waits } from './slots.mjs';
@@ -58,8 +60,8 @@ function rowsOf(tx, address, main = false) {
   }
   // None for a talk, a framing, and a run that was reopened: whatever its type, it has no plan any more.
   const run = tx.get('SELECT * FROM run WHERE session = ? AND live = 1', address);
-  const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', session.repo);
-  return { session, trunk, plan: run && planOf(tx, run.plan), worktree: row('worktree', 'session') };
+  const repo = tx.get('SELECT * FROM repo WHERE path = ?', session.repo);
+  return { session, repo, trunk: repo.trunk, plan: run && planOf(tx, run.plan), worktree: row('worktree', 'session') };
 }
 
 // `human`, `machine-only` or `unknown`, over every conversation. A human seen once is the only thing observed that is kept, since
@@ -210,9 +212,11 @@ function orderFor(tx, address, now) {
 function isBusy(tx) {
   const framings = tx.all("SELECT * FROM session WHERE type = 'framing' AND state <> 'closed'").map(seen);
   const works = (row) => turnRuns(row, Date.now()) || (row.alive && JSON.parse(row.background ?? '[]').length > 0);
-  const need = tx.get("SELECT 1 FROM gate WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0");
-  const due = (plan) => [undefined, 'instructed'].includes(waits(tx, plan, tx.dir)?.code);
-  return liveRuns(tx).length > 0 || framings.some(works) || Boolean(need) || queued(tx).some(due);
+  const needs = tx.all(`SELECT repo.* FROM gate JOIN repo ON path = gate.repo
+    WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0`);
+  const read = new Map();
+  const due = (plan) => [undefined, 'instructed'].includes(waits(tx, plan, tx.dir, true, read)?.code);
+  return liveRuns(tx).length > 0 || framings.some(works) || needs.some((row) => !lacks(row, false).length) || queued(tx).some(due);
 }
 
 // For the session that has taken the role over, the end of what it reads: one line for each former holder still open. Those to close
@@ -275,7 +279,7 @@ export async function abandon([address]) {
     const by = session.state === 'launched' && !session.process && holds(session) && JSON.parse(session.holder).pid;
     if (by) refuse('in-progress', `process ${by} makes or removes the worktree of ${address}: try later, or stop it if it hangs`);
     if (plan && actor.session) checkNewerGo(tx, plan, gate); // the human who abandons takes it back with the rest
-    if (plan) withdrawGo(tx, plan, `${address}, which runs plan ${plan.name}, is abandoned`);
+    if (plan) withdrawGo(tx, plan, `${address}, which runs plan ${plan.ref}, is abandoned`);
     if (gate?.decision === 'abandon') tx.run("UPDATE plan SET state = 'abandoned' WHERE id = ? AND state <> 'done'", plan.id);
     return takeRights(tx, address);
   };
@@ -287,8 +291,8 @@ export async function abandon([address]) {
 }
 
 // Of an orchestrator, only the one that holds the role is resumed. The role goes on under a new attempt number.
-function resumeMain(tx, session, trunk) {
-  const { address, repo } = session;
+function resumeMain(tx, session, place) {
+  const { address } = session;
   const holder = holderOf(tx);
   if (holder !== address) {
     const relieved = wasRelieved(tx, address);
@@ -296,7 +300,7 @@ function resumeMain(tx, session, trunk) {
     const next = holder ? `if it is gone, jorch resume ${holder}` : restartCommand(session);
     refuse(code, `${address} ${what}, and ${holder ?? 'nobody'} holds the job now: ${next}`);
   }
-  const prompt = `You are session ${address} of jorch, named MAIN, resumed: the orchestrator of ${repo}, whose trunk is ${trunk}.
+  const prompt = `You are session ${address} of jorch, named MAIN, resumed: ${leads(place)}
 ${RESUMED}\n${noteFor(tx, address)}You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then go on from there.`;
   return { address, prompt };
@@ -306,14 +310,15 @@ Load the session sheet jorch:orchestrate with the Skill tool, then go on from th
 export async function resume([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkOrchestrator(registry, actor);
-  const { repo, type, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address, true).session;
+  const { session: { repo, type, permission_mode: mode, key_file: keyFile }, repo: home } = rowsOf(registry, address, true);
   const main = type === 'orchestrator';
   if (main && actor.session) refuse('human-only', `the human brings it back, in a terminal: jorch resume ${address}`);
+  checkFolder(home, type); // before its approval, and before a start that fails, which spends an attempt: its worktree cannot be used
   preflight(repo, mode, keyFile);
   await settle(registry);
   const start = startHarness(registry, actor, 'resume', (tx) => {
-    const { session, trunk, plan, worktree } = rowsOf(tx, address, true);
-    const resumed = main ? resumeMain(tx, session, trunk) : checkJob(tx, address);
+    const { session, repo: place, plan, worktree } = rowsOf(tx, address, true);
+    const resumed = main ? resumeMain(tx, session, place) : checkJob(tx, address);
     const end = main ? restartCommand(session) : `jorch abandon ${address}`;
     const stuck = `it runs, is being started, or is over. If it is stuck, the human ends it: ${end}`;
     if (observedState(tx, session) !== 'interrupted') refuse('not-interrupted', `${address} is "${session.state}": ${stuck}`);
@@ -321,12 +326,12 @@ export async function resume([address]) {
     const until = open && `${open.incoming} takes its job over, or this is given up at ${new Date(open.deadline).toISOString()}`;
     if (open) refuse('handing-over', `the relief of ${address} goes on without it: ${until}`);
     if (resumed) return resumed;
-    if (!plan) return { address, prompt: ownPrompt(session, worktree.path, 'resumed') };
-    const { id, name, state, revision, attempts, ceiling } = plan;
-    if (!['running', 'done'].includes(state)) refuse('no-go', `plan ${name} is "${state}": nothing goes on without a go`);
-    if (state === 'running' && attempts >= ceiling) refuse('ceiling', `plan ${name} has used the ${ceiling} attempts of its go`);
+    if (!plan) return { address, prompt: ownPrompt(session, place, worktree.path, 'resumed') };
+    const { id, ref, state, revision, attempts, ceiling } = plan;
+    if (!['running', 'done'].includes(state)) refuse('no-go', `plan ${ref} is "${state}": nothing goes on without a go`);
+    if (state === 'running' && attempts >= ceiling) refuse('ceiling', `plan ${ref} has used the ${ceiling} attempts of its go`);
     tx.run("UPDATE plan SET attempts = attempts + 1 WHERE id = ? AND state = 'running'", id);
-    const prompt = `You are session ${address} of jorch, resumed. You run the plan ${name} (revision ${revision}).\n${RESUMED}
+    const prompt = `You are session ${address} of jorch, resumed. You run the plan ${ref} (revision ${revision}).\n${RESUMED}
 ${noteFor(tx, address)}Load the session sheet jorch:run with the Skill tool, then go on from there.`;
     return { address, prompt };
   }, { session: address });
@@ -345,11 +350,12 @@ ${noteFor(tx, address)}Load the session sheet jorch:run with the Skill tool, the
 export async function reopen([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkJob(registry, address);
-  const { repo, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address).session;
+  const { session: { repo, permission_mode: mode, key_file: keyFile }, repo: home } = rowsOf(registry, address);
+  checkFolder(home);
   preflight(repo, mode, keyFile);
   removeRest(registry, address); // a removal that was stopped left only a part of the worktree
   const { look } = await startOrRelease(registry, actor, 'reopen', (tx) => {
-    const { session, worktree: { path, branch } } = rowsOf(tx, address);
+    const { session, repo: place, worktree: { path, branch } } = rowsOf(tx, address);
     if (session.state !== 'closed') refuse('not-closed', `${address} is "${session.state}": only a closed session is reopened`);
     const other = session.holder !== identity() && isAlive(session.holder); // not the removal that this call has just made
     if (other) refuse('in-progress', `the worktree of ${address} is being removed: try again later`);
@@ -364,7 +370,7 @@ export async function reopen([address]) {
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', address);
     tx.run("UPDATE gate SET executed = 1 WHERE session = ? AND state = 'decided' AND decision IS NOT NULL", address);
     tx.run("UPDATE session SET state = 'launched', gate = NULL, kept = ? WHERE address = ?", kept, address);
-    return { address, prompt: ownPrompt(session, path, 'reopened') };
+    return { address, prompt: ownPrompt(session, place, path, 'reopened') };
   }, { session: address });
   return `${address} is reopened. See it with: ${look}`;
 }
@@ -383,6 +389,10 @@ const closureOf = (registry, address) => Promise.try(checkClosure, registry, add
 const orchestratorGone = (row, command) =>
   ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${command(row)}`, since: null, closes: null });
 
+// What is asked for the work of a plan, which its next start gives; null as well when its text cannot be read.
+const levelNow = (tx, plan) =>
+  tryOr(() => levelOf(tx, plan, planAt(plan.repo, plan.revision)), { tier: null, effort: null });
+
 // One session of the status. What it has for the human is added to `human`.
 async function facts(registry, row, human) {
   const { address, name, type, state, repo, turn, background } = row;
@@ -396,7 +406,9 @@ async function facts(registry, row, human) {
   const payer = row.key_file ? 'key' : 'claude'; // never the path here
   const context = contextSize(transcriptOf(registry, row)); // read here each time, and kept nowhere
   const open = registry.get("SELECT outgoing AS relieves FROM handover WHERE incoming = ? AND state = 'open'", address);
-  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener), payer, context, ...open };
+  const { label } = registry.get('SELECT label FROM repo WHERE path = ?', repo);
+  const noWait = idle && !isAlive(row.listener);
+  const found = { address, name, type, repo: label, state, observed, since, noWait, payer, context, ...open };
   // Not the one that is being relieved, whose job goes on, nor the one that relieves it: neither has a lease that is `active`.
   const leads = type === 'orchestrator' && registry.get("SELECT 1 FROM lease WHERE session = ? AND state = 'active'", address);
   const command = leads && { interrupted: resumeCommand, 'failed-start': restartCommand }[observed];
@@ -407,7 +419,8 @@ async function facts(registry, row, human) {
   }
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
-  const run = plan ? { plan: plan.name, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling } : null;
+  const { tier, effort } = levelNow(registry, plan);
+  const run = plan ? { plan: plan.ref, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling, tier, effort } : null;
   const interactive = { human: 'yes', 'machine-only': 'no' }[wrote(registry, row)] ?? 'unknown';
   const { files, commits } = tryOr(() => inFlight(repo, worktree, trunk), {}); // git may not know
   const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? null);
@@ -417,10 +430,12 @@ async function facts(registry, row, human) {
 }
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
-function shown({ address, name, type, state, observed, since, noWait, payer, run, ...it }, orders) {
+// `several`: there is more than one repository, so the one of the session is given.
+function shown({ address, name, type, repo, state, observed, since, noWait, payer, run, ...it }, several, orders) {
   const held = it.relievedBy ? `${state} by ${it.relievedBy}` : state;
   const marks = [held, it.relieves && `relieves ${it.relieves}`, observed && `${observed}${when(since)}`, noWait && 'no wait'];
-  const head = `${address} ${name}: ${[...marks, payer === 'key' && 'paid by a key'].filter(Boolean).join(', ')}`;
+  const said = [...marks, payer === 'key' && 'paid by a key'].filter(Boolean).join(', ');
+  const head = `${address} ${name}${several ? ` (${repo})` : ''}: ${said}`;
   const context = `  context: ${it.context ?? 'unknown'}`;
   const next = orders && it.next ? [`  next, for the orchestrator: ${it.next}`] : [];
   if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : []), ...next];
@@ -432,9 +447,11 @@ function shown({ address, name, type, state, observed, since, noWait, payer, run
 }
 
 // A plan of the queue: its command once it can start, else why it waits, and the live runs whose files it shares.
-function queuedPlan(registry, plan) {
-  const wait = waits(registry, plan, registry.dir);
-  return { name: plan.name, next: wait ? null : `jorch launch ${plan.name}`, waits: wait, shares: shares(registry, plan) };
+function queuedPlan(registry, plan, seen) {
+  const wait = waits(registry, plan, registry.dir, true, seen);
+  const ref = refOf(registry, plan);
+  const { tier, effort } = levelNow(registry, plan);
+  return { name: ref, tier, effort, next: wait ? null : `jorch launch ${ref}`, waits: wait, shares: shares(registry, plan) };
 }
 function planLine({ name, next, waits: wait, shares: shared }) {
   const files = shared.map(({ session, plan, files: list, more }) =>
@@ -445,9 +462,11 @@ function planLine({ name, next, waits: wait, shares: shared }) {
 const requestLine = ({ id, type, from, to, at, overdue }) =>
   `request Q${id} (${type}) from ${from} to ${to}: open${when(at)}${overdue ? ', overdue' : ''}`;
 
-const instructionLine = ({ id, blocks, scope, ends, words }) =>
-  `instruction I${id} (blocks ${blocks}, scope ${scope}${ends ? `, ends ${new Date(ends).toISOString()}` : ''}): \
-${JSON.stringify(words)}`;
+function instructionLine(tx, { id, blocks, scope, targets, ends, words }) {
+  const name = scope === 'repo' && labelOf(tx, targets[0]);
+  const end = ends ? `, ends ${new Date(ends).toISOString()}` : '';
+  return `instruction I${id} (blocks ${blocks}, scope ${scope}${name ? ` ${name}` : ''}${end}): ${JSON.stringify(words)}`;
+}
 
 const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each orchestrator relieved since is closed without a question, \
 until ${ends ? new Date(ends).toISOString() : 'you take it back'}: jorch gate withdraw G${gate} takes it back`;
@@ -470,9 +489,15 @@ export async function status(words, { json, orders = true } = {}) {
     WHERE session.state <> 'closed' OR worktree.state = 'removing'
     ORDER BY session.state = 'relieved', session.rowid`); // whoever has no job any more comes last
   const sessions = await Promise.all(rows.map((row) => facts(registry, row, human)));
+  const repos = registry.all('SELECT * FROM repo ORDER BY label').map((row) => {
+    const [text] = isOpen(registry, row.path) ? lacks(row, false) : [];
+    if (text) human.push({ kind: 'repository', about: row.label, text, since: null, closes: null });
+    return { name: row.label, path: row.path, trunk: row.trunk, lacks: lacks(row) };
+  });
   human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
   // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.
-  const plans = queued(registry).map((plan) => queuedPlan(registry, plan));
+  const seen = new Map();
+  const plans = queued(registry).map((plan) => queuedPlan(registry, plan, seen));
   const live = liveRuns(registry);
   const slots = { used: live.length, total: null };
   try {
@@ -485,13 +510,14 @@ export async function status(words, { json, orders = true } = {}) {
     ({ id, words, scope, targets: JSON.parse(targets), blocks, ends }));
   const yes = aheadOf(registry);
   const ahead = yes ? { gate: yes.id, ends: yes.subject ? Date.parse(yes.subject) : null } : null;
-  if (json) return JSON.stringify({ human, sessions, plans, requests, instructions, problems, slots, ahead });
-  const taken = live.length ? `, held by ${holders(live)}` : '';
+  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead });
+  const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
-    ...sessions.flatMap((one) => shown(one, orders)), ...(ahead ? [aheadLine(ahead)] : []), ...instructions.map(instructionLine),
+    ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
+    ...instructions.map((one) => instructionLine(registry, one)),
     ...requests.map(requestLine), ...count, ...plans.map(planLine), ...problems,
   ].join('\n') || 'no session is open';
 }

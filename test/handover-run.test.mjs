@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { DELIVERY_DELAY as D } from '../src/config.mjs';
 import { identity } from '../src/hold.mjs';
-import { NOTHING, WORK, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
+import { MODELS, NOTHING, WORK, begun, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
 
 const ID = (address, attempt) => ({ JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) });
 const NOTE = 'Look at the parser.';
@@ -464,6 +464,7 @@ test('an answer that cannot be judged yet: S2 is not stopped for a transfer that
       const { S, move } = project;
       const asked = await project.failTwice();
       ok(await project.hand());
+      await begun(project); // the first turn of S3 judges what is answered, before the options are broken below
       if (cut) {
         await S.endTurn();
         assert.equal((await project.as(ID('S3', 2))('takeover', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
@@ -651,4 +652,24 @@ test('close, reopen, resume and abandon: the former session and one that is to r
   assert.deepEqual([(await project.states()).slice(1).filter((one) => !one.endsWith('closed')), fake.groups()], [[], ['S1-1']]);
   assert.deepEqual((await project.handovers()).at(-1), 'S5 S6 given-up');
   refused(await H('abandon', 'S5'), 'session-closed', /^refused: session-closed: S5 is already closed$/m);
+});
+
+test('the session that relieves a run writes at the level of the last go, before and after its transfer', async (t) => {
+  const project = await setUp(t, { 'p.md': planText('hello', { level: ['effort: high'] }) });
+  const go = (...level) => project.gate(project.O, 'Give the go (Recommended)', 'go', 'p.md', ...level);
+  const agent = (address, tier, effort) => assert.deepEqual(project.level(address), ['none none', `${MODELS[tier]} ${effort}`, true]);
+  agent('S2', 'standard', 'high');
+  await go('--tier', 'deep');
+  await project.relieve();
+  agent('S3', 'deep', 'high');
+  // The one that has it now, resumed, then relieved in its turn.
+  await go('--tier', 'fast', '--effort', 'low');
+  await project.dies('S3');
+  ok(await project.O.jorch('resume', 'S3'));
+  agent('S3', 'fast', 'low');
+  await project.relieve('S3', 'S4');
+  agent('S4', 'fast', 'low');
+  // The relief of the orchestrator has none.
+  ok(await project.O.jorch('handover', '--note', project.text(NOTE)));
+  assert.deepEqual(project.level('S5'), ['none none', `${MODELS.standard} none`, false]);
 });

@@ -55,7 +55,7 @@ test('a window killed with files not committed: resumed at the same place, the f
     // Trust is asked once, in the main checkout, and answered by the human, here the test.
     mkdirSync(join(repo, '.claude'));
     writeFileSync(join(repo, '.claude/settings.json'), hostSettings());
-    fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+    fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     fixture("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
     fixture("INSERT INTO lease (session) VALUES ('S1')");
     const main = seed(registry, (tx) => take(tx, 'session', 'S1', CHECK_DELAY));

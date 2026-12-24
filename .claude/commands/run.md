@@ -32,7 +32,7 @@ If your first message says that you are reopened, your run is over: go to the la
 
 ## Notices
 
-A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after any `jorch` command, or wakes you, also while you work.
+A notice reads `notice <n>: <kind> <object>`, with its repository when there are several. It comes on the error stream after any `jorch` command, or wakes you, also while you work.
 Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, unless the act has closed it already.
 
 | Notice | What to do |
@@ -76,8 +76,10 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 
 1. Read the authorized text.
 2. `jorch task start`
-3. Start a fresh agent with the Agent tool, of the type that the `role` of the plan names: `jorch:implement`, `jorch:test` or `jorch:edit`.
-   Give it the command that prints the authorized text, your worktree, and what it cannot guess. It does the work and commits.
+3. Start a fresh agent with the Agent tool, of the type that the `role` of the plan names: `jorch:implement`, `jorch:test` or
+   `jorch:edit`. Give it the command that prints the authorized text, your worktree, and what it cannot guess. It does the work
+   and commits. Every agent that writes, for a second try or a fix too, is of that type. Never give it a model or an effort: jorch
+   has set them.
 4. `jorch task check`. It exits with 0 even when the result is red: read the first word.
    - `green`: go on with the review.
    - `red`, `First failure`: `jorch task start` again, then a **new** agent, which gets the output of the criterion. There is no third try.

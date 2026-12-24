@@ -1,7 +1,7 @@
 // Import this first in every test file: the result must not depend on who runs the tests. A session of jorch, a git hook and
 // CI all set variables of their own.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -72,13 +72,14 @@ export function makeRepo(t, files = {}) {
   const root = tempDir(t);
   const repo = join(root, 'repo');
   const state = join(root, 'state');
-  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim();
+  let place = repo;
+  const git = (...args) => execFileSync('git', ['-C', place, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim();
 
   // Commits on the trunk (`null` deletes a file) and returns the commit. The main checkout ends where it was.
   function commit(changes, message = 'change') {
     git('checkout', '-q', '--detach', 'dev');
     for (const [name, text] of Object.entries(changes)) {
-      const file = join(repo, name);
+      const file = join(place, name);
       if (text === null) rmSync(file);
       else {
         mkdirSync(dirname(file), { recursive: true });
@@ -97,7 +98,7 @@ export function makeRepo(t, files = {}) {
   // The settings of the user (identity, signature, hooks) must not reach the tests.
   const config = { 'user.name': 'test', 'user.email': 'test', 'commit.gpgsign': 'false', 'core.hooksPath': '/dev/null' };
   for (const [key, value] of Object.entries(config)) git('config', key, value);
-  git('commit', '-q', '--allow-empty', '-m', 'start');
+  git('commit', '-q', '--allow-empty', '-m', `start of ${root}`); // else two made in the same second would have the same one
   git('branch', 'dev');
   commit({ 'jorch.json': JSON.stringify(PROJECT), ...files }, 'project');
 
@@ -107,9 +108,14 @@ export function makeRepo(t, files = {}) {
     state,
     git,
     commit,
+    // The folder moves, as by the human: `git`, `commit` and `jorch` follow it. Returns the new path.
+    moveTo(path) {
+      renameSync(place, path);
+      return (place = path);
+    },
     // The real command, from the main checkout. `env` adds variables (JORCH_SESSION, JORCH_ADAPTERS...).
     jorch: (args, { env = {}, ...options } = {}) =>
-      killAtEnd(t, run(process.execPath, [CLI, ...args], { cwd: repo, ...options, env: { JORCH_STATE_DIR: state, ...env } })),
+      killAtEnd(t, run(process.execPath, [CLI, ...args], { cwd: place, ...options, env: { JORCH_STATE_DIR: state, ...env } })),
     // An open registry on the state folder, closed at the end of the test.
     registry() {
       const registry = openRegistry({ dir: state });

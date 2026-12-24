@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { HOLDS_LEASE, HOOKS, Refusal, VERSION, refuse, resumeCommand, stateDir } from './config.mjs';
 import { seen, turnRuns } from './hold.mjs';
 import { guard, refused } from './instruction.mjs';
+import { nameFor, rootOf } from './repo.mjs';
 
 // The time of the database, in milliseconds: the triggers give it, so that no caller can forget a time.
 const NOW = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -69,6 +70,28 @@ CREATE TABLE acknowledgement (
 ${['request', 'note', 'instruction'].map((table) => stamp(`${table}_at`, table, 'INSERT', 'at')).join('')}
 `);
   for (const { sql } of triggers) db.exec(sql);
+}
+
+// Schema 6. Several repositories: each has a name, and a gate says which one it is about. And the level of who writes the work. The
+// repositories already known are named here, and their first commit is noted when their folder can be read.
+function sixth(db) {
+  db.exec(`
+ALTER TABLE repo ADD label TEXT; -- its name: \`name\` would be the one of a plan in every join
+ALTER TABLE repo ADD root TEXT; -- the first commit of its trunk; null: never read
+CREATE UNIQUE INDEX one_label ON repo (label);
+ALTER TABLE gate ADD repo TEXT REFERENCES repo;
+UPDATE gate SET repo = ifnull((SELECT repo FROM plan WHERE id = gate.plan), (SELECT repo FROM session WHERE address = gate.session));
+DROP INDEX one_open_gate;
+CREATE UNIQUE INDEX one_open_gate ON gate (session, type, ifnull(repo, ''), target, subject) WHERE state = 'asked';
+${['gate', 'session'].map((table) => `
+ALTER TABLE ${table} ADD tier TEXT; -- null, as for the effort: the one of the plan, or none was asked
+ALTER TABLE ${table} ADD effort TEXT CHECK (effort IN ('low', 'medium', 'high', 'xhigh', 'max'));`).join('')}
+`);
+  const names = [];
+  for (const { path, trunk } of db.prepare('SELECT path, trunk FROM repo ORDER BY rowid').all()) {
+    names.push(nameFor(path, names));
+    db.prepare('UPDATE repo SET label = ?, root = ? WHERE path = ?').run(names.at(-1), rootOf(path, trunk), path);
+  }
 }
 
 // One entry per schema version, applied in order. A released entry is never edited: the next version is a new entry, a script, or a
@@ -260,6 +283,7 @@ CREATE TRIGGER session_closed AFTER UPDATE OF state ON session WHEN NEW.state = 
   UPDATE session SET holder = NULL, deadline = NULL, closed_at = ifnull(closed_at, ${NOW}) WHERE address = NEW.address;
 END;
 `,
+  sixth,
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 
@@ -269,7 +293,7 @@ export const caller = (env = process.env) =>
   env.JORCH_SESSION ? { session: env.JORCH_SESSION, attempt: Number(env.JORCH_ATTEMPT) } : { name: 'H' };
 
 // Only the human does these. A session may execute one of them when a decided gate says so.
-const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'idea-drop'];
+const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'repo', 'idea-drop'];
 
 // Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
 // of its own), `all`, or never, which also owes no acknowledgement. Nothing pushes yet. Every kind of notice follows. Both lists
@@ -281,7 +305,7 @@ const CLASSES = {
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
-    request answer request-withdraw request-lapse note stopping takeover give-up given-up`,
+    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));

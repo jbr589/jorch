@@ -27,7 +27,7 @@ function setUp(t, settings, files) {
   configure(settings);
   const registry = project.registry();
   seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'P', ?, 'orchestrator', 'manual')", repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
   });

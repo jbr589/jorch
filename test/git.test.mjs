@@ -341,6 +341,51 @@ test('a base dated by a clock that is ahead does not make the commits of the ses
   assert.ok(!existsSync(row.path));
 });
 
+test('a repository copied without its dates, or whose log has lost its first lines, does not take the commits of a session for older ones', (t) => {
+  const { repo, root, git } = makeRepo(t);
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const now = Math.floor(Date.now() / 1000);
+  const dated = (seconds) => ({ GIT_COMMITTER_DATE: `${now + seconds} +0000` });
+  const sub = join(root, 'sub');
+  git('init', '-q', '-b', 'main', sub);
+  gitIn(sub, [...local, 'commit', '-q', '--allow-empty', '-m', 'one'], '', dated(-3600));
+  gitIn(sub, [...local, 'commit', '-q', '--allow-empty', '-m', 'release'], '', dated(-3600));
+  const release = gitIn(sub, ['rev-parse', 'HEAD']);
+  gitIn(sub, ['tag', 'v1']);
+  gitIn(sub, ['reset', '-q', '--hard', 'HEAD~1']);
+  git('checkout', '-q', '--detach', 'dev');
+  gitIn(repo, [...local, 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(repo, ['commit', '-q', '-m', 'lib']);
+  git('branch', '-f', 'dev', 'HEAD');
+  const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+  jorch.createWorktree(repo, row);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init']);
+  const lib = join(row.path, 'lib');
+  const [file, log] = ['commondir', 'logs/HEAD'].map((name) => join(repo, '.git/worktrees/S1', name));
+  const text = readFileSync(log, 'utf8');
+  const held = (what, ...ids) => {
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev').commits.map((one) => one.split(' ')[0]).sort(), ids.sort(), what);
+    if (ids.length) assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'), what);
+  };
+  held('the release is older than both dates');
+  const mine = gitIn(lib, [...local, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'mine'], '', dated(60));
+  gitIn(lib, ['tag', 'mine', mine]);
+  utimesSync(file, now + 600, now + 600);
+  held('only the log knows it', mine);
+  utimesSync(file, now, now);
+  // A name may look like a date, and the message of a later line too.
+  writeFileSync(log, text.replace(/^(\S+ \S+) .*$/m, `$1 a > 1 +0000 <a@b> ${now + 600} +0000\tcommit: b> 1 +0000`));
+  held('only the file knows it', mine);
+  writeFileSync(log, ''); // git drops every line once they are 90 days old
+  held('the file alone is left', mine);
+  rmSync(log);
+  held('one of the two is missing', mine, release);
+  writeFileSync(log, text);
+  gitIn(lib, ['tag', '-d', 'mine']);
+  jorch.removeWorktree(repo, row, 'dev');
+  assert.ok(!existsSync(row.path));
+});
+
 test('the repository of a submodule that lives in the worktree itself is looked at too', (t) => {
   const { repo, git, row, work, prepare, land, dev } = setUp(t);
   const lib = join(row.path, 'lib');

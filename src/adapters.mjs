@@ -7,7 +7,7 @@ import * as scope from './runner/scope.mjs';
 import * as tmux from './runner/tmux.mjs';
 
 export {
-  answeredBy, callerConversation, contextSize, dialogWaits, fingerprint, humanSaid, isRules, whoWrote,
+  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, humanSaid, isRules, isTrusted, whoWrote,
 } from './harness/claude-code.mjs';
 export { stop } from './runner/scope.mjs';
 export { show, takeFailure } from './runner/tmux.mjs';
@@ -27,9 +27,9 @@ export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
 }
 
 // Opens the window of a start already reserved: `session` is the row that `take` returned. Its `harness_id`, when there is one,
-// is the conversation that goes on.
-export function open(registry, session, { cwd, prompt }) {
-  const command = harness.launchArgs(session, tmux.outDir(registry, session.address), prompt);
+// is the conversation that goes on. `level`: { role, model, effort }, without a role for the session itself, or null.
+export function open(registry, session, { cwd, prompt, level }) {
+  const command = harness.launchArgs(session, tmux.outDir(registry, session.address), prompt, level);
   const file = tmux.launchFile(registry, session, { cwd, command });
   const pane = fileURLToPath(new URL('./runner/pane.mjs', import.meta.url));
   return tmux.openWindow(registry, session, scope.wrap(scope.groupName(registry, session), [process.execPath, pane, file]));

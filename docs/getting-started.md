@@ -274,6 +274,8 @@ After a few seconds, it asks you a question, in the dialog where Claude Code ask
 Answer in this dialog, in the terminal or by Remote Control: words typed beside it decide nothing. An answer that a hook gives in your place
 is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves it is yours.
 
+A line of the question also says who writes the work, and at which [level](#the-level-of-a-plan).
+
 The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`. What jorch tells a session shows in its window under
 `Stop hook feedback`: it is not an error, and you have nothing to do. Nor is a grey text in the input line, a suggestion of Claude Code that
 is not sent.
@@ -352,7 +354,7 @@ To stop the orchestrator, type `/exit` in its window. `jorch resume S1` brings i
 ## A first talk
 
 A **talk** is a session to ask and explore. Start it from your own terminal, in any folder, with a name in capitals, and a need if you have
-one. It opens on the repository of the last orchestrator:
+one. It opens on your repository. With [several](#a-second-repository), start it in the folder of one, or add `--repo <name>`:
 
 ```sh
 jorch talk IDEAS "How should greet treat a list of names?"
@@ -394,8 +396,8 @@ one session.
 
 ## Your own project
 
-The orchestrator serves one repository at a time. To go from the example to a project of yours, do the steps below there, then start the
-orchestrator in it with `--replace`. The sessions already open go on in the former repository, and the new orchestrator closes them too.
+To go from the example to a project of yours, do the steps below there, then [add it](#a-second-repository) to the orchestrator
+that you have.
 
 ### 1. The project file
 
@@ -456,10 +458,10 @@ when a shared helper registers its tests, when it is a link, or with a name such
 
 ### 3. The trunk
 
-Commit `jorch.json` first, with `junit.sh` and `.gitignore` if you changed them, on `main` for example. Then make the trunk from it:
-`git branch dev`. If you have a `dev` already, make another branch, and give its name with `--trunk <branch>` at the first start: jorch
-remembers it. **Then put that name in place of `dev`** in every command of this guide. `git worktree list` shows whether a checkout holds
-the trunk, and `git switch --detach` sets it free.
+Commit `jorch.json` first, with `junit.sh` and `.gitignore` if you changed them, on `main` for example. Then make the trunk from
+it: `git branch dev`. If you have a `dev` already, make another branch, and give its name with `--trunk <branch>` when you add the
+repository: jorch remembers it. **Then put that name in place of `dev`** in every command of this guide. `git worktree list` shows
+whether a checkout holds the trunk, and `git switch --detach` sets it free.
 
 You and your colleagues go on with `main`. When it has moved, take it into the trunk:
 
@@ -476,8 +478,145 @@ it. Once the push has gone through, come back with `git switch main`. In the oth
 
 ### 4. The first plan
 
-Answer the trust question in this repository, start the orchestrator, then let a [framing](#a-first-framing) write the first plan with you.
-It is easier than from an empty file.
+Answer the trust question in this repository, [add it](#a-second-repository), then let a [framing](#a-first-framing) write the
+first plan with you. It is easier than from an empty file.
+
+## A second repository
+
+One orchestrator looks after all your repositories, in one window. Their plans share the [slots](#slots) and one queue. Add each
+repository once, from your own terminal. It needs what [the first one](#3-prepare-a-repository) has: a project file, a trunk that
+is checked out nowhere, and your trust.
+
+For a try, make one beside the example, with the same project file:
+
+```sh
+mkdir ~/farewells
+cd ~/farewells
+git init -b main
+mkdir src test plans
+cp ~/greetings/jorch.json .
+cat > src/bye.mjs <<'END'
+export const bye = () => 'Bye';
+END
+cat > test/bye.test.mjs <<'END'
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { bye } from '../src/bye.mjs';
+
+test('it says bye', () => assert.match(bye(), /^Bye/));
+END
+cat > plans/bye-by-name.md <<'END'
+---
+id: bye-by-name
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+
+# Say bye by name
+
+## Definition of done
+
+- D1: `bye("Ada")` returns "Bye Ada".
+- D2: a test covers an empty name, which gives "Bye".
+
+## Task
+
+- role: implement
+- scope: ["src/bye.mjs", "test/bye.test.mjs"]
+- criterion: ["node", "--test", "test/bye.test.mjs"]
+
+Add the name to the farewell, as the users asked.
+END
+git add .
+git commit -m "Start"
+git branch dev
+```
+
+Answer the [trust question](#trust) in this folder, then add it:
+
+```sh
+jorch repo add ~/farewells
+```
+
+It prints the name, the folder and the trunk:
+
+```
+farewells: <your home>/farewells, trunk dev
+```
+
+The name is the one of the folder; give another with `--name`, and another trunk with `--trunk`. A line that starts with
+`warning:` says what a launch would miss there. `jorch repo list` prints them all.
+
+From then on, jorch writes a plan `<repository>:<plan>` in its texts, and `jorch status` puts the repository after each session:
+`S3 BYE-BY-NAME (farewells): active`. In the window of the orchestrator, type:
+
+```text
+Run farewells:plans/bye-by-name.md
+```
+
+Answer the question of the go. It runs as the first plan did. Once it is closed, the work is on the trunk of `farewells`:
+
+```sh
+git -C ~/farewells log --oneline dev
+git -C ~/farewells show dev:src/bye.mjs
+```
+
+A name or a path without its repository works when a single one has it. Refused `ambiguous-plan` otherwise, and the reason gives
+the full names. Each repository has its own [ideas](#notes-and-ideas): to capture, list, show or set some aside from your terminal
+outside a repository, add `--repo <name>`.
+
+A plan changes one repository, and `requires` only names plans of the same one: give the go of the second plan once the first one
+is done.
+
+If you move a folder, tell jorch where it is. Its sessions, plans and worktrees follow:
+
+```sh
+mkdir -p ~/code
+mv ~/farewells ~/code/farewells
+jorch repo move farewells ~/code/farewells
+```
+
+As long as a repository with work open is gone, has no trunk, or is not approved by Claude Code, `jorch status` shows it in
+`waits for you`. Its plans wait, and the others go on. Only you can approve a repository: start Claude Code once in it.
+
+## The level of a plan
+
+A plan may ask a level for the agent that writes its work: a **tier**, which names the model, and an **effort**, which says how
+long it thinks. Two optional lines under `## Task`, beside `role`:
+
+```
+- tier: deep
+- effort: high
+```
+
+The tiers are `fast`, `standard` and `deep`, and the file `setup/model-policy.toml` of jorch gives a model to each. The efforts
+are `low`, `medium`, `high`, `xhigh` and `max`. Without them, the tier of the role. Most plans need none. They change neither the
+reviewer nor the session that leads the run.
+
+The question of the go has a line that says the level, where `<model>` is the name of the model of the tier that day:
+
+```
+Writes the work: implement, tier deep (<model> today), effort high.
+```
+
+If it does not suit you, say so in the window of the orchestrator, for example `Use the tier fast for this one`. It asks the go
+again, and the question says what it replaces:
+
+```
+Writes the work: implement, tier fast (<model> today), effort high, instead of tier deep (<model> today), effort high.
+```
+
+Your yes keeps that level with the go, and the plan file does not change. A go taken back takes it away. Changed after the start
+of a run, it holds from the next resume of that run.
+
+A talk or a framing has a level too, for the session itself: `jorch talk IDEAS "..." --tier deep --effort high`. The same options
+go with `jorch frame`, and with a go of a need that the orchestrator asks.
+
+A setting of the trunk or of yours may set the effort by the variable `CLAUDE_CODE_EFFORT_LEVEL`, which wins over the plan. The
+question of the go then says so.
 
 ## Try the work before it is merged
 
@@ -920,6 +1059,10 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 
 | What you see | What to do |
 | --- | --- |
+| `which-repository` | add `--repo <name>`, or run the command from the folder of a repository |
+| `ambiguous-plan` | write the plan with its repository, as the reason gives it |
+| `moved` | the folder of a repository is gone: `jorch repo move <name> <new path>` |
+| `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
 | `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
 | `instructed` | an instruction of yours forbids it: lift it, or wait for its end. `jorch status` shows it |
@@ -971,7 +1114,6 @@ What jorch does not do is in the [README](../README.md#what-it-refuses). These a
 - When jorch cannot read the conversation of a session, it cannot tell whether you wrote in it, and does not close it: abandon it.
 - A framing is kept from your rules by their paths only. A file that `CLAUDE.md` imports is merged like any document when `documents` lists
   it.
-- Two repositories that each have a plan of the same name: `jorch launch <plan>` takes the one of the last orchestrator.
 
 The [coverage table](coverage.md) says which failures the tests of jorch cover, and which only partly.
 

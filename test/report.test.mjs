@@ -7,10 +7,12 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
+import { approveAll } from './helpers/fake-harness.mjs';
 import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 import { TOOL, notify, openRegistry } from '../src/registry.mjs';
 
+const APPROVED = await approveAll();
 const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
 const PLAN = `---
 id: hello
@@ -47,7 +49,7 @@ function setUp(t) {
   const [base, revision] = [git('rev-parse', 'dev'), git('rev-parse', 'dev:p.md')];
   const path = join(realpathSync(state), 'S2');
   createWorktree(repo, { path, branch: 'S2', base });
-  fixture("INSERT INTO repo VALUES (?, 'dev')", repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
   const session = "INSERT INTO session (address, name, repo, type, state, attempt, process) VALUES (?, ?, ?, ?, 'active', 1, ?)";
   fixture(session, 'S1', 'MAIN', repo, 'orchestrator', identity());
   fixture(session, 'S2', 'HELLO', repo, 'run', identity());
@@ -59,7 +61,7 @@ function setUp(t) {
 
   let waits = 0;
   const as = (address, attempt) => (...args) => {
-    const env = address ? { JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) } : {};
+    const env = { ...APPROVED, ...(address && { JORCH_SESSION: address, JORCH_ATTEMPT: String(attempt) }) };
     if (args[0] !== 'wait') return made.jorch(args, { env });
     const trace = join(root, `first-read-${++waits}`); // `quiet` needs it
     const traced = { ...env, NODE_OPTIONS: `--import=${FIRST_READ}`, FIRST_READ: trace };
@@ -718,6 +720,17 @@ test('a framing is done once the plan that it landed is ready on the trunk, and 
   ok(await made.O('gate', 'ask', 'go', 'docs/new.md'));
   ok(await made.O('ack', 'S3', '--send-back', 'one more thing'));
   assert.equal(made.of(), 'active');
+});
+
+test('with several repositories, a framing gives its plan with or without its own, never with another one', async (t) => {
+  const made = beside(t);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  refused(await made.report({ Plan: 'repo:docs/new.md' }), 'no-plan', /: there is no repo:docs\/new\.md on dev$/m);
+  ok(await made.land({ 'docs/new.md': READY }));
+  refused(await made.report({ Plan: 'web:docs/new.md' }), 'plan-not-landed', /: web:docs\/new\.md is not of the repository of S3$/m);
+  refused(await made.report({ Plan: 'repo:docs/old.md' }), 'plan-not-landed', / touches repo:docs\/old\.md$/m);
+  assert.match(ok(await made.report({ Plan: 'repo:docs/new.md' })), /^report 1 is filed: done, OK\./);
+  assert.match(ok(await made.report()), /^report 2 is filed: done, OK\./);
 });
 
 test('a framing gives its plan even when blocked; a talk a verdict and its open points, and nothing else is checked', async (t) => {

@@ -9,23 +9,23 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | Table | One row for |
 | --- | --- |
 | `meta` | the registry itself: its id, its schema and the version that wrote it |
-| `repo` | a repository and its trunk |
+| `repo` | a repository: `path`, its folder; `trunk`; `label`, its name; `root`, the first commit of its trunk, by which it is known when its folder has moved, empty when it could not be read. When another repository was added in its former folder, `path` is that folder followed by `//` and its name between brackets, which is no folder, until `jorch repo move` |
 | `plan` | a plan, its state and the attempts its go allows |
-| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation; `key_file` is the path of the file of the API key that pays it, empty when Claude Code pays as it is set up, never the key |
+| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation; `key_file` is the path of the file of the API key that pays it, empty when Claude Code pays as it is set up, never the key. `tier` and `effort` are the level asked for a talk or a framing, empty when none was asked |
 | `lease` | a holder of the role of orchestrator: `active`, or `handing-over` while its handover is open. One at most is in these two states |
 | `run` | a run of a plan by a session, the present one: a handover changes it, and so the `session` of `worktree` and of `integration` |
 | `transcript` | a conversation of a session, where what was written to it is read |
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session; both keep the name of the first one |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on, whatever its repository: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed. `target` is a plan by its name alone, whose repository is `repo`: the one of its plan, for the go of a need the one where its session will work, else the one of the session that asks. `tier` and `effort` are the level that the human chose at this go, for a plan or for the session of a need; empty, each is the one of the plan, or none is asked. For a plan, the last go given on its revision counts |
 | `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
-| `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `MAIN`, or the address of a session |
+| `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `MAIN`, or the address of a session. With a `revision`, `object` is a file and `repo` the repository whose trunk has it; else `object` is any text, and `repo` the one of the session that asks |
 | `note` | a fact that a session, or the human, attaches to plans; never edited |
 | `note_plan` | a plan that a note is attached to |
-| `instruction` | a restriction that the human has confirmed for several sessions: `scope` is `all`, `repo` or `plans`, named in `targets`; `state` is `active`, `lifted` or `expired` |
+| `instruction` | a restriction that the human has confirmed for several sessions: `scope` is `all`, `repo` or `plans`, whose `targets` are the path of the repository, or the numbers of the plans; `state` is `active`, `lifted` or `expired` |
 | `acknowledgement` | an instruction and a session that has acknowledged it, or was refused by it |
 | `handover` | the relief of a session, `outgoing`, by a new one, `incoming`: `open`, then `transferred` or `given-up`, with its `reason`. Until it is transferred, `outgoing` keeps the job. `note` is what it wrote for the other, and decides nothing; `deadline` is when it is given up; `stopping`, when the stop of the former session of a run began; `lapsed`, the gates that its transfer has lapsed, after those that `outgoing` was itself given to ask again |
 | `event` | an accepted act; nothing reads it to decide |
@@ -35,11 +35,13 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 One event for each act that was accepted, written with its effect. `actor` is `H` for the human, `T` for the tool, or the
 address of a session. A refused act usually leaves none.
 
-An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and
-`handover`, but never the resume, the claim and the handover of the orchestrator; `integration` refuses `integrate`, `integrated`,
-`idea` and `idea-drop`; `all` refuses these and `task-start`; `push` and `none` refuse none. Until a session has acknowledged an
-instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose merge the trunk already holds is
-not refused: nothing is left to land. No other act is ever refused. The human is reminded, never refused.
+An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
+never the resume, the claim and the handover of the orchestrator;
+`integration` refuses `integrate`, `integrated`, `idea` and `idea-drop`; `all` refuses these and `task-start`; `push` and `none` refuse
+none. Until a session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
+merge the trunk already holds is not refused: nothing is left to land. An instruction on one repository refuses the orchestrator what it
+does there, and nothing that it does in another one, wherever it runs. No other act is ever refused. The human is reminded, never
+refused.
 
 | `act` | What happened |
 | --- | --- |
@@ -48,6 +50,7 @@ not refused: nothing is left to land. No other act is ever refused. The human is
 | `frame` | the human starts a framing |
 | `reopen` | the human reopens a closed session |
 | `withdraw` | the human withdraws the go of a plan or of a need, or the yes given ahead to close the former orchestrators, or a run is abandoned because they chose to rewrite its plan |
+| `repo` | the human adds a repository, changes its name or its trunk, or says where its folder has moved: every row then follows; `detail` gives both paths, and the commits said to be undone there |
 | `abandon` | a session is abandoned: its rights are taken away |
 | `launch` | a run is reserved, or a talk or a framing on the go of a need |
 | `resume` | an interrupted session is reserved again |
@@ -173,7 +176,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `sent-back` | the session | the orchestrator sends its report back |
 | `gate-decided` | orchestrator; the run that asked, for an `acceptance` | the human has decided a gate. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
-| `go-withdrawn` | orchestrator, and the live run | a plan has lost its go |
+| `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
 | `closure-needed` | the run | it must ask the human to close it |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
@@ -197,15 +200,32 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `context` | the session itself, the orchestrator included | its context has reached 200,000 tokens, or one more step of 50,000; `object` is the step. A new step closes the former one, and so does a compaction. `attempt` is erased once the size is back under 200,000: every step is then told again |
 | `handover-failed` | the outgoing session, whose address is the `object`, unless it has reported; the human too from the second one in a row | its handover is given up, why, what runs in it, and what to do next: it keeps the job. It ends with its next handover, for the human with its next transfer |
 
+## The names of repositories and plans
+
+As long as one repository is known, a plan is written by its name alone. From the second one on, every text that jorch prints, sends or
+asks writes it `<repository>:<plan>`, and its file `<repository>:<path>`, but where the full name of the plan stands just before.
+Commands read both forms at any time: what stands before a `:` counts only when it is the name of a known repository, and is plain text
+otherwise. A bare name or path that several plans have is refused with `ambiguous-plan`, which gives their full names. So is the
+`--object` of a request that has a `--revision`, when several trunks have that file; without a revision, it is any text.
+
+An act that needs a repository takes the one that it names (`--repo`, or the field `repo` of an instruction), else the one of the
+session at work that acts, else the only one known, else, for the human, the one of the current folder. It is refused with
+`which-repository` otherwise, always for the orchestrator when there are several. So is the go of a bare file while a repository that has work open cannot be read: it may have that file too.
+
+A repository keeps all its plans waiting, with one of these codes in `waits`: `moved` (it is no longer in its folder), `no-trunk`,
+`no-project-file` and `bad-project-file` (its `jorch.json`), `not-trusted` (nobody has approved it in the harness). A plan waits by
+itself with `plan-tier` when the tier asked for it has no model any more in `setup/model-policy.toml` of jorch.
+
 ## The status (`jorch status --json`)
 
 One object. `jorch status` prints the same facts as lines. A time is in milliseconds; what cannot be told is `null`.
 
 | Key | Content |
 | --- | --- |
-| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be resumed, or started again) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or the name of the file; `closes`, of a notice only, says to whom it is addressed and what closes it |
+| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be resumed, or started again), `repository` (one where work is open is gone, has no trunk or is not approved, as long as it is so: `about` is its name) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or that name; `closes`, of a notice only, says to whom it is addressed and what closes it |
+| `repos` | every repository: `{ name, path, trunk, lacks }`; `lacks` is a list of texts, what a launch would miss there |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
-| `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, next, waits, shares }`. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
+| `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, tier, effort, next, waits, shares }`. `tier` and `effort` are what its last go asks, else its text, `null` for what neither does. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
 | `instructions` | the instructions in force: `{ id, words, scope, targets, blocks, ends }` |
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
@@ -217,13 +237,13 @@ took its job over, `closure`, the command that closes it, and `next`, what the o
 `jorch takeover` gives too, there with whether to ask at once. The incoming session of an open handover has `relieves`, the session
 that still holds the job.
 
-A session: `address`, `name`, `type`, `state`; `observed` (`waiting`, `interrupted`, `failed-start` or `null`); `since`, the time of
+A session: `address`, `name`, `type`, `repo` (the name of its repository), `state`; `observed` (`waiting`, `interrupted`, `failed-start` or `null`); `since`, the time of
 the gate or of the dialog that it waits for; `noWait`, true when it is idle and no `jorch wait` of it lives; `payer`, `key` when an
 API key pays it, else `claude`, which means as Claude Code is set up: jorch cannot tell a subscription from a key set there.
 `payer` never holds the path of the key file, but the commands and notices written for the human do, here and in the text, as
 does `jorch export`: look at them before you show them. `context` is the size of its context in tokens, read at that moment in what
 the harness records and kept nowhere: `null`, `unknown` in the text, before its first answer and from a compaction to the next one.
-Every session but the orchestrator also has `run` (`{ plan, state, attempts, ceiling }` of its live run, or `null`), `interactive` (`yes`, `no`,
+Every session but the orchestrator also has `run` (`{ plan, state, attempts, ceiling, tier, effort }` of its live run, or `null`; the level is the one of its next start, as in `plans`), `interactive` (`yes`, `no`,
 `unknown`), `turn` (`over`, `running`, or `failed` while a `turn-failed` is open), `lastSign` (the time of its last sign of
 life: a hook or a command of its own, or the send-back of its report), `background`, `files` and `commits` (how many are in
 flight), and `closure`: the command that closes it, or why it cannot be.

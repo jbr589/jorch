@@ -35,7 +35,7 @@ function setUp(t, settings = NO_COMMAND) {
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings(settings));
   const registry = made.registry();
   seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     const columns = 'address, name, repo, type, permission_mode';
     tx.run(`INSERT INTO session (${columns}) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')`, repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");

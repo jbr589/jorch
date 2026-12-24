@@ -2,10 +2,11 @@
 import { capture, drop, listed, show } from '../idea.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
-export const usage = 'jorch idea <title> [--file <text>] | --list [--all] [--json] | --show <name> | --drop <name>...';
+export const usage = `jorch idea <title> [--file <text>] [--repo <name>] | idea --list [--all] [--json] [--repo <name>]
+  | idea --show <name> [--repo <name>] | idea --drop <name>... [--repo <name>]`;
 export const options = {
   file: { type: 'string' }, list: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' },
-  show: { type: 'string' }, drop: { type: 'boolean' },
+  show: { type: 'string' }, drop: { type: 'boolean' }, repo: { type: 'string' },
 };
 export function valid(words, { file, list, all, json, show: one, drop: aside }) {
   const asked = [list, one !== undefined, aside].filter(Boolean).length;
@@ -16,6 +17,6 @@ export function valid(words, { file, list, all, json, show: one, drop: aside }) 
 export function run(words, values) {
   const [registry, actor] = [openRegistry(), caller()];
   if (values.list) return listed(registry, actor, values);
-  if (values.show !== undefined) return show(registry, actor, values.show);
-  return values.drop ? drop(registry, actor, words) : capture(registry, actor, words[0], values.file);
+  if (values.show !== undefined) return show(registry, actor, values.show, values.repo);
+  return values.drop ? drop(registry, actor, words, values.repo) : capture(registry, actor, words[0], values.file, values.repo);
 }

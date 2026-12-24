@@ -7,10 +7,11 @@ import { described } from './decide.mjs';
 import { pendingArbitration } from './gates.mjs';
 import { inFlight } from './git.mjs';
 import { MINE, asks, forget, holds, isAlive, seen, takeRights } from './hold.mjs';
-import { endSession, looked, newSession, observedState, startOrRelease } from './launch.mjs';
+import { endSession, leads, looked, newSession, observedState, startOrRelease } from './launch.mjs';
 import { wrote } from './lifecycle.mjs';
 import { prove } from './pending.mjs';
 import { LINE, TOOL, checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { checkFolder, refOf } from './repo.mjs';
 import { textIn } from './secrets.mjs';
 
 const { dialogWaits, preflight, stop, takeFailure } = await loadAdapters();
@@ -50,12 +51,13 @@ function jobOf(tx, actor) {
 export function kept(tx, address) {
   const { answer: said } = pendingArbitration(tx, address) ?? {};
   if (said) return ['already-decided', `the human has decided "${said}": MAIN carries it out on ${address}`, 'report blocked'];
-  const sql = `SELECT plan.name, plan.state, process FROM plan JOIN run ON plan.id = plan JOIN session ON address = session
+  const sql = `SELECT plan.name, plan.repo, plan.state, process FROM plan JOIN run ON plan.id = plan JOIN session ON address = session
     WHERE address = ? AND live = 1 AND plan.state <> 'running'`;
-  const { name, state, process } = tx.get(sql, address) ?? {};
-  if (!name || !isAlive(process)) return null;
-  if (state === 'done') return ['plan-done', `plan ${name} is done`, 'only the report is left: correct it, then jorch report'];
-  return ['no-go', `plan ${name} has no go any more`, 'commit, and report blocked'];
+  const plan = tx.get(sql, address);
+  if (!plan || !isAlive(plan.process)) return null;
+  const ref = refOf(tx, plan);
+  if (plan.state === 'done') return ['plan-done', `plan ${ref} is done`, 'only the report is left: correct it, then jorch report'];
+  return ['no-go', `plan ${ref} has no go any more`, 'commit, and report blocked'];
 }
 
 // Whether a check or a merge of its run is under way, which the stop of the session would cut.
@@ -123,6 +125,7 @@ export async function handover(registry, { session, attempt }, file) {
   const run = jobOf(registry, { session, attempt }); // once is enough: relieved or replaced after this, `write` refuses it
   const note = textIn(file);
   const { repo, name, type, permission_mode: mode, key_file: keyFile } = sessionOf(registry, session);
+  checkFolder(registry.get('SELECT * FROM repo WHERE path = ?', repo), type);
   preflight(repo, mode, keyFile);
   await settle(registry); // a former one that failed does not hold this one back
   const starting = startOrRelease(registry, { session, attempt }, 'handover', (tx) => {
@@ -139,12 +142,12 @@ export async function handover(registry, { session, attempt }, file) {
     tx.run("UPDATE lease SET state = 'handing-over' WHERE session = ? AND state = 'active'", session);
     // It has done what these ask.
     tx.run("UPDATE notice SET handled = 1 WHERE kind IN ('context', 'handover-failed') AND recipient = ?", session);
-    const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
-    const [who, how] = run ? [`${address} of jorch. You relieve ${session}, which runs the plan ${run.name} (${run.file}, \
+    const place = tx.get('SELECT * FROM repo WHERE path = ?', repo);
+    const [who, how] = run ? [`${address} of jorch. You relieve ${session}, which runs the plan ${refOf(tx, run)} (${run.file}, \
 revision ${run.revision}).`, `jorch:run with the Skill tool, and go on with that plan.
 The authorized text is what this prints, and nothing else: git cat-file blob ${run.revision}
-Your worktree is ${run.worktree.path}, on the branch ${run.worktree.branch}, made from the trunk ${trunk}: write nowhere else.`]
-      : [`${address} of jorch, named MAIN. You relieve ${session}, the orchestrator of ${repo}, whose trunk is ${trunk}.`,
+Your worktree is ${run.worktree.path}, on the branch ${run.worktree.branch}, made from the trunk ${run.trunk}: write nowhere else.`]
+      : [`${address} of jorch, named MAIN. You relieve ${session}, ${leads(place)}`,
         'jorch:orchestrate with the Skill tool, and follow it. You only read this checkout, you never write in it.'];
     const prompt = `You are session ${who}
 Run jorch takeover, again as long as it answers outgoing-busy, and do nothing else before it has succeeded: until then ${session} \
@@ -227,7 +230,8 @@ export async function takeover(registry, actor) {
     // What the human has answered counts: it does not lapse with the rest because nobody could judge it yet.
     const answered = "SELECT id FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NOT NULL";
     const { id } = tx.get(answered, row.outgoing) ?? {};
-    if (id) refuse('outgoing-busy', `the answer to G${id} is not judged yet: run the same command again`);
+    const until = 'run the same command again. If its repository is gone, the human brings it back, or takes this go back, first';
+    if (id) refuse('outgoing-busy', `the answer to G${id} is not judged yet: ${until}`);
     write(tx, row);
   });
   const stopping = 'UPDATE handover SET stopping = ?1, deadline = max(deadline, ?1 + ?2) WHERE id = ?3';
@@ -250,19 +254,20 @@ export async function takeover(registry, actor) {
   return ready(registry, session);
 }
 
-// Whether the question `?2` was asked again. About the session that asked it, it is then about the next one that has the job. The
-// one that closes ahead is, whatever its new end: asked once more, the former one would end the yes in force.
-const later = () => `SELECT 1 FROM gate JOIN gate AS former ON former.id = ?2
-  WHERE gate.id > ?2 AND gate.type = former.type AND (gate.subject = former.subject
+// Whether the question `?2` was asked again, about the same repository. About the session that asked it, it is then about the next
+// one that has the job. The one that closes ahead is, whatever its new end or repository: asked once more, the former one would end
+// the yes in force.
+const later = () => `SELECT 1 FROM gate JOIN gate AS former ON former.id = ?2 WHERE gate.id > ?2 AND gate.type = former.type
+  AND (gate.subject = former.subject AND ifnull(gate.repo, former.repo) IS former.repo
   OR gate.type = 'closure' AND gate.target = 'S0') AND (gate.target = former.target
   OR gate.target = gate.session AND former.target = former.session AND gate.session IN (${LINE}))`;
 
 // A question to ask again, with what the human could choose.
-function question(gate) {
+function question(tx, gate) {
   const options = JSON.parse(gate.options).map(([label, , text]) => `  option: ${JSON.stringify(label)}: ${JSON.stringify(text)}`);
   const words = '  the human writes these words again in this window, before jorch instruct: it looks for them here';
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
-  return [described(gate), ...options, ...(how ? [how] : [])].join('\n');
+  return [described(tx, gate), ...options, ...(how ? [how] : [])].join('\n');
 }
 
 // Where the task of a run stands, and what its worktree holds.
@@ -289,7 +294,7 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
     AND (session IN (SELECT value FROM json_each(?)) AND type = 'arbitration' AND decision IS NULL
       OR ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0) ORDER BY decided_at, id`,
   JSON.stringify(from), Number(!run));
-  const marked = (gate) => `${described(gate)}${gate.decided_at > at ? '\n  given after the note' : ''}`;
+  const marked = (gate) => `${described(registry, gate)}${gate.decided_at > at ? '\n  given after the note' : ''}`;
   // Not one about a former orchestrator, which another session asked: `formers` says what to do of each that is still open.
   const again = JSON.parse(lapsed).map((id) => registry.get('SELECT * FROM gate WHERE id = ?', id))
     .filter(({ id, type, session, target }) => (type !== 'closure' || [session, 'S0'].includes(target))
@@ -302,7 +307,7 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
     [`decided by the human in ${from.join(', ')}, beside the state above:`,
       ...(decided.length ? decided.map(marked) : ['nothing']), 'every gate, those of the earlier holders included: jorch gate list'].join('\n'),
     again.length && [`lapsed at the transfer, to be asked again ${when}:`,
-      ...again.map(question)].join('\n'),
+      ...again.map((gate) => question(registry, gate))].join('\n'),
     `files of ${outgoing}: ${join(registry.dir, 'out', outgoing)}`,
     who !== 'machine-only' && `the human ${who === 'human' ? 'wrote' : 'may have written'} in ${outgoing} after its note`,
     ...doubts(registry, note),

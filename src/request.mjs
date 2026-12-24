@@ -3,8 +3,9 @@
 import { HOLDS_LEASE, REQUEST_DEADLINE, quoted, refuse, tryOr } from './config.mjs';
 import { commitOf } from './git.mjs';
 import { owes } from './instruction.mjs';
-import { findPlan, revisionOf } from './plan.mjs';
+import { findPlan, locate, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify } from './registry.mjs';
+import { checkFolder, refOf, split } from './repo.mjs';
 import { textIn } from './secrets.mjs';
 
 const iso = (at) => new Date(at).toISOString();
@@ -12,7 +13,7 @@ const ROW = 'SELECT request.*, trunk FROM request JOIN repo ON repo.path = repo'
 const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
 // The plan of the run of a session, over or not.
 const planRun = (tx, address) =>
-  tx.get('SELECT name, live FROM run JOIN plan ON plan.id = plan WHERE session = ? ORDER BY run.id DESC', address);
+  tx.get('SELECT name, repo, live FROM run JOIN plan ON plan.id = plan WHERE session = ? ORDER BY run.id DESC', address);
 const holds = (tx, address) => Boolean(tx.get(`SELECT 1 FROM lease WHERE ${HOLDS_LEASE} AND session = ?`, address));
 // The end that the caller speaks for.
 const endOf = (tx, { session }) => (holds(tx, session) ? 'S0' : session);
@@ -21,7 +22,7 @@ const needSession = ({ session }) => session ?? refuse('no-session', 'only a ses
 export function nameOf(tx, end) {
   if (end === 'S0' || sessionOf(tx, end)?.type === 'orchestrator') return 'MAIN';
   const run = planRun(tx, end);
-  return run ? `${run.name} (${end})` : end;
+  return run ? `${refOf(tx, run)} (${end})` : end;
 }
 
 // Who a word designates, among those that can be asked. Each refusal says where to write instead.
@@ -30,24 +31,26 @@ function addresseeOf(tx, word) {
   const named = 'SELECT 1 FROM plan JOIN run ON run.plan = plan.id AND live = 1 WHERE name = ?';
   if (/^(MAIN|S\d+)$/.test(word) && tx.get(named, word)) {
     const role = word === 'MAIN' ? 'S0' : 'MAIN';
-    refuse('ambiguous-addressee', `${word} is a plan that runs: ask ${findPlan(tx, word).path} for its run, or ${role} for anything else`);
+    const { repo, path } = findPlan(tx, word);
+    const file = refOf(tx, { repo, name: path });
+    refuse('ambiguous-addressee', `${word} is a plan that runs: ask ${file} for its run, or ${role} for anything else`);
   }
   if (['MAIN', 'S0'].includes(word)) return 'S0';
   let address = word;
   if (!/^S\d+$/.test(word)) {
-    const known = tx.get('SELECT 1 FROM plan WHERE name = ?1 OR path = ?1', word);
-    if (!known) refuse('unknown-addressee', `${word} is no plan: ask MAIN, a plan, or the address of a session without a run`);
-    const { id, name } = findPlan(tx, word);
-    const run = tx.get('SELECT session FROM run WHERE plan = ? AND live = 1', id);
-    const fact = `a fact goes in jorch note ${name} --file <text>`;
-    if (!run) refuse('no-live-run', `plan ${name} has no live run: ask MAIN; ${fact}`);
+    const plan = findPlan(tx, word, (unknown) => refuse('unknown-addressee',
+      `${word} is no plan: ask MAIN, a plan, or the address of a session without a run${unknown}`));
+    const run = tx.get('SELECT session FROM run WHERE plan = ? AND live = 1', plan.id);
+    const ref = refOf(tx, plan);
+    if (!run) refuse('no-live-run', `plan ${ref} has no live run: ask MAIN; a fact goes in jorch note ${ref} --file <text>`);
     address = run.session;
   }
   const session = sessionOf(tx, address) ?? refuse('unknown-addressee', `there is no session ${address}: ask MAIN`);
   if (session.state === 'closed') refuse('addressee-closed', `${address} is closed: ask MAIN`);
   if (session.type === 'orchestrator') refuse('by-role', `${address} is the orchestrator: address it as MAIN`);
   const run = planRun(tx, address);
-  if (run?.live && address === word) refuse('by-plan', `${address} is the run of plan ${run.name}: address it as ${run.name}`);
+  const ref = run && refOf(tx, run);
+  if (run?.live && address === word) refuse('by-plan', `${address} is the run of plan ${ref}: address it as ${ref}`);
   if (session.state === 'reported') refuse('addressee-reported', `${nameOf(tx, address)} has reported: ask MAIN`);
   return address;
 }
@@ -74,8 +77,12 @@ function lapse(tx, row, reason) {
   if (end(tx, row.id, 'lapsed', 'reason', reason)) tell(tx, row, 'request-lapsed', 'will not answer', reason);
 }
 
-const changed = ({ repo, trunk, object, revision }) => revision !== null && revisionOf(repo, trunk, object) !== revision;
-const gone = ({ object, trunk }) => `${object} has changed on ${trunk}`;
+// `repo` and `trunk` are those of the file. One that cannot be read now has not changed, whatever stands in the place of its repository.
+const changed = (tx, { repo, trunk, object, revision }) => revision !== null && tryOr(() => {
+  checkFolder(tx.get('SELECT * FROM repo WHERE path = ?', repo));
+  return revisionOf(repo, trunk, object) !== revision;
+}, false);
+const gone = (tx, { repo, object, trunk }) => `${refOf(tx, { repo, name: object })} has changed on ${trunk}`;
 
 // What the closure of a session makes void, called before its row says `closed`: its questions are withdrawn, what was addressed
 // to it lapses, and the answers to its acts that it has not read go to MAIN. The role, `S0`, is never closed.
@@ -92,9 +99,10 @@ export function voidRequests(tx, address) {
 // For `evaluate`: a revision is looked at again only once the trunk has moved. What cannot be read now is left as it is.
 export function moved(tx) {
   return tx.all(`${ROW} WHERE state = 'open' AND revision IS NOT NULL`).flatMap((row) => tryOr(() => {
+    checkFolder(tx.get('SELECT * FROM repo WHERE path = ?', row.repo));
     const head = commitOf(row.repo, `refs/heads/${row.trunk}`);
     if (head === row.seen) return [];
-    if (changed(row)) return [(own) => lapse(own, row, gone(row))];
+    if (changed(tx, row)) return [(own) => lapse(own, row, gone(own, row))];
     return [(own) => own.run('UPDATE request SET seen = ? WHERE id = ?', head, row.id)];
   }, []));
 }
@@ -112,32 +120,34 @@ export function overdue(tx, now) {
   });
 }
 
-// `object` and `revision`: the answer holds for that revision alone, of a file of the trunk or of a plan.
-function at(tx, { repo, trunk }, object, revision) {
+// `object` and `revision`: the answer holds for that revision alone, of a file of a trunk or of a plan. Without it, any text.
+function at(tx, object, revision) {
   if (!revision) return { object: object ?? null, revision: null, seen: null };
-  const path = tx.get('SELECT path FROM plan WHERE repo = ? AND name = ?', repo, object)?.path ?? object;
+  const plan = findPlan(tx, object, () => null);
+  const byName = plan && split(tx, object).name !== plan.path;
+  const { path: repo, trunk, file } = locate(tx, byName ? refOf(tx, { repo: plan.repo, name: plan.path }) : object);
   const seen = commitOf(repo, `refs/heads/${trunk}`);
-  const found = tryOr(() => revisionOf(repo, trunk, path), null);
+  const found = tryOr(() => revisionOf(repo, trunk, file), null);
   if (revision.length < 7 || !found?.startsWith(revision)) {
-    refuse('revision-changed', `${path} on ${trunk} is ${found ?? 'not there'}, not ${revision}: ask about what is there`);
+    const ref = refOf(tx, { repo, name: file });
+    refuse('revision-changed', `${ref} on ${trunk} is ${found ?? 'not there'}, not ${revision}: ask about what is there`);
   }
-  return { object: path, revision: found, seen };
+  return { repo, object: file, revision: found, seen };
 }
 
 export function send(registry, actor, { to, type, file, object, revision, follows = null }) {
   const [session, text] = [needSession(actor), textIn(file)];
   return registry.write(actor, 'request', (tx, event) => {
     const addressee = addresseeOf(tx, to);
-    const { repo } = sessionOf(tx, session);
-    const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
     if (follows !== null) rowOf(tx, follows);
-    const about = at(tx, { repo, trunk }, object, revision);
+    const about = { repo: sessionOf(tx, session).repo, ...at(tx, object, revision) };
     const [sender, deadline] = [endOf(tx, actor), Date.now() + REQUEST_DEADLINE];
     const sql = `INSERT INTO request (sender, addressee, type, text, repo, object, revision, seen, follows, deadline)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-    const values = [sender, addressee, type, text, repo, about.object, about.revision, about.seen, follows, deadline];
+    const values = [sender, addressee, type, text, about.repo, about.object, about.revision, about.seen, follows, deadline];
     const id = Number(tx.run(sql, ...values).lastInsertRowid);
-    const what = `Q${id}, ${type === 'act' ? 'an act' : 'a question'} from ${nameOf(tx, sender)}${subject({ ...about, follows })}`;
+    const on = subject(tx, { ...about, follows });
+    const what = `Q${id}, ${type === 'act' ? 'an act' : 'a question'} from ${nameOf(tx, sender)}${on}`;
     const next = `answer before ${iso(deadline)}: jorch answer ${id} --file <text>`;
     notify(tx, addressee, 'request', `Q${id}`, `${what}:\n${quoted(text)}`, next);
     event.object = `Q${id}`;
@@ -145,9 +155,11 @@ export function send(registry, actor, { to, type, file, object, revision, follow
   });
 }
 
-const subject = ({ object, revision, follows }) =>
-  `${object ? `, about ${JSON.stringify(object)}` : ''}${revision ? ` at ${revision.slice(0, 12)}` : ''}\
+function subject(tx, { repo, object, revision, follows }) {
+  const about = revision ? refOf(tx, { repo, name: object }) : object;
+  return `${about ? `, about ${JSON.stringify(about)}` : ''}${revision ? ` at ${revision.slice(0, 12)}` : ''}\
 ${follows ? `, after Q${follows}` : ''}`;
+}
 
 function rowOf(tx, id) {
   return tx.get(`${ROW} WHERE id = ?`, id) ?? refuse('unknown-request', `there is no request Q${id}: jorch request --list`);
@@ -168,7 +180,7 @@ export function answer(registry, actor, id, file) {
     const who = nameOf(tx, row.addressee);
     if (endOf(tx, actor) !== row.addressee) refuse('not-addressee', `Q${id} is for ${who}: tell it with jorch request`);
     // The look that precedes the command has lapsed it, unless the trunk has moved since.
-    if (changed(row)) refuse('revision-changed', `${gone(row)}: Q${id} lapses, nothing is to answer`);
+    if (changed(tx, row)) refuse('revision-changed', `${gone(tx, row)}: Q${id} lapses, nothing is to answer`);
     end(tx, id, 'answered', 'answer', text);
     tell(tx, row, 'answer', 'answers', text);
     event.object = `Q${id}`;
@@ -204,7 +216,7 @@ const late = ({ state, deadline }) => state === 'open' && Date.now() >= deadline
 
 export function list(tx) {
   return tx.all('SELECT * FROM request ORDER BY id').map((row) => [
-    `Q${row.id} ${row.type} ${row.state}, from ${nameOf(tx, row.sender)} to ${nameOf(tx, row.addressee)}${subject(row)}, \
+    `Q${row.id} ${row.type} ${row.state}, from ${nameOf(tx, row.sender)} to ${nameOf(tx, row.addressee)}${subject(tx, row)}, \
 deadline ${iso(row.deadline)}${late(row) ? ', overdue' : ''}`,
     quoted(row.text),
     row.answer !== null && ` answer:\n${quoted(row.answer)}`,

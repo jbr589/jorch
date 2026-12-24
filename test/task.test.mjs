@@ -52,7 +52,7 @@ function setUp(t, { criterion, prepare } = {}) {
   const path = join(realpathSync(made.state), 'S1');
   createWorktree(made.repo, { path, branch: 'S1', base });
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", made.repo, revision);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process)
     VALUES ('S1', 'HELLO', ?, 'run', 'active', 1, ?)`;

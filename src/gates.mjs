@@ -5,8 +5,10 @@ import { orRefuse, refuse } from './config.mjs';
 import { consult, targetOf } from './decide.mjs';
 import { headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
-import { findPlan, planAt, readPlan, revisionOf } from './plan.mjs';
+import { findPlan, levelOf, locate, planAt, readPlan, revisionOf } from './plan.mjs';
+import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
 import { jsonIn, textIn } from './secrets.mjs';
 import { goNext, waits } from './slots.mjs';
 
@@ -14,30 +16,31 @@ import { goNext, waits } from './slots.mjs';
 // the question tool wants in its label: were the agent to add it, the answer would no longer match.
 const TYPES = {
   go: [
-    ({ revision }, plan) => `Give the go to plan ${plan.name} (${plan.path}, revision ${revision.slice(0, 12)})?`,
+    ({ revision, level }, plan) => `Give the go to plan ${plan.ref} (${plan.path}, revision ${revision.slice(0, 12)})?${level}`,
     ['Give the go (Recommended)', 'go', 'It may be launched, then merged into the trunk once green, at this revision only.'],
     ['Not now', null, 'Nothing starts, and a go already given is withdrawn: nothing more is merged.'],
   ],
   arbitration: [
-    ({ session }, plan) => `The task of plan ${plan.name} failed twice in ${session}. What now?`,
+    ({ session }, plan) => `The task of plan ${plan.ref} failed twice in ${session}. What now?`,
     ['Rewrite the plan (Recommended)', 'withdraw', 'The go is withdrawn and the session closed; its branch is kept.'],
     ['Abandon the plan', 'abandon', 'The plan is given up for good and the session closed; its branch is kept.'],
   ],
   acceptance: [
-    ({ session, subject }, plan, trial) => `Accept the work of plan ${plan.name}, commit ${subject.slice(0, 12)} of ${session}? \
+    ({ session, subject }, plan, trial) => `Accept the work of plan ${plan.ref}, commit ${subject.slice(0, 12)} of ${session}? \
 Nothing is merged yet.\n\n${trial}`,
     ['Accept it (Recommended)', 'accept', 'This commit, and no other, may be merged into the trunk once green there.'],
     ['Not as it is', null, 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.'],
   ],
   closure: [
-    ({ session }, plan) => `Close session ${session} (plan ${plan.name})?`,
+    ({ session }, plan) => `Close session ${session} (plan ${plan.ref})?`,
     ['Close it (Recommended)', 'close', 'Its merged work is removed. If the plan is not done, all is kept and the go withdrawn.'],
     ['Keep it open', null, 'The session goes on, and its report will have to be filed again.'],
   ],
 };
 // The go of a need: of no plan, so its target is the need and its subject the type of session to start.
 const NEED = [
-  ({ target, subject }) => `Give the go to start a ${subject} for this need?\n${target}`,
+  ({ target, subject, label, level }) =>
+    `Give the go to start a ${subject}${label ? ` in ${label}` : ''} for this need?${level}\n${target}`,
   ['Give the go (Recommended)', 'go', 'One session may be started for this need.'],
   ['Not now', null, 'Nothing starts, and a go already given for this need allows nothing.'],
 ];
@@ -75,7 +78,11 @@ You are asked all the same if you wrote there after its note.'],
 
 const liveRun = (tx, plan) => tx.get('SELECT * FROM run WHERE plan = ? AND live = 1', plan);
 const shown = (gate) => JSON.parse(gate.options).map(([label, , description]) => ({ label, description }));
-export const planOf = (tx, id) => tx.get('SELECT plan.*, repo.trunk FROM plan JOIN repo ON repo.path = plan.repo WHERE id = ?', id);
+// A plan with the trunk of its repository, and its full name, `ref`.
+export function planOf(tx, id) {
+  const row = tx.get('SELECT plan.*, repo.trunk FROM plan JOIN repo ON repo.path = plan.repo WHERE id = ?', id);
+  return { ...row, ref: refOf(tx, row) };
+}
 
 // A choice of design or scope, which the session words itself. It allows no act: the answer is only recorded.
 function choice(file) {
@@ -96,7 +103,8 @@ function choice(file) {
 // unless the human is reading it. So is what the run was told of the former answers: it has acted on them.
 function trialOf(tx, actor) {
   const { id, plan, name, revision, repo, trunk, worktree } = ownRun(tx, actor);
-  if (!planAt(repo, revision).acceptance) refuse('no-acceptance', `plan ${name} asks for none: once reviewed, jorch integrate`);
+  const none = `plan ${refOf(tx, { repo, name })} asks for none: once reviewed, jorch integrate`;
+  if (!planAt(repo, revision).acceptance) refuse('no-acceptance', none);
   const head = headOf(worktree);
   const merged = tx.get("SELECT 1 FROM integration WHERE run = ? AND head = ? AND state = 'integrated'", id, head);
   if (merged) refuse('already-merged', `${head} is on ${trunk} already: go on to the report; what is missing is a new plan`);
@@ -122,11 +130,13 @@ export function checkAccepted(tx, { plan, name, repo, revision, head }) {
   const again = 'run this again, and if nothing changes, end your turn: jorch tells you what it gives';
   if (last?.state === 'asked' && last.answer) refuse('not-accepted', `the answer to G${last.id} is not judged yet: ${again}`);
   const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state})` : '';
-  const needs = `plan ${name} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
+  const ref = refOf(tx, { repo, name });
+  const needs = `plan ${ref} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
   return refuse('not-accepted', `${needs}${found}: jorch gate ask acceptance --file <what to try>`);
 }
 
-// The last question counts, whatever came of it: asked again, it has ended the former yes.
+// The last question counts, whatever came of it: asked again, it has ended the former yes. It is about the role, so whatever the
+// repository of who asked it.
 const lastAhead = (tx) => tx.get("SELECT * FROM gate WHERE type = 'closure' AND target = 'S0' ORDER BY id DESC");
 // The yes given ahead that is in force at `now`, or undefined.
 export function aheadOf(tx, now = Date.now()) {
@@ -134,9 +144,9 @@ export function aheadOf(tx, now = Date.now()) {
   return last?.decision === 'ahead' && !(Date.parse(last.subject) <= now) ? last : undefined;
 }
 
-// What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan of its
-// repository or of a need.
-function about(tx, actor, type, { file, need, kind, own, proposal, of, until }) {
+// What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
+// whatever its repository.
+function about(tx, actor, type, { file, need, kind, repo: named, own, proposal, of, until }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -164,14 +174,14 @@ function about(tx, actor, type, { file, need, kind, own, proposal, of, until }) 
     return { ...run, target: actor.session };
   }
   checkOrchestrator(tx, actor);
-  if (need !== undefined) return { target: need, subject: kind };
-  const repo = tx.get('SELECT * FROM repo WHERE path = (SELECT repo FROM session WHERE address = ?)', actor.session);
-  const { id: name, path, revision } = readPlan(repo.path, repo.trunk, file);
-  tx.run('INSERT INTO plan (repo, name, path) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', repo.path, name, path);
-  const plan = tx.get('SELECT * FROM plan WHERE repo = ? AND name = ?', repo.path, name);
+  if (need !== undefined) return { target: need, subject: kind, repo: repoFor(tx, actor, named).path };
+  const { path: repo, trunk, file: asked } = locate(tx, file);
+  const { id: name, path, revision } = readPlan(repo, trunk, asked, (it) => refOf(tx, { repo, name: it }));
+  tx.run('INSERT INTO plan (repo, name, path) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', repo, name, path);
+  const plan = tx.get('SELECT * FROM plan WHERE repo = ? AND name = ?', repo, name);
   if (plan.path !== path) {
-    const moved = !revisionOf(repo.path, repo.trunk, plan.path) && !liveRun(tx, plan.id);
-    if (!moved) refuse('plan-id-taken', `the id ${name} belongs to ${plan.path}`);
+    const moved = !revisionOf(repo, trunk, plan.path) && !liveRun(tx, plan.id);
+    if (!moved) refuse('plan-id-taken', `the id ${refOf(tx, plan)} belongs to ${plan.path}`);
     tx.run('UPDATE plan SET path = ? WHERE id = ?', path, plan.id);
   }
   return { plan: plan.id, revision, target: name };
@@ -206,30 +216,48 @@ function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
     const closed = type === 'arbitration' && tx.get("SELECT 1 FROM session WHERE address = ? AND state = 'closed'", target);
     return closed ? ['target-closed', `${target} is closed`] : null;
   }
-  const { repo, trunk, path, name, state } = planOf(tx, id);
-  if (['done', 'abandoned'].includes(state)) return ['plan-over', `plan ${name} is ${state}`];
-  if (revisionOf(repo, trunk, path) !== revision) return ['revision-changed', `${path} has changed on ${trunk}`];
-  if (type === 'acceptance' && state !== 'running') return ['no-go', `plan ${name} has no go: it is ${state}`];
+  const { repo, trunk, path, ref, state } = planOf(tx, id);
+  if (['done', 'abandoned'].includes(state)) return ['plan-over', `plan ${ref} is ${state}`];
+  checkFolder(tx.get('SELECT * FROM repo WHERE path = ?', repo)); // thrown: once it is back, the gate can be decided
+  const changed = revisionOf(repo, trunk, path) !== revision;
+  if (changed) return ['revision-changed', `${refOf(tx, { repo, name: path })} has changed on ${trunk}`];
+  if (type === 'acceptance' && state !== 'running') return ['no-go', `plan ${ref} has no go: it is ${state}`];
   const run = liveRun(tx, id);
   if (type !== 'go' || !run || run.revision === revision) return null;
-  return ['other-revision-live', `${run.session} runs another revision of plan ${name}: abandon ${run.session} first`];
+  return ['other-revision-live', `${run.session} runs another revision of plan ${ref}: abandon ${run.session} first`];
 }
 
-// Records the gate and returns the input of the question tool, to be passed on as it is. An open gate is asked again unchanged.
-export function ask(registry, actor, type, file, { need, again, proposal, ...more } = {}) {
+// What the question of a go says of the level: who writes the work of a plan, and what this replaces; for a need, what is asked.
+function levelLine(tx, { plan: id, revision, repo }, asked) {
+  const text = id ? planAt(repo, revision) : {};
+  const next = levelOf(tx, { id, revision }, text, asked);
+  for (const level of [next, text]) modelOf(level); // refused before the human is asked, the text even when another one is given
+  if (!id) return next.tier ?? next.effort ? `\nThe session: ${levelText(next)}.` : '';
+  const [what, was] = [next, levelOf(tx, { id, revision }, text)].map(levelText);
+  const run = what !== was && liveRun(tx, id);
+  const changed = `${what === was ? '' : `, instead of ${was}`}.${run ? ` ${run.session} has it from its next resume.` : ''}`;
+  return `\nWrites the work: ${text.role}, ${what}${changed}`;
+}
+
+// Records the gate and returns the input of the question tool, to be passed on as it is. An open gate is asked again unchanged, but
+// for its level. `rival`, of the adapter, says when a setting of the harness wins over the effort.
+export function ask(registry, actor, type, file, { need, again, proposal, tier, effort, rival, ...more } = {}) {
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file) : null;
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const asked = { plan: null, revision: null, subject: '', ...about(tx, actor, type, { file, need, own, proposal, ...more }) };
-    const gate = { type, session: actor.session, ...asked };
+    const what = about(tx, actor, type, { file, need, own, proposal, ...more });
+    const asked = { plan: null, revision: null, subject: '', ...what };
+    const plan = asked.plan && planOf(tx, asked.plan);
+    const repo = asked.repo ?? plan?.repo ?? tx.get('SELECT repo FROM session WHERE address = ?', actor.session).repo;
+    const gate = { type, session: actor.session, ...asked, repo };
     const why = obstacle(tx, gate);
     if (why) refuse(...why);
-    const { session, plan, revision, target, subject } = gate;
-    const open = "session = ? AND type = ? AND target = ? AND subject = ? AND state = 'asked'";
-    const key = [session, type, target, subject];
+    const { session, revision, target, subject } = gate;
+    const open = "session = ? AND type = ? AND repo = ? AND target = ? AND subject = ? AND state = 'asked'";
+    const key = [session, type, repo, target, subject];
     tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND revision IS NOT ?`, ...key, revision);
     const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
     if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
@@ -238,11 +266,13 @@ export function ask(registry, actor, type, file, { need, again, proposal, ...mor
     const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
     const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
     const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
-    const text = question(gate, plan && planOf(tx, plan), trial);
-    const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, question, options)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT DO UPDATE SET asks = asks + 1, question = excluded.question, options = excluded.options`;
-    tx.run(sql, session, type, plan, revision, target, subject, text, JSON.stringify(options));
+    const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
+    const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
+    const text = question({ ...gate, label: labelOf(tx, repo), level: wins ? `${line}\n${wins}` : line }, plan, trial);
+    const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + 1, question = excluded.question,
+      options = excluded.options, tier = excluded.tier, effort = excluded.effort`;
+    tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), tier ?? null, effort ?? null);
     const row = tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
     event.object = `G${row.id}`;
     if (again) event.detail = { again };
@@ -273,7 +303,8 @@ function takeBack(tx, id) {
 }
 
 // Withdraws the go of a plan, if there is one. The attempt number stays: the session may still report, and be closed.
-export function withdrawGo(tx, { id, repo, name, state }, why = `the human has withdrawn the go of plan ${name}`, until) {
+export function withdrawGo(tx, plan, why = `the human has withdrawn the go of plan ${refOf(tx, plan)}`, until) {
+  const { id, repo, name, state } = plan;
   const dropped = drop(tx, 'plan', id, why, until);
   if (!['queued', 'running'].includes(state)) return dropped > 0;
   tx.run("UPDATE plan SET state = 'no go' WHERE id = ?", id);
@@ -293,15 +324,16 @@ export function withdrawGo(tx, { id, repo, name, state }, why = `the human has w
 
 // Applies a decision, and says what is left to do.
 function apply(tx, gate, decision) {
-  const { id, type, session, plan, revision, target, decided_at: at, executed } = gate;
+  const { id, type, session, repo, plan, revision, target, decided_at: at, executed } = gate;
   if (type === 'instruction') return decided(tx, gate, decision);
   if (executed) return 'nothing to do: a go given since has taken it back'; // judged after that go
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
-    // Whatever the answer, it replaces the ones given before on the same need.
-    const former = "SELECT id FROM gate WHERE type = 'go' AND plan IS NULL AND target = ? AND decision IS NOT NULL AND id <> ?";
-    for (const row of tx.all(former, target, id)) takeBack(tx, row.id);
-    const held = holding(tx, {}); // then `followNeeds` keeps it true
+    // Whatever the answer, it replaces the ones given before on the same need, there.
+    const former = `SELECT id FROM gate WHERE type = 'go' AND plan IS NULL AND repo = ? AND target = ? AND decision IS NOT NULL
+      AND id <> ?`;
+    for (const row of tx.all(former, repo, target, id)) takeBack(tx, row.id);
+    const held = holding(tx, { repo }); // then `followNeeds` keeps it true
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
   if (type === 'acceptance') return decision ? 'run jorch integrate' : 'have it corrected, then ask again';
@@ -320,13 +352,13 @@ function apply(tx, gate, decision) {
       AND ifnull(decided_at, 0) <= ? AND plan = ? UNION SELECT name || ' in ' || repo FROM plan WHERE id = ?`;
     tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('gate-decided', 'go-withdrawn') AND object IN (${told})`, at, plan, plan);
     const given = planOf(tx, plan);
-    const { name } = given;
-    if (!run) return goNext(name, waits(tx, given, tx.dir)?.reason);
+    if (!run) return goNext(given.ref, waits(tx, given, tx.dir)?.reason);
     const { state } = tx.get('SELECT state FROM session WHERE address = ?', run.session);
     const act = `run jorch ack ${run.session} --send-back "the go is given again", or it stays on its report. Then `;
     // Closed: an abandon had begun before this go, and leaves the plan in the queue.
     const later = "SELECT 1 FROM gate WHERE session = ? AND decision IN ('close', 'abandon') AND decided_at > ?";
-    return `${state === 'reported' && !tx.get(later, run.session, at) ? act : ''}${run.session} may go on, resume it if interrupted; if closed, jorch launch ${name}`;
+    const first = state === 'reported' && !tx.get(later, run.session, at) ? act : '';
+    return `${first}${run.session} may go on, resume it if interrupted; if closed, jorch launch ${given.ref}`;
   }
   if (type === 'go') withdrawGo(tx, planOf(tx, plan), undefined, at);
   if (type === 'closure') {
@@ -387,7 +419,13 @@ function settle(tx, session, { header, question, options }, text, call) {
   if (gate.state === 'decided' || gate.state === 'lapsed' && !given) return refused('gate-over', `${header} is already ${gate.state}`);
   if (!given) return { gate: header }; // closed without a choice
   // It may lapse with its target while the dialog is shown.
-  const why = gate.state === 'lapsed' ? ['gate-over', 'what it was about ended before the answer'] : obstacle(tx, gate);
+  let why = ['gate-over', 'what it was about ended before the answer'];
+  try {
+    if (gate.state !== 'lapsed') why = obstacle(tx, gate);
+  } catch (error) {
+    if (error.code === 'moved') return refused(error.code, error.message); // still open, and the others answered with it count
+    throw error;
+  }
   if (why) {
     lapse(tx, gate, why[1]);
     return refused(...why);
@@ -431,8 +469,8 @@ export function withdraw(registry, actor, name, as) {
     }
     if (!isGate) {
       const plan = findPlan(tx, name);
-      if (!withdrawGo(tx, plan)) refuse('no-go', `plan ${plan.name} has no go: it is ${plan.state}`);
-      event.object = plan.name;
+      if (!withdrawGo(tx, plan)) refuse('no-go', `plan ${refOf(tx, plan)} has no go: it is ${plan.state}`);
+      event.object = refOf(tx, plan);
       return undefined;
     }
     const sql = "SELECT * FROM gate WHERE id = ? AND (type = 'go' AND plan IS NULL OR type = 'closure' AND target = 'S0')";

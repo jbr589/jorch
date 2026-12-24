@@ -1,5 +1,5 @@
 // Criterion 1: one run from the go to the closure, with a fix asked by the review, and the whole registry that it leaves.
-import { NOTHING, ok, planText, startProject, testFile, until } from '../helpers/e2e.mjs';
+import { MODELS, NOTHING, ok, planText, startProject, testFile, until } from '../helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
@@ -60,7 +60,8 @@ test('one run, from the go to the closure, with a review fix: the registry is th
 
   // The registry. What git, the harness and this test know is replaced by its name, times and processes by what they are.
   const revision = git('rev-parse', 'dev:p.md');
-  const names = { [base]: 'BASE', [first]: 'FIRST', [head]: 'HEAD', [merge]: 'MERGE', [revision]: 'PLAN' };
+  const root = git('rev-parse', 'main');
+  const names = { [root]: 'ROOT', [base]: 'BASE', [first]: 'FIRST', [head]: 'HEAD', [merge]: 'MERGE', [revision]: 'PLAN' };
   for (const { address, id, prompt } of project.fake.runs()) {
     names[id] = `TALK-${address}`;
     names[createHash('sha256').update(prompt.trim()).digest('hex')] = `PROMPT-${address}`;
@@ -79,7 +80,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 5, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 6, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
@@ -89,7 +90,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
 
 const session = {
   ...{ repo: 'REPO', attempt: 1, holder: null, deadline: null, process: 'pid starttime boot_id' },
-  ...{ permission_mode: 'manual', interactive: 0, need: null, gate: null, hooks: HOOKS, noted: null },
+  ...{ permission_mode: 'manual', interactive: 0, need: null, gate: null, hooks: HOOKS, noted: null, tier: null, effort: null },
   ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null, key_file: null },
 };
 // Given once to the orchestrator by its wait, while its turn ran: the start of its delays waits for the end of that turn.
@@ -98,7 +99,7 @@ const notice = {
   ...{ since: null, signalled: 0 },
 };
 const expected = {
-  repo: [{ path: 'REPO', trunk: 'dev' }],
+  repo: [{ path: 'REPO', trunk: 'dev', label: 'repo', root: 'ROOT' }],
   plan: [{ id: 1, repo: 'REPO', name: 'hello', path: 'p.md', revision: 'PLAN', state: 'done', attempts: 1, ceiling: 5 }],
   session: [
     { ...session, address: 'S1', name: 'MAIN', type: 'orchestrator', state: 'active', started_by: 'H',
@@ -121,13 +122,16 @@ const expected = {
   gate: [
     {
       ...{ id: 1, session: 'S1', type: 'go', plan: 1, revision: 'PLAN', state: 'decided', decision: 'go', executed: 0, note: null },
-      ...{ question: 'Give the go to plan hello (p.md, revision SHORT)?', answer: 'Give the go (Recommended)' },
+      question: `Give the go to plan hello (p.md, revision SHORT)?
+Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.`,
+      answer: 'Give the go (Recommended)',
       options: JSON.stringify([
         ['Give the go (Recommended)', 'go', 'It may be launched, then merged into the trunk once green, at this revision only.'],
         ['Not now', null, 'Nothing starts, and a go already given is withdrawn: nothing more is merged.'],
       ]),
       ...{ tool_use: 'CALL', decided_at: 'TIME' },
       ...{ target: 'hello', subject: '', source: 'question', entry: null, asks: 1, asked_at: 'TIME' },
+      ...{ repo: 'REPO', tier: null, effort: null },
     },
   ],
   integration: [

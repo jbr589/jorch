@@ -65,13 +65,21 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
 
 - **Definition of done**: a list of `D1`, `D2`… in this order. The report gives one piece of evidence for each. A long item goes
   on over lines indented by two spaces.
-- **Task**: three fields, an empty line, then the prompt.
+- **Task**: three fields, two more if they are needed, an empty line, then the prompt.
   - `role`: the typed agent that does the work, `implement`, `test` or `edit`. Never a model.
+  - `tier`, optional: `fast`, `standard` or `deep`, when the tier of the role does not suit. The policy of jorch, its file
+    `setup/model-policy.toml`, gives a model to each: a tier without one is refused at the go with `plan-tier`, and a plan whose
+    tier has lost its model since then waits.
+  - `effort`, optional: `low`, `medium`, `high`, `xhigh` or `max`; else `plan-effort`.
   - `scope`: JSON list of the files that the task may change, as glob patterns from the root of the repository. A file outside
     it is reported as an anomaly.
   - `criterion`: JSON list, a command and its arguments, run without a shell on a clean checkout of the commit. The task is done
     when it exits with 0. It is killed, and red, after 15 minutes.
   - The prompt says why and what is expected.
+
+The question of the `go` says at which level the work will be written. The human may want another one: `jorch gate ask go <plan
+file> --tier <tier> --effort <effort>` asks the same `go` again, and the text of the plan does not change. An option left out is what
+the plan says, never what a former `go` said. That level ends with that `go`. A run at work has it from its next resume.
 
 ## Revision
 

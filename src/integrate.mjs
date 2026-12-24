@@ -10,6 +10,7 @@ import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
+import { projectOf, refOf } from './repo.mjs';
 import { screened } from './secrets.mjs';
 
 const { isRules } = await loadAdapters();
@@ -20,10 +21,11 @@ const FOR_O = ['conflict', 'unknown', 'nothing-to-merge']; // S cannot settle th
 function checkGo(tx, { session, plan, name, repo, trunk, file, revision }) {
   const sql = 'SELECT plan.state, revision, session.state AS now FROM plan, session WHERE id = ? AND address = ?';
   const { state, revision: authorized, now } = tx.get(sql, plan, session);
-  if (state === 'done') refuse('plan-done', `plan ${name} is done: a new change is a new plan`);
-  if (state !== 'running') refuse('no-go', `plan ${name} has no go: it is ${state}`);
+  const named = (it) => refOf(tx, { repo, name: it });
+  if (state === 'done') refuse('plan-done', `plan ${named(name)} is done: a new change is a new plan`);
+  if (state !== 'running') refuse('no-go', `plan ${named(name)} has no go: it is ${state}`);
   const same = authorized === revision && revisionOf(repo, trunk, file) === revision;
-  if (!same) refuse('revision-changed', `${file} is no longer on ${trunk} as this run was authorized`);
+  if (!same) refuse('revision-changed', `${named(file)} is no longer on ${trunk} as this run was authorized`);
   if (now === 'reported') hasReported(session);
 }
 
@@ -34,8 +36,9 @@ const hasReported = (session) =>
 // session reads nor a plan that somebody relies on.
 function checkFraming(tx, { session, repo }, { expected, merge }) {
   if (tx.get('SELECT state FROM session WHERE address = ?', session).state === 'reported') hasReported(session);
-  const { documents } = readProject(repo, expected);
-  if (!documents) refuse('no-documents', 'jorch.json on the trunk has no documents key: a framing lands nothing');
+  const project = projectOf(tx, repo) ?? 'jorch.json on the trunk';
+  const { documents } = readProject(repo, expected, projectOf(tx, repo, expected));
+  if (!documents) refuse('no-documents', `${project} has no documents key: a framing lands nothing`);
   const sql = `SELECT path, name, state FROM plan WHERE repo = ? AND (state IN ('queued', 'running', 'done')
     OR EXISTS (SELECT 1 FROM run WHERE plan = plan.id AND live = 1))`;
   const held = new Map(tx.all(sql, repo).map((plan) => [plan.path, plan]));
@@ -43,9 +46,9 @@ function checkFraming(tx, { session, repo }, { expected, merge }) {
     if (file === 'jorch.json' || isRules(file)) refuse('rules-file', `a framing never lands ${file}: a plan changes it`);
     const { name, state } = held.get(file) ?? {};
     const way = 'the human withdraws its go and its run ends first; a done plan is never rewritten';
-    if (name) refuse('plan-held', `${file} is the plan ${name}, which is ${state}: ${way}`);
+    if (name) refuse('plan-held', `${file} is the plan ${refOf(tx, { repo, name })}, which is ${state}: ${way}`);
     const listed = documents.some((glob) => matchesGlob(file, glob));
-    if (!listed) refuse('not-a-document', `${file} matches no pattern of documents in jorch.json on the trunk`);
+    if (!listed) refuse('not-a-document', `${file} matches no pattern of documents in ${project}`);
   }
 }
 
@@ -147,8 +150,9 @@ export function readJunit(text) {
 // Green, or a refusal. The exit code is not enough: `node --test` is green on a missing file beside another one, and counts a
 // file without any test as one test, named after the file.
 async function runTests(registry, repo, { expected, merge, head }, now, landed) {
-  const { prepare, ...project } = readProject(repo, expected); // of the trunk: the work must not choose what judges it
-  readProject(repo, merge); // it judges what comes next: unreadable, nothing would start or land any more, its repair included
+  const at = (commit) => readProject(repo, commit, projectOf(registry, repo, commit));
+  const { prepare, ...project } = at(expected); // of the trunk: the work must not choose what judges it
+  at(merge); // it judges what comes next: unreadable, nothing would start or land any more, its repair included
   const { criterion } = planAt(repo, now.revision);
   const { files, own } = selectTests(repo, { expected, merge }, project, criterion, landed);
   // The check has judged these files already, unless something landed beside the branch.

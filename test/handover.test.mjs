@@ -6,7 +6,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DELIVERY_DELAY as D, HANDOVER_DELAY } from '../src/config.mjs';
-import { ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
+import { addWeb, begun, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
 
 const GO = 'Give the go (Recommended)';
 const TWO = { 'p.md': planText(), 'q.md': planText('other') };
@@ -175,6 +175,7 @@ test('the transfer waits for the end of the turn and of a dialog, for 90 seconds
   await O.endTurn();
   const first = ok(await project.harness('S2').jorch('takeover')).stdout;
   const count = async () => (await project.rows()).length;
+  await begun(project);
   const before = await count();
   assert.equal(ok(await project.harness('S2').jorch('takeover')).stdout, first, 'run again, it prints the same');
   assert.equal(await count(), before, 'and changes nothing');
@@ -376,6 +377,35 @@ test('open questions lapse, are shown with their options, and are asked again, h
   inOrder(next, /^lapsed at/m, /^G4 /m, /^G5 /m);
   assert.doesNotMatch(next, /^G1 /m);
   refused(await N.jorch('takeover'), 'relieved', /S3 holds the job now/);
+});
+
+test('with several repositories, whoever relieves a run is told its plan in full, and a new orchestrator every repository', async (t) => {
+  const project = await setUp(t);
+  await addWeb(t, project);
+  await project.gate(project.O, GO, 'go', 'web:p.md');
+  ok(await project.O.jorch('launch', 'web:hello'));
+  for (const address of ['S2', 'S1']) ok(await project.hand(address));
+  const [run, main] = ['S3', 'S4'].map((address) => project.startedIn(address)[0].prompt);
+  assert.match(run, /^You are session S3 of jorch\. You relieve S2, which runs the plan web:hello \(p\.md, /);
+  assert.ok(main.startsWith(`You are session S4 of jorch, named MAIN. You relieve S1, the orchestrator of every repository that \
+jorch repo list gives. ${project.repo}, whose trunk is dev, is only where you run.\n`), main);
+});
+
+test('the go of a plan asked again answers the question about its own repository, not the one about the other', async (t) => {
+  const project = await setUp(t);
+  const { O, ask, gate } = project;
+  await addWeb(t, project);
+  await ask(O, 'go', 'repo:p.md');
+  await ask(O, 'go', 'web:p.md');
+  await O.endTurn();
+  ok(await project.hand('S1'));
+  await O.endTurn();
+  const N = project.harness('S2');
+  inOrder(ok(await N.jorch('takeover')).stdout, /^G1 go lapsed.*"repo:hello"/m, /^G2 go lapsed.*"web:hello"/m);
+  await gate(N, GO, 'go', 'web:p.md');
+  const { stdout } = ok(await N.jorch('takeover'));
+  assert.match(stdout, /^G1 go lapsed.*"repo:hello"/m);
+  assert.doesNotMatch(stdout, /^G2 /m);
 });
 
 // ---- Items, requests, instructions ----

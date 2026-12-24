@@ -1,7 +1,7 @@
 // Criteria 1 and 2 of "Closing and ideas", as the human lives them: each new orchestrator is told what to do of the former ones
 // still open, and closes them by itself on a yes given ahead, as long as nothing says that the human wants to be asked. Only
 // `jorch` commands and the orders of the harness; a time passes by moving what is recorded. S1 is the first orchestrator.
-import { ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
+import { addWeb, ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
 import { CLI, PROJECT, seed } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -187,6 +187,49 @@ test('a go that waits for its launch or for the end of an instruction holds the 
   assert.deepEqual(await again('S2'), [NOW('S1')], 'an instruction alone holds nothing back');
   await gate(N, GO, 'go', 'p.md');
   assert.deepEqual(await again('S2'), [THEN('S1')], 'hello waits for the end of I1');
+});
+
+test('a go whose repository is not approved or gone holds no question back: the former orchestrator is still proposed', async (t) => {
+  const project = await setUp(t);
+  const { fake, root, relieve, again, next } = project;
+  const web = await addWeb(t, project);
+  await project.go('web:p.md');
+  assert.deepEqual(await relieve('S1', 'S2'), [THEN('S1')], 'it can start');
+  fake.set({ untrusted: [web.repo] });
+  assert.deepEqual(await again('S2'), [NOW('S1')], 'not approved');
+  fake.set({});
+  assert.deepEqual(await again('S2'), [THEN('S1')]);
+  web.moveTo(join(root, 'elsewhere'));
+  assert.deepEqual(await again('S2'), [NOW('S1')], 'gone');
+  assert.equal(await next('S1'), `${LATER}. Why: ${NOT_AGREED('S1')}`);
+});
+
+test('nor does the go of a need whose repository is gone, not used yet', async (t) => {
+  const project = await setUp(t);
+  const { O, root, relieve, again } = project;
+  const web = await addWeb(t, project);
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'which port?', '--repo', 'web');
+  assert.deepEqual(await relieve('S1', 'S2'), [THEN('S1')], 'it can start');
+  web.moveTo(join(root, 'elsewhere'));
+  assert.deepEqual(await again('S2'), [NOW('S1')]);
+});
+
+test('a former orchestrator whose repository is gone is proposed and closed as any other, and its conversation is kept', async (t) => {
+  const project = await setUp(t);
+  const { H, harness, repo, root, relieve, next, gate, stateOf } = project;
+  const web = await addWeb(t, project);
+  const start = (folder) => H('start', folder, '--permission-mode', 'manual', '--replace');
+  ok(await start(web.repo));
+  assert.deepEqual(await relieve('S2', 'S3'), [NOW('S2')]);
+  ok(await start(repo));
+  web.moveTo(join(root, 'elsewhere'));
+  assert.match(ok(await H('status')).stdout, /^waits for you, web: it is no longer there: jorch repo move web <its new path>$/m);
+  assert.equal(await next('S2'), `${LATER}. Why: ${NOT_AGREED('S2')}`);
+  await gate(harness('S4'), CLOSE, 'closure', '--session', 'S2');
+  assert.equal(await next('S2'), 'close it, on G1, the yes of the human: jorch close S2. Then say so in one line');
+  assert.match(ok(await harness('S4').jorch('close', 'S2')).stdout, /^S2 is closed: its conversation is kept$/m);
+  assert.equal(await stateOf('S2'), 'closed');
+  assert.doesNotMatch(ok(await H('status')).stdout, /^waits for you, web: /m, 'nothing is open there any more');
 });
 
 test('the holder dies before it has closed the former one: resumed it is told again, replaced the status says it', async (t) => {
@@ -405,4 +448,24 @@ test('a question ahead that lapsed at a transfer is not listed once a later one 
   assert.deepEqual((await relieve('S2', 'S3'))[0], CLOSES('S2', 'G2'));
   assert.equal(await listed('S3'), false, 'asked again, it would end the yes in force');
   assert.equal(await inForce(), 2);
+});
+
+test('a yes ahead is about the role: an orchestrator started in another repository has it, and asked again there it is over', async (t) => {
+  const project = await setUp(t);
+  const { H, harness, repo, relieve, ahead, ask, inForce } = project;
+  const web = await addWeb(t, project);
+  await ahead('S1');
+  ok(await H('start', web.repo, '--permission-mode', 'manual', '--replace'));
+  assert.equal(await inForce(), 1);
+  assert.deepEqual(await relieve('S2', 'S3'), [CLOSES('S2', 'G1')]);
+  ok(await harness('S3').jorch('close', 'S2'));
+
+  const question = await ask('S3', '--ahead');
+  assert.equal(await inForce(), null, 'asked again there, the former yes is over');
+  refused(await H('gate', 'withdraw', 'G1'), 'no-go', /G1 allows nothing: G2 was asked since/);
+  await harness('S3').answer(question, AHEAD);
+  assert.equal(await inForce(), 2);
+  assert.deepEqual((await project.rows('gate')).map((row) => [row.repo, row.target, row.decision]),
+    [[repo, 'S0', 'ahead'], [web.repo, 'S0', 'ahead']]);
+  assert.deepEqual(await relieve('S3', 'S4'), [CLOSES('S3', 'G2')]);
 });

@@ -19,7 +19,7 @@ You turn the need of your first message into one plan, with the human. You land 
 
 ## Notices
 
-A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after any `jorch` command, or wakes you. Never start
+A notice reads `notice <n>: <kind> <object>`, with its repository when there are several. It comes on the error stream after any `jorch` command, or wakes you. Never start
 `jorch wait`: the harness does. Do what its `Next:` says, then run `jorch ack <n>`, unless the act has closed it already.
 
 | Notice | What to do |
@@ -105,6 +105,9 @@ The header has these six keys and no other; `status`, `size` and `publication` h
 `no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
 Commit.
 
+Most tasks need no level. For one clearly harder or simpler than usual, propose `- tier: fast|standard|deep` or `- effort:
+low|medium|high|xhigh|max` beside `role`, with one line to the human that says why. Never name a model.
+
 Propose `acceptance: yes` when the result is something to see or to handle, such as a screen or the output of a command: its run
 then asks the human to try it before the merge. `acceptance: no`, as above, when the tests say it all.
 
@@ -142,7 +145,7 @@ Plans run side by side:
 | `trunk-moved`, `in-progress`, `reservation-lost` | run the same command again |
 | `trunk-checked-out`, `conflict`, `unknown`, `nothing-to-merge` | tell the human; if you cannot settle it, report `blocked` |
 
-The name of the trunk is in the line of `jorch export` that holds `"table":"repo"`.
+Your first message names the trunk.
 
 ## 4. The report
 

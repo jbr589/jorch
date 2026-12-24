@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Several repositories, one window.** `jorch repo add` gives a repository a name, once; `jorch repo move` follows it when its
+  folder moves. The orchestrator asks the go of a plan or of a need of any of them, and every text writes a plan
+  `<repository>:<plan>` once there are two.
+- **The level of a plan.** A plan may ask a `tier` and an `effort` for the agent that does its work. The question of the go says them,
+  and you change them there. `jorch talk` and `jorch frame` take `--tier` and `--effort` too.
 - **Try before the merge.** A plan may say `acceptance: yes`. Its run says what to try and asks you, and merges only after your
   yes to that very commit. After a no, it corrects and asks again. It keeps its slot meanwhile.
 - **Closing the former orchestrator.** The new one always proposes it: at once when nothing runs, else at your next message.
@@ -9,7 +14,8 @@
 - **A yes given ahead.** Tell the orchestrator to close the former ones by itself, until an hour or until you take it back. Each
   closure is said. You are still asked about one in which you wrote after its note. `jorch status` shows the yes, and
   `jorch gate withdraw G<n>` takes it back.
-- **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`.
+- **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`. With several
+  repositories, `--repo` says which one.
 - **What to launch next.** The orchestrator says which ready plans could go, in what order and why, instead of asking you which
   plan to run.
 - **Fixed: a file deleted at a closure.** With some settings of git (`core.ignoreCase`, `core.untrackedCache`, `core.ignoreStat`,
@@ -29,16 +35,26 @@
   and saw what it had built. They now run before it. A test that needs a build is refused every time: make the build in `prepare`.
 - **Fixed: a `jorch.json` that stopped everything.** A run whose `jorch.json` cannot be read is refused at its merge.
 - **Fixed: patterns that protected nothing.** In `jorch.json`, a pattern that starts with `!` (but for `!(`), `./` or `/`, or ends with
-  `/`, is refused. If yours has one, correct it on the trunk by hand: until then nothing starts and nothing is merged.
+  `/`, is refused. If yours has one, correct it on the trunk by hand: until then no plan of that repository starts, and nothing is
+  merged there.
 - **Fixed: a run that could not be closed because of a submodule.** An older tag of its remote, or a shallow copy, no longer passes for a
   lost commit.
 - **Fixed: an orchestrator that an outage left asleep.** A notice left open was given twice, then never again. Once you have been told, the
-  orchestrator is now given it every two hours, and the daily wake-up no longer says that nothing is pending when something is.
+  orchestrator is now given it every two hours, and the daily wake-up no longer says that nothing is pending when something is. With
+  several repositories, it says which one the session or the question is of, and its command names the plan, as they are named now.
 - **Fixed: a talk left open woke the orchestrator every two hours.** For a session without a run, it only tells you.
-- The schema of the registry does not change. The version before refuses to read a plan that says `acceptance: yes`
-  (`plan-acceptance`).
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 5,543 lines, comments included, for a mark of 5,367 that only warns.
+- The core, `src/`, has 6,144 lines, comments included, for a mark of 5,822 that only warns.
+
+When you upgrade:
+
+- The schema of the registry is number 6. A program that reads the registry, such as the console, is adapted first.
+- A bare name of a plan that two repositories have is now refused (`ambiguous-plan`): write it with its repository.
+- A plan whose `jorch.json` is missing or wrong now waits, instead of being refused at the launch.
+- An instruction on one repository no longer holds back a launch in another one.
+- A repository is known by its first commit. One whose history you make again is refused (`moved`) until you add it again under its name:
+  `jorch repo add <path> --name <name>`.
+- The version before refuses to read a plan that says `acceptance: yes` (`plan-acceptance`).
 
 ## [0.1.0]
 

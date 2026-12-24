@@ -11,7 +11,7 @@ import { ask } from '../src/gates.mjs';
 import { identity } from '../src/hold.mjs';
 import { acknowledge, evaluate, take } from '../src/pending.mjs';
 import { ack } from '../src/report.mjs';
-import { ok, planText, startProject } from './helpers/e2e.mjs';
+import { addWeb, begun, ok, planText, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const MIN = 60_000;
@@ -25,7 +25,7 @@ function setUp(t) {
   const fake = useFake(t, made.state);
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, listener, turn, turn_at, harness_id,
     permission_mode) VALUES (?, ?, ?, ?, 'active', 1, ?, ?, 0, ?, ?, 'manual')`;
   for (const [address, type] of [['S1', 'orchestrator'], ['S2', 'run'], ['S3', 'talk']]) {
@@ -280,7 +280,7 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S2', run: { plan: 'p', attempts: 0 }, noWait: false, background: null },
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
-  assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q', waits: null, shares: [] }], []]);
+  assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
 test('a yes given ahead shows as long as it is in force, and not once its end has come', async (t) => {
@@ -541,7 +541,7 @@ test('status: the slots, each plan with its command or why it waits and what it 
   writeFileSync(join(project.state, 'config.json'), '{"slots": 1}');
   const full = JSON.parse(await status('--json'));
   assert.deepEqual(full.slots, { used: 1, total: 1 });
-  assert.deepEqual(full.plans, [{ name: 'other', next: null,
+  assert.deepEqual(full.plans, [{ name: 'other', tier: null, effort: null, next: null,
     waits: { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (hello)' },
     shares: [{ session: 'S2', plan: 'hello', files: ['src/**', 'test/**'], more: 0 }] }]);
   writeFileSync(join(project.state, 'config.json'), 'null');
@@ -556,4 +556,75 @@ test('status: the slots, each plan with its command or why it waits and what it 
   const broken = ok(await project.jorch(['status'], { cwd: project.root })).stdout;
   assert.match(broken, /\nS2 HELLO: active[^]*\n {2}closure: refused: [^\n]+\nslots: 1 of 3[^\n]+\nplan other has its go and waits: [^\n]+\n$/);
   renameSync(`${project.repo}-gone`, project.repo);
+});
+
+test('status: each session and plan with its repository, and a line for one with open work as long as it lacks something', async (t) => {
+  const project = await startProject(t);
+  const { H, fake, repo } = project;
+  const alone = JSON.parse(ok(await H('status', '--json')).stdout);
+  assert.deepEqual([alone.repos, alone.sessions[0].repo], [[{ name: 'repo', path: repo, trunk: 'dev', lacks: [] }], 'repo']);
+  assert.match(ok(await H('status')).stdout, /^S1 MAIN: /);
+  const web = await addWeb(t, project);
+  const idle = makeRepo(t);
+  ok(await H('repo', 'add', idle.repo, '--name', 'idle'));
+  for (const file of ['repo:p.md', 'web:p.md']) await project.go(file);
+  ok(await project.O.jorch('launch', 'web:hello'));
+  const status = async () => ok(await H('status')).stdout;
+  const shown = await status();
+  assert.match(shown, /^S1 MAIN \(repo\): [^]*^S2 HELLO \(web\): /m);
+  assert.match(shown, /; plan web:hello: running, 1 of 5 attempts; /);
+  assert.ok(shown.endsWith('slots: 1 of 3, held by S2 (web:hello)\nplan repo:hello has its go and waits: jorch launch repo:hello\n'));
+  assert.doesNotMatch(shown, /waits for you/);
+
+  fake.set({ untrusted: [web.repo, idle.repo] });
+  const text = `it is not approved in the harness: start the harness once in ${web.repo}, and accept its trust question`;
+  for (let look = 0; look < 2; look++) {
+    const lines = (await status()).split('\n').filter((line) => line.startsWith('waits for you'));
+    assert.deepEqual(lines, [`waits for you, web: ${text}`], 'none for the one without work');
+  }
+  const { repos, sessions, plans, human } = JSON.parse(ok(await H('status', '--json')).stdout);
+  assert.deepEqual(repos.map(({ name, lacks }) => [name, lacks.length]), [['idle', 1], ['repo', 0], ['web', 1]]);
+  assert.deepEqual(sessions.map(({ repo: name, run }) => [name, run?.plan]), [['repo', undefined], ['web', 'web:hello']]);
+  assert.deepEqual([plans[0].name, plans[0].next], ['repo:hello', 'jorch launch repo:hello']);
+  assert.deepEqual(human, [{ kind: 'repository', about: 'web', text, since: null, closes: null }]);
+  fake.set({});
+  assert.doesNotMatch(await status(), /waits for you/);
+});
+
+test('status: that line is for one that is gone, has no trunk or is not approved, not for what else it lacks', async (t) => {
+  const project = await startProject(t);
+  const { H, root, git } = project;
+  const lines = async () => ok(await H('status')).stdout.split('\n').filter((line) => line.startsWith('waits for you'));
+  const lacks = async (name) => JSON.parse(ok(await H('status', '--json')).stdout).repos.find((one) => one.name === name).lacks;
+  await begun(project);
+  const before = ok(await H('status')).stdout;
+  git('checkout', '-q', 'dev');
+  assert.equal(ok(await H('status')).stdout, before, 'nor with one repository');
+  assert.match((await lacks('repo')).join(), /^dev is checked out in /);
+  git('checkout', '-q', 'main');
+
+  const web = await addWeb(t, project);
+  await project.go('web:p.md');
+  web.commit({ 'jorch.json': '{' });
+  web.git('checkout', '-q', 'dev');
+  assert.deepEqual([await lines(), (await lacks('web')).length], [[], 2]);
+  assert.match(ok(await H('status')).stdout, /^plan web:hello has its go and waits: jorch\.json of web is not JSON: /m);
+  web.git('checkout', '-q', 'main');
+  web.git('branch', '-m', 'dev', 'next');
+  assert.deepEqual(await lines(), [`waits for you, web: there is no branch dev in ${web.repo}`]);
+  web.moveTo(join(root, 'elsewhere'));
+  assert.deepEqual(await lines(), ['waits for you, web: it is no longer there: jorch repo move web <its new path>']);
+});
+
+test('status: the level asked for a plan, of its last go else of its text, while it waits then while it runs', async (t) => {
+  const project = await startProject(t, { 'p.md': planText('hello', { level: ['effort: high'] }) });
+  const status = async () => JSON.parse(ok(await project.H('status', '--json')).stdout);
+  const go = (...level) => project.gate(project.O, 'Give the go (Recommended)', 'go', 'p.md', ...level);
+  await go();
+  assert.partialDeepStrictEqual((await status()).plans, [{ tier: null, effort: 'high' }]);
+  await go('--tier', 'deep');
+  assert.partialDeepStrictEqual((await status()).plans, [{ tier: 'deep', effort: 'high' }]);
+  ok(await project.O.jorch('launch', 'hello'));
+  assert.deepEqual((await status()).sessions[1].run,
+    { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, tier: 'deep', effort: 'high' });
 });

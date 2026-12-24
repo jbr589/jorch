@@ -35,12 +35,15 @@ the same way (`test/host/closing.test.mjs`).
 
 ## Scenarios
 
-Two of the adversarial [scenarios](spec/scenarios.md), of interrupted or concurrent acts, are followed here as the classes are.
+Five of the adversarial [scenarios](spec/scenarios.md), of interrupted or concurrent acts, are followed here as the classes are.
 
 | Scenario | Case | Coverage | Tests | Missing |
 | --- | --- | --- | --- | --- |
 | C | The incoming session starts, then the handover is interrupted just before or just after the transfer | full | `test/e2e/scenario-c.test.mjs: scenario C: cut before the transfer the job stays, cut after it only the new holder is resumed, and nothing asked is lost`, `test/e2e/handover-main.test.mjs: the orchestrator hands over at its threshold with two runs alive: nothing is lost, and the open question is asked again` | nothing |
 | F | Two gates are required: the acceptance is refused, the publication not done | partial | `test/e2e/scenario-f.test.mjs: a yes that a hook gives merges nothing: the run is asked again, and only the yes of the human merges`, `test/e2e/scenario-f.test.mjs: the go withdrawn while the question shows, or after a yes: it lapses, and after a new go the human is asked again`, `test/e2e/scenario-f.test.mjs: a yes outlives a resume of its run: merged without a new question`, `test/e2e/scenario-f.test.mjs: a yes does not pass to a new run on the same commit, launched after an abandon`, `test/e2e/scenario-f.test.mjs: a handover while the question shows waits for the answer, and the new session merges on that yes`, `test/e2e/scenario-f.test.mjs: a question left unanswered lapses at the handover: the new session asks it again before it merges`, `test/e2e/acceptance.test.mjs: a yes holds for one commit and the last question counts; what others land without a conflict asks nothing`, `test/e2e/acceptance.test.mjs: a no while the merge is tested takes the yes back: nothing lands`, `test/e2e/acceptance.test.mjs: the go withdrawn and given again while the merge is tested takes the yes back: nothing lands` | publication, the second gate, comes with a later increment: the yes to the acceptance is the only one that a merge asks |
+| X | Two repositories have a plan of the same name and the same text; both gos are asked, one slot is free | full | `test/e2e/scenario-x.test.mjs: scenario X: two gos for the same name, one slot free: the plan named in full runs, the other waits for the slot`, `test/e2e/scenario-x.test.mjs: each command that names a plan: a bare name of two is refused with both, one of a single repository is accepted` | nothing |
+| Y | The folder of a repository is moved while one of its runs works, then another folder is given in its place | full | `test/e2e/scenario-y.test.mjs: scenario Y: the status says that it is gone, its plans wait, the others go on; no copy takes its place`, `test/e2e/scenario-y.test.mjs: scenario Y, the right folder: rows and worktrees follow, the work not committed is there, the run ends`, `test/repo.test.mjs: all that is missing is named at once, and the human confirms each commit`, `test/repo.test.mjs: a merge undone and cleaned up is refused, then accepted once the human says so` | nothing |
+| Z | The human gives a go, then wants another level; the first question may still show, or the run may have started | full | `test/e2e/scenario-z.test.mjs: scenario Z: the last go answered gives the level of the next start; a go withdrawn takes its level with it`, `test/e2e/scenario-z.test.mjs: the level of a talk is the one of its session at its start, at a resume and at a reopening`, `test/handover-run.test.mjs: the session that relieves a run writes at the level of the last go, before and after its transfer` | nothing |
 
 ## Several runs
 
@@ -191,6 +194,8 @@ proof.
 - Work can be lost here: a commit made in a submodule under a tag, or in a shallow copy, is taken for one of the remote when it is
   older than the worktree. The session makes one only with a false date, or after its clock was set back. Another session may have
   landed one without pushing it: once the folder of that session is deleted by hand, this one may be the last to have it.
+  A folder copied without its dates does not make the worktree younger, unless git has also dropped the first lines of its log, after 90
+  days. Without a file of that log (`core.logAllRefUpdates` at `false`), nothing counts as older: the removal is held back, and nothing is lost.
 - A commit of a submodule that is on no branch of its remote still holds back the removal when it has no tag, or when it is younger than
   the worktree: a release made since, or a shallow copy that the run has moved to a newer commit. Nothing is lost.
   `git fetch --unshallow`, or `jorch abandon <Sn>`, settles it.
@@ -202,3 +207,27 @@ proof.
 - A program that keeps a read of the registry open, such as a database browser, blocks every write. A jorch command then
   fails after 5 seconds with `database is locked`, and what a hook had to record is lost after 25 seconds. Close that program
   and run the command again. To look at the registry, use `jorch export`.
+
+**Several repositories**
+
+- After a `jorch repo move`, the submodules inside a worktree are not repaired: `git worktree repair` leaves them, and git
+  cannot read them there. Nothing is lost: their commits follow the folder, and jorch refuses to remove such a worktree.
+- `jorch repo move` does not check the ideas that jorch has landed or set aside: the log does not say in which repository. An
+  old copy that lacks only that is accepted as the true folder.
+- A repository that is lost for good stays in `jorch repo list`: no command forgets one. `jorch gate withdraw` and `jorch abandon` end
+  what is open there. The same holds for a history made again in place and added under another name by mistake: it stays another
+  repository, and the former name stays taken.
+- While a repository is gone, a question about one of its plans can neither be answered, "Not now" included, nor withdrawn: it
+  waits until the repository is back, or until `jorch start --replace`. A closed session whose removal had stopped half-way
+  stays in the status as long.
+- A repository whose folder could not be read at the upgrade is known by its folder alone, whatever stands there, until `jorch repo
+  add` is given again on it.
+
+**Level**
+
+- A harness that does not know an effort for a model takes the nearest lower one. jorch does not check it.
+- A session may give its agent a model all the same, and the harness obeys: the sheet forbids it, jorch does not see it. The
+  real model can be read in what the harness records.
+- A run at work keeps its level until its next resume, though a later go has given another one.
+- An effort that a variable imposes is said in the question of a go only, not by `jorch talk` or `jorch frame` typed by the
+  human, and `settings.local.json` is not read.

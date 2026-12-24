@@ -37,7 +37,7 @@ test('a session started by jorch sees the four sheets and the four typed agents,
 
   try {
     const session = seed(registry, (tx) => {
-      tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+      tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
       tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual')", repo);
       return take(tx, 'session', 'S1', CHECK_DELAY);
     });

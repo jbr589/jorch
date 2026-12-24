@@ -1,8 +1,8 @@
 # jorch
 
-jorch manages several coding agents side by side on your repository, each in its own copy of the code, and merges the work of each one once
-its tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts the agents, watches them,
-and keeps track of what is done, what is stuck and what waits for you.
+jorch manages several coding agents side by side on your repositories, each in its own copy of the code, and merges the work of
+each one once its tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts
+the agents, watches them, and keeps track of what is done, what is stuck and what waits for you.
 
 ## What it needs
 
@@ -50,13 +50,15 @@ the command runs from it.
 3. It launches a **run**: another session, with its own git worktree and branch, in its own tmux window. There, one agent writes the change
    and a fresh one reviews it.
 4. jorch runs the command of the plan itself, on a clean checkout, then the tests of the change on the merged result. Only if they are green
-   does it merge into the **trunk**, a local branch of your repository, `dev` by default.
+   does it merge into the **trunk**, a local branch of the repository of the plan, `dev` by default.
 5. The run reports, and is closed. Its worktree and its branch are removed.
 
 When the conversation of the orchestrator or of a run grows long, it [hands its job
 over](docs/getting-started.md#when-a-conversation-is-full) to a fresh session, which goes on from there.
 
-Several plans go at once, three unless you set another number, and a plan can wait for others. Beside them, you can open a **talk**, to ask
+Several plans go at once, three unless you set another number, and a plan can wait for others. One orchestrator looks after
+[several repositories](docs/getting-started.md#a-second-repository), and a plan may ask a
+[level](docs/getting-started.md#the-level-of-a-plan) for the agent that writes it. Beside them, you can open a **talk**, to ask
 and explore, or a **framing**, to turn a need into a plan.
 
 The questions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an agent relays.
@@ -75,7 +77,7 @@ itself.
 ## Known limits
 
 - **One task per plan.** A larger piece of work is several plans that wait for one another.
-- **One orchestrator**, which serves one repository at a time. You can [move it to another one](docs/getting-started.md#your-own-project).
+- **One plan changes one repository**, and waits only for plans of that one.
 - **No handover for a talk or a framing.** When its conversation is full, you start another one.
 - **Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until jorch
   follows.

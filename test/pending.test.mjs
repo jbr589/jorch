@@ -16,6 +16,8 @@ import { ends, planText } from './helpers/e2e.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
+const APPROVED = await fakeAdapters.approveAll();
+
 const MIN = 60_000;
 
 // ---- `due`, pure ----
@@ -93,7 +95,7 @@ function setUp(t) {
   const made = makeRepo(t);
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode)
     VALUES (?, ?, ?, ?, 'active', 1, ?, 0, ?, 'manual')`;
   for (const [address, type] of [['S1', 'orchestrator'], ['S2', 'run'], ['S3', 'talk']]) {
@@ -428,7 +430,7 @@ test('a lost end of turn: once silent for 2 hours, delivered again, then signall
 test('every command of a session gives it what is due, after its output and on the error stream', async (t) => {
   const made = setUp(t);
   made.tell('S2');
-  const status = (more) => made.jorch(['status'], { env: { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', ...more } });
+  const status = (more) => made.jorch(['status'], { env: { ...APPROVED, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', ...more } });
   const first = await status();
   assert.equal(first.stderr, 'notice 1: sent-back S2\ndo it\nNext: do it\n\nOnce this is done: jorch ack 1\n');
   assert.match(first.stdout, /^S1 ORCHESTRATOR: active/);
@@ -647,6 +649,22 @@ test('a go that can start and is left beside a live run is late; without a free 
     assert.deepEqual(made.signals(), expected, `${slots} slots`);
     made.fixture("UPDATE notice SET handled = 1 WHERE kind = 'late'");
   }
+});
+
+test('with several repositories, what T tells of a plan names it in full: a launch to do again, a go withdrawn left too long', (t) => {
+  const made = setUp(t);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  made.fixture("UPDATE session SET state = 'launched', process = NULL, deadline = 0 WHERE address = 'S2'");
+  made.look();
+  const text = (kind, about) => made.one('SELECT text FROM notice WHERE kind = ? AND object = ?', kind, about).text;
+  assert.match(text('failed-start', 'S2'), /\nNext: jorch launch repo:p, which clears what is left of this start$/);
+  seed(made.registry, (tx) => void notify(tx, 'S3', 'go-withdrawn', `p in ${made.repo}`, 'it has no go', 'stop'));
+  made.pass(D);
+  made.look();
+  assert.match(text('late', 'S3'), /^S3 is late: go-withdrawn repo:p has waited too long for it\n/);
+  const [item] = take(made.registry, { session: 'S3', attempt: 1 });
+  assert.equal(item.object, 'repo:p');
+  assert.equal(made.one("SELECT object FROM notice WHERE kind = 'go-withdrawn'").object, `p in ${made.repo}`, 'the key stays');
 });
 
 test('a prerequisite done, its run still open, names the dependent plan, whose go is late only from then', (t) => {

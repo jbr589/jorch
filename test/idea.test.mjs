@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { seed } from './helpers/repo.mjs';
+import { makeRepo, seed } from './helpers/repo.mjs';
 import { openRegistry } from '../src/registry.mjs';
 import { deadlyGit, ends, ok, refused, slowTest, startProject, testFile, WORK } from './helpers/e2e.mjs';
 
@@ -67,6 +67,29 @@ test('an idea lands while a run plays its tests, and the run lands at its next r
   assert.deepEqual(ideas(made.git), ['docs/ideas/heard-in-passing.md']);
   assert.match(made.git('log', '-1', '--format=%s', 'dev^1'), /^Idea: heard in passing$/);
   assert.equal(made.git('show', 'dev:src/hello.mjs'), WORK['src/hello.mjs'].trim());
+});
+
+test('with several repositories, an idea lands on the trunk of the one that is named, of the session at work, or of the folder', async (t) => {
+  const made = await startProject(t);
+  const { H, O, root, git } = made;
+  const web = makeRepo(t);
+  web.git('branch', '-m', 'dev', 'next');
+  ok(await H('repo', 'add', web.repo, '--name', 'web', '--trunk', 'next'));
+  const there = () => web.git('ls-tree', '--name-only', 'next', 'docs/ideas/').split('\n').filter(Boolean);
+  const idea = (title, options, ...more) => made.jorch(['idea', title, ...more], options);
+
+  refused(await O.jorch('idea', 'which'), 'which-repository', /: say which one, with --repo <name>: repo, web$/m);
+  refused(await idea('which', { cwd: root }), 'which-repository');
+  refused(await O.jorch('idea', 'which', '--repo', 'api'), 'unknown-repository');
+  assert.match(ok(await O.jorch('idea', 'by main', '--repo', 'web')).stdout, /^docs\/ideas\/by-main\.md is on next of /);
+  ok(await idea('by its folder', { cwd: web.repo }));
+  ok(await H('idea', 'here'));
+  ok(await H('talk', 'CHAT', '--repo', 'web'));
+  ok(await made.S.jorch('idea', 'by a session'));
+  assert.deepEqual(there(), ['docs/ideas/by-a-session.md', 'docs/ideas/by-its-folder.md', 'docs/ideas/by-main.md']);
+  assert.deepEqual(ideas(git), ['docs/ideas/here.md']);
+  web.moveTo(join(root, 'elsewhere'));
+  refused(await H('idea', 'lost', '--repo', 'web'), 'moved', /jorch repo move web <its new path>$/m);
 });
 
 test('an act of integration: refused to a session under an instruction, the human is reminded; a trunk checked out', async (t) => {
@@ -346,4 +369,70 @@ test('360 ideas are listed in less than a second', async (t) => {
   t.diagnostic(`360 ideas listed in ${Math.round(time)} ms, ${out.length} characters`);
   assert.equal(out.split('\n').length, 361);
   assert.ok(time < 1000, `${time} ms`);
+});
+
+// ---- Several repositories ----
+
+// `web`, a second repository whose trunk is `next`: each trunk has an idea named `same`. S2 is a talk in `web`.
+async function both(t) {
+  const made = await startProject(t);
+  const web = makeRepo(t);
+  made.commitOnTrunk({ [PATH('same')]: idea('Here') });
+  web.commit({ [PATH('same')]: idea('There') });
+  web.git('branch', '-m', 'dev', 'next');
+  ok(await made.H('repo', 'add', web.repo, '--name', 'web', '--trunk', 'next'));
+  ok(await made.H('talk', 'CHAT', '--repo', 'web'));
+  return { ...made, web, from: (cwd, ...args) => made.jorch(['idea', ...args], { cwd }) };
+}
+// What names no repository is refused to the orchestrator and outside of them, and so is one that is not known or is gone.
+async function needsRepo({ H, O, root, web, from }, ...act) {
+  refused(await O.jorch('idea', ...act), 'which-repository', /: say which one, with --repo <name>: repo, web$/m);
+  refused(await from(root, ...act), 'which-repository');
+  refused(await H('idea', ...act, '--repo', 'api'), 'unknown-repository');
+  web.moveTo(join(root, 'elsewhere'));
+  refused(await H('idea', ...act, '--repo', 'web'), 'moved', /jorch repo move web <its new path>$/m);
+}
+
+test('with several repositories, the list is the one of the repository named, of the session at work, or of the folder', async (t) => {
+  const made = await both(t);
+  const { H, O, S, root, web, from } = made;
+  const titles = async (running) => JSON.parse(ok(await running).stdout).map(({ title }) => title);
+  assert.deepEqual(await titles(O.jorch('idea', '--list', '--json', '--repo', 'web')), ['There']);
+  assert.deepEqual(await titles(O.jorch('idea', '--list', '--json', '--repo', 'repo')), ['Here']);
+  assert.deepEqual(await titles(S.jorch('idea', '--list', '--json')), ['There']);
+  assert.deepEqual(await titles(from(web.repo, '--list', '--json')), ['There']);
+  assert.deepEqual(await titles(H('idea', '--list', '--json')), ['Here']);
+  ok(await from(root, '--drop', 'same', '--repo', 'web'));
+  assert.equal(ok(await O.jorch('idea', '--list', '--repo', 'web')).stdout, `no open idea on next of ${web.repo}\n`);
+  await needsRepo(made, '--list');
+});
+
+test('with several repositories, an idea is shown from the one named, of the session at work, or of the folder', async (t) => {
+  const made = await both(t);
+  const { H, O, S, web, from } = made;
+  const title = async (running) => /^title: (.*)$/m.exec(ok(await running).stdout)[1];
+  assert.equal(await title(O.jorch('idea', '--show', 'same', '--repo', 'web')), 'There');
+  assert.equal(await title(O.jorch('idea', '--show', 'same', '--repo', 'repo')), 'Here');
+  assert.equal(await title(S.jorch('idea', '--show', 'same')), 'There');
+  assert.equal(await title(from(web.repo, '--show', 'same')), 'There');
+  assert.equal(await title(H('idea', '--show', 'same')), 'Here');
+  // The command that the refusal gives reads the same repository.
+  refused(await O.jorch('idea', '--show', 'nope', '--repo', 'web'), 'unknown-idea',
+    /there is no idea nope on next of .*: jorch idea --list --all --repo web names them$/m);
+  await needsRepo(made, '--show', 'same');
+});
+
+test('with several repositories, the human sets ideas aside in the one named or of the folder, and the other does not move', async (t) => {
+  const made = await both(t);
+  const { H, O, git, root, web, from } = made;
+  const state = (one, trunk) => /^state: (.*)$/m.exec(one('show', `${trunk}:${PATH('same')}`))[1];
+  const here = git('rev-parse', 'dev');
+  refused(await O.jorch('idea', '--drop', 'same', '--repo', 'web'), 'human-only');
+  assert.match(ok(await from(root, '--drop', 'same', '--repo', 'web')).stdout, new RegExp(`^set aside on next of ${web.repo}, commit `));
+  assert.deepEqual([state(web.git, 'next'), git('rev-parse', 'dev')], ['abandoned', here]);
+  refused(await from(web.repo, '--drop', 'same'), 'not-open');
+  const there = web.git('rev-parse', 'next');
+  ok(await H('idea', '--drop', 'same'));
+  assert.deepEqual([state(git, 'dev'), web.git('rev-parse', 'next')], ['abandoned', there]);
+  await needsRepo(made, '--drop', 'same');
 });

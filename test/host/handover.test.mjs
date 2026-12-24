@@ -159,7 +159,7 @@ describe('handover on the real harness', { concurrency: true }, () => {
     }) => {
       // The orchestrator that would have asked the go is not what is tested: it costs no session.
       seed(registry, (tx) => {
-        tx.run("INSERT INTO repo VALUES (?, 'dev')", repo);
+        tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
         const columns = 'address, name, repo, type, permission_mode, state';
         tx.run(`INSERT INTO session (${columns}) VALUES ('S1', 'MAIN', ?, 'orchestrator', 'manual', 'closed')`, repo);
         tx.run("INSERT INTO lease (session, state) VALUES ('S1', 'closed')");

@@ -37,7 +37,7 @@ test('an event of the harness that jorch does not know is harmless', async (t) =
   const { registry: open, jorch } = makeRepo(t);
   const registry = open();
   seed(registry, (tx) => {
-    tx.run("INSERT INTO repo VALUES ('/r', 'dev')");
+    tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r')");
     tx.run("INSERT INTO session (address, name, repo, type, attempt) VALUES ('S1', 'X', '/r', 'talk', 1)");
   });
   const input = JSON.stringify({ session_id: 'a', transcript_path: 'b', hook_event_name: 'SomethingNew' });
