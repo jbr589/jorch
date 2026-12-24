@@ -1,0 +1,904 @@
+# Getting started
+
+From an empty machine to a first change merged by an agent, on a tiny example. You need to know git and [Claude
+Code](https://code.claude.com/docs/en/overview), nothing else.
+
+Four words are enough to begin:
+
+- a **session** is one conversation of Claude Code, in a window of its own;
+- a **plan** is a file that describes one piece of work;
+- a **run** is a session that does the work of one plan, in its own copy of the code;
+- the **orchestrator** is a session that looks after the others: it asks you whether a plan may start, launches its run, reads what the run
+  reports and closes it.
+
+The other words are explained when they come. Each one also has its page in the [concepts](concepts/README.md).
+
+**What will it cost, and how long will it take?** Two sessions work in this example, plus the agents that they start. On 24 December 2026, on
+a new machine, it took 2 minutes from the go to the end and cost 0.74 $ at API prices: 0.27 $ for the orchestrator, and 0.47 $ for the run
+and its agents. This is about the smallest change there is. One small real change, two days before, took 15 minutes and cost 2.33 $. The two
+sessions of the example ran on the model that Claude Code took by default there, Opus 5.6. The agent that writes a change always runs on
+Sonnet, the one that reviews it on Opus.
+
+With a subscription, it counts in your usage instead. jorch does not show the cost. `/usage`, typed in the window of a session, shows its
+own; a run in which you type may then wait for your answer to close. A session that waits costs nothing, but for one short turn a day.
+
+## 1. What the machine needs
+
+| Needed | Check | Why |
+| --- | --- | --- |
+| Linux with a systemd user manager, WSL2 included | `systemctl --user show --property=Version` prints a version | it is what stops a session with everything it started |
+| tmux | `tmux -V` | each session runs in a tmux window |
+| `setpriv`, of util-linux | `setpriv --version` | when jorch is stopped, the git command that it runs stops with it |
+| Node 24.15 or later | `node --version` | jorch is written for it |
+| git 2.38 or later, with your name and e-mail set | `git --version`, `git config user.name`, `git config user.email` | the merge is prepared without touching a checkout |
+| Claude Code, logged in or with an API key | `claude --version`, which does not say whether you are logged in | it is the agent |
+
+- **git, tmux or curl missing**: on Ubuntu or Debian, `sudo apt update && sudo apt install curl git tmux`. The installers of Claude Code and
+  nvm, below, use `curl`.
+- **git too old**, as on Ubuntu 22.04: `sudo apt install software-properties-common`, then `sudo add-apt-repository ppa:git-core/ppa`, then
+  `sudo apt install git`.
+- **No name or e-mail in git**: `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.
+- **No Claude Code**: [install it](https://code.claude.com/docs/en/setup), and do what its installer says at the end about your `PATH`. No
+  need to log in if an API key is to pay.
+- **Node missing or too old**, as in most distributions: install [nvm](https://github.com/nvm-sh/nvm), open a new terminal, then
+  `nvm install 24`. If nvm already has another default, run `nvm alias default 24` too: the command `jorch` belongs to the Node that installs
+  it.
+- **Claude Code newer than 2.1.357**, the last version tested: go on, and [say so](https://github.com/jbr589/jorch/issues) if something
+  breaks.
+- **No systemd answer in WSL2**: [turn it on](https://learn.microsoft.com/en-us/windows/wsl/systemd). In a shell opened by `su` or
+  `docker exec`, it does not answer either: log in as that user instead.
+
+There is no fallback: without systemd or tmux, jorch refuses to start a session.
+
+## 2. Install jorch
+
+Already done from the README? Go on with [Who pays](#who-pays). jorch is not on npm. Take the version `v0.1.0` from its repository, then
+link the command:
+
+```sh
+git clone --branch v0.1.0 --depth 1 https://github.com/jbr589/jorch.git
+cd jorch
+npm link
+```
+
+git says that you are in a `detached HEAD` state: this is normal with a tag. Keep this folder: the command runs from it. Then, from any
+folder:
+
+```sh
+jorch version
+jorch status
+```
+
+The first prints `jorch 0.1.0` and the number of its **schema**, the format of its database. The second answers `no session is open`. It
+also creates the **state folder**, `~/.local/state/jorch`, where jorch keeps its database, called the **registry**, and the working copies
+of the sessions. To put it elsewhere, set `JORCH_STATE_DIR` in every terminal where you use jorch. If you set `XDG_STATE_HOME`, it is the
+folder `jorch` in there. This guide always writes the usual place.
+
+### If `npm link` is refused
+
+`EACCES` means that the global folder of npm belongs to root. No need for `sudo`: make the link yourself, from the folder of jorch.
+
+```sh
+mkdir -p ~/.local/bin
+ln -s "$PWD/src/cli.mjs" ~/.local/bin/jorch
+```
+
+Then open a new terminal. If `jorch` is still not found there, add `export PATH="$HOME/.local/bin:$PATH"` at the end of `~/.bashrc`, and
+open another one. The sessions run `jorch` themselves, with the `PATH` of the terminal from which you start them.
+
+### Who pays
+
+Your sessions are paid as Claude Code is set up on your machine, by your subscription for example. If that is what you want, there is
+nothing to do. jorch sets no limit: you answer for your use.
+
+To pay with an API key instead, or if Claude Code was never logged in here, do steps 1 to 3 of [Pay with an API key](#pay-with-an-api-key)
+now, then come back here. The key changes two commands of this guide, `claude` and `jorch start`: each place gives both forms.
+
+**The sessions do not get the variables of your terminal**, but for a few such as `PATH`, `HOME` and `LANG`:
+
+- a key that is only in the `ANTHROPIC_API_KEY` of your terminal does not count. One set under `env` in `~/.claude/settings.json` does
+  reach them: see [What to know about the key](#what-to-know-about-the-key);
+- write a proxy or a certificate, `HTTPS_PROXY` or `NODE_EXTRA_CA_CERTS`, under `env` in `~/.claude/settings.json`;
+- `CLAUDE_CONFIG_DIR` is not supported: the sessions use `~/.claude`. If you set it, log in and answer the question of the next part with
+  `env -u CLAUDE_CONFIG_DIR claude`.
+
+## 3. Prepare a repository
+
+For a first try, make a new one. [Your own project](#your-own-project) comes after. The example is a greeting that does not know your name
+yet.
+
+```sh
+mkdir ~/greetings
+cd ~/greetings
+git init -b main
+mkdir src test plans
+cat > src/greet.mjs <<'END'
+export const greet = () => 'Hello';
+END
+cat > test/greet.test.mjs <<'END'
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { greet } from '../src/greet.mjs';
+
+test('it says hello', () => assert.match(greet(), /^Hello/));
+END
+```
+
+### The project file
+
+`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents` are required.
+
+```sh
+cat > jorch.json <<'END'
+{
+  "prepare": ["true"],
+  "test": {
+    "command": ["node", "--test", "--test-reporter=junit"],
+    "match": ["test/*.test.mjs"]
+  },
+  "notCode": ["plans/**", "*.md"],
+  "documents": ["plans/*.md", "*.md"]
+}
+END
+```
+
+It names the command that makes a fresh copy ready (`prepare`, here nothing to do), the command that runs the tests, which files are tests,
+which are not code, and which documents a session may write. [Your own project](#your-own-project) explains each key.
+
+### The plan
+
+One file, one task. The **definition of done** says what must be true at the end, `scope` which files may change, and the text under the
+task is what the agent reads. The `criterion` is the command that proves that the work is done: jorch runs it itself, and believes its exit
+code, not the agent. Leave the other lines as they are for now. The [plan format](plan-format.md) explains each one.
+
+```sh
+cat > plans/greet-by-name.md <<'END'
+---
+id: greet-by-name
+status: ready
+size: S
+requires:
+acceptance: no
+publication: no
+---
+
+# Greet by name
+
+## Definition of done
+
+- D1: `greet("Ada")` returns "Hello Ada".
+- D2: a test covers an empty name, which gives "Hello".
+
+## Task
+
+- role: implement
+- scope: ["src/greet.mjs", "test/greet.test.mjs"]
+- criterion: ["node", "--test", "test/greet.test.mjs"]
+
+Add the name to the greeting. Today everybody gets the same one, and the users asked for theirs.
+END
+```
+
+### The trunk
+
+jorch merges into a local branch, the **trunk**, named `dev` unless you give another one with `--trunk` at the start. It must exist, and be
+checked out **nowhere**: jorch moves it without touching any checkout, and one that was on it would go stale. So stay on another branch,
+here `main`.
+
+```sh
+git add .
+git commit -m "Start"
+git branch dev
+```
+
+### Trust
+
+Claude Code asks once whether you trust this repository, even if you trust the folder above it. Answer it here, in the repository. The
+working copies of the sessions are linked to it, and inherit your answer, wherever they are. Run **one** of these two commands.
+
+If Claude Code is logged in on this machine, even when a key is to pay:
+
+```sh
+claude
+```
+
+If it was never logged in, with the file made in step 3 of [Pay with an API key](#pay-with-an-api-key):
+
+```sh
+claude --settings ~/.config/jorch/key-settings.json
+```
+
+The first time, it asks for a theme and shows security notes. Then comes the question, `Trust this folder?`. The choice shown first is to
+leave: choose `Yes, I trust this folder`, then type `/exit`. If the question does not come, you have answered it already.
+
+## 4. Start the orchestrator
+
+Run **one** of these two commands. If your sessions are paid as Claude Code is set up:
+
+```sh
+jorch start . --permission-mode auto
+```
+
+If the key of [Pay with an API key](#pay-with-an-api-key) pays:
+
+```sh
+jorch start . --permission-mode auto --api-key-file ~/.config/jorch/api-key
+```
+
+It takes a few seconds, then prints for example:
+
+```
+S1 is the orchestrator. See it with: tmux -L jorch-1a2b3c4d attach
+```
+
+With a key, a second line says that this key pays from now on, and that the agents can read its file.
+
+`S1` is the **address** of the session: the first one is `S1`, the next one `S2`, and no address is used twice. To see its window, run the
+`tmux` command that you got, or `jorch show S1` from any terminal. In it, `Ctrl-b n` goes to the next window, and `Ctrl-b d` leaves tmux
+without stopping anything. If you were in tmux already, press `Ctrl-b` twice. Keep a second terminal open for the other commands of this
+guide.
+
+The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then asks you in one line which plan file to
+run. It is then ready.
+
+The **permission mode**, required, is the one of Claude Code. It says what an agent may do without asking you, in the orchestrator and in
+the sessions started after it:
+
+| Mode | What happens |
+| --- | --- |
+| `auto` | Claude Code judges each action by itself. A run can go to its end without you. Where [this mode is not available](https://code.claude.com/docs/en/permission-modes), Claude Code starts in `manual` instead |
+| `acceptEdits` | files are edited freely, most commands wait for your approval in the window |
+| `manual` | edits and commands wait for your approval |
+| `plan` | the session may only read: enough to look around, not for a run |
+
+`bypassPermissions` and `dontAsk` are refused. In `acceptEdits` and `manual`, a run waits in its window until you approve. To be asked less,
+commit rules in `.claude/settings.json`, such as `{ "permissions": { "allow": ["Bash(jorch:*)"] } }`. The runs read those [of the
+trunk](#the-next-plan), the orchestrator those of the branch that you are on.
+
+## 5. Give the go
+
+Nothing starts without your **go**, your yes to one plan. In the window of the orchestrator, type:
+
+```text
+Run plans/greet-by-name.md
+```
+
+After a few seconds, it asks you a question, in the dialog where Claude Code asks its own:
+
+- **Give the go** allows this plan, at this exact version of the file, to be launched and then merged into `dev` once it is green;
+- **Not now** starts nothing, and takes back a go that this plan already had;
+- `Type something else`, which Claude Code adds to every question, decides nothing: the question stays open.
+
+Answer in this dialog, in the terminal or by Remote Control: words typed beside it decide nothing. An answer that a hook gives in your place
+is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves it is yours.
+
+The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`. What jorch tells a session shows in its window under
+`Stop hook feedback`: it is not an error, and you have nothing to do. Nor is a grey text in the input line, a suggestion of Claude Code that
+is not sent.
+
+## 6. Follow the run
+
+You have nothing to do, unless it asks you something. jorch sends no notification: look from time to time, from any terminal. This first plan
+may be over in a minute or two: to see the run at work, look at once.
+
+```sh
+jorch status
+```
+
+```
+S1 MAIN: active
+  context: 24310
+S2 GREET-BY-NAME: active
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  in flight: turn running, background unknown, files 2, commits 0
+  closure: refused: not-reported: S2 has no current report
+slots: 1 of 3, held by S2 (greet-by-name)
+```
+
+When a key pays, each session also says `paid by a key`. What waits for you comes first, when there is something. The question of the go, for
+example, takes two lines there while it is open: one for `G1`, its number, and one for `AskUserQuestion`, its dialog. The lines under `S2`
+say:
+
+- how full its conversation is, in tokens (`context`): see [When a conversation is full](#when-a-conversation-is-full);
+- where its plan is. An **attempt** is one start of the session: this one may be started again four times, after a crash for example;
+- what is not finished yet (`in flight`). `turn over` with `background 1` is work too: the run waits for an agent, a check or a merge that it
+  has started. `background unknown` is normal until the first turn of the session ends;
+- why it cannot be closed now. `refused` is normal here: it has not reported yet. After the report, this line may name a command,
+  `jorch ack S2` or `jorch close S2`: it is for the orchestrator, which runs it by itself. When it says `the human`, it is your turn: a
+  question to answer in the window of `S2` or, as a last resort, `jorch abandon S2`.
+
+A **slot** is the place that a run takes: [three at a time](#slots), unless you say otherwise.
+
+Meanwhile, the run:
+
+1. gives the task to a fresh agent, which commits;
+2. has the commit checked by the criterion of the plan, in a clean checkout. Red twice, it asks you what to do;
+3. has it reviewed by another fresh agent;
+4. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
+5. files its **report**, with one piece of evidence for each item of the definition of done.
+
+Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
+to its closure question closes it. Approving an action does not count as writing, as long as you add no words; refusing one does.
+
+## 7. The end
+
+When the report holds, the orchestrator closes the run, without a question, and says so in its window. jorch removes the worktree and the
+branch of the run, which are merged. The window of `S2` closes too, and `jorch status` no longer shows it. This can take a minute after the
+report: a closure asked before the run has quite ended its turn is refused, and the orchestrator tries again by itself.
+
+The work is on the trunk. In a terminal of your own, not in the window of a session:
+
+```sh
+cd ~/greetings
+git log --oneline dev
+git show dev:src/greet.mjs
+```
+
+jorch never pushes, and leaves your other branches alone. To take the work into the branch that you are on:
+
+```sh
+git merge dev
+```
+
+The orchestrator stays open and waits for the next plan. You can leave its window: the sessions live in tmux, not in your terminal. But on
+WSL2, Windows may stop the whole machine once its last terminal is closed, and a server may stop your sessions when you log out. Nothing is
+lost then: see [the machine has restarted](#when-something-goes-wrong).
+
+To stop the orchestrator, type `/exit` in its window. `jorch resume S1` brings it back, with its conversation.
+
+## A first talk
+
+A **talk** is a session to ask and explore. Start it from your own terminal, in any folder, with a name in capitals, and a need if you have
+one. It opens on the repository of the last orchestrator:
+
+```sh
+jorch talk IDEAS "How should greet treat a list of names?"
+```
+
+```
+S3 is a talk. See it with: tmux -L jorch-1a2b3c4d attach
+```
+
+It has its own working copy, and lives beside the runs. Talk with it in its window. A choice that it asks you is a question with two to four
+answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a **gate**. A decision that you write in your own
+words is recorded with those words. `jorch gate list` shows them all.
+
+When you are done, say so. It reports, then asks **Close session S3?**. Answer **Close it**: the orchestrator closes it. Without an
+orchestrator, close it yourself with `jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
+captures. What it wrote and did not merge, if anything, is kept in its working copy. If a decision changes the project, start a framing.
+
+## A first framing
+
+A **framing** is a session that turns a need into a plan, with you:
+
+```sh
+jorch frame GROUPS "greet takes a list of names"
+```
+
+Work with it in its window. It writes one plan, has it reviewed by a fresh agent, merges it into `dev`, reports, then asks to be closed. It
+merges without asking you, since a plan is only a text: nothing runs before your go. It can merge documents only, those that `documents` of
+`jorch.json` lists. Answer **Close it**, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
+
+```sh
+git ls-tree -r --name-only dev plans
+```
+
+The file is on `dev`, not in your folder, and that is where jorch reads every plan. To run it, tell the orchestrator `Run plans/<name>.md`.
+You get the question of the go, as before.
+
+The orchestrator can also start a talk or a framing for you: say in its window what you need. It asks for a go of that need, which starts
+one session.
+
+## Your own project
+
+The orchestrator serves one repository at a time. To go from the example to a project of yours, do the steps below there, then start the
+orchestrator in it with `--replace`. The sessions already open go on in the former repository, and the new orchestrator closes them too.
+
+### 1. The project file
+
+Write `jorch.json` at the root, as in the example. All its keys are required, but for `documents`: without it, a framing can merge nothing.
+
+| Key | Meaning |
+| --- | --- |
+| `prepare` | the command that makes a fresh checkout ready, `["npm", "ci"]` for example. With nothing to do: `["true"]` |
+| `test.command` | the command that runs tests. jorch adds the test files at its end |
+| `test.match` | which files are tests |
+| `notCode` | which files need no test: documentation, plans |
+| `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
+
+- The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
+  the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need.
+- A file that neither `test.match` nor `notCode` lists is code, and **code that changes without a test is not merged**: the run must change
+  a test, or the criterion of the plan must name one.
+- **jorch does not run your whole suite.** Before a merge, it runs the test files that the work changed, those that the criterion names, and
+  those that other runs have merged meanwhile. To have the whole suite run each time, make it the criterion.
+- `prepare` is killed after 10 minutes; a criterion, and the tests of a merge, after 15.
+- Whatever `documents` says, a framing never merges `jorch.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`.
+- `*` and `**` do not match a name that starts with a dot. For such files, write the dot: `.gitignore`, `.github/**`.
+
+### 2. The result of the tests
+
+`test.command` must print a JUnit result, alone, on its standard output, where each test names its `file`. `node --test` does it. Most other
+runners write it to a file: put a small script in the repository, `junit.sh` for example, and name it in `test.command`, as
+`["sh", "junit.sh"]`. Here for pytest:
+
+```sh
+cat > junit.sh <<'END'
+#!/bin/sh
+python3 -m pytest -o junit_family=xunit1 --junitxml=.junit.xml "$@" >&2
+code=$?
+cat .junit.xml
+exit $code
+END
+```
+
+Add `.junit.xml` to `.gitignore`: a file that is not committed holds back the work of a run. For another runner, change the second line of
+the script:
+
+- **Vitest**: `npx vitest run --outputFile=.junit.xml "$@" >&2`, with `reporters: ['default', ['junit', { addFileAttribute: true }]]` under
+  `test` in its configuration;
+- **Jest**, with the package `jest-junit`:
+  `JEST_JUNIT_OUTPUT_FILE=.junit.xml JEST_JUNIT_ADD_FILE_ATTRIBUTE=true npx jest --reporters=jest-junit --ci "$@" >&2`.
+
+Try it before you pay for a run: `sh junit.sh <a test file>` must print XML and nothing else on its standard output, with a `file` on each
+test or on the suite that holds it.
+
+The merge is refused (`tests-not-run`) when the result does not name one of the test files, or when no test really ran in those that the
+work changed or that the criterion names. A file whose tests are all skipped passes unseen beside another one that ran. A file is not named
+when a shared helper registers its tests, when it is a link, or with a name such as `test/[id].test.mjs`.
+
+### 3. The trunk
+
+Commit `jorch.json` first, with `junit.sh` and `.gitignore` if you changed them, on `main` for example. Then make the trunk from it:
+`git branch dev`. If you have a `dev` already, make another branch, and give its name with `--trunk <branch>` at the first start: jorch
+remembers it. **Then put that name in place of `dev`** in every command of this guide. `git worktree list` shows whether a checkout holds
+the trunk, and `git switch --detach` sets it free.
+
+You and your colleagues go on with `main`. When it has moved, take it into the trunk:
+
+```sh
+git switch --detach dev
+git merge --no-ff main
+git push . HEAD:dev
+```
+
+`git push .` pushes to your own repository, nowhere else. If it is refused, a run was merged meanwhile: run the three commands again, from
+the first. Keep `--no-ff`: jorch finds what the runs have merged by following the trunk, and a trunk that has simply moved to `main` hides
+it. Once the push has gone through, come back with `git switch main`. In the other direction, `git merge dev` brings the work of jorch into
+`main`, and you push it as usual.
+
+### 4. The first plan
+
+Answer the trust question in this repository, start the orchestrator, then let a [framing](#a-first-framing) write the first plan with you.
+It is easier than from an empty file.
+
+## See what waits: `jorch status`
+
+`jorch status` shows first what waits for you, with the time since when. A question may take two lines, one for its gate and one that says
+`AskUserQuestion`, for its dialog:
+
+```
+waits for you, S4: G5 (closure) waits for your answer since <time>
+S1 MAIN: active
+  context: 58020
+S4 GROUPS: reported, waiting since <time>
+  context: 40115; interactive: no
+  in flight: turn running, background unknown, files 0, commits 0
+  closure: refused: gate-open: G5 waits for the human in S4
+```
+
+Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
+`jorch show S4` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
+If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
+
+## Requests between sessions
+
+Sessions ask each other for things by themselves, and you have nothing to do. Such a **request** stays open until it is answered.
+`jorch status` shows each open one, and `jorch request --list` prints them all, with their texts and answers:
+
+```
+request Q1 (question) from greet-by-name (S2) to MAIN: open since <time>
+```
+
+`MAIN` is the orchestrator. After 60 minutes, a request says `overdue`. If it was for the orchestrator, `jorch status` tells you: ask it, in
+its window, to answer. A request never gives anybody a right: what only you can decide is still a question to you.
+
+## Restrict several sessions
+
+Say it once, in the window of any session, in your own words:
+
+```text
+Nothing starts tonight
+```
+
+The session asks you to confirm it, with your words, whom it applies to (every session, one repository, or named plans), what it blocks and
+when it ends. Confirmed, it is an **instruction**. It only adds refusals: it never allows anything.
+
+| Blocks | What jorch then refuses in its scope |
+| --- | --- |
+| `launch` | every start and resume of a session |
+| `integration` | every merge into the trunk, ideas included |
+| `all` | both, and the start of a task |
+| `push`, `none` | nothing: jorch does not push anyway, and `none` is only to be read |
+
+The orchestrator can always be started, and what you do yourself is never refused: you are reminded. Each session in the scope gets the
+words from jorch and acknowledges them. Until it does, jorch refuses its new work, and after 20 minutes `jorch status` tells you. In the
+status:
+
+```
+instruction I1 (blocks launch, scope all): "Nothing starts tonight"
+```
+
+To lift it, say so in any session: you get a question again. It removes the refusals of that instruction, and nothing else.
+
+## Notes and ideas
+
+A **note** is a fact about a plan. Nobody answers it, and it holds nothing back: the run of the plan reads it when it starts, or at its next
+command. Sessions write them, and so can you:
+
+```sh
+jorch note greet-by-name --file note.txt
+```
+
+An **idea** is a need heard in passing, kept for later without analysis. A session captures it, or you do:
+
+```sh
+jorch idea "greet in other languages"
+```
+
+It adds `docs/ideas/greet-in-other-languages.md` to the trunk, by one commit, without any checkout. Like a merge, it needs a trunk that is
+checked out nowhere.
+
+jorch refuses to record a text that looks like it holds a secret, and names the line and the form. It is a guard against a mistake, not
+against malice.
+
+## Reopen a session
+
+A closed talk, framing or run can be opened again, at the same address and with its conversation:
+
+```sh
+jorch reopen S3
+```
+
+This is for a session that was closed. One that stopped by accident is `interrupted`: the orchestrator resumes it by itself, within seconds
+when it is idle. If nothing has moved after a few minutes, do it yourself with `jorch resume S3`.
+
+A reopened run has no plan any more, and merges nothing. A reopened session closes on your answer only, after a new report.
+
+## The next plan
+
+The orchestrator stays there: give it the next plan file. As no checkout may hold the trunk, add the file from a detached one. If your trunk
+is not `dev`, put its name in these commands:
+
+```sh
+git switch --detach dev
+```
+
+Write the plan in `plans/`, like the [first one](#the-plan): the [plan format](plan-format.md) says what each line accepts. Its `id` must be
+new; name the file as you like. Then:
+
+```sh
+git add plans
+git commit -m "Plan the next change"
+git push . HEAD:dev
+```
+
+`git push .` pushes to your own repository, nowhere else, and only moves `dev` forward. **If it is refused**, a run was merged meanwhile:
+stay where you are, run `git rebase dev`, then the same push again. Once it has gone through, come back to your branch with
+`git switch main`. The new file is no longer in your folder: it is on `dev`, where jorch reads every plan.
+
+Then type `Run plans/<file>.md` in the window of the orchestrator, and give the go, as for the first plan.
+
+To correct a plan that already has its go, commit the new text in the same way. The go was given to the former text, so a new one is needed.
+
+## Several plans at once
+
+Give the orchestrator several plan files. It asks one go for each, and only just after you have written to it. A plan with its go starts as
+soon as it can, at any hour: the orchestrator launches it, and jorch starts nothing by itself. A plan without a go never starts.
+
+### Slots
+
+Each live run holds one **slot**, until it is closed. There are 3 by default. Talks, framings and the orchestrator hold none. To change the
+number, at any time:
+
+```sh
+echo '{ "slots": 2 }' > "${JORCH_STATE_DIR:-$HOME/.local/state/jorch}/config.json"
+```
+
+Choose it from three things:
+
+- memory: each run may start your test suite, and jorch one more. Measure one suite;
+- fixed ports: if your tests use one, make it free to choose, or keep one slot;
+- you: how many conversations can you follow?
+
+Lowered, the number stops no run. You can also launch a plan that has its go yourself, with `jorch launch <plan>`: it goes over the number,
+with a warning.
+
+### Which plans gain
+
+Plans that share no file. Two that do are both launched, and jorch names the files: the second merge may conflict, and its run solves it. A
+plan that builds on another one names it in `requires`, and waits until it is done.
+
+Checks and merges run one at a time, for all runs: the others wait. A merge is also judged with what was merged since the branch was made,
+so two works that are green alone and red together are refused when one of the tests that ran shows it.
+
+### What you see
+
+With three runs: three windows, each named after its plan, and the questions of each in its own window. `jorch status` lists every question
+that waits for you, the oldest first, then each session, the slots and the queue:
+
+```
+slots: 3 of 3, held by S2 (greet-by-name), S3 (farewell), S4 (shout)
+plan whisper has its go and waits: no slot is free, 3 taken of 3, by S2 (greet-by-name), S3 (farewell), S4 (shout)
+```
+
+A run that is dead, has reported or waits for your answer keeps its slot: its work is not over.
+
+### Stop the queue
+
+Withdraw the go of each plan that waits, from your own terminal: `jorch gate withdraw <plan>`. The runs that work go on. `jorch abandon`
+ends one of them.
+
+## Pay with an API key
+
+With `--api-key-file`, an API key of Anthropic pays for every session that jorch starts from then on: the orchestrator, the runs, the talks,
+the framings, and the agents that they start.
+
+**Warning: the agents can read the file of the key.** They run as you do. So make a key for jorch alone, in a workspace that has a [limit of
+spending](https://platform.claude.com/docs/en/manage-claude/workspaces#setting-workspace-limits), and delete it when you are done.
+
+The key needs **purchased credit** on its account, unless its organization is invoiced. The monthly API credits that come with some
+subscriptions [do not cover Claude Code](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), so they do not pay
+for these sessions.
+
+1. Make the key in the [Console of Anthropic](https://platform.claude.com/settings/keys).
+2. Make a file that only you can read, open it in your editor, and put the key there, alone. This way, the key is not in the history of your
+   terminal.
+
+   ```sh
+   mkdir -p ~/.config/jorch
+   touch ~/.config/jorch/api-key
+   chmod 600 ~/.config/jorch/api-key
+   ```
+
+3. Only if **Claude Code was never logged in** on this machine: a key alone is enough, but plain `claude` would stop at the choice of a
+   login. Make a second file, which tells it where the key is:
+
+   ```sh
+   cat > ~/.config/jorch/key-settings.json <<END
+   { "apiKeyHelper": "cat '$HOME/.config/jorch/api-key'" }
+   END
+   ```
+
+   You need it for your first [question of trust](#trust). After that, plain `claude` is enough in the other repositories.
+4. **Sent here by [Who pays](#who-pays)? Go back there now**: the guide starts the orchestrator later. Otherwise, in a repository that is
+   ready and [trusted](#trust), start it with the key. Add `--replace` if there is one already. The path must be absolute; your shell
+   makes it so from `~`.
+
+   ```sh
+   jorch start . --permission-mode auto --api-key-file ~/.config/jorch/api-key
+   ```
+
+   A second line says who pays: `the key of <path> pays for this session and for those started from now on. The agents can read this file.`
+   If a line that starts with `warning: ` comes before, read it first: another account may pay, or others can read the file.
+
+### What to know about the key
+
+- **A settings file of Claude Code can win over it**: your own `~/.claude/settings.json`, or the `.claude/settings.json` or
+  `.claude/settings.local.json` of a repository. This is what was seen with each variable set under `env` in one of them:
+  - `ANTHROPIC_BASE_URL`, the address that Claude Code calls: everything goes to that address, **your key included**.
+  - `CLAUDE_CODE_USE_BEDROCK`: your key is not sent, and your AWS account pays. The variables that choose another provider, such as
+    `CLAUDE_CODE_USE_VERTEX`, were not tried.
+  - `ANTHROPIC_AUTH_TOKEN`: this token is sent beside your key. Who pays was not tried.
+  - `ANTHROPIC_API_KEY`: Claude Code asks once, `Do you want to use this API key?`. After **No**, the default, your key alone is sent.
+    After **Yes**, both are, and in the one try that was made, the other key paid.
+- **`jorch start` warns you** when one of these three files sets such a variable, and starts all the same. It names the variable and the
+  file. It does not see the settings that an organization manages, those that are only on the trunk, which the runs read, nor those of
+  another repository where you open a talk or a framing.
+- **To let your key pay**, take the variable out of `env`, on the trunk too if the repository sets it, then start the orchestrator again
+  with `--replace`. If your company wants its own address there, keep it only if this address may have your key.
+- **A start that waits, then fails after 2 minutes** (`start-failed`), may be this question about `ANTHROPIC_API_KEY`, left without an
+  answer in the window. Run the command of [Trust](#trust) once more in the repository, answer, type `/exit`, and start again.
+- **A session keeps its payer** until its end, even resumed or reopened, and the one that takes over from it pays the same way. To
+  change the payer of the next sessions, start the orchestrator again with `--replace`, with the option or without it. The
+  commands that jorch gives you repeat the option.
+- **Missing, empty or unreadable**, the file is refused (`no-key`), and nothing is started.
+- **Removing the file does not stop an open session**: it goes on with the key that it has read. It only prevents starts and resumes. To
+  stop a session, see [Stop everything now](#stop-everything-now).
+- **Refused by Anthropic**, the key makes the turn fail after 4 to 5 minutes, during which `jorch status` shows a turn under way. Without
+  credit, it fails at once. Your subscription never pays instead. `jorch status` then says `paid by the key of <path>` and what to check.
+  Once this is settled, type `go on` in the window of the session: a run in which you wrote is then closed on your answer only.
+- jorch keeps the path of the file, and shows it in the commands and the notices of `jorch status`. It never keeps, prints or logs the key.
+- A key that is deleted, or that reaches its limit, while a session works was not tried.
+
+## When a conversation is full
+
+The conversation of a session has a limited size, its **context**. When it is nearly full, Claude Code replaces it by a summary,
+and details are lost. Before that, the orchestrator, or a run, hands its job over to a fresh session: a
+[**handover**](concepts/handover.md).
+
+`jorch status` shows the size of each conversation, in tokens: `context: 212345`, or `unknown` when jorch cannot read it, just
+after the start or a compaction for example. At 200,000 tokens, and again at every 50,000 more, jorch tells the session, which
+chooses its moment. To have it done earlier, say so in its window: `Hand over`. With a model whose window is not well above
+200,000 tokens, Claude Code compacts before that size is reached, and only you or the session start a handover.
+
+The session writes a short note of what jorch does not record, such as what it meant to do next, and starts its successor in a new
+window. It keeps the job until the successor has taken it over. You have nothing to do.
+
+**The orchestrator.** The runs go on and report to the new one. The former one stays open, and can do nothing more:
+
+```
+S2 GREET-BY-NAME: active
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  in flight: turn running, background 0, files 2, commits 0
+  closure: refused: not-reported: S2 has no current report
+S3 MAIN: active
+  context: 24800
+S1 MAIN: relieved by S3
+  context: 212345
+  closure: jorch close S1
+slots: 1 of 3, held by S2 (greet-by-name)
+```
+
+A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator waits
+until you write in its window. It then asks again what still matters, and whether to close the former one: **Close it** or **Keep
+it open**. You can also close it yourself, at any time. Its conversation is kept either way.
+
+```sh
+jorch close S1
+```
+
+**A run** hands over in the same working copy and on the same branch. Its files stay as they are, committed or not, and no attempt
+of the go is used. The former session is stopped and closed at once. The new one asks again the questions that it cannot go on
+without. The branch and the folder keep the name of the first session, `S2` here, although the run now has another address. A run
+cannot hand over under an instruction that blocks `launch`: it says in its report if it cannot go on.
+
+**A talk or a framing** is not handed over: it says where it stands, and you start another one.
+
+**If a handover fails**, because the new session does not start or has not taken over after 10 minutes, the former one keeps the
+job and is told why. After a second failure in a row, `jorch status` tells you too.
+
+## Stop everything now
+
+Each session runs in a group of systemd, with all that it has started. This lists the groups:
+
+```sh
+systemctl --user --no-pager list-units 'jorch-*'
+```
+
+Their names begin with that of your tmux server, `jorch-1a2b3c4d` for example. Put yours, and this stops all the sessions at once, in the
+middle of what they do:
+
+```sh
+systemctl --user stop 'jorch-1a2b3c4d-*'
+```
+
+The command prints nothing, even when the name is wrong. So check with `jorch status`: every session must say `interrupted`. The windows are
+closed. Nothing is lost: files, branches and gos stay. To go on, bring the orchestrator back, with its address: `jorch resume S1`. This
+command says how to see its window. The orchestrator then resumes the others by itself.
+
+To end one session for good instead, use `jorch abandon <session>`: it stops at once, and its files are kept. Do not stop the group of a run
+for that: the orchestrator would resume it within seconds. To let the runs finish and start nothing more, see [Stop the
+queue](#stop-the-queue).
+
+## When something goes wrong
+
+A refusal is one line, `refused: <code>: <reason>`. What you asked was not done, and the reason says what to do.
+
+| What you see | What to do |
+| --- | --- |
+| `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
+| `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
+| `instructed` | an instruction of yours forbids it: lift it, or wait for its end. `jorch status` shows it |
+| `secret` | take the secret out of the text, or write a placeholder such as `<password>` in its place |
+| `trunk-checked-out` | `git switch --detach` in the checkout that it names |
+| `prerequisite` | a plan that it `requires` is not done: run that one first |
+| a plan does not start | `jorch status` says on its line what it waits for |
+| `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
+| `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
+| `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume S1`, with its address. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
+| the orchestrator is gone | `jorch resume S1`, with its address, brings it back with its conversation; `jorch status` gives the command. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
+| the orchestrator forgets what you said or repeats itself | say `Hand over` in its window. If it cannot, start a new one with that `--replace` command. The plans, the gos, the runs and their questions are in the registry; only a question of the former one itself is lost: name that plan again |
+| `relieved` | that session has handed its job over: go to the one that the reason names |
+| `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again. After a wait of 2 minutes, with a key, see [What to know about the key](#what-to-know-about-the-key) |
+| the machine has restarted | `jorch resume S1`, with the address of the orchestrator: it finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
+| `waiting` in `jorch status` | a question is open in the window of that session |
+| the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |
+| a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
+| a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
+| you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
+
+`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch reopen`, `jorch abandon` and the `jorch resume` of the
+orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry out what you have
+decided in a question.
+
+An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them
+(after a handover, the branch has the address of the first session):
+
+```sh
+git worktree remove --force <path>
+git branch -D S2
+```
+
+`jorch export` prints the whole registry as text, history included: see [events and notices](events-and-notices.md).
+
+## Limits worth knowing
+
+What jorch does not do is in the [README](../README.md#what-it-refuses). These are smaller, and can surprise:
+
+- A file that git ignores is deleted with the working copy of a closed run, without a word. So is a change to a file marked
+  `assume-unchanged` or `skip-worktree`.
+- A heavy command that an agent starts by itself is not counted: only the checks and merges of jorch run one at a time.
+- Two changes that are green alone and wrong together are seen only by the tests that run at the merge.
+- After a task that failed twice, a new go on the same text gives that run no third try: abandon it, and launch the plan again.
+- Work that reached the trunk through another commit, by a cherry-pick of yours for example, cannot be merged again: abandon the run.
+- When jorch cannot read the conversation of a session, it cannot tell whether you wrote in it, and does not close it: abandon it.
+- A framing is kept from your rules by their paths only. A file that `CLAUDE.md` imports is merged like any document when `documents` lists
+  it.
+- Two repositories that each have a plan of the same name: `jorch launch <plan>` takes the one of the last orchestrator.
+
+The [coverage table](coverage.md) says which failures the tests of jorch cover, and which only partly.
+
+## Update jorch
+
+As long as the version is `0.y.z`, `y` goes up when the registry, a command, `jorch.json` or the plan format changes, and `z` for the rest.
+A new version upgrades the registry by itself, on its first command. **There is no way back**, and jorch makes no copy: make one.
+
+1. End every run, by its closure or by `jorch abandon`: the registry is not upgraded while one is live (`live-run`).
+2. Close each former orchestrator that is still open, with `jorch close <address>`. Then type `/exit` in the window of the
+   orchestrator, and of each talk and framing.
+3. Copy the registry, here from its usual place:
+
+   ```sh
+   cp ~/.local/state/jorch/registry.db ~/jorch-registry.backup
+   ```
+
+4. In the folder of jorch, take the tag of the new version, here `v0.2.0`:
+
+   ```sh
+   git fetch --depth 1 origin tag v0.2.0
+   git switch --detach v0.2.0
+   ```
+
+5. Bring the orchestrator back, with its address. It keeps its conversation and its payer:
+
+   ```sh
+   jorch resume S1
+   ```
+
+   If that fails, start a new one in your repository, with `--api-key-file` if a key pays:
+   `jorch start . --permission-mode auto --replace`.
+
+6. The orchestrator resumes the talks and the framings that you left open. If `jorch status` still says `interrupted` for one, resume it
+   yourself, by its address: `jorch resume S3`.
+
+To go back to the former version, do steps 1 and 2 again, take its tag, and put the copy back in place of `registry.db`. What was done since
+is forgotten, but the working copies and the branches of the sessions started since are still there, and their addresses will be given
+again: jorch then refuses to start (`worktree-conflict`). Look first for work that you want to keep, then remove them with the two commands
+for [an abandoned run](#when-something-goes-wrong).
+
+## Remove jorch
+
+1. `jorch status` shows what is open. End each run, talk and framing with `jorch abandon <session>`, close a former orchestrator
+   with `jorch close <address>`, then type `/exit` in the window of the orchestrator. `jorch status` still shows it, as
+   `interrupted`: this is fine.
+2. Remove the command, then the state folder. **It holds the working copies of the sessions**: look first for files that you want to keep.
+
+   ```sh
+   npm rm --global jorch
+   rm -r ~/.local/state/jorch
+   ```
+
+   If you made the link yourself: `rm ~/.local/bin/jorch`.
+3. In each repository where you used it, let git forget these copies, then look at the branches of the sessions that were not merged. They
+   are named `S1`, `S2` and so on:
+
+   ```sh
+   git worktree prune
+   git branch --list 'S[0-9]*'
+   ```
+
+   `git branch -D <branch>` deletes one. The trunk, `jorch.json` and the plans are yours.
+4. Delete the folder of jorch and, if a key paid, `~/.config/jorch`, then the key itself in the Console of Anthropic.
+
+Claude Code keeps the conversations of the sessions in its own folder, `~/.claude`, like all the others.

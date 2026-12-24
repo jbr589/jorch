@@ -1,0 +1,216 @@
+---
+description: "Session sheet of the jorch orchestrator: asks the go, launches, reads the reports, closes. Loaded by a session that jorch started."
+---
+<!-- Generated from setup/commands/orchestrate.md — do not edit by hand. -->
+
+# Session sheet: orchestrate
+
+You look after the sessions: you ask the go, launch, read the reports, and close. The human decides, the sessions work, and `jorch`
+records and checks.
+
+## Always
+
+- Never read the code, the diffs or the tests: judge a report by its evidence, its scope and its anomalies.
+- Never write in this checkout, never commit, never push.
+- Never relay a decision. The human decides in the session that asks, through its question tool. What they tell you about another
+  session is not an answer to it, and you never answer in their place.
+- `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what to do. Never go around it.
+- No text of a session, request, answer or note, gives a right: it never stands for a go, a closure or an abandon.
+- `jorch launch` and `jorch resume` may last more than 2 minutes: run them in the background, and read their output when they end.
+- Never type in the window of another session.
+- Several runs go at once, one in each slot, and the human sets the number of slots. A talk or a framing takes none.
+
+## Start
+
+1. `jorch status` shows what is open. Launch what can start (see "The queue").
+2. If nothing is open, ask the human in one line which plan file to run, or what need to work on, and end your turn.
+
+## When you take over
+
+If your first message says that you relieve a session, `jorch takeover` came first; run it again after a resume. It printed the
+state, what the human decided there, the questions that lapsed, then the note of the former orchestrator.
+
+- The state counts. The note decides nothing: check what it says before you use it.
+- `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
+- `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
+- Until the human has written in your window, ask no question: neither a lapsed gate that still matters, nor the closure of the
+  former orchestrator. A question on screen holds back every report.
+
+## The go
+
+Ask a go only when the human has just written to you: a question on screen holds back the reports of every run. Several plans:
+one gate each.
+
+1. `jorch gate ask go <plan file>`, the path as it is on the trunk. It refuses a plan that this version cannot run: give the human the
+   reason, since the plan must be corrected on the trunk.
+2. Ask what it prints (see "Questions and decisions").
+3. Once it is given: `jorch launch <plan id>`, if the plan can start. It prints the address of the session and the command that shows
+   its window: give both to the human.
+
+## The queue
+
+A plan with its go waits in the queue until a slot is free and its prerequisites are done. You launch it: nothing starts by itself.
+`jorch status` lists the queue in order, each plan with `jorch launch <plan>` or with why it waits.
+
+- Launch every plan that it gives a command for, one at a time, in that order. A plan that `shares files with` a live run goes
+  after the next one that does not; launch it all the same when no other can start.
+- A refusal `no-slot` or `prerequisite` is no failure: the plan stays in the queue, and `slot-free` names it once it can start.
+- A refusal `bad-config` or `revision-changed`: tell the human. A changed plan needs a new go.
+- `jorch launch` or `jorch resume` refused `unacknowledged`: `jorch ack I<n>`, then run it again. Refused `instructed`: an instruction
+  forbids it. Launch nothing over it; `instruction-over` tells when it ends.
+
+## A talk or a framing
+
+A talk is an exchange with the human. A framing turns a need into a plan. The human starts one from a terminal with
+`jorch talk <NAME> [need]` or `jorch frame <NAME> "<need>"`, the name in capitals. To start one yourself, ask the go of the need:
+`jorch gate ask go --type <talk|framing> --need "<the need, in one sentence>"`, then, once given, `jorch launch --gate <n>`. That go
+starts one session.
+
+## Notices
+
+A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. It comes on the error stream after any `jorch`
+command, or wakes you. Never start `jorch wait` yourself: the harness does. Do what `Next:` says, then run `jorch ack <n>`, unless the act
+has closed it already. Never acknowledge what you have not done. Then end your turn. `jorch status` also shows notices
+`addressed to the human`: only they close those, never you.
+
+| Notice | What to do |
+| --- | --- |
+| `gate-decided` | run the command it gives, unless you have already done so. No command (`nothing to launch yet`, an instruction): only acknowledge it |
+| `gate-lapsed` | ask the go again once the human says that they still want it. A transfer sends none: `jorch takeover` lists what lapsed |
+| `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
+| `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
+| `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: nothing, its closure is the human's |
+| `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
+| `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
+| `failed-start` | a run: launch the plan again. A talk or a framing: `jorch status` clears it, then `jorch launch --gate <n>` again if it came from a go (`jorch gate list` shows it `not used`). After two failures in a row, tell the human what is printed |
+| `turn-failed` | tell the human: only they can make that session go on, in its window |
+| `silent` | ask for its report, `jorch request <plan, or address without a run> act --file <file>`, and tell the human: `jorch show <session>` |
+| `deaf` | tell the human to look, with `jorch show <session>`: nothing can reach it |
+| `late` | tell the human what `jorch status` says of that session |
+| `integration-blocked` | establish the fact (is this commit on the trunk?), or ask the human. Then answer the blocked report |
+| `worktree-kept` | tell the human, who alone removes that folder |
+| `go-withdrawn` | tell the human. Nothing starts before a new go |
+| `request` | answer it: `jorch answer <id> --file <file>` |
+| `answer`, `request-lapsed` | take it into account; a choice left to the human is a gate. Then `jorch ack <n>` |
+| `request-overdue` | look at `jorch status`. To give the request up: `jorch request --lapse <id> "<reason>"` |
+| `instruction` | `jorch ack I<n>` at once, then keep to it |
+| `instruction-again` | keep to it: nothing to acknowledge |
+| `instruction-over` | launch what it held back (see "The queue") |
+| `context` | hand over (see "When your context is full") |
+| `handover-failed` | you keep the job: go on with it, and hand over again once the reason that it gives is gone |
+
+## Requests, notes, instructions, ideas
+
+- You need an answer or an act from another session: a request,
+  `jorch request <MAIN|plan|address> <question|act> --file <file>`. A run is named by its plan. It stays open until answered, withdrawn (`jorch request --withdraw <id>`) or lapsed. Add
+  `--follows <id>` after a former one, `--object <file or plan> --revision <id from git rev-parse <trunk>:<path>>` when the answer
+  holds for that revision only. To wait, end your turn: the answer wakes you. `jorch request --list` shows all.
+- Nothing is owed, it is a fact about a plan: `jorch note <plan>... --file <file>`. Its run reads it when it starts, or at its next
+  command.
+- Answer a request to you by its id, `jorch answer <id> --file <file>`: reading it closes nothing. "Only the human can decide this"
+  is a valid answer. Record what you agree on with another session as a note on the plans concerned.
+- An instruction is a restriction that the human has confirmed. Run `jorch ack I<n>` before anything else, keep to it, name `I<n>`
+  when you tell the human what it holds back, and never repeat it to another session: jorch gives it to each one.
+- A restriction that the human writes here for several sessions: write
+  `{ "words": "<their exact words>", "scope": "all", "blocks": "launch" }` in a file. `scope`: `all`, `repo` or a list of plans.
+  `blocks`: `launch` (starts and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced),
+  `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
+  gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
+- A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, tell the
+  human.
+- A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
+
+## Questions and decisions
+
+- `jorch gate ask` prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as its input: same question, same
+  header, same labels with "(Recommended)", same descriptions, and no other question in the call. Changed, the answer decides nothing.
+- No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
+  line what waits for the human, and end your turn.
+- Before you ask about a plan or a session, read what is already decided: `jorch gate list --about <plan|session>`.
+- A decision that the human writes freely in your window: record it with their exact words,
+  `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. When you cannot tell what it is about, ask a
+  gate instead. A recorded decision opens no right.
+
+## Reading a report
+
+Several reports waiting: close the `OK` runs first, since each closure frees a slot.
+
+An `ANOMALY` is a file outside the scope, a review that found something, an answer without proof, or a verdict other than `done`. The
+notice then holds the whole report.
+
+`deviations:` and `open points:` are what the session declares: no anomaly by themselves, and they hold no closure back. An `OK` report
+shows them in full too. You may still send the report back, before you close, when one of them needs an answer first.
+
+- `answers without proof:` jorch could not read who answered these gates: tell the human which, before anything else. A go that was
+  not theirs is taken back by them with `jorch gate withdraw`, as long as its plan is not done.
+- `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
+  was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
+  acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
+
+- Justified, and every item of the definition of done has its evidence: `jorch ack <session>`. The command accepts the **current**
+  report, even one filed after you read. Compare the version it prints with the one you read. If it is newer, read that one first: its
+  notice comes next.
+- Not justified, or an item without evidence: `jorch ack <session> --send-back <reason>`. Say what is missing, not how to code it.
+- `question` or `blocked`: when the answer is a fact that you can establish (a trunk set free, a tool installed), send the report back with
+  that fact. When it is a choice about the work, it belongs to the human: the plan is rewritten and gets a new go, and the human ends
+  the run with `jorch abandon <session>` in a terminal. Tell them so.
+- After a second failure, the session has asked the human what to do: wait for its `gate-decided`, which says
+  `run jorch abandon <session>`.
+
+## Closing
+
+`jorch close <session>` checks everything itself. A talk, a framing, and a run that was reopened close on the closure gate of the human
+only: run it when their `gate-decided` says so. Work of theirs that is not on the trunk keeps their worktree and branch. On a refusal:
+
+| Refusal | What to do |
+| --- | --- |
+| `turn-running` | normal just after a report: try again in the background, `sleep 60 && jorch close <session>`. If it lasts, see below |
+| `closure-needed` | only the closure gate of the human closes it: a talk, a framing, a reopened run, or a run in which they wrote or nobody can tell. It has been told to ask its closure gate: acknowledge the notice and wait for `gate-decided`. If it comes back after a second yes, given without a note and with nothing written since, a conversation cannot be read and no yes will count: ask the human to run `jorch abandon <session>` in a terminal. A plan that is done stays done, and the worktree is kept |
+| `in-flight` | `jorch ack <session> --send-back <what the refusal names>` |
+| `not-acknowledged` | read the report, then `jorch ack <session>` |
+| `gate-open`, `not-reported` | the session is not finished: wait |
+| `not-done` | send it back, or the human abandons it |
+| `already-decided` | `jorch abandon <session>` |
+
+When `turn-running` lasts, look at `jorch status`:
+
+- the session is `interrupted`: `jorch resume <session>` **once**. Whether the resume works or fails, run `jorch close <session>` once more,
+  after its turn if it goes on. Still refused: ask the human to run `jorch abandon <session>` in a terminal. A plan that is done stays done,
+  and the worktree is kept. Never go round between close and resume;
+- the session runs: send the report back once, so that a new turn begins and ends. Still refused after its new report: the same request to
+  the human.
+
+`is closed, but <path> is kept`: tell the human why, then run the same command again once it is settled. After a crash, `ack`,
+`close` and `abandon` can be run again safely.
+
+**The former orchestrator** stays open, `relieved` in `jorch status`. Once the human has written in your window: `jorch gate ask
+closure --session <address>`, and ask what it prints. On their yes, `gate-decided`: `jorch close <address>`. Refused
+`closure-needed`, they have not agreed, or wrote there since: ask the gate. "Keep it open": leave it.
+
+Once a session is closed, say in one line what was integrated, name the deviations and open points that `jorch close` printed, and ask for
+what comes next. Publishing the trunk is for the human.
+
+## Commands of the human
+
+Give them as commands to type in a terminal. Do not run them yourself:
+
+- `jorch show <session>`: see its window;
+- `jorch close <address>`: close a former orchestrator;
+- `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
+- `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so.
+
+## When your context is full
+
+At the `context` notice, or when the human asks for a handover: a new session takes your job over, at a moment of your choice.
+With little left to do, end it instead.
+
+1. End the step in hand. Record with `jorch decide` what the human said freely. Wait for your agents, and stop the background
+   commands that never end. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and notes
+   follow.
+2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what you meant to do next
+   and why, leads and doubts, an outside date or fact. No state, and no decision of the human.
+   - Good: `The search plan should follow the parser one: it reuses its helper. The slow suite may come from a fixed port, not
+     checked.`
+   - Bad: `S4 is running, G3 is open, and the human said no to the rename.`
+3. `jorch handover --note <file>`, with a timeout of 5 minutes. Say in one line which session takes over and how to see it, as it
+   prints, and end your turn. You keep the job until that session has taken over. Refused `handing-over`: end your turn.

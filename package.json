@@ -1,0 +1,28 @@
+{
+  "name": "jorch",
+  "version": "0.1.0",
+  "description": "An orchestrator for coding agents: sessions, order of work and execution queue; the human keeps only the gates.",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/jbr589/jorch#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jbr589/jorch.git"
+  },
+  "bugs": "https://github.com/jbr589/jorch/issues",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "bin": {
+    "jorch": "src/cli.mjs"
+  },
+  "scripts": {
+    "check": "magcc check && node scripts/check-content.mjs && node scripts/core-size.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
+    "check:host": "node --test \"test/host/*.test.mjs\"",
+    "check:publish": "node scripts/check-publish.mjs"
+  },
+  "devDependencies": {
+    "@jbr589/magcc": "0.4.1"
+  }
+}

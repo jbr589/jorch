@@ -1,0 +1,135 @@
+// What every other module needs before it can work: refusals, constants, folders, environment, project file.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// The rules said no: exit code 3. Anything else thrown is a usage error (2) or a defect (1).
+export class Refusal extends Error {
+  constructor(code, reason) {
+    super(reason);
+    this.code = code;
+  }
+}
+export class UsageError extends Error {}
+export const refuse = (code, reason) => { throw new Refusal(code, reason); };
+
+// The result of `act`; its failure is a refusal, which gives the reason.
+export function orRefuse(code, what, act) {
+  try {
+    return act();
+  } catch (error) {
+    return refuse(code, `${what}: ${error.message}`);
+  }
+}
+
+// What an agent or the human wrote is data: marked as quoted, so that no line of it passes for one of jorch.
+export const quoted = (text) => text.split(/\r\n|\r|\n/).map((line) => `  > ${line}`).join('\n');
+
+// One word for a shell, whatever it holds.
+export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+// The command that starts the orchestrator again as `row`, a session, was: without its key file, the payer would change.
+export const restartCommand = ({ repo, permission_mode: mode, key_file: key }) =>
+  `jorch start ${shellQuote(repo)} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
+// For one that holds the role and no longer runs: the resume keeps its conversation, which a new one loses.
+export const resumeCommand = (row) => `jorch resume ${row.address}, or if that fails: ${restartCommand(row)}`;
+
+// The same, where the reason does not matter.
+export function tryOr(act, otherwise) {
+  try {
+    return act();
+  } catch {
+    return otherwise;
+  }
+}
+
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+// How long a reservation holds when its process lives but gives no result, in milliseconds.
+export const START_DELAY = 2 * 60_000;
+export const MISSING_DELAY = 10_000; // for a harness whose command is missing, as during its update
+export const CHECK_DELAY = 45 * 60_000; // the preparation and two tries of the criterion, at their longest
+export const INTEGRATION_DELAY = 60 * 60_000;
+
+// The most bytes of notes that a start prompt holds. It is one argument of the harness command, and Linux refuses one of 128 KB
+// or more: the rest of the prompt keeps the other half. A note is never edited: above this, its plan could never start again.
+export const PROMPT_NOTES = 64 * 1024;
+
+// The delays of what waits for somebody, compared with times of the registry.
+export const REQUEST_DEADLINE = 60 * 60_000;
+export const DELIVERY_DELAY = 10 * 60_000;
+export const SILENCE_DELAY = 2 * 60 * 60_000;
+
+// The size of its context, in tokens, at which a session is told to be relieved, and what separates each reminder from the next.
+export const CONTEXT_THRESHOLD = 200_000;
+export const CONTEXT_STEP = 50_000;
+
+// From the command of a handover to its transfer: past it, the outgoing session keeps the job.
+export const HANDOVER_DELAY = 10 * 60_000;
+
+// The words by which a handover note would give a state: the stored and observed ones of the model, and what is said for them.
+export const STATES = `no go, draft, ready, open, framed, abandoned, queued, running, todo, done, failed, launched, active, reported,
+  relieved, closed, waiting, interrupted, handing-over, asked, decided, lapsed, answered, withdrawn, lifted, expired, requested,
+  refused, prepared, integrated, pushed, reverted, merged, pending`.split(/,\s+/);
+
+// Who is the orchestrator: a session keeps the role, with every right, as long as its handover is open.
+export const HOLDS_LEASE = "lease.state IN ('active', 'handing-over')";
+
+// The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
+// session that was given an older one can no longer act.
+export const HOOKS = 5;
+
+export function stateDir(env = process.env) {
+  const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
+}
+
+const KEPT = new Set(['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'XDG_RUNTIME_DIR']);
+
+// The whole environment of a harness, a criterion or a test run: what the caller has beyond this list never leaks into it.
+export function cleanEnv(extra = {}) {
+  const kept = Object.entries(process.env).filter(([name]) => KEPT.has(name) || name.startsWith('LC_'));
+  return { ...Object.fromEntries(kept), ...extra };
+}
+
+// The only call to git, with a clean environment: a GIT_DIR of the caller would silently send it elsewhere. Any other status than
+// the `expected` ones throws. GIT_OPTIONAL_LOCKS: looking at a worktree must not make a commit of its session fail.
+export function runGit(target, args, expected = [0], input = '', extra = {}) {
+  const env = cleanEnv({ GIT_OPTIONAL_LOCKS: '0', LANGUAGE: 'en', ...extra }); // what git writes is read: not translated
+  // The removal of a worktree or a branch stops with this process: left alone, it would go on in what a reopening makes there.
+  const [command, ...before] = args[1] === 'remove' || args.includes('-D') ? ['setpriv', '--pdeathsig', 'TERM', 'git'] : ['git'];
+  const done = spawnSync(command, [...before, '-C', target, ...args], { env, encoding: 'utf8', input, maxBuffer: 2 ** 28 });
+  if (expected.includes(done.status)) return done;
+  throw new Error(`git ${args.join(' ')} failed in ${target}: ${done.error?.message ?? done.stderr.trim()}`);
+}
+
+// The output of a command that must succeed, without its last line feed. `target` is an absolute path.
+export const git = (target, args, input, env) => runGit(target, args, [0], input, env).stdout.replace(/\n$/, '');
+
+// The harness, the window and the process group. Imported on demand: most verbs need none of them.
+export function loadAdapters() {
+  const file = process.env.JORCH_ADAPTERS;
+  return import(file ? pathToFileURL(resolve(file)).href : new URL('./adapters.mjs', import.meta.url).href);
+}
+
+const isWords = (value) => Array.isArray(value) && value.every((word) => typeof word === 'string' && word !== '');
+export const isList = (value) => isWords(value) && value.length > 0;
+const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords, documents: isWords };
+
+// Read at a commit, never in a worktree: a run must not be able to change what judges it.
+export function readProject(repo, commit) {
+  const where = `jorch.json at ${commit}`;
+  const read = () => git(repo, ['cat-file', 'blob', `${commit}:jorch.json`]);
+  const text = orRefuse('no-project-file', `cannot read ${where}`, read);
+  const project = orRefuse('bad-project-file', `${where} is not JSON`, () => JSON.parse(text));
+  const { test, ...flat } = Object(project);
+  for (const [key, value] of Object.entries(Object(test))) flat[`test.${key}`] = value;
+  const unknown = Object.keys(flat).find((key) => !Object.hasOwn(PROJECT, key) || (key in project && key.includes('.')));
+  if (unknown !== undefined) refuse('bad-project-file', `${where}: unknown key ${unknown}`);
+  // `documents`, what a framing may land, may be left out.
+  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]) && (key !== 'documents' || key in flat));
+  if (wrong) refuse('bad-project-file', `${where}: ${wrong} must be a list of non-empty strings`);
+  return project;
+}

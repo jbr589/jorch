@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// One verb, one file under commands/, found by name. A command exports `run(words, options)`, which returns the text to print, and
+// what the command line must be: `usage`, `options` as parseArgs wants them, and `valid(words, options)`, by default one word.
+import { existsSync, readdirSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { Refusal, UsageError, loadAdapters, refuse, restartCommand, resumeCommand, stateDir, tryOr } from './config.mjs';
+import { screened } from './secrets.mjs';
+
+const folder = new URL('./commands/', import.meta.url);
+const [verb = '', ...args] = process.argv.slice(2);
+// What is due waits for another command. `version` opens no registry at all: it has to answer when none can be opened.
+const APART = ['hook', 'export', 'wait', 'version'];
+
+// A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
+async function checkConversation() {
+  if (process.env.JORCH_SESSION || !existsSync(`${stateDir()}/registry.db`)) return;
+  const id = (await loadAdapters()).callerConversation();
+  const sql = 'SELECT session.* FROM transcript JOIN session ON address = session WHERE transcript.harness_id = ?';
+  const registry = id && (await import('./registry.mjs')).openRegistry({ readOnly: true });
+  const found = registry && registry.get(sql, id);
+  if (!found) return;
+  const { address, type, state } = found;
+  // A new start would close whoever holds the job now, and a relieved session never comes back. A registry not upgraded yet
+  // knows no run that was handed over.
+  const { heirOf } = await import('./lifecycle.mjs');
+  const heir = tryOr(() => heirOf(registry, address), address);
+  if (![address, 'nobody'].includes(heir)) refuse('resumed-by-hand', `${address} does not hold the job: look at ${heir}, and leave this one`);
+  const main = heir === address ? resumeCommand : restartCommand;
+  const act = type === 'orchestrator' ? main(found) : `jorch ${state === 'closed' ? 'reopen' : 'resume'} ${address}`;
+  refuse('resumed-by-hand', `this conversation is one of ${address}: leave it, and run from a terminal: ${act}`);
+}
+
+try {
+  const file = new URL(`${verb}.mjs`, folder);
+  if (!/^[a-z]+$/.test(verb) || !existsSync(file)) {
+    const verbs = readdirSync(folder).map((name) => name.replace(/\.mjs$/, ''));
+    throw new UsageError(`jorch <${verbs.join('|')}>`);
+  }
+  const { run, usage, options = {}, valid = (words) => words.length === 1 } = await import(file);
+  const { positionals, values } = parseArgs({ args, options, allowPositionals: true });
+  if (!valid(positionals, values)) throw new UsageError(usage);
+  // What an argument says may be recorded (a reason, a need, a title, words): each one is read, before any command sees it.
+  for (const word of positionals) screened(word, 'an argument');
+  for (const [name, value] of Object.entries(values)) screened(value, `--${name}`);
+  if (!['hook', 'version'].includes(verb)) await checkConversation();
+  if (!APART.includes(verb)) (await import('./pending.mjs')).prove();
+  const text = await run(positionals, values);
+  if (text !== undefined) console.log(text);
+} catch (error) {
+  // parseArgs reports a wrong option with these codes.
+  const usage = error instanceof UsageError || String(error?.code).startsWith('ERR_PARSE_ARGS_');
+  const refused = error instanceof Refusal;
+  // One line, whatever the reason quotes: callers read it by line. Its other spaces stay: a path may hold several.
+  if (refused) console.error(`refused: ${error.code}: ${error.message.replace(/\s*[\r\n]+\s*/g, ' ')}`);
+  else console.error(usage ? `usage: ${error.message}` : error);
+  process.exitCode = refused ? 3 : usage ? 2 : 1;
+}
+// Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
+if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb)) {
+  await (await import('./pending.mjs')).handOver();
+}

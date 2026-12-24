@@ -1,0 +1,161 @@
+import { makeRepo, PROJECT, run, tempDir } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, matchesGlob } from 'node:path';
+import { test } from 'node:test';
+import { cleanEnv, loadAdapters, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
+import { openRegistry } from '../src/registry.mjs';
+
+const refused = (code) => (error) => error.name === 'Error' && error.code === code;
+
+test('the state folder comes from JORCH_STATE_DIR, else XDG_STATE_HOME, else the home folder', () => {
+  assert.equal(stateDir({ JORCH_STATE_DIR: '/a', XDG_STATE_HOME: '/b' }), '/a');
+  assert.equal(stateDir({ XDG_STATE_HOME: '/b' }), '/b/jorch');
+  assert.equal(stateDir({}), join(homedir(), '.local/state/jorch'));
+});
+
+test('the command that starts the orchestrator again gives its words to a shell, whatever its paths hold', () => {
+  const words = (row) => {
+    const script = `jorch() { printf '%s\\n' "$@"; }\n${restartCommand({ permission_mode: 'manual', ...row })}`;
+    return execFileSync('sh', ['-c', script], { encoding: 'utf8' }).trimEnd().split('\n');
+  };
+  const [repo, key] = ["/my code/it's  $HOME/repo", "/my keys/the key's file"];
+  assert.deepEqual(words({ repo, key_file: null }), ['start', repo, '--permission-mode', 'manual', '--replace']);
+  assert.deepEqual(words({ repo, key_file: key }),
+    ['start', repo, '--permission-mode', 'manual', '--api-key-file', key, '--replace']);
+});
+
+test('the clean environment is a closed list', (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    process.env = before;
+  });
+  const set = { JORCH_SESSION: 'S1', GIT_DIR: '/x', NODE_TEST_CONTEXT: 'child', NODE_OPTIONS: '--x', LC_ALL: 'C', TERM: 'dumb' };
+  Object.assign(process.env, set, { XDG_RUNTIME_DIR: '/run/x' });
+  const allowed = ['HOME', 'LANG', 'LC_ALL', 'PATH', 'SHELL', 'TERM', 'TMPDIR', 'USER', 'XDG_RUNTIME_DIR'];
+  const env = cleanEnv();
+  assert.deepEqual(Object.keys(env).filter((name) => !allowed.includes(name) && !name.startsWith('LC_')), []);
+  assert.equal(env.LC_ALL, 'C');
+  assert.equal(env.XDG_RUNTIME_DIR, '/run/x');
+  assert.equal(cleanEnv({ JORCH_SESSION: 'S2' }).JORCH_SESSION, 'S2');
+});
+
+test('the project file is read at the given commit, not in the checkout', (t) => {
+  const { repo, git, commit } = makeRepo(t);
+  const old = git('rev-parse', 'dev');
+  const changed = commit({ 'jorch.json': JSON.stringify({ ...PROJECT, prepare: ['make'] }) });
+  writeFileSync(join(repo, 'jorch.json'), 'not even JSON');
+  assert.deepEqual(readProject(repo, old), PROJECT);
+  assert.deepEqual(readProject(repo, changed).prepare, ['make']);
+});
+
+test('a project file that is missing or wrong is refused', (t) => {
+  const { repo, git, commit } = makeRepo(t);
+  assert.throws(() => readProject(repo, git('rev-parse', 'main')), refused('no-project-file'));
+  const { test: tests, ...noTest } = PROJECT;
+  const { prepare, ...noPrepare } = PROJECT;
+  const cases = {
+    'not JSON': '{',
+    'not an object': 'null',
+    'unknown key': JSON.stringify({ ...PROJECT, extra: 1 }),
+    'unknown test key': JSON.stringify({ ...PROJECT, test: { ...tests, extra: 1 } }),
+    'a test key out of its place': JSON.stringify({ ...noTest, 'test.command': tests.command, 'test.match': tests.match }),
+    'no test': JSON.stringify(noTest),
+    'no prepare': JSON.stringify(noPrepare),
+    'a command as a string': JSON.stringify({ ...PROJECT, prepare: 'npm ci' }),
+    'an empty command': JSON.stringify({ ...PROJECT, test: { ...tests, command: [] } }),
+    'a word that is not a string': JSON.stringify({ ...PROJECT, notCode: [1] }),
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    const at = commit({ 'jorch.json': text }, name);
+    assert.throws(() => readProject(repo, at), refused('bad-project-file'), name);
+  }
+});
+
+test('documents, what a framing may land, is a list that may be left out', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const at = (documents) => commit({ 'jorch.json': JSON.stringify({ ...PROJECT, documents }) }, JSON.stringify(documents));
+  assert.deepEqual(readProject(repo, at(['docs/**/*.md'])).documents, ['docs/**/*.md']);
+  assert.deepEqual(readProject(repo, at([])).documents, []);
+  for (const wrong of ['docs/**', [1], [''], null]) assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'));
+});
+
+test('a framing of this repository lands its documentation and its plans, never a script, a test nor a generated sheet', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const own = readFileSync(new URL('../jorch.json', import.meta.url), 'utf8');
+  const { documents } = readProject(repo, commit({ 'jorch.json': own }));
+  const lands = (file) => documents.some((glob) => matchesGlob(file, glob));
+  const [yes, no] = [['docs/plans/new.md', 'docs/spec/model.md', 'docs/registry.md', 'README.md'], [
+    ...['src/report.mjs', 'scripts/core-size.mjs', 'docs/script.mjs', 'test/plan.test.mjs', 'test/fixtures/a.md', 'package.json'],
+    ...['setup/commands/run.md', '.claude/commands/run.md', '.claude/agents/test.md', 'jorch.json', 'setup.toml'],
+  ]];
+  assert.deepEqual([...yes, ...no].filter(lands), yes);
+});
+
+test('looking at a checkout takes no lock: a commit of its session must not fail meanwhile', (t) => {
+  const { repo, git } = makeRepo(t);
+  // git writes the index by renaming index.lock over it: a new inode. Its time would not do, a file clock is coarse.
+  const index = () => statSync(join(repo, '.git/index'), { bigint: true }).ino;
+  git('checkout', '-q', 'dev');
+  utimesSync(join(repo, 'jorch.json'), 1, 1); // git would write down that it is unchanged
+  const before = index();
+  assert.equal(runGit(repo, ['status', '--porcelain']).stdout, '');
+  assert.equal(index(), before);
+  git('status');
+  assert.notEqual(index(), before, 'nothing to write down: this test proves nothing');
+});
+
+test('the adapters are the module named by JORCH_ADAPTERS', async (t) => {
+  const file = join(tempDir(t), 'fake.mjs');
+  writeFileSync(file, 'export const harness = "fake";');
+  process.env.JORCH_ADAPTERS = file;
+  t.after(() => delete process.env.JORCH_ADAPTERS);
+  assert.equal((await loadAdapters()).harness, 'fake');
+});
+
+test('a wrong command is a usage error, a refusal has its own code and one line', async (t) => {
+  const { state, jorch } = makeRepo(t);
+  for (const args of [[], ['nothing'], ['../cli'], ['export', '--nothing'], ['export', 'extra']]) {
+    const { code, stderr } = await jorch(args);
+    assert.equal(code, 2, args.join(' '));
+    assert.match(stderr, /^usage: /);
+  }
+  // Each verb but the hook, which never complains, gives its own usage, before it opens anything.
+  const verbs = readdirSync(join(import.meta.dirname, '../src/commands')).map((name) => name.replace('.mjs', ''));
+  for (const verb of verbs.filter((name) => name !== 'hook')) {
+    const { code, stderr } = await jorch([verb, ...'a b c d'.split(' ')]);
+    assert.deepEqual([code, stderr.startsWith(`usage: jorch ${verb}`)], [2, true], stderr);
+  }
+  const { code, stdout, stderr } = await jorch(['export']);
+  assert.equal(code, 3);
+  assert.equal(stdout, '');
+  assert.match(stderr, /^refused: no-registry: [^\n]+\n$/);
+  assert.equal(existsSync(state), false, 'a read creates nothing');
+});
+
+test('an internal error exits 1', async (t) => {
+  const { state, jorch, registry } = makeRepo(t);
+  registry();
+  writeFileSync(join(state, 'registry.db'), 'this is not a database, and it is long enough to be read as one'.repeat(20));
+  const { code, stderr } = await jorch(['export']);
+  assert.equal(code, 1);
+  assert.doesNotMatch(stderr, /^(refused|usage):/);
+});
+
+test('the suites give the same result, and write nothing outside, inside a session of jorch', async (t) => {
+  if (process.env.INNER_RUN) return;
+  const dir = tempDir(t);
+  const elsewhere = join(dir, 'state');
+  openRegistry({ dir: elsewhere }).close();
+  const before = readdirSync(elsewhere);
+  const git = join(dir, 'nowhere');
+  const env = { INNER_RUN: '1', JORCH_SESSION: 'S1', JORCH_ATTEMPT: '7', JORCH_STATE_DIR: elsewhere, GIT_DIR: git, GIT_WORK_TREE: git };
+  const files = ['registry', 'config'].map((name) => join(import.meta.dirname, `${name}.test.mjs`));
+  const { code, stdout } = await run(process.execPath, ['--test', ...files], { env });
+  assert.equal(code, 0, stdout);
+  const { stdout: rows } = await run(process.execPath, [join(import.meta.dirname, '../src/cli.mjs'), 'export'], { env });
+  assert.deepEqual(rows.trim().split('\n').map((line) => JSON.parse(line).table), ['meta'], 'nothing was written there');
+  assert.deepEqual(readdirSync(elsewhere), before);
+});

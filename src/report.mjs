@@ -1,0 +1,138 @@
+// The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
+import { refuse } from './config.mjs';
+import { changedFiles, headOf, inFlight } from './git.mjs';
+import { planAt, readPlan } from './plan.mjs';
+import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
+import { openQuestions, pendingFor } from './request.mjs';
+import { screened } from './secrets.mjs';
+
+const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
+const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
+const bad = (reason) => refuse('bad-report', reason);
+
+// `Label: text`, up to the next label. What is under no label would reach nobody.
+function sections(text, labels) {
+  const [before, ...parts] = text.split(new RegExp(`^(?:- )?(${labels.join('|')}):`, 'm'));
+  const found = {};
+  for (let i = 0; i < parts.length; i += 2) found[parts[i]] = parts[i + 1].trim();
+  const missing = labels.filter((label) => !found[label]).join(', ') || 'none';
+  const wrong = missing !== 'none' || before.trim() || parts.length > 2 * labels.length;
+  if (wrong) bad(`write each once, nothing before, n/a where a done needs no proof: ${labels.join(', ')}. Missing: ${missing}`);
+  return found;
+}
+
+const said = (facts) => Object.entries(facts).filter(([, text]) => !isNone(text)).map(([name, text]) => `${name}: ${text}`);
+// What a session declares itself, as lines. Shown when it reports and again at its closure, it holds nothing back.
+export const declared = (row, { Deviations: deviations = 'none', 'Open points': open = 'none' } = JSON.parse(row.fields)) =>
+  said({ deviations, 'open points': open });
+
+// The one that counts: undefined when there is none, or once it is sent back.
+export const currentReport = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
+
+// Returns the row of the report. The same one filed again changes nothing.
+export function report(registry, actor, file) {
+  const { session, type, worktree, ...run } = ownWork(registry, actor); // `type`: of a talk or a framing only
+  const misplaced = !existsSync(file) || realpathSync(file).startsWith(`${worktree.path}/`);
+  if (misplaced) bad(`${file} must be a file of the folder JORCH_OUT`);
+  const text = screened(readFileSync(file, 'utf8'), file).trim();
+  const { Detail: detail, ...fields } = sections(text, type === 'framing' ? [...LABELS, 'Plan'] : LABELS);
+  const { Verdict: verdict, 'Open points': open, Review, Tests } = fields;
+  const done = verdict === 'done';
+  if (!['done', 'blocked', 'question'].includes(verdict)) bad('Verdict is done, blocked or question');
+  if (!done && isNone(open)) bad(`Open points must say why it is ${verdict}, and what is expected next`);
+  const { dod, scope } = type ? {} : planAt(run.repo, run.revision);
+  const proven = done && !type; // the done of a run, with the evidence of its plan
+  const { Deviations, ...items } = proven ? sections(detail, [...dod.map(({ id }) => id), 'Deviations']) : {};
+  if (proven) fields.Deviations = Deviations; // as it was read here, for `declared`
+  const evidence = proven ? { ...items, Review, Tests } : {};
+  for (const [id, it] of Object.entries(evidence)) if (isNone(it)) bad(`give the evidence of ${id}`);
+  const head = proven && headOf(worktree);
+  const { files, commits } = done && (!type || type === 'framing') ? inFlight(run.repo, worktree, run.trunk, false) : {};
+
+  return registry.write(actor, 'report', (tx, event) => {
+    // Of the session, whatever the attempt: an earlier one may have merged before a crash.
+    const merges = tx.all("SELECT * FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id", session);
+    const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));
+    if (done && type === 'framing') {
+      const { path } = readPlan(run.repo, run.trunk, fields.Plan);
+      if (commits.length) refuse('not-integrated', `${commits.join(', ')} not landed: jorch integrate`);
+      if (!changed.includes(path)) refuse('plan-not-landed', `nothing that ${session} has landed touches ${path}`);
+    }
+    if (proven) {
+      const states = 'SELECT plan.state AS plan, task.state AS task FROM plan, task WHERE plan.id = ? AND run = ?';
+      const { plan, task } = tx.get(states, run.plan, run.id);
+      if (!['running', 'done'].includes(plan)) refuse('no-go', `the plan is "${plan}" and cannot become done: report blocked`);
+      if (task !== 'done') refuse('task-not-done', `the task is "${task}"`);
+      if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
+      const last = merges.at(-1);
+      const drop = last ? `, or git reset --hard ${last.head} to drop what came after` : '';
+      if (last?.head !== head) refuse('not-integrated', `${commits.join(', ') || head}: jorch integrate${drop}`);
+      const range = `${last.expected}..${last.merge}`;
+      if (!fields.Integration.includes(range) || !fields.SHA.includes(head)) bad(`Integration must give ${range}, and SHA ${head}`);
+      tx.run("UPDATE plan SET state = 'done' WHERE id = ?", run.plan);
+    }
+    const former = currentReport(tx, session);
+    if (former?.fields === JSON.stringify(fields) && former.detail === detail) return former;
+    const held = done ? [...pendingFor(tx, session), ...openQuestions(tx, session)] : [];
+    if (held.length) refuse('pending', `before a done report: ${held.join('; ')}`);
+    const others = type ? [] : [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
+    const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
+    const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
+    const [outside, review] = [others.join(', ') || 'none', doubts.join('; ') || 'none'];
+    // What this session owes its rights to, or has asked, it or one that it has relieved: an answer counted without proof of who
+    // gave it is read with the report.
+    const doubted = `SELECT object FROM notice JOIN gate ON object = 'G' || gate.id WHERE kind = 'gate-unproven'
+      AND (session IN (${LINE}) OR gate.id = (SELECT gate FROM session WHERE address = ?1)
+      OR gate.id = (SELECT id FROM gate WHERE type = 'go' AND state = 'decided' -- the last go of its plan, not the former ones
+        AND plan = (SELECT plan FROM run WHERE session = ?1 AND live = 1) ORDER BY decided_at DESC, id DESC))`;
+    const unproven = tx.all(doubted, session).map(({ object }) => object).join(', ') || 'none';
+    const anomalies = said({ verdict: done ? 'none' : verdict, review, 'outside the scope': outside, 'answers without proof': unproven });
+    const precheck = anomalies.length ? 'ANOMALY' : 'OK'; // the tool acknowledges what is OK
+    tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
+    tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session); // only the new one is to be read
+    // The human agrees to close on what they have read: neither a former answer nor a question still open counts now.
+    const over = "executed = (state = 'decided'), state = iif(state = 'asked', 'lapsed', state)";
+    tx.run(`UPDATE gate SET ${over} WHERE type = 'closure' AND session = ?`, session);
+    const { version } = tx.get('SELECT count(*) + 1 AS version FROM report WHERE session = ?', session);
+    const texts = [verdict, JSON.stringify(fields), detail, precheck, JSON.stringify(anomalies)];
+    const columns = 'session, version, verdict, fields, detail, precheck, anomalies, acknowledged';
+    const sql = `INSERT INTO report (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+    tx.run(sql, session, version, ...texts, Number(!anomalies.length));
+    tx.run("UPDATE session SET state = 'reported' WHERE address = ?", session);
+    Object.assign(event, { object: session, detail: { version, verdict, precheck } });
+    const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
+    const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>\n\n${text}`;
+    const ok = type ? 'nothing: the session asks the human for its closure' : `jorch close ${session}`;
+    const filed = currentReport(tx, session);
+    notify(tx, 'S0', 'report', session, [title, ...anomalies, ...declared(filed)].join('\n'), anomalies.length ? read : ok);
+    return filed;
+  });
+}
+
+// By the orchestrator, or the human. With a reason, the report goes back to its session. Returns what to print.
+export function ack(registry, actor, address, reason) {
+  return registry.write(actor, 'ack', (tx, event) => {
+    Object.assign(event, { object: address, detail: { reason } });
+    checkOrchestrator(tx, actor);
+    const sql = `SELECT report.*, type, plan.state AS plan FROM report JOIN session ON address = report.session
+      LEFT JOIN run ON run.session = address AND live = 1 LEFT JOIN plan ON plan.id = run.plan
+      WHERE address = ? AND stale = 0 AND session.state <> 'closed'`;
+    const { id, version, verdict, anomalies, type, plan } =
+      tx.get(sql, address) ?? refuse('no-report', `${address} has no current report: not filed, sent back, or closed`);
+    if (!reason) {
+      tx.run('UPDATE report SET acknowledged = 1 WHERE id = ?', id);
+      const over = verdict === 'done' && type === 'run' && plan; // without a live run, only its gate closes it
+      const next = over ? `Next: jorch close ${address}` : 'Only a send-back, or the human, moves the session on';
+      return [`report ${version} of ${address} is acknowledged: ${verdict}`, ...JSON.parse(anomalies), next].join('\n');
+    }
+    tx.run('UPDATE report SET stale = 1 WHERE id = ?', id);
+    const over = 'the plan is done, so correct the report only (a change of code is a new plan)';
+    const next = `${plan === 'done' ? over : 'go on with the work'}, then jorch report <file>`;
+    notify(tx, address, 'sent-back', address, `the orchestrator sends back report ${version}: ${reason}`, next);
+    // After the notice, whose delay starts now even if the end of the last turn was lost.
+    tx.run("UPDATE session SET state = 'active', turn_at = ? WHERE address = ?", Date.now(), address);
+    return `report ${version} is sent back. ${address} is told: ${next}`;
+  });
+}

@@ -1,0 +1,616 @@
+import { makeRepo, run } from './helpers/repo.mjs';
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { git as gitIn, tryOr } from '../src/config.mjs';
+import * as jorch from '../src/git.mjs';
+import { identity } from '../src/hold.mjs';
+import { readJunit } from '../src/integrate.mjs';
+import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
+
+const MODULE = new URL('../src/git.mjs', import.meta.url).href;
+const refused = (code) => (error) => error.code === code || assert.fail(`${code} expected, got ${error.stack}`);
+
+// A repository with the worktree of one session, on its own branch. `work` commits there and returns the commit.
+function setUp(t, files) {
+  const base = makeRepo(t, files);
+  const row = { path: join(realpathSync(base.root), 'S1'), branch: 'S1', base: base.git('rev-parse', 'dev'), state: 'owned' };
+  jorch.createWorktree(base.repo, row);
+  function work(changes, message = 'work') {
+    for (const [name, text] of Object.entries(changes)) writeFileSync(join(row.path, name), text);
+    gitIn(row.path, ['add', '-A']);
+    gitIn(row.path, ['commit', '-q', '--allow-empty', '-m', message]);
+    return jorch.commitOf(row.path, 'HEAD');
+  }
+  const dev = () => base.git('rev-parse', 'dev');
+  const prepare = (head, expected = dev()) => jorch.prepareMerge({ repo: base.repo, expected, head, run: 7, attempt: 3 });
+  const land = (commit, expected) => jorch.land({ repo: base.repo, trunk: 'dev', commit, expected });
+  const seen = (head, merge = null) => jorch.observeMerge({ repo: base.repo, trunk: 'dev', base: row.base, head, merge });
+  const at = (commit, command, fn) => jorch.atCommit({ repo: base.repo, dir: base.state, commit, prepare: command }, fn);
+  return { ...base, row, work, dev, prepare, land, seen, at, checkouts: join(base.state, 'checkouts') };
+}
+
+test('a worktree is created from the commit asked, observed, then removed with its branch', async (t) => {
+  const { repo, git, commit, row } = setUp(t);
+  const other = { repo, path: join(row.path, '..', 'S2'), branch: 'S2', base: row.base };
+  commit({ 'later.txt': 'x' });
+  assert.equal(jorch.observeWorktree(other), 'absent');
+  jorch.createWorktree(repo, other);
+  assert.equal(jorch.observeWorktree(other), 'done');
+  assert.equal(git('rev-parse', 'S2'), row.base);
+  assert.equal(jorch.observeWorktree({ ...other, branch: 'S1' }), 'conflict');
+  jorch.removeWorktree(repo, { ...other, state: 'owned' }, 'dev');
+  assert.equal(jorch.observeWorktree(other), 'absent');
+  assert.equal(jorch.observeWorktree({ repo, ...row }), 'done');
+});
+
+test('something else at the wanted place is a conflict, and what git cannot say is unknown', async (t) => {
+  const { repo, git, root } = setUp(t);
+  const wanted = { repo, path: join(realpathSync(root), 'S2'), branch: 'S2' };
+  mkdirSync(wanted.path);
+  assert.equal(jorch.observeWorktree(wanted), 'conflict');
+  rmSync(wanted.path, { recursive: true });
+  git('branch', 'S2');
+  assert.equal(jorch.observeWorktree(wanted), 'conflict');
+  assert.equal(jorch.observeMerge({ repo: root, trunk: 'dev', head: 'S1' }), 'unknown');
+});
+
+test('a removal is refused with work in flight, and finishes what a crash left', (t) => {
+  const { repo, git, row, work, prepare, land, dev } = setUp(t);
+  const remove = (state = 'removing') => jorch.removeWorktree(repo, { ...row, state }, 'dev');
+  writeFileSync(join(row.path, 'new.txt'), 'x');
+  assert.throws(remove, refused('in-flight'));
+  const head = work({});
+  assert.throws(remove, refused('in-flight'));
+  assert.equal(git('rev-parse', 'S1'), head);
+  land(prepare(head), dev());
+  assert.throws(() => remove('wanted'), refused('not-owned'));
+  assert.ok(existsSync(row.path));
+  // The folder went away, not what git knows of it; then the worktree is gone but not the branch; then nothing is left.
+  rmSync(row.path, { recursive: true });
+  remove();
+  assert.equal(git('branch', '--list', 'S1'), '');
+  assert.equal(git('worktree', 'list').split('\n').length, 1);
+  git('branch', 'S1', head);
+  remove();
+  assert.equal(git('branch', '--list', 'S1'), '');
+  remove();
+});
+
+test('a removal stopped inside git is finished, with or without the file .git; what is changed or new still refuses it', (t) => {
+  const { repo, git, row, work, prepare, land, dev } = setUp(t, { 'a.txt': 'a', 'b.txt': 'b' });
+  land(prepare(work({ 'c.txt': 'c' })), dev());
+  const remove = (state) => jorch.removeWorktree(repo, { ...row, state }, 'dev');
+  const [link, other] = [join(row.path, '.git'), join(row.path, '..', 'mine')];
+  git('worktree', 'add', '-q', '-b', 'mine', other);
+  rmSync(join(other, '.git'));
+  rmSync(join(row.path, 'a.txt'));
+  assert.throws(() => remove('owned'), refused('in-flight'), 'its session has deleted it');
+  rmSync(link);
+  assert.throws(() => remove('owned'), refused('not-owned'));
+  for (const [name, text] of [['b.txt', 'changed'], ['new.txt', 'x']]) {
+    writeFileSync(join(row.path, name), text);
+    assert.throws(() => remove('removing'), refused('in-flight'));
+    rmSync(join(row.path, name));
+    rmSync(link);
+  }
+  remove('removing');
+  assert.deepEqual([existsSync(row.path), git('branch', '--list', 'S1')], [false, '']);
+  assert.ok(!existsSync(join(other, '.git')), 'the other worktrees are left as they are');
+  // A folder that git no longer knows: nobody can tell what is there.
+  mkdirSync(row.path);
+  assert.throws(() => remove('removing'), refused('not-owned'));
+});
+
+test('a submodule that git cannot read stops a removal, not the work in a worktree that stays', (t) => {
+  const { repo, git, row, work, prepare, land, dev } = setUp(t);
+  const lib = join(row.path, 'lib');
+  git('init', '-q', lib);
+  gitIn(lib, ['-c', 'user.name=test', '-c', 'user.email=test', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  land(prepare(work({})), dev());
+  const breaks = [() => mkdirSync(join(lib, '.git')), () => writeFileSync(join(lib, '.git'), 'gitdir: /nowhere\n')];
+  for (const act of breaks) {
+    rmSync(join(lib, '.git'), { recursive: true });
+    act();
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev', false), { files: [], commits: [] });
+    assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), /cannot read every submodule/);
+    assert.ok(existsSync(lib));
+  }
+  // Its `.git` deleted by a removal that stopped there: what has changed since cannot be told.
+  rmSync(join(lib, '.git'));
+  writeFileSync(join(lib, 'new.txt'), 'x');
+  assert.throws(() => jorch.removeWorktree(repo, { ...row, state: 'removing' }, 'dev'), /cannot read every submodule/);
+  rmSync(join(lib, 'new.txt'));
+  jorch.removeWorktree(repo, { ...row, state: 'removing' }, 'dev');
+});
+
+test('a worktree with a submodule is removed when it is clean, and refused when the submodule has work', (t) => {
+  const { repo, root, git, row, work, prepare, land, dev } = setUp(t);
+  const sub = join(root, 'sub');
+  git('init', '-q', sub);
+  git('-C', sub, '-c', 'user.name=test', '-c', 'user.email=test', 'commit', '-q', '--allow-empty', '-m', 'x');
+  gitIn(row.path, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(row.path, ['config', '-f', '.gitmodules', 'submodule.lib.ignore', 'all']); // hides the work from a plain status
+  land(prepare(work({})), dev());
+  writeFileSync(join(row.path, 'lib', 'new.txt'), 'x');
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  rmSync(join(row.path, 'lib', 'new.txt'));
+  jorch.removeWorktree(repo, row, 'dev');
+  assert.ok(!existsSync(row.path));
+  assert.equal(git('branch', '--list', 'S1'), '');
+});
+
+test('a removal never loses a commit of a submodule that no remote has', (t) => {
+  const { repo, root, git, row, work, prepare, land, dev } = setUp(t);
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const [sub, inner] = ['sub', 'inner'].map((name) => join(root, name));
+  for (const one of [sub, inner]) {
+    git('init', '-q', '-b', 'main', one);
+    gitIn(one, [...local, 'commit', '-q', '--allow-empty', '-m', 'x']);
+    gitIn(one, ['config', 'receive.denyCurrentBranch', 'ignore']);
+  }
+  gitIn(sub, [...local, 'submodule', '--quiet', 'add', inner, 'nested']);
+  gitIn(sub, ['config', '-f', '.gitmodules', 'submodule.nested.ignore', 'all']);
+  gitIn(sub, [...local, 'commit', '-q', '-a', '-m', 'nested']);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init', '--recursive']);
+  const lib = join(row.path, 'lib');
+  const nested = join(lib, 'nested');
+  const inLib = (...args) => gitIn(lib, [...local, ...args]);
+  const save = () => land(prepare(work({})), dev());
+  const commits = () => jorch.inFlight(repo, row, 'dev').commits.map((text) => text.split(' ')[0]);
+  const kept = (...expected) => {
+    assert.deepEqual(commits(), expected);
+    assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  };
+  save();
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev'), { files: [], commits: [] });
+
+  // Its number is on the trunk, the commit itself nowhere else; then a remote has it.
+  inLib('commit', '-q', '--allow-empty', '-m', 'pointed at');
+  save();
+  kept(inLib('rev-parse', 'HEAD'));
+  inLib('push', '-q', 'origin', 'HEAD:main');
+  assert.deepEqual(commits(), []);
+
+  // Made on a detached HEAD that has moved away since: only the reflog still names it.
+  inLib('checkout', '-q', '--detach');
+  inLib('commit', '-q', '--allow-empty', '-m', 'left behind');
+  const left = inLib('rev-parse', 'HEAD');
+  inLib('checkout', '-q', 'main');
+  kept(left);
+  inLib('push', '-q', 'origin', `${left}:refs/heads/left`);
+
+  // One level down: files that a setting hides, then a commit.
+  writeFileSync(join(nested, 'new.txt'), 'x');
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev').files, ['lib/nested/new.txt']);
+  rmSync(join(nested, 'new.txt'));
+  gitIn(nested, [...local, 'commit', '-q', '--allow-empty', '-m', 'deep']);
+  const deep = gitIn(nested, ['rev-parse', 'HEAD']);
+  gitIn(nested, ['checkout', '-q', 'HEAD~1']);
+  kept(deep);
+
+  // Neither a `deinit` nor the loss of the folder hides it: git still keeps the repository, and would delete it.
+  gitIn(row.path, ['submodule', '--quiet', 'deinit', '-f', 'lib']);
+  kept(deep);
+  rmSync(row.path, { recursive: true });
+  kept(deep);
+});
+
+test('the repository of a submodule that lives in the worktree itself is looked at too', (t) => {
+  const { repo, git, row, work, prepare, land, dev } = setUp(t);
+  const lib = join(row.path, 'lib');
+  git('init', '-q', lib);
+  gitIn(lib, ['-c', 'user.name=test', '-c', 'user.email=test', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  land(prepare(work({})), dev());
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  assert.ok(existsSync(lib));
+});
+
+test('a detached commit is kept when the folder of its worktree is gone', (t) => {
+  const { repo, row } = setUp(t);
+  gitIn(row.path, ['checkout', '-q', '--detach']);
+  gitIn(row.path, ['commit', '-q', '--allow-empty', '-m', 'detached']);
+  const head = jorch.commitOf(row.path, 'HEAD');
+  rmSync(row.path, { recursive: true });
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev').commits, [head]);
+});
+
+test('a branch with unmerged commits is kept even when its worktree is gone', (t) => {
+  const { repo, git, row, work } = setUp(t);
+  const head = work({ 'a.txt': 'a' });
+  rmSync(row.path, { recursive: true });
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  assert.equal(git('rev-parse', 'S1'), head);
+});
+
+test('a mutation is refused on any checkout the session does not own, before HEAD moves', (t) => {
+  const { repo, git, root, row } = setUp(t);
+  jorch.assertOwned(row);
+  const main = realpathSync(repo);
+  const before = git('rev-parse', 'HEAD', 'main', 'S1', 'dev');
+  const inside = join(row.path, 'folder');
+  mkdirSync(inside);
+  const foreign = [
+    undefined,
+    { ...row, state: 'wanted' },
+    { ...row, state: 'removed' },
+    { ...row, path: main, branch: 'main' },
+    { ...row, path: inside },
+    { ...row, path: realpathSync(root) },
+    { ...row, path: join(root, 'missing') },
+    { ...row, branch: 'S2' },
+  ];
+  for (const one of foreign) assert.throws(() => jorch.assertOwned(one), refused('not-owned'));
+  assert.throws(() => jorch.removeWorktree(repo, { ...row, path: main, branch: 'main' }, 'dev'), refused('not-owned'));
+  gitIn(row.path, ['checkout', '-q', '--detach']);
+  assert.throws(() => jorch.assertOwned(row), refused('not-owned'));
+  assert.equal(git('rev-parse', 'HEAD', 'main', 'S1', 'dev'), before);
+  assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main');
+});
+
+test('the git variables of the caller do not move a command to another repository', (t) => {
+  const { repo, git, row, dev } = setUp(t);
+  const other = makeRepo(t);
+  t.after(() => ['GIT_DIR', 'GIT_WORK_TREE'].forEach((name) => delete process.env[name]));
+  Object.assign(process.env, { GIT_DIR: join(other.repo, '.git'), GIT_WORK_TREE: other.repo });
+  assert.equal(jorch.commitOf(repo, 'dev'), dev());
+  jorch.assertOwned(row);
+  jorch.removeWorktree(repo, row, 'dev');
+  assert.equal(git('branch', '--list', 'S1'), '');
+});
+
+test('in flight: the files and the commits of this branch only', (t) => {
+  const { repo, git, commit, row, work } = setUp(t, { '.gitignore': 'ignored\n', 'old.txt': 'old' });
+  git('branch', 'dirty', commit({ 'other.txt': 'x' }));
+  git('checkout', '-q', 'dirty');
+  git('commit', '-q', '--allow-empty', '-m', 'elsewhere');
+  writeFileSync(join(repo, 'other.txt'), 'changed');
+  writeFileSync(join(row.path, 'ignored'), 'x');
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev'), { files: [], commits: [] });
+  jorch.nothingInFlight(repo, row, 'dev');
+  const head = work({ 'a.txt': 'a' });
+  writeFileSync(join(row.path, 'old.txt'), 'changed');
+  writeFileSync(join(row.path, 'été.txt'), 'x');
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev'), { files: ['old.txt', 'été.txt'], commits: [head] });
+  // Commits made off the branch are work too.
+  gitIn(row.path, ['checkout', '-q', '--detach']);
+  gitIn(row.path, ['commit', '-q', '-a', '-m', 'detached']);
+  assert.equal(jorch.inFlight(repo, row, 'dev').commits.length, 2);
+});
+
+test('the new commit of a submodule is a changed file, whatever a setting says to ignore', (t) => {
+  const { repo, git, row } = setUp(t);
+  const link = (commit) => {
+    gitIn(row.path, ['update-index', '--add', '--cacheinfo', `160000,${commit},lib`]);
+    gitIn(row.path, ['commit', '-q', '-m', 'link']);
+    return jorch.commitOf(row.path, 'HEAD');
+  };
+  const from = link(row.base);
+  const to = link(from);
+  const modules = '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n';
+  writeFileSync(join(repo, '.gitmodules'), `${modules}\tignore = all\n`);
+  assert.deepEqual(jorch.changedFiles(repo, from, to), ['lib']);
+  writeFileSync(join(repo, '.gitmodules'), modules);
+  git('config', 'submodule.lib.ignore', 'all');
+  assert.deepEqual(jorch.changedFiles(repo, from, to), ['lib']);
+});
+
+test('a merge is prepared without moving anything, then landed once', async (t) => {
+  const { git, commit, row, work, dev, prepare, land, seen } = setUp(t);
+  const head = work({ 'a.txt': 'a' });
+  const expected = commit({ 'b.txt': 'b' });
+  const refs = git('for-each-ref');
+  const merge = prepare(head);
+  assert.equal(git('for-each-ref'), refs);
+  assert.equal(git('log', '-1', '--format=%P', merge), `${expected} ${head}`);
+  assert.equal(git('log', '-1', '--format=%(trailers:only,unfold)', merge), 'Jorch-Run: 7\nJorch-Attempt: 3');
+  assert.equal(git('ls-tree', '--name-only', merge), 'a.txt\nb.txt\njorch.json');
+  assert.equal(seen(head, merge), 'absent');
+  assert.equal(seen(head, '1'.repeat(40)), 'absent');
+  land(merge, expected);
+  assert.equal(dev(), merge);
+  assert.equal(seen(head, merge), 'done');
+  assert.throws(() => prepare(head), refused('nothing-to-merge'));
+  assert.equal(jorch.commitOf(row.path, 'HEAD'), head);
+});
+
+test('a conflict names its files', (t) => {
+  const { commit, work, prepare, dev } = setUp(t, { 'é a.txt': '1', 'b.txt': '1', 'c.txt': '1' });
+  const head = work({ 'é a.txt': '2', 'b.txt': '2', 'c.txt': '2' });
+  const expected = commit({ 'é a.txt': '3', 'b.txt': '3' });
+  assert.throws(() => prepare(head), (error) => refused('merge-conflict')(error) && /in: b\.txt, é a\.txt$/.test(error.message));
+  assert.equal(dev(), expected);
+});
+
+test('a head without work, or whose work is already there, gives no merge', async (t) => {
+  const { git, commit, row, work, prepare, seen } = setUp(t);
+  commit({ 'b.txt': 'b' });
+  assert.throws(() => prepare(row.base), refused('nothing-to-merge'));
+  assert.equal(seen(row.base), 'absent');
+  const head = work({ 'a.txt': 'a' });
+  commit({ 'a.txt': 'a' }, 'the same change by hand');
+  assert.throws(() => prepare(head), refused('nothing-to-merge'));
+  git('checkout', '-q', 'dev');
+  git('merge', '-q', '--no-ff', '-m', 'by hand', head);
+  git('checkout', '-q', 'main');
+  assert.throws(() => prepare(head), refused('nothing-to-merge'));
+  assert.equal(seen(head), 'conflict');
+  assert.equal(seen(head, git('commit-tree', '-m', 'recorded', '-p', head, `${head}^{tree}`)), 'conflict');
+});
+
+test('a trunk that moved after the preparation is not overwritten', async (t) => {
+  const { commit, work, prepare, land, dev, seen } = setUp(t);
+  const expected = dev();
+  const head = work({ 'a.txt': 'a' });
+  const merge = prepare(head);
+  const moved = commit({ 'b.txt': 'b' });
+  assert.throws(() => land(merge, expected), refused('trunk-moved'));
+  assert.equal(dev(), moved);
+  assert.equal(seen(head, merge), 'absent');
+  land(prepare(head), moved);
+});
+
+test('a trunk that git cannot move, although it has not moved, is not said to have moved', (t) => {
+  const { repo, work, prepare, land, dev } = setUp(t);
+  const expected = dev();
+  const merge = prepare(work({ 'a.txt': 'a' }));
+  writeFileSync(join(repo, '.git/refs/heads/dev.lock'), '');
+  assert.throws(() => land(merge, expected), (error) => error.code === undefined && /dev\.lock/.test(error.message));
+  assert.equal(dev(), expected);
+});
+
+test('a trunk checked out somewhere is not moved', (t) => {
+  const { git, root, work, prepare, land, dev } = setUp(t);
+  const expected = dev();
+  const merge = prepare(work({ 'a.txt': 'a' }));
+  git('worktree', 'add', '-q', join(root, 'trunk'), 'dev');
+  assert.throws(() => land(merge, expected), refused('trunk-checked-out'));
+  assert.equal(dev(), expected);
+});
+
+for (const [when, answer] of [['before', 'absent'], ['after', 'done']]) {
+  test(`killed just ${when} landing, the recorded commit tells: ${answer}`, async (t) => {
+    const { repo, work, dev, prepare, land, seen } = setUp(t);
+    const expected = dev();
+    const head = work({ 'a.txt': 'a' });
+    const merge = prepare(head);
+    const kill = "process.kill(process.pid, 'SIGKILL');";
+    const act = `land(${JSON.stringify({ repo, trunk: 'dev', commit: merge, expected })});`;
+    const script = `import { land } from ${JSON.stringify(MODULE)}; ${when === 'before' ? kill + act : act + kill}`;
+    const { signal, stderr } = await run(process.execPath, ['--input-type=module', '-e', script]);
+    assert.equal(signal, 'SIGKILL', stderr);
+    assert.equal(seen(head, merge), answer);
+    if (answer === 'absent') land(merge, expected);
+    else assert.throws(() => land(merge, expected), refused('trunk-moved'));
+    assert.equal(dev(), merge);
+  });
+}
+
+test('a commit is checked in a prepared checkout of its own, removed in every case', async (t) => {
+  const { git, commit, at, checkouts } = setUp(t);
+  const old = commit({ 'a.txt': 'old' });
+  commit({ 'a.txt': 'new' });
+  const refs = git('for-each-ref');
+  const list = git('worktree', 'list');
+  let place;
+  const result = await at(old, ['sh', '-c', 'echo ready > prepared'], async ({ path, run: execute }) => {
+    place = path;
+    return [await execute(['cat', 'a.txt', 'prepared']), await execute(['sh', '-c', 'echo no >&2; exit 4'])];
+  });
+  assert.deepEqual(result, [
+    { code: 0, signal: null, stdout: 'oldready\n', stderr: '' },
+    { code: 4, signal: null, stdout: '', stderr: 'no\n' },
+  ]);
+  assert.ok(place.startsWith(checkouts));
+  const gone = () => assert.deepEqual([readdirSync(checkouts), git('worktree', 'list'), git('for-each-ref')], [[], list, refs]);
+  gone();
+  await assert.rejects(at(old, ['true'], () => Promise.reject(new Error('stop'))), /stop/);
+  gone();
+  const missing = await at(old, ['true'], ({ run: execute }) => execute(['no-such-command']));
+  assert.equal(missing.code, null);
+  assert.match(missing.stderr, /ENOENT/);
+});
+
+test('a command that the system refuses to start has a result too', async (t) => {
+  const { at, dev } = setUp(t, { bin: 'a file' });
+  const words = [['./bin/check'], ['true', 'a\0b'], ['true', 'x'.repeat(2 ** 22)]];
+  const results = await at(dev(), ['true'], ({ run: execute }) => Promise.all(words.map(execute)));
+  assert.deepEqual(results.map(({ code }) => code), [null, null, null]);
+  assert.match(results[0].stderr, /ENOTDIR/);
+  await assert.rejects(at(dev(), ['./bin/prepare'], () => {}), refused('prepare-failed'));
+});
+
+test('an output too long to be kept is cut, and can no longer be read as a whole result', async (t) => {
+  const { at, dev } = setUp(t);
+  const text = `<testcase name="${'x'.repeat(4096 - 19)}"/>`; // cut at the end of any block, what is left is well formed
+  assert.equal(text.length, 4096);
+  const script = `const text = '${text}'.repeat(2 ** 9); const end = Date.now() + 100_000;
+    (function more(n) { if (n && Date.now() < end) process.stdout.write(text, () => more(n - 1)); })(40);`;
+  const { code, stdout } = await at(dev(), ['true'], ({ run: execute }) => execute([process.execPath, '-e', script]));
+  assert.equal(code, 0);
+  assert.ok(stdout.length < 2 ** 26 + 2 ** 21);
+  assert.ok(readJunit(stdout) === null); // not `equal`: to show the difference, it would take all the memory of the machine
+  assert.ok(readJunit(text.repeat(9)));
+});
+
+test('a checkout with a read-only folder is removed too', async (t) => {
+  const { at, dev, checkouts } = setUp(t);
+  const prepare = ['sh', '-c', 'mkdir -p a/b && echo x > a/b/c && chmod 500 a/b a && mkdir z && chmod 0 z'];
+  let folders;
+  await at(dev(), prepare, ({ path }) => (folders = ['a', 'a/b', 'z'].map((name) => join(path, name))));
+  // Else a red test would leave them for ever: this runs before the removal of the test folder.
+  stopAtEnd(t, () => folders.forEach((folder) => existsSync(folder) && chmodSync(folder, 0o700)));
+  assert.deepEqual(readdirSync(checkouts), []);
+});
+
+test('a checkout without its owner file is being made by another call: left alone', async (t) => {
+  const { at, dev, checkouts } = setUp(t);
+  mkdirSync(join(checkouts, 'mine', 'tree'), { recursive: true });
+  await at(dev(), ['true'], () => {});
+  assert.deepEqual(readdirSync(join(checkouts, 'mine')), ['tree']);
+});
+
+test('a checkout left without its owner file by a killed call goes after one hour, not before', async (t) => {
+  const { at, dev, checkouts } = setUp(t);
+  const aged = (name, minutes) => {
+    mkdirSync(join(checkouts, name, 'state'), { recursive: true });
+    const then = new Date(Date.now() - minutes * 60_000);
+    utimesSync(join(checkouts, name), then, then);
+  };
+  aged('young', 59);
+  aged('old', 61);
+  await at(dev(), ['true'], () => {});
+  assert.deepEqual(readdirSync(checkouts), ['young']);
+});
+
+test('what a command leaves behind neither blocks its result nor survives it', async (t) => {
+  const { root, at, dev } = setUp(t);
+  const file = join(root, 'pids');
+  const isGone = (pid) => !existsSync(`/proc/${pid}`) || / Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  const start = Date.now(); // the bound below is far from both ends: what the commands take, and what they leave behind lasts
+  const [server, daemon] = await at(dev(), ['true'], async ({ run: execute }) => [
+    await execute(['sh', '-c', `sleep 90 & echo $! >> '${file}'; echo red; exit 3`]),
+    // This one has left the group: it is not ours to kill, and is not waited for.
+    await execute(['sh', '-c', `setsid sh -c 'echo $$ >> "$0"; exec sleep 90' '${file}' & sleep 0.5; echo green`]),
+  ]);
+  const [left, away] = readFileSync(file, 'utf8').split('\n');
+  process.kill(Number(away), 'SIGKILL'); // still there
+  assert.ok(Date.now() - start < 60_000);
+  assert.deepEqual([server.code, server.stdout, daemon.code, daemon.stdout], [3, 'red\n', 0, 'green\n']);
+  assert.ok(isGone(left));
+});
+
+test('a checkout that cannot be prepared has its own answer, and judges nothing', async (t) => {
+  const { dev, at, checkouts } = setUp(t);
+  const never = () => assert.fail('must not run');
+  await assert.rejects(at(dev(), ['sh', '-c', 'echo broken >&2; exit 1'], never), refused('prepare-failed'));
+  await assert.rejects(at(dev(), ['no-such-command'], never), refused('prepare-failed'));
+  assert.deepEqual(readdirSync(checkouts), []);
+});
+
+test('nothing of the caller reaches the commands: a red test is red, the registry is out of reach', async (t) => {
+  const red = "import { test } from 'node:test'; test('red', () => { throw new Error('red'); });";
+  const { at, dev, state } = setUp(t, { 'test/red.test.mjs': red });
+  const mine = { NODE_TEST_CONTEXT: 'child-v8', JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', JORCH_STATE_DIR: state, GIT_DIR: '/' };
+  const before = { ...process.env };
+  t.after(() => {
+    for (const name of Object.keys(mine)) delete process.env[name];
+    Object.assign(process.env, before);
+  });
+  Object.assign(process.env, mine);
+  // `prepare` leaves its environment in a file: it must be as clean as the one of the commands.
+  const [first, second, tested] = await at(dev(), ['sh', '-c', 'env > prepare.env'], async ({ run: execute }) => [
+    await execute(['cat', 'prepare.env']),
+    await execute(['sh', '-c', 'env; ls -A "$JORCH_STATE_DIR"']),
+    await execute([process.execPath, '--test', 'test/red.test.mjs']),
+  ]);
+  for (const { stdout } of [first, second]) {
+    const found = stdout.split('\n').filter((line) => /^(JORCH|GIT|NODE_TEST)_/.test(line));
+    assert.equal(found.length, 1, found.join());
+    assert.match(found[0], /^JORCH_STATE_DIR=.*\/checkouts\/\w+\/state$/);
+  }
+  assert.equal(tested.code, 1, tested.stdout);
+  assert.match(tested.stdout, /fail 1/);
+});
+
+test('the checkout of a live process is left alone, the one of a dead process is removed', async (t) => {
+  const { repo, state, dev, at, git, checkouts } = setUp(t);
+  const asked = JSON.stringify({ repo, dir: state, commit: dev(), prepare: ['true'] });
+  const script = `import { atCommit } from ${JSON.stringify(MODULE)};
+    await atCommit(${asked}, ({ path }) => { console.log(path); return new Promise(() => setInterval(() => {}, 1000)); });`;
+  const other = killAtEnd(t, run(process.execPath, ['--input-type=module', '-e', script]));
+  const ended = other.then(({ stderr }) => assert.fail(`ended too early: ${stderr}`));
+  const printed = new Promise((resolve) => other.child.stdout.once('data', (text) => resolve(text.trim())));
+  const path = await Promise.race([printed, ended]);
+  ended.catch(() => {});
+  await at(dev(), ['true'], () => {});
+  assert.ok(existsSync(join(path, 'jorch.json')));
+  other.child.kill('SIGKILL');
+  await other;
+  assert.ok(existsSync(path));
+  await at(dev(), ['true'], () => {});
+  assert.deepEqual(readdirSync(checkouts), []);
+  assert.equal(git('worktree', 'list').split('\n').length, 2);
+});
+
+// A leader that leaves a member of its group behind, after a moment: it is read while it lives.
+const ORPHANS = 'sleep 30 &\nsleep 0.3';
+
+// A command in a group of its own, left by a call that was killed: its folder names it as `record` gives it. Resolves once the
+// folder has been cleared, to whether something of the group is still there.
+async function leftBehind(t, script, record = (leader) => leader) {
+  const { state, repo } = setUp(t);
+  const child = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  stopAtEnd(t, () => tryOr(() => process.kill(-child.pid, 'SIGKILL'), null));
+  const leader = JSON.parse(identity(child.pid));
+  if (script.endsWith('&\nsleep 0.3')) await new Promise((resolve) => child.on('exit', resolve)); // the leader is gone, not its group
+  const folder = join(state, 'checkouts', 'left');
+  mkdirSync(folder, { recursive: true });
+  const group = JSON.stringify(record(leader));
+  const owner = { process: JSON.stringify({ ...leader, pid: 2 ** 30 }), repo, group };
+  writeFileSync(join(folder, 'owner.json'), JSON.stringify(owner));
+  await jorch.discardLeftovers(state);
+  assert.ok(!existsSync(folder));
+  return tryOr(() => process.kill(-child.pid, 0), false);
+}
+
+test('the group of the command of a killed call is stopped and seen gone, its leader dead or not', async (t) => {
+  assert.equal(await leftBehind(t, 'sleep 30 & sleep 30'), false);
+  assert.equal(await leftBehind(t, ORPHANS), false);
+});
+
+test('the command of a call killed before it could record it is stopped too, and the one of another checkout is not', async (t) => {
+  const { repo, state, dev, checkouts } = setUp(t);
+  const marker = join(state, 'begun');
+  const command = ['sh', '-c', `echo $$ > '${marker}.new'; mv '${marker}.new' '${marker}'; sleep 30 & sleep 30`];
+  // The call dies between the start of its second command, once that one has begun, and its record. The first one is recorded.
+  const script = `import child from 'node:child_process';
+    import { existsSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { spawn } = child;
+    let starts = 0;
+    child.spawn = (...args) => {
+      const started = spawn(...args);
+      if (++starts === 1) return started;
+      const turn = new Int32Array(new SharedArrayBuffer(4));
+      for (let turns = 1000; !existsSync(${JSON.stringify(marker)}) && turns > 0; turns--) Atomics.wait(turn, 0, 0, 10);
+      process.kill(process.pid, 'SIGKILL');
+    };
+    syncBuiltinESMExports();
+    const { atCommit } = await import(${JSON.stringify(MODULE)});
+    const asked = ${JSON.stringify({ repo, dir: state, commit: dev(), prepare: ['sleep', '0.2'] })};
+    await atCommit(asked, ({ run }) => run(${JSON.stringify(command)}));`;
+  const { signal, stderr } = await killAtEnd(t, run(process.execPath, ['--input-type=module', '-e', script]));
+  assert.equal(signal, 'SIGKILL', stderr);
+  const env = { ...process.env, JORCH_STATE_DIR: join(checkouts, 'other', 'state') };
+  const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore', env });
+  const groups = [Number(readFileSync(marker, 'utf8')), other.pid];
+  for (const group of groups) stopAtEnd(t, () => tryOr(() => process.kill(-group, 'SIGKILL'), null));
+  const alive = () => groups.map((group) => tryOr(() => process.kill(-group, 0), false));
+  assert.deepEqual(alive(), [true, true], 'its command outlives the call');
+  await jorch.discardLeftovers(state);
+  assert.deepEqual([alive(), readdirSync(checkouts)], [[false, true], []]);
+});
+
+test('a group of a former boot, or whose living leader is not the recorded one, is left alive', async (t) => {
+  assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, boot_id: 'a former one' })), true);
+  assert.equal(await leftBehind(t, ORPHANS, (leader) => ({ ...leader, boot_id: 'a former one' })), true);
+  assert.equal(await leftBehind(t, 'sleep 30', (leader) => ({ ...leader, starttime: leader.starttime + 1 })), true);
+});
+
+test('a file is added by a commit on the expected trunk, in an index of its own', (t) => {
+  const { repo, git, dev } = setUp(t);
+  const [expected, index] = [dev(), readFileSync(join(repo, '.git', 'index'))];
+  const message = 'Idea: x\n';
+  const commit = jorch.addFile({ repo, expected, path: 'docs/ideas/x.md', text: 'x\r\ny', message });
+  assert.equal(git('diff', '--name-status', expected, commit), 'A\tdocs/ideas/x.md');
+  assert.equal(git('cat-file', 'blob', `${commit}:docs/ideas/x.md`), 'x\r\ny');
+  assert.equal(git('rev-parse', `${commit}^`), expected);
+  assert.equal(git('rev-parse', 'dev'), expected, 'nothing has moved yet');
+  assert.deepEqual(readFileSync(join(repo, '.git', 'index')), index);
+  assert.equal(git('status', '--porcelain'), '');
+});

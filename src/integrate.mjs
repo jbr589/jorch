@@ -1,0 +1,269 @@
+// The work of a run, or the documents of a framing, go to the trunk: merge prepared, tested as it will land, then landed in the
+// transaction that checks the rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
+import { readFileSync, realpathSync } from 'node:fs';
+import { matchesGlob, normalize, relative, resolve } from 'node:path';
+import { INTEGRATION_DELAY, Refusal, git, loadAdapters, readProject, refuse, tryOr } from './config.mjs';
+import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, list, observeMerge,
+  prepareMerge } from './git.mjs';
+import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
+import { wrote } from './lifecycle.mjs';
+import { planAt, revisionOf } from './plan.mjs';
+import { TOOL, notify, ownWork } from './registry.mjs';
+import { screened } from './secrets.mjs';
+
+const { isRules } = await loadAdapters();
+
+const ROUNDS = 3; // how many times it is prepared and tested, when the trunk moves meanwhile
+const FOR_O = ['conflict', 'unknown', 'nothing-to-merge']; // S cannot settle these alone
+
+function checkGo(tx, { session, plan, name, repo, trunk, file, revision }) {
+  const sql = 'SELECT plan.state, revision, session.state AS now FROM plan, session WHERE id = ? AND address = ?';
+  const { state, revision: authorized, now } = tx.get(sql, plan, session);
+  if (state === 'done') refuse('plan-done', `plan ${name} is done: a new change is a new plan`);
+  if (state !== 'running') refuse('no-go', `plan ${name} has no go: it is ${state}`);
+  const same = authorized === revision && revisionOf(repo, trunk, file) === revision;
+  if (!same) refuse('revision-changed', `${file} is no longer on ${trunk} as this run was authorized`);
+  if (now === 'reported') hasReported(session);
+}
+
+const hasReported = (session) =>
+  refuse('reported', `${session} has reported: nothing more is merged before its report is sent back`);
+
+// A framing has no go and no test. It lands documents only, by the list of the expected trunk, and neither the rules that every
+// session reads nor a plan that somebody relies on.
+function checkFraming(tx, { session, repo }, { expected, merge }) {
+  if (tx.get('SELECT state FROM session WHERE address = ?', session).state === 'reported') hasReported(session);
+  const { documents } = readProject(repo, expected);
+  if (!documents) refuse('no-documents', 'jorch.json on the trunk has no documents key: a framing lands nothing');
+  const sql = `SELECT path, name, state FROM plan WHERE repo = ? AND (state IN ('queued', 'running', 'done')
+    OR EXISTS (SELECT 1 FROM run WHERE plan = plan.id AND live = 1))`;
+  const held = new Map(tx.all(sql, repo).map((plan) => [plan.path, plan]));
+  for (const file of changedFiles(repo, expected, merge)) { // both names of a rename are there
+    if (file === 'jorch.json' || isRules(file)) refuse('rules-file', `a framing never lands ${file}: a plan changes it`);
+    const { name, state } = held.get(file) ?? {};
+    const way = 'the human withdraws its go and its run ends first; a done plan is never rewritten';
+    if (name) refuse('plan-held', `${file} is the plan ${name}, which is ${state}: ${way}`);
+    const listed = documents.some((glob) => matchesGlob(file, glob));
+    if (!listed) refuse('not-a-document', `${file} matches no pattern of documents in jorch.json on the trunk`);
+  }
+}
+
+// The words of the human since the report of a framing, or since its closure was answered, send it back to work.
+function goOn(tx, { session }) {
+  const sql = `SELECT session.*, report.at AS since FROM session JOIN report ON report.session = address AND stale = 0
+    WHERE address = ? AND state = 'reported'`;
+  const own = tx.get(sql, session);
+  const closure = "SELECT max(decided_at) AS at FROM gate WHERE session = ? AND type = 'closure'";
+  if (!own || wrote(tx, own, Math.max(own.since, tx.get(closure, session).at)) !== 'human') return;
+  tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session);
+  tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
+}
+
+// The review is the answer of the reviewer, whose last line names the commit it judges.
+function readReview(file, head) {
+  const verdicts = [...tryOr(() => readFileSync(file, 'utf8'), '').matchAll(/^`?(Verdict: .*, commit (\w+))`?\.?\s*$/gm)];
+  if (verdicts.length === 1 && verdicts[0][2] === head) {
+    return { file: resolve(file), verdict: screened(verdicts[0][1], `the verdict of ${file}`) };
+  }
+  return refuse('not-reviewed', `${file} must hold one line "Verdict: <findings>, commit ${head}", of a review of that commit`);
+}
+
+// What others landed since the worktree was made, along the first parents of the trunk: the files that each commit changed, and
+// the words of the criteria of the runs landed there. Always counted from the base: the merge base of git, or the last merge of
+// the run, would forget some of them. The merges of this run are its own work.
+function landedSince(registry, repo, { id, worktree: { base } }, expected) {
+  const rows = registry.all('SELECT run, revision, "merge" FROM integration JOIN run ON run.id = run');
+  const merged = new Map(rows.map((row) => [row.merge, row]));
+  const commits = list(repo, ['rev-list', '--first-parent', `${base}..${expected}`], '\n')
+    .filter((commit) => merged.get(commit)?.run !== id);
+  const runs = commits.flatMap((commit) => merged.get(commit) ?? []);
+  return {
+    changed: commits.flatMap((commit) => changedFiles(repo, `${commit}^`, commit)),
+    words: runs.flatMap(({ revision }) => planAt(repo, revision).criterion),
+  };
+}
+
+// The files to run on the prepared commit: `own`, those of the work alone, and with them those of what landed beside it. A test
+// that the work deletes is not one of them.
+function selectTests(repo, { expected, merge }, { test, notCode }, criterion, landed) {
+  const isIn = (file, globs) => globs.some((glob) => matchesGlob(file, glob));
+  const changed = changedFiles(repo, expected, merge);
+  const named = (words) => words.map(normalize).filter((word) => !/\.\.|\{.*\{|.{999}/s.test(word)); // too long to compare
+  const [mine, theirs] = [named(criterion), named(landed.words)];
+  const present = list(repo, ['ls-tree', '-r', '--name-only', '--full-tree', '-z', merge]);
+  const tests = present.filter((file) => isIn(file, test.match));
+  const own = tests.filter((file) => changed.includes(file) || isIn(file, mine));
+  const code = changed.filter((file) => !isIn(file, [...test.match, ...notCode]));
+  if (code.length && !own.length) refuse('no-tests', `no test changed, none named by the criterion, for ${code.join(', ')}`);
+  const files = tests.filter((file) => own.includes(file) || landed.changed.includes(file) || isIn(file, theirs));
+  return { files, own };
+}
+
+const TAG = /<(?:(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>)?/g; // or a lone <, which no XML allows
+const MARKS = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
+
+// The test cases of a JUnit document, each with its file and what was found in it; null when it cannot be read to its end.
+export function readJunit(text) {
+  const [cases, open] = [[], []];
+  const clean = text.replace(/<!--[^]*?-->|<!\[CDATA\[[^]*?\]\]>|<\?[^]*?\?>/g, '');
+  for (const [, close, tag, attributes, empty] of clean.matchAll(TAG)) {
+    if (!tag || (close && open.pop()?.tag !== tag)) return null;
+    if (close) continue;
+    const node = { tag, file: open.at(-1)?.file };
+    for (const [, key, value] of attributes.matchAll(/([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)) {
+      if (['name', 'file'].includes(key)) node[key] = value.slice(1, -1).replace(/&\w+;/g, (mark) => MARKS[mark] ?? mark);
+    }
+    if (tag === 'testcase') cases.push(node);
+    if (['skipped', 'failure', 'error'].includes(tag)) {
+      const test = open.findLast((one) => one.tag === 'testcase');
+      if (!test) return null; // found outside any test: nobody can say what it is about
+      test[tag] = true;
+    }
+    if (!empty) open.push(node);
+  }
+  return cases.length && !open.length ? cases : null;
+}
+
+// Green, or a refusal. The exit code is not enough: `node --test` is green on a missing file beside another one, and counts a
+// file without any test as one test, named after the file.
+async function runTests(registry, repo, { expected, merge, head }, now) {
+  const { prepare, ...project } = readProject(repo, expected); // of the trunk: the work must not choose what judges it
+  const { criterion } = planAt(repo, now.revision);
+  const landed = landedSince(registry, repo, now, expected);
+  const { files, own } = selectTests(repo, { expected, merge }, project, criterion, landed);
+  // The check has judged these files already, unless something landed beside the branch.
+  const tree = (commit) => git(repo, ['rev-parse', `${commit}^{tree}`]);
+  const merged = tree(merge) !== tree(head) && { criterion: true };
+  if (!files.length && !merged) return { files, ran: 0 };
+  return atCommit({ repo, dir: registry.dir, commit: merge, prepare }, async ({ path, run }) => {
+    if (merged) {
+      const { code, signal, stdout, stderr } = await run(criterion);
+      const end = `(${signal ?? code ?? 'no start'}) ${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
+      if (code !== 0) refuse('tests-red', `the criterion is red once merged ${end}`);
+      if (!files.length) return { files, ran: 0, ...merged };
+    }
+    const { code, signal, stdout, stderr } = await run([...project.test.command, ...files]);
+    const why = `(${signal ?? code}) ${stderr.trim().slice(-500)}`;
+    const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why}`);
+    const red = cases.filter((one) => (one.failure || one.error) && !one.skipped).map((one) => one.name);
+    if (code !== 0 || red.length) refuse('tests-red', `${red.join(', ')} ${why}`);
+    const inTree = (name = '') => relative(realpathSync(path), resolve(realpathSync(path), name));
+    const unseen = files.filter((file) => !cases.some((one) => inTree(one.file) === file));
+    if (unseen.length) refuse('tests-not-run', `the result does not name the file ${unseen.join(', ')}`);
+    const ran = cases.filter((one) => !one.skipped && files.includes(inTree(one.file)) && inTree(one.name) !== inTree(one.file));
+    const judged = own.length ? own : files; // the tests of others never make up for those of the work
+    if (!ran.some((one) => judged.includes(inTree(one.file))) || /<!-- pass 0 -->/.test(stdout)) {
+      refuse('tests-not-run', `no test really ran in ${judged.join(', ')}`);
+    }
+    return { files, ran: ran.length, ...merged };
+  });
+}
+
+// One request under its reservation, from the observation to the landing. True once it has landed the merge itself; false when
+// the merge was already there: the branch may have moved on since.
+async function work(registry, actor, row, now, review) {
+  const { id: run, type, repo, trunk, revision, worktree, head } = now;
+  // `move` comes last: if it refuses, nothing is written; if this process dies right after it, the next call sees the merge.
+  const save = (state, values, move, act = state) =>
+    registry.write(actor, act, (tx, event) => {
+      checkMine(tx, 'integration', row);
+      if (state === 'integrated') finish(tx, 'integration', row);
+      const { expected, merge, evidence } = Object.assign(row, values);
+      [event.object, event.detail] = [actor.session, { expected, merge }];
+      const sql = 'UPDATE integration SET state = ?, expected = ?, "merge" = ?, evidence = ? WHERE id = ?';
+      tx.run(sql, state, expected, merge, evidence, row.id);
+      move?.(tx);
+    });
+  if (!type) await discardLeftovers(registry.dir); // nothing starts beside the command of a killed call
+  const seen = observeMerge({ repo, trunk, base: worktree.base, head: row.head, merge: row.merge });
+  if (seen === 'done') return save('integrated', {}, undefined, 'merge-found') ?? false;
+  if (seen !== 'absent') refuse(seen, `${row.head} of ${actor.session} is on ${trunk} by another commit, or nobody can tell`);
+  if (row.head !== head) refuse('head-moved', `${actor.session} is now at ${head}`);
+  if (!type) {
+    checkGo(registry, now);
+    const checked = registry.get("SELECT checked_commit AS at FROM task WHERE run = ? AND state = 'done'", run)?.at;
+    if (checked !== head) refuse('not-checked', `the task is not checked green at ${head}`);
+  }
+  const { files } = inFlight(repo, worktree, trunk, false);
+  if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
+  const evidence = { review: readReview(review, head) };
+  const expected = commitOf(repo, `refs/heads/${trunk}`);
+  // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
+  const kept = row.expected === expected && commitOf(repo, row.merge);
+  const merge = kept || prepareMerge({ repo, expected, head, run, session: actor.session, attempt: actor.attempt });
+  save('prepared', { expected, merge, evidence: JSON.stringify(evidence) });
+  if (!type) {
+    const tests = await runTests(registry, repo, row, now);
+    save('prepared', { evidence: JSON.stringify({ ...evidence, tests }) }); // now, or a crash at the landing would lose it
+  }
+  save('integrated', {}, (tx) => {
+    if (type) checkFraming(tx, now, row);
+    else checkGo(tx, now);
+    land({ repo, trunk, commit: merge, expected });
+  });
+  return true;
+}
+
+// Ends the reservation of a call that stops, and the request with it: the next one is a new row. But the request stays open
+// when the recorded commit may be on the trunk: only this row says it, and the next call will look.
+function end(registry, row, session, { code, message }) {
+  registry.write(TOOL, 'integration-refused', (tx, event) => {
+    [event.object, event.detail] = [session, { code }];
+    if (!isMine(tx, 'integration', row)) return; // another call goes on with it
+    finish(tx, 'integration', row);
+    const sql = "UPDATE integration SET state = 'refused', evidence = ? WHERE id = ?";
+    if (!['unknown', 'trunk-moved'].includes(code)) tx.run(sql, JSON.stringify({ code, reason: message }), row.id);
+    const told = tx.get("SELECT 1 FROM notice WHERE kind = 'integration-blocked' AND instr(text, ?) = 1 AND handled = 0", message);
+    const next = 'its session cannot settle this: read the trunk, or ask the human, then answer its blocked report';
+    if (FOR_O.includes(code) && !told) notify(tx, 'S0', 'integration-blocked', session, message, next);
+  });
+}
+
+// Returns the row of the merge that holds the head of the session: its range is `expected..merge`. The merge of a run waits for
+// its turn, at each round; a framing, which runs no test, waits for nobody.
+export async function integrate(registry, actor, review) {
+  const last = (tx, where, ...values) =>
+    tx.get(`SELECT * FROM integration WHERE session = ? AND ${where} ORDER BY id DESC`, actor.session, ...values);
+  const open = (tx) => last(tx, "state IN ('requested', 'prepared')");
+  const answered = (tx, head) => (open(tx) ? undefined : last(tx, "state = 'integrated' AND head = ?", head));
+  // The trunk already holds what is asked, by git and the registry: nothing is left to land, so no instruction refuses the asking.
+  // A landing is an act of its own, `integrated`, always checked in the transaction that moves the trunk.
+  const landed = (tx, { repo, trunk, worktree: { base }, head }) => {
+    const row = open(tx);
+    if (!row) return Boolean(answered(tx, head));
+    return Boolean(row.merge) && observeMerge({ repo, trunk, base, head: row.head, merge: row.merge }) === 'done';
+  };
+  const needsNone = () => {
+    const work = ownWork(registry, actor);
+    return Boolean(work.type || answered(registry, headOf(work.worktree)));
+  };
+  for (let round = 1; ; ) {
+    // All is read once the turn has come: the head may have changed while waiting.
+    const { now, row } = await inTurn(registry, 'integration', actor.session, needsNone, (turn) => {
+      const run = ownWork(registry, actor);
+      if (run.type === 'talk') refuse('talk-lands-nothing', 'a talk lands nothing: ask for a framing, which lands documents');
+      if (run.type === 'run') refuse('no-run', `${actor.session} has no live run: reopened, it lands nothing`);
+      const now = { ...run, head: headOf(run.worktree) };
+      const row = registry.write(actor, 'integrate', (tx, event) => {
+        event.object = actor.session;
+        const answer = answered(tx, now.head);
+        if (answer) return answer;
+        if (run.type) goOn(tx, run);
+        else turn(tx);
+        const sql = 'INSERT INTO integration (session, run, head) VALUES (?, ?, ?)';
+        const id = open(tx)?.id ?? tx.run(sql, actor.session, run.id ?? null, now.head).lastInsertRowid;
+        return take(tx, 'integration', id, INTEGRATION_DELAY);
+      }, { landed: landed(registry, now) });
+      return { now, row };
+    });
+    if (row.state === 'integrated') return row;
+    try {
+      if (await work(registry, actor, row, now, review)) return row;
+    } catch (error) {
+      if (error instanceof Refusal) end(registry, row, actor.session, error);
+      const again = error.code === 'head-moved' || (error.code === 'trunk-moved' && round++ < ROUNDS);
+      if (!again) throw error;
+    }
+  }
+}

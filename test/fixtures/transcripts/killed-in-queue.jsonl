@@ -1,0 +1,7 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>b1</task-id>\n<status>killed</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"enqueue","content":"<agent-message from=\"a1\">\nhello\n</agent-message>"}
+{"type":"queue-operation","operation":"enqueue","content":"<cross-session-message from=\"s1\">\nhello\n</cross-session-message>"}

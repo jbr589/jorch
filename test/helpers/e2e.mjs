@@ -1,0 +1,232 @@
+// A project driven from outside: every act is a real `jorch` command, of the human in a terminal or of a session in its harness, and
+// the state is read with `jorch export`. Nothing here writes in the registry. The harness is the fake one.
+import { makeRepo, seed } from './repo.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { cleanEnv } from '../../src/config.mjs';
+import { useFake } from './fake-harness.mjs';
+
+const FAKE = new URL('./fake-harness.mjs', import.meta.url).href;
+
+// `changes`: other values of the header, or `criterion`, `dod`, `more` (text added at the end).
+export function planText(id = 'hello', { criterion = ['true'], dod = ['it says hello'], more = '', ...header } = {}) {
+  const head = { id, status: 'ready', size: 'S', requires: '', acceptance: 'no', publication: 'no', ...header };
+  return `---
+${Object.entries(head).map(([key, value]) => `${key}: ${value}`.trimEnd()).join('\n')}
+---
+## Definition of done
+
+${dod.map((text, index) => `- D${index + 1}: ${text}`).join('\n')}
+
+## Task
+
+- role: implement
+- scope: ["src/**", "test/**"]
+- criterion: ${JSON.stringify(criterion)}
+
+Say hello.
+${more}`;
+}
+export const testFile = (name, body = '') => `import { test } from 'node:test';\ntest('${name}', () => {${body}});\n`;
+export const WORK = { 'src/hello.mjs': "export const hello = 'hello';\n", 'test/hello.test.mjs': testFile('says hello') };
+
+export const ok = (result) => assert.equal(result.code, 0, result.stderr || `ended by ${result.signal}`) ?? result;
+export function refused(result, code, words = /./) {
+  assert.equal(result.code, 3, result.stderr || result.stdout);
+  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
+  assert.match(result.stderr, words);
+}
+
+// The limits here count the turns of this process, not the time: a clock goes on while a machine without memory gives nothing to
+// anybody, and calls late what has not had its turn. 15 s of pauses here, to which each `check` adds its own time.
+export async function until(what, check) {
+  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
+  assert.fail(`never seen: ${what}`);
+}
+
+// Fails instead of waiting for ever, after `seconds` of turns. What is still running then is killed at the end of the test.
+export function ends(promise, what = 'the end of a command', seconds = 30) {
+  let over = false;
+  const late = async () => {
+    for (let turns = seconds * 10; turns > 0 && !over; turns--) await pause(100);
+    if (!over) throw new Error(`never seen: ${what}`);
+  };
+  return Promise.race([promise, late()]).finally(() => (over = true));
+}
+
+// The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
+// `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are gone), `open` (the window is there).
+function withPoints(root) {
+  const file = join(root, 'points.mjs');
+  writeFileSync(file, `import * as fake from ${JSON.stringify(FAKE)};
+export * from ${JSON.stringify(FAKE)};
+const [at, signal] = (process.env.POINT ?? '').split(':');
+const reach = (name) => { if (at === name) process.kill(process.pid, signal); };
+export const stop = async (...args) => { reach('stop'); await fake.stop(...args); reach('stopped'); };
+export const open = (...args) => { const look = fake.open(...args); reach('open'); return look; };
+`);
+  return file;
+}
+
+// A `git` first in PATH, which kills the command that calls it `before` or `after` the git command that holds `words`.
+export function deadlyGit({ root }, words, when) {
+  const bin = join(root, `bin-${when}`);
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  mkdirSync(bin);
+  const act = when === 'before' ? 'kill -9 $PPID; exit 1' : `'${real}' "$@"; kill -9 $PPID; exit 1`;
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${words}"*) ${act};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
+// A test that says it runs, then waits for `free`. It gives up after a while: nothing of it must survive a test that fails.
+export function slowTest({ root }) {
+  const [reached, freed] = ['reached', 'freed'].map((name) => join(root, name));
+  const text = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('slow', async () => {
+  writeFileSync(${JSON.stringify(reached)}, '');
+  for (let turns = 1000; !existsSync(${JSON.stringify(freed)}) && turns > 0; turns--) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+});
+`;
+  return { text, reached: () => until('the tests of the work', () => existsSync(reached)), free: () => writeFileSync(freed, '') };
+}
+
+// A repository with its plans (`files`), the orchestrator S1 started by the human.
+export async function startProject(t, files = { 'p.md': planText() }) {
+  const made = makeRepo(t, files);
+  const { root, repo, git, jorch } = made;
+  const state = join(realpathSync(root), 'state');
+  const fake = useFake(t, made.state);
+  const adapters = withPoints(root);
+
+  // A command of its own process, as somebody: the last argument may be variables (POINT, PATH). It can be killed.
+  const as = (identity) => (...args) => {
+    const more = typeof args.at(-1) === 'object' ? args.pop() : {};
+    const running = jorch(args, { env: { JORCH_ADAPTERS: adapters, ...identity, ...more } });
+    return Object.assign(ends(running, `the end of jorch ${args.join(' ')}`), { child: running.child });
+  };
+  // The orders of a harness, none of which can last for ever.
+  const harness = (address) => {
+    const orders = Object.entries(fake.harness(address));
+    return Object.fromEntries(orders.map(([act, order]) => [act, (...args) => ends(order(...args), `${act} ${args[0]} in ${address}`)]));
+  };
+
+  let texts = 0;
+  const project = {
+    ...{ ...made, commitOnTrunk: made.commit, state, fake, as, harness },
+    H: as({}),
+    O: harness('S1'),
+    S: harness('S2'),
+    path: (address = 'S2') => join(state, 'worktrees', address),
+    out: (name, address = 'S2') => join(state, 'out', address, name),
+    async rows(table = '') {
+      const lines = ok(await jorch(['export'])).stdout.trim().split('\n').map((line) => JSON.parse(line));
+      return table ? lines.filter((row) => row.table === table) : lines;
+    },
+    session: async (address = 'S2') => (await project.rows('session')).find((row) => row.address === address),
+    plan: async (name = 'hello') => (await project.rows('plan')).find((row) => row.name === name),
+    // A file that holds these words, for a command that reads its text from one.
+    text(words) {
+      const file = join(root, `text-${++texts}`);
+      writeFileSync(file, words);
+      return file;
+    },
+    // Everything recorded is that much older: how a delay passes.
+    later: (ms) => seed(project.registry(), (tx) => {
+      tx.run('UPDATE notice SET at = at - ?1, since = since - ?1, marked_at = marked_at - ?1', ms);
+      tx.run('UPDATE session SET turn_at = turn_at - ?1, deaf_since = deaf_since - ?1', ms);
+      tx.run('UPDATE gate SET asked_at = asked_at - ?', ms);
+      tx.run('UPDATE request SET deadline = deadline - ?', ms);
+    }),
+    // The human says `words` to the orchestrator, which asks for their confirmation, and they give it, or lift `lift`.
+    async instruct({ words, scope = 'all', blocks = 'none', lift }) {
+      if (words) await project.O.type(words);
+      const args = lift ? ['--lift', lift] : ['--file', project.text(JSON.stringify({ words, scope, blocks }))];
+      const asked = JSON.parse(ok(await project.O.jorch('instruct', ...args)).stdout);
+      await project.O.answer(asked, lift ? 'Lift it (Recommended)' : 'Confirm it (Recommended)');
+      ok(await project.H('gate', 'list'));
+    },
+    // The question asked by `jorch gate ask`, answered in the window of the session that asked it.
+    async gate(harness, option, ...ask) {
+      await harness.answer(JSON.parse(ok(await harness.jorch('gate', 'ask', ...ask)).stdout), option);
+      ok(await project.H('gate', 'list')); // any command of jorch judges what has been answered
+    },
+    go: (file = 'p.md', option = 'Give the go (Recommended)') => project.gate(project.O, option, 'go', file),
+    async launch(file = 'p.md', name = 'hello') {
+      await project.go(file);
+      return ok(await project.O.jorch('launch', name)).stdout;
+    },
+    write(files, address = 'S2') {
+      for (const [name, text] of Object.entries(files)) {
+        const file = join(project.path(address), name);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      }
+    },
+    inTree: (address, ...args) =>
+      execFileSync('git', ['-C', project.path(address), ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim(),
+    // What the typed agent of the task does. Returns the commit.
+    commit(files, address = 'S2') {
+      project.write(files, address);
+      project.inTree(address, 'add', '-A');
+      project.inTree(address, 'commit', '-q', '-m', 'work');
+      return project.inTree(address, 'rev-parse', 'HEAD');
+    },
+    // The answer of a reviewer on a commit, kept by the session. Returns its file.
+    review(commit, address = 'S2', findings = 'no finding') {
+      const file = project.out('review.md', address);
+      writeFileSync(file, `Verdict: ${findings}, commit ${commit}\n`);
+      return file;
+    },
+    // From the start of the task to a commit checked green and reviewed.
+    async ready(files = WORK, address = 'S2') {
+      const S = harness(address);
+      ok(await S.jorch('task', 'start'));
+      const head = project.commit(files, address);
+      assert.match(ok(await S.jorch('task', 'check')).stdout, new RegExp(`^green: ${head}\n`));
+      project.review(head, address);
+      return head;
+    },
+    integrate: (address = 'S2') => harness(address).jorch('integrate', '--review', project.out('review.md', address)),
+    // A whole and true report of what is merged, but for `changes`; a label changed to undefined is left out.
+    async report(changes = {}, address = 'S2') {
+      const [run] = (await project.rows('run')).filter((row) => row.session === address);
+      const last = (await project.rows('integration')).filter((row) => row.run === run.id && row.state === 'integrated').at(-1);
+      const fields = {
+        ...{ Verdict: 'done', Integration: `${last?.expected}..${last?.merge}`, SHA: last?.head ?? 'n/a', 'Open points': 'none' },
+        ...{ Detail: '\n- D1: test/hello.test.mjs\n- Deviations: none', Frictions: 'none', Review: 'no finding', Tests: '1 passed' },
+        ...changes,
+      };
+      const texts = Object.entries(fields).filter(([, text]) => text !== undefined).map(([label, text]) => `${label}: ${text}\n`);
+      writeFileSync(project.out('report.md', address), texts.join(''));
+      return harness(address).jorch('report', project.out('report.md', address));
+    },
+    // The run of a launched session up to its report, its turn over.
+    async finish(address = 'S2') {
+      await project.ready({ ...WORK, [`src/${address}.mjs`]: '' }, address);
+      ok(await project.integrate(address));
+      ok(await project.report({}, address));
+      await harness(address).endTurn();
+    },
+    merges: () => Number(git('rev-list', '--first-parent', '--merges', '--count', 'dev')),
+    // What git and the processes know of a session: nothing once it is closed, unless its work is kept.
+    left: (address = 'S2') => ({
+      folder: existsSync(project.path(address)),
+      branch: git('branch', '--list', address) !== '',
+      listed: git('worktree', 'list', '--porcelain').includes(`/worktrees/${address}\n`),
+      groups: fake.groups().filter((name) => name.startsWith(`${address}-`)).length,
+    }),
+    heads: () => git('worktree', 'list', '--porcelain'),
+    startedIn: (address) => fake.runs().filter((run) => run.address === address),
+    read: (name, address = 'S2') => readFileSync(join(project.path(address), name), 'utf8'),
+  };
+  ok(await project.H('start', repo, '--permission-mode', 'manual'));
+  return project;
+}
+export const NOTHING = { folder: false, branch: false, listed: false, groups: 0 };
+export const KEPT = { folder: true, branch: true, listed: true, groups: 0 };

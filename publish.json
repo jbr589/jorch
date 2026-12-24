@@ -1,0 +1,27 @@
+{
+  "public": [
+    ".claude/**",
+    ".claude/.claude-plugin/**",
+    ".gitattributes",
+    ".gitignore",
+    ".gitleaks.toml",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "docs/**",
+    "jorch.json",
+    "package-lock.json",
+    "package.json",
+    "publish.json",
+    "scripts/**",
+    "setup.toml",
+    "setup/**",
+    "src/**",
+    "test/**"
+  ],
+  "private": [
+    ".gitlab-ci.yml",
+    "docs/ideas/**",
+    "docs/plans/**"
+  ]
+}

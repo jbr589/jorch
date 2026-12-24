@@ -1,0 +1,7 @@
+# The only file that names a model; agents and commands name a tier. Claude Code takes an alias per tier.
+default_provider = "anthropic"
+
+[tiers.anthropic]
+fast = "haiku"
+standard = "sonnet"
+deep = "opus"

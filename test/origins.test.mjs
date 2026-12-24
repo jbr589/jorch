@@ -1,0 +1,160 @@
+// Who wrote in a session, on synthetic transcripts: same form of rows as the harness, none of its lines.
+import { tempDir } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { callerConversation, fingerprint, humanSaid, whoWrote } from '../src/harness/claude-code.mjs';
+
+const folder = new URL('./fixtures/transcripts/', import.meta.url);
+const file = (name) => fileURLToPath(new URL(`${name}.jsonl`, folder));
+const PROMPT = fingerprint('Follow the plan.'); // every fixture begins with it, signed as typed by the human
+
+// Without any gate answer.
+const EXPECTED = {
+  started: 'machine-only',
+  'human-during-turn': 'human',
+  'machine-during-turn': 'machine-only',
+  'unsigned-during-turn': 'unknown',
+  'machine-prompts': 'machine-only',
+  compacted: 'machine-only',
+  'left-in-queue': 'unknown',
+  'killed-in-queue': 'machine-only', // stopped with a command in the background: the message is never given to the session
+  'quoted-in-queue': 'unknown',
+  'no-content-in-queue': 'unknown',
+  'resumed-with-queue': 'machine-only',
+  'prompt-in-queue': 'machine-only',
+  'taken-back': 'unknown',
+  question: 'human',
+  'question-unanswered': 'machine-only',
+  'question-note-only': 'human',
+  'free-text': 'human',
+  'refusal-with-words': 'human',
+  'refusal-words-elsewhere': 'unknown',
+  'automatic-refusal': 'machine-only',
+  'approval-with-words': 'human',
+  'text-beside-result': 'unknown',
+  interrupted: 'human',
+  'session-ended': 'unknown',
+  'shell-command': 'human',
+  'slash-command': 'unknown',
+  'new-origin': 'unknown',
+  typed: 'human',
+  'same-text-twice': 'human',
+  'broken-line': 'unknown',
+  'broken-then-human': 'human',
+  dated: 'human',
+  'context-answered': 'machine-only', // these four are for the size of a context: test/context.test.mjs
+  'context-compacted': 'machine-only',
+  'context-after-compaction': 'machine-only',
+  'context-cut': 'unknown',
+};
+
+for (const [name, expected] of Object.entries(EXPECTED)) {
+  test(`${name}: ${expected}`, () => assert.equal(whoWrote([file(name)], [PROMPT], []), expected));
+}
+
+test('every fixture is read', () => {
+  assert.deepEqual(readdirSync(folder).sort(), Object.keys(EXPECTED).map((name) => `${name}.jsonl`).sort());
+});
+
+test('the answer that decided a gate is not the human, another answer is', () => {
+  assert.equal(whoWrote([file('question')], [PROMPT], ['toolu_q']), 'machine-only');
+  assert.equal(whoWrote([file('question')], [PROMPT], ['toolu_other']), 'human');
+});
+
+test('a prompt that jorch did not send is the human; one sent twice is recognized twice', () => {
+  assert.equal(whoWrote([file('started')], [], []), 'human');
+  assert.equal(whoWrote([file('same-text-twice')], [PROMPT, PROMPT], []), 'machine-only');
+});
+
+test('every conversation counts, and a missing one is unknown', () => {
+  assert.equal(whoWrote([file('typed'), file('machine-prompts')], [PROMPT, PROMPT], []), 'human');
+  assert.equal(whoWrote([file('machine-prompts'), file('typed')], [PROMPT, PROMPT], []), 'human');
+  assert.equal(whoWrote([file('started'), file('absent')], [PROMPT], []), 'unknown');
+  assert.equal(whoWrote([file('typed'), file('absent')], [PROMPT], []), 'human');
+  assert.equal(whoWrote([], [], []), 'unknown');
+});
+
+// `dated`: the prompt at 10:00, words of the human and a message without content at 10:01, the answer to a gate at 10:02, a message
+// left in the queue at 10:03, the prompt again at 10:04.
+const since = (time, sent = [PROMPT, PROMPT], answers = ['toolu_q']) =>
+  whoWrote([file('dated')], sent, answers, Date.parse(`2000-01-01T${time}Z`));
+
+test('only what was written since the time given counts', () => {
+  assert.equal(since('10:01:00'), 'human');
+  assert.equal(since('10:01:01'), 'unknown');
+  assert.equal(since('10:03:00'), 'unknown');
+  assert.equal(since('10:03:01'), 'machine-only');
+  assert.equal(since('10:02:00', [PROMPT, PROMPT], []), 'human', 'an answer that is not known to have decided a gate');
+  assert.equal(since('10:03:01', [PROMPT]), 'human', 'the first prompt has used the fingerprint');
+});
+
+test('what has no readable time counts, whatever the time given', () => {
+  const late = (name) => whoWrote([file(name)], [PROMPT], [], Date.now());
+  const names = ['started', 'typed', 'left-in-queue', 'broken-line', 'absent'];
+  assert.deepEqual(names.map(late), ['machine-only', 'human', 'unknown', 'unknown', 'unknown']);
+});
+
+const at = (minute) => `2000-01-01T10:0${minute}:00.000Z`;
+const user = (minute, content, rest = { origin: { kind: 'human' } }) =>
+  ({ type: 'user', timestamp: at(minute), message: { role: 'user', content }, ...rest });
+const answer = (minute, value, source = 'user_temporary', question = 'Shall I drop it?') => ({
+  ...user(minute, [{ type: 'tool_result', tool_use_id: 'toolu_q', content: `answered: ${question}` }], {}),
+  toolUseResult: { questions: [{ question, options: [{ label: 'drop it' }] }], answers: { [question]: value }, annotations: {} },
+  permissionDecision: { decision: 'accept', source },
+});
+
+function said(t, rows, words = 'drop it') {
+  const path = join(tempDir(t), 'c.jsonl');
+  writeFileSync(path, rows.map((row) => (typeof row === 'string' ? row : JSON.stringify(row))).join('\n'));
+  return humanSaid([path, '/absent'], [fingerprint('Follow the plan: drop it.')], words);
+}
+
+test('nothing but the words of the human: no machine, no prompt of jorch, no question, no answer of a hook', (t) => {
+  const rows = [
+    user(0, 'Follow the plan: drop it.'), // signed as the human, sent by jorch
+    user(1, 'drop it', { origin: { kind: 'task-notification' } }),
+    user(2, 'drop it', {}),
+    user(3, 'drop it', { isCompactSummary: true, origin: { kind: 'human' } }),
+    { type: 'queue-operation', operation: 'enqueue', timestamp: at(4), content: 'drop it' },
+    answer(5, 'No'),
+    answer(6, 'drop it', 'hook'),
+    answer(7, 'drop it', null),
+    '{ broken "drop it"',
+    { type: 'assistant', timestamp: at(8), message: { content: 'drop it' } },
+  ];
+  assert.equal(said(t, rows), null);
+  assert.equal(said(t, [user(0, 'anything')], ''), null);
+});
+
+test('a question that a hook has answered is the machine writing, not the human', (t) => {
+  const who = (source) => {
+    const path = join(tempDir(t), 'c.jsonl');
+    writeFileSync(path, JSON.stringify(answer(1, 'drop it', source)));
+    return whoWrote([path], [], []);
+  };
+  assert.deepEqual(['hook', 'user_temporary', 'unheard-of'].map(who), ['machine-only', 'human', 'human']);
+});
+
+test('the whole latest entry that holds the words comes back, with its time', (t) => {
+  const time = (minute) => Date.parse(at(minute));
+  assert.deepEqual(said(t, [user(1, 'do not drop it')]), { text: 'do not drop it', at: time(1) });
+  assert.deepEqual(said(t, [user(1, 'drop it'), user(2, 'no, do not drop it'), user(3, 'fine')]).text, 'no, do not drop it');
+  assert.deepEqual(said(t, [user(1, 'drop it'), answer(2, 'yes, drop it')]), { text: 'yes, drop it', at: time(2) });
+  const queued = { type: 'attachment', timestamp: at(3) };
+  queued.attachment = { type: 'queued_command', prompt: 'drop it now', origin: { kind: 'human' } };
+  assert.equal(said(t, [queued]).text, 'drop it now');
+  // The same prompt typed again is the human.
+  assert.equal(said(t, [user(1, 'Follow the plan: drop it.'), user(2, 'Follow the plan: drop it.')]).at, time(2));
+});
+
+test('the conversation of the caller is the one that the harness gives to its commands', (t) => {
+  const former = process.env.CLAUDE_CODE_SESSION_ID;
+  t.after(() => (former === undefined ? delete process.env.CLAUDE_CODE_SESSION_ID : (process.env.CLAUDE_CODE_SESSION_ID = former)));
+  process.env.CLAUDE_CODE_SESSION_ID = 'abc';
+  assert.equal(callerConversation(), 'abc');
+  delete process.env.CLAUDE_CODE_SESSION_ID;
+  assert.equal(callerConversation(), null);
+});

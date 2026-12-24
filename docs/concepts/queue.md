@@ -1,0 +1,34 @@
+# Queue
+
+The queue is the list of plans that have your go and wait to start.
+
+## What it is for
+
+You can approve more work than can run at once. The queue holds it, so that you do not have to remember what to start
+next or watch for a free moment.
+
+There is one queue for all your projects. Each place where work can run is called a **slot**. You choose how many there
+are. A piece of work keeps its slot until its session is closed, even while it waits for your answer. The plans in the queue have a **priority**, an order in
+which they are meant to start. Unless you say otherwise, it is the order in which you gave your go. A plan can also name
+others that must be finished first, and it waits for them.
+
+A plan that waits because every slot is taken is not late. A start that fails because the agent's program is missing,
+for instance during its update, is not counted against your go.
+
+jorch never holds work back because of the hour or of how much you have used. If you want nothing more to start, do not
+give your go.
+
+Some commands are heavy, such as a full test run that uses much of your machine's memory. Only so many of them run at
+the same time, and the others wait.
+
+## Example
+
+A podcast team keeps its website in one project. On Monday you give your go to three [plans](plan.md): a new episode
+page, a search box and a fix for the audio player.
+
+You put the fix first because listeners are complaining. There is room for two pieces of work, so the fix and the
+episode page start. The search box waits in the queue and starts when a slot comes free.
+
+## In the model
+
+[Queue, in the model](../spec/model.md#queue)

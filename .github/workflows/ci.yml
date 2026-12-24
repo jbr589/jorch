@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The Node line that jorch asks for (`engines` of package.json).
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      # GitHub sets CI, and with CI set the content check fails unless it gets the list of private terms, which is not
+      # published. With CI empty it still checks paths, e-mails, private hosts and dates, and says that the private
+      # terms are not checked.
+      - run: npm run check
+        env:
+          CI: ''

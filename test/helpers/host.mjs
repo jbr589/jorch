@@ -1,0 +1,72 @@
+// What the host checks share: an API key pays for their sessions, never the subscription of whoever runs them. The variable
+// gives the path of its file; the key itself is read by the harness alone. Without it, this import fails before any session.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
+import { cleanEnv } from '../../src/config.mjs';
+import { isTrusted } from '../../src/harness/claude-code.mjs';
+
+const NAME = 'HOST_CHECK_KEY_FILE'; // not JORCH_: repo.mjs erases those
+const FILE = process.env[NAME] ?? '';
+try {
+  accessSync(FILE, constants.R_OK);
+  assert.ok(FILE.startsWith('/') && statSync(FILE).size > 0);
+} catch {
+  throw new Error(`${NAME} must give the absolute path of a readable file that holds an API key: it pays for the host checks`);
+}
+
+export const KEY_FILE = FILE; // for the check of `--api-key-file`, which gives the path to jorch and reads nothing
+
+// The settings of the temporary repository. A worktree has them only when they are committed. The variable of the harness for a
+// key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it.
+export const hostSettings = (more = {}) =>
+  JSON.stringify({ model: 'haiku', apiKeyHelper: `cat '${FILE.replaceAll("'", "'\\''")}'`, remoteControlAtStartup: false, ...more });
+
+// Who has paid, by the conversations: `token` is the helper, `login` the subscription. Not documented, so seen at each check.
+export function assertPaid(paths) {
+  const rows = paths.flatMap((path) => readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+  const payers = new Set(rows.filter(({ type }) => type === 'api-request-route').map(({ credential }) => credential));
+  assert.deepEqual([...payers], ['token'], 'the key alone pays for a host check');
+}
+
+const tmux = (server, ...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
+
+// The human answers the trust question, in every window of a tmux server that shows it.
+export async function answerTrust(server) {
+  for (const window of tmux(server, 'list-windows', '-a', '-F', '#{window_id}').split('\n').filter(Boolean)) {
+    const shown = tmux(server, 'capture-pane', '-p', '-t', window);
+    if (!/Yes, I trust/.test(shown)) continue;
+    tmux(server, 'send-keys', '-t', window, /❯.*Yes, I trust/.test(shown) ? 'Enter' : 'Down');
+    await pause(700); // the question ignores keys for a moment after it shows
+  }
+}
+
+// What the refusal `not-trusted` asks of the human: the harness run once in `repo`, by hand, and its question accepted. No model call.
+// A tmux server of its own each time: a window asked of one that is ending is lost, and nobody is told.
+let accepted = 0;
+export async function acceptTrust(repo, ...options) {
+  const server = `jorch-trust-${process.pid}-${++accepted}`;
+  tmux(server, '-f', '/dev/null', 'new-session', '-d', '-c', repo, '--', 'claude', ...options);
+  try {
+    for (const end = Date.now() + 60_000; !isTrusted(repo); await pause(200)) {
+      assert.ok(Date.now() < end, `never trusted: ${repo}\n${tmux(server, 'capture-pane', '-p')}`);
+      await answerTrust(server);
+    }
+  } finally {
+    tmux(server, 'kill-server');
+  }
+}
+
+// The result of `act()`, a command of jorch or its preflight, in a repository that the human has trusted. Every Claude Code of the
+// machine writes the trust in one file, and one may erase what another has just written: when it is no longer there, and only then,
+// the human accepts again and gives the same command again. A refusal while it is there is a defect, and is returned. An erasure
+// after that look, before the harness makes its own, is not seen here. `options`: of the harness, when it is asked.
+export async function trusting(repo, act, ...options) {
+  for (let erased = 0; ; erased++) {
+    const done = await act();
+    if (erased === 5 || !/^refused: not-trusted: /.test(done.stderr) || isTrusted(repo)) return done;
+    console.log(`the trust of ${repo} was erased by another Claude Code: accepted again`);
+    await acceptTrust(repo, ...options);
+  }
+}

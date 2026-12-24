@@ -1,0 +1,6 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"Permission to use this tool has been denied.","is_error":true}]},"toolDenialKind":"rule"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"The session ended before this call's result was recorded.","is_error":true}]},"toolDenialKind":"interrupted"}

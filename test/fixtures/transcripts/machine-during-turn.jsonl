@@ -1,0 +1,10 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","content":"<agent-message from=\"a1\">\nhello\n</agent-message>"}
+{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}
+{"type":"queue-operation","operation":"remove","content":"<agent-message from=\"a1\">\nhello\n</agent-message>"}
+{"type":"queue-operation","operation":"remove","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">\nhello\n</agent-message>","commandMode":"prompt","origin":{"kind":"peer"}}}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>","commandMode":"prompt","origin":{"kind":"task-notification"}}}

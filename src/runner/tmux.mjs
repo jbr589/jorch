@@ -1,0 +1,74 @@
+// The window of a harness, on a tmux server of the registry. Nothing here sends keys: the harness would take them for the human.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { cleanEnv, refuse, tryOr } from '../config.mjs';
+import { groupName } from './scope.mjs';
+
+export const available = () => spawnSync('tmux', ['-V'], { env: cleanEnv() }).status === 0;
+
+const FAILURE = 'failure.txt'; // in the folder of a session, until it is read or the session is started again
+
+// The folder of a session, outside its worktree.
+export function outDir(registry, address) {
+  const dir = join(registry.dir, 'out', address);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+// What the pane runs. The arguments, which hold the prompt, and the environment stay out of the process list and of the length
+// limit of tmux. `env` is the whole environment of the harness: a tmux server keeps the one of whoever started it.
+export function launchFile(registry, session, { cwd, command, env = {} }) {
+  const out = outDir(registry, session.address);
+  const file = join(out, `launch-${session.attempt}.json`);
+  const identity = { JORCH_SESSION: session.address, JORCH_ATTEMPT: String(session.attempt) };
+  Object.assign(identity, { JORCH_STATE_DIR: registry.dir, JORCH_OUT: out });
+  if (process.env.JORCH_ADAPTERS) identity.JORCH_ADAPTERS = resolve(process.env.JORCH_ADAPTERS);
+  for (const old of [file, join(out, FAILURE)]) rmSync(old, { force: true });
+  writeFileSync(file, JSON.stringify({ cwd, command, env: cleanEnv({ ...identity, ...env }) }), { mode: 0o600, flag: 'wx' });
+  return file;
+}
+
+// Said by the window of a start that failed, before it closes: `what` happened, and the last lines that it shows.
+export function leaveFailure({ JORCH_OUT: out }, what) {
+  const { TMUX, TMUX_PANE: pane } = process.env;
+  const read = { env: { ...cleanEnv(), TMUX }, encoding: 'utf8', timeout: 5000 };
+  const seen = (pane && spawnSync('tmux', ['capture-pane', '-p', '-t', pane], read).stdout) || '';
+  const last = seen.split('\n').map((line) => line.trim()).filter(Boolean).slice(-5).join(' | ').slice(-500);
+  writeFileSync(join(out, FAILURE), last ? `${what}: ${last}` : what, { mode: 0o600 });
+}
+
+// Read once, by whoever waits for the start; null when the window has said nothing.
+export function takeFailure(registry, { address }) {
+  const file = join(outDir(registry, address), FAILURE);
+  const found = tryOr(() => readFileSync(file, 'utf8'), null);
+  rmSync(file, { force: true });
+  return found;
+}
+
+// What the human reads in the list of windows: the address, then the plan of a run or the name of the session.
+const windowName = ({ address, name }) => `${address} ${name}`;
+
+// Attaches the terminal of the caller to the window of this session.
+export function show(registry, session) {
+  const tmux = (args, stdio) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), stdio }).status;
+  // A window that version 2a has opened has the name of its group.
+  const found = [windowName(session), groupName(registry, session)]
+    .find((name) => tmux(['select-window', '-t', `=jorch:=${name}`], 'ignore') === 0);
+  const status = found && tmux(['attach-session', '-t', '=jorch'], 'inherit');
+  if (status !== 0) refuse('no-window', `tmux cannot show ${session.address}: run this from a terminal, and see jorch status`);
+}
+
+// Returns the command with which the human looks at the window.
+export function openWindow(registry, session, command) {
+  const server = `jorch-${registry.id}`;
+  // tmux may ask systemd to move a new pane into a scope of its own, after the command has entered ours: the harness would then
+  // live outside its group. A server that does not know where the user manager is cannot; only the window is told.
+  const { XDG_RUNTIME_DIR: bus, ...env } = cleanEnv();
+  const tmux = (...args) => spawnSync('tmux', ['-L', server, '-f', '/dev/null', ...args], { env, encoding: 'utf8', timeout: 5000 });
+  const window = ['-d', '-n', windowName(session), '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
+  let result = tmux('new-window', '-t', '=jorch:', ...window);
+  if (result.status !== 0) result = tmux('new-session', '-s', 'jorch', ...window);
+  if (result.status !== 0) refuse('no-window', `tmux cannot open a window: ${result.stderr || result.error?.message}`);
+  return `tmux -L ${server} attach`;
+}

@@ -1,0 +1,7 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:00:00.000Z"}
+{"type":"user","message":{"role":"user","content":"Look at this"},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:01:00.000Z"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:01:00.000Z"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_q","content":"answered"}]},"toolUseResult":{"questions":[{"question":"Which way?","header":"G1","options":[{"label":"Left"},{"label":"Right"}]}],"answers":{"Which way?":"Left"},"annotations":{}},"timestamp":"2000-01-01T10:02:00.000Z"}
+{"type":"queue-operation","operation":"enqueue","content":"Wait!","timestamp":"2000-01-01T10:03:00.000Z"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:04:00.000Z"}

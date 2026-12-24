@@ -1,0 +1,509 @@
+// What waits for somebody without saying so: the silent session, the one that nothing reaches, and the status that shows both.
+// A delay passes by moving the recorded times back, or as the time given: none is waited for.
+import { makeRepo, seed } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { DELIVERY_DELAY as D, HOOKS, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
+import { dialogWaits } from '../src/harness/claude-code.mjs';
+import { ask } from '../src/gates.mjs';
+import { identity } from '../src/hold.mjs';
+import { acknowledge, evaluate, take } from '../src/pending.mjs';
+import { ack } from '../src/report.mjs';
+import { ok, planText, startProject } from './helpers/e2e.mjs';
+import { useFake } from './helpers/fake-harness.mjs';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' }); // a process that does not run
+
+// `S1` is the orchestrator, `S2` runs a plan, `S3` is a talk; all idle, each with its wait. The process of the test stands for
+// their harnesses and their waits.
+function setUp(t) {
+  const made = makeRepo(t);
+  const fake = useFake(t, made.state);
+  const registry = made.registry();
+  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
+  fixture("INSERT INTO repo VALUES (?, 'dev')", made.repo);
+  const session = `INSERT INTO session (address, name, repo, type, state, attempt, process, listener, turn, turn_at, harness_id,
+    permission_mode) VALUES (?, ?, ?, ?, 'active', 1, ?, ?, 0, ?, ?, 'manual')`;
+  for (const [address, type] of [['S1', 'orchestrator'], ['S2', 'run'], ['S3', 'talk']]) {
+    const talk = `TALK-${address}`;
+    fixture(session, address, type.toUpperCase(), made.repo, type, identity(), identity(), Date.now(), talk);
+    fixture('INSERT INTO transcript VALUES (?, ?, ?)', address, talk, join(made.root, `${talk}.jsonl`));
+  }
+  fixture("INSERT INTO lease (session) VALUES ('S1')");
+  fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'p', 'p.md', 'running')", made.repo);
+  fixture("INSERT INTO run (plan, session, revision, version) VALUES (1, 'S2', 'r', ?)", VERSION);
+
+  const set = (column, value, address = 'S2') => fixture(`UPDATE session SET ${column} = ? WHERE address = ?`, value, address);
+  const one = (address = 'S2') => registry.get('SELECT * FROM session WHERE address = ?', address);
+  const signals = () => registry
+    .all("SELECT recipient, kind, object, handled FROM notice WHERE kind IN ('silent', 'deaf') ORDER BY id")
+    .map((row) => Object.values(row).join(' '));
+  const start = Date.now(); // of a dialog and of what is said around it: how long the test takes between the two does not count
+  const project = {
+    ...{ ...made, fake, registry, fixture, set, one, signals },
+    look: (after = 0) => evaluate(registry, Date.now() + after),
+    ago: (ms) => Date.now() - ms,
+    // The harness shows a permission of `address`, `ms` ago, during a turn that began then.
+    dialog(ms, address = 'S2') {
+      set('turn', 1, address);
+      set('turn_at', start - ms, address);
+      set('dialog', JSON.stringify({ tool: 'Bash', since: start - ms }), address);
+    },
+    said(address, type, ms) {
+      const row = { type, timestamp: new Date(start - ms).toISOString() };
+      appendFileSync(join(made.root, `TALK-${address}.jsonl`), `${JSON.stringify(row)}\n`);
+    },
+    status: async (...words) => {
+      const result = await made.jorch(['status', ...words], { env: fake.env });
+      assert.equal(result.code, 0, result.stderr);
+      return result.stdout;
+    },
+  };
+  return project;
+}
+
+test('a silent session is signalled to the orchestrator at the silence delay, once for each silence', (t) => {
+  const made = setUp(t);
+  made.set('state', 'reported', 'S3');
+  const last = made.ago(S);
+  made.set('turn_at', last);
+  evaluate(made.registry, last + S - 1);
+  assert.deepEqual(made.signals(), []);
+  evaluate(made.registry, last + S);
+  assert.deepEqual(made.signals(), ['S0 silent S2 0']);
+  const { id, text } = made.registry.get("SELECT id, text FROM notice WHERE kind = 'silent'");
+  assert.match(text, /\nNext: ask for its report: jorch request p act --file <text>; then tell the human: jorch show S2$/);
+  acknowledge(made.registry, { session: 'S1', attempt: 1 }, id);
+  made.look(5 * HOUR);
+  assert.deepEqual(made.signals(), ['S0 silent S2 1']);
+  // It speaks again, then not: another silence.
+  made.fixture('UPDATE notice SET at = at - ?', 3 * S);
+  made.set('turn_at', made.ago(S + MIN));
+  made.look();
+  assert.deepEqual(made.signals(), ['S0 silent S2 1', 'S0 silent S2 0']);
+  made.set('turn_at', Date.now() + 1000);
+  made.look();
+  assert.deepEqual(made.signals(), ['S0 silent S2 1', 'S0 silent S2 1'], 'T closes the signal of a silence that is over');
+});
+
+test('not silent: a command an hour ago, a permission that waits, an open gate, an ended turn or the orchestrator', (t) => {
+  const made = setUp(t);
+  made.set('turn', 1);
+  made.set('turn_at', made.ago(HOUR)); // its turn began 3 hours ago
+  made.dialog(8 * HOUR, 'S3');
+  made.said('S3', 'assistant', 9 * HOUR);
+  made.set('turn_at', made.ago(9 * HOUR), 'S1');
+  made.set('listener', null, 'S3');
+  made.look();
+  made.look(D);
+  assert.deepEqual([made.one('S3').deaf_since, made.signals()], [null, []], 'its turn runs as long as its dialog waits');
+  made.set('state', 'reported');
+  made.set('turn_at', made.ago(9 * HOUR));
+  made.fixture("INSERT INTO gate (session, type, target, question, options) VALUES ('S2', 'closure', 'S2', 'q', '[]')");
+  made.look();
+  made.set('state', 'active');
+  made.look();
+  assert.deepEqual(made.signals(), []);
+});
+
+test('a dialog waits until the transcript says otherwise, inputs put in the queue apart', async (t) => {
+  const made = setUp(t);
+  made.dialog(HOUR);
+  made.said('S2', 'assistant', HOUR - 1500);
+  made.said('S2', 'queue-operation', MIN);
+  assert.match(await made.status(), /waits for you, S2: Bash waits for your answer since \S+Z\n[^]*S2 RUN: active, waiting since/);
+  made.said('S2', 'user', MIN); // approved: the call has run
+  made.said('S2', 'queue-operation', MIN); // the last line is not the one that tells
+  const shown = await made.status();
+  assert.ok(!/waits for your answer/.test(shown), shown);
+  assert.match(shown, /S2 RUN: active\n/);
+
+  const file = join(made.root, 'long.jsonl');
+  const at = (ms) => JSON.stringify({ type: 'user', timestamp: new Date(ms).toISOString(), text: 'x'.repeat(200_000) });
+  writeFileSync(file, `${at(1000)}\n${at(9000)}\n`);
+  assert.deepEqual([dialogWaits(file, 1000), dialogWaits(file, 7000), dialogWaits(join(made.root, 'none'), 0)], [false, true, true]);
+});
+
+test('an idle session without a wait is noted when first seen, and signalled after the delivery delay', async (t) => {
+  const made = setUp(t);
+  made.set('turn_at', made.ago(3 * HOUR), 'S3');
+  made.set('state', 'reported', 'S3');
+  // Its wait ends to wake it, and the turn starts a second later: nothing, then or later.
+  made.set('listener', null, 'S3');
+  made.look();
+  assert.ok(made.one('S3').deaf_since);
+  made.set('turn', 1, 'S3');
+  made.set('turn_at', Date.now(), 'S3');
+  made.look(1000);
+  assert.equal(made.one('S3').deaf_since, null);
+  made.look(D);
+  assert.deepEqual(made.signals(), []);
+  // A prompt erases it too: a whole turn may run between two looks.
+  made.set('deaf_since', made.ago(HOUR), 'S3');
+  const payload = { hook_event_name: 'UserPromptSubmit', session_id: 'TALK-S3', transcript_path: join(made.root, 'TALK-S3.jsonl') };
+  const env = { JORCH_SESSION: 'S3', JORCH_ATTEMPT: '1' };
+  assert.equal((await made.jorch(['hook'], { env, input: JSON.stringify(payload) })).code, 0);
+  assert.equal(made.one('S3').deaf_since, null);
+  // Its wait is killed: the delay runs from the moment T sees it.
+  made.set('turn', 0, 'S3');
+  made.set('listener', DEAD, 'S3');
+  made.look();
+  const since = made.one('S3').deaf_since;
+  evaluate(made.registry, since + D - 1000);
+  assert.deepEqual(made.signals(), []);
+  evaluate(made.registry, since + D);
+  assert.deepEqual(made.signals(), ['S0 deaf S3 0']);
+  made.fixture("UPDATE notice SET handled = 1 WHERE kind = 'deaf'");
+  evaluate(made.registry, since + 5 * D);
+  assert.deepEqual(made.signals(), ['S0 deaf S3 1']);
+  // A wait records itself, then dies: another cause.
+  made.set('deaf_since', null, 'S3');
+  made.fixture("UPDATE notice SET at = at - ?", 3 * D);
+  made.look();
+  made.look(D);
+  assert.deepEqual(made.signals(), ['S0 deaf S3 1', 'S0 deaf S3 0']);
+  made.set('process', DEAD, 'S3');
+  made.look(D);
+  made.look(D); // what is over is seen at the next look
+  assert.deepEqual([made.one('S3').deaf_since, made.signals()], [null, ['S0 deaf S3 1', 'S0 deaf S3 1']]);
+});
+
+test('a deaf orchestrator is signalled to the human, and never its own silence', (t) => {
+  const made = setUp(t);
+  made.set('turn_at', made.ago(9 * HOUR), 'S1');
+  made.set('listener', null, 'S1');
+  made.look();
+  made.look(D);
+  assert.deepEqual(made.signals(), ['H deaf S1 0']);
+});
+
+test('the two sessions of a handover are told as dead or deaf from its deadline on; one that is relieved or given up, never', (t) => {
+  // `S2` hands its run over to `S4`. The deadline comes after the delivery delay.
+  const relief = (dead) => {
+    const made = setUp(t);
+    made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, process, listener, turn, turn_at)
+      SELECT 'S4', name, repo, type, 'active', 2, process, listener, 0, turn_at FROM session WHERE address = 'S2'`);
+    made.fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, deadline)
+      VALUES ('S2', 1, 'S4', 'x', ?)`, Date.now() + 3 * D);
+    for (const address of ['S2', 'S4']) made.set(dead ? 'process' : 'listener', dead ? DEAD : null, address);
+    const told = () => made.registry.all("SELECT recipient, kind, object FROM notice WHERE kind IN ('interrupted', 'deaf', 'late')")
+      .map((row) => Object.values(row).join(' '));
+    return { ...made, told };
+  };
+  for (const [dead, kind] of [[true, 'interrupted'], [false, 'deaf']]) {
+    const made = relief(dead);
+    for (const after of [0, D, 3 * D - MIN]) made.look(after);
+    assert.deepEqual(made.told(), [], kind);
+    made.look(3 * D + MIN); // whether or not anybody has given it up
+    assert.deepEqual(made.told(), [`S0 ${kind} S2`, `S0 ${kind} S4`]);
+
+    const other = relief(dead);
+    other.fixture("UPDATE handover SET state = 'given-up'");
+    other.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S4', 'instruction', 'I1', 'x')"); // held back
+    for (const after of [0, D, 9 * D]) other.look(after);
+    assert.ok(other.told().includes(`S0 ${kind} S2`));
+    assert.deepEqual(other.told().filter((line) => line.endsWith(' S4')), [], 'nobody resumes the incoming one');
+  }
+  const made = setUp(t);
+  made.fixture("UPDATE lease SET state = 'relieved'");
+  made.set('state', 'relieved', 'S1');
+  made.set('listener', null, 'S1');
+  for (const after of [0, D, 9 * D]) made.look(after);
+  assert.deepEqual(made.signals(), []);
+});
+
+test('status says that the orchestrator is gone of the one that holds the job only, neither relieved nor to relieve it', async (t) => {
+  const made = setUp(t);
+  const another = (address, state) => made.fixture(`INSERT INTO session
+    (address, name, repo, type, state, attempt, process, permission_mode)
+    SELECT ?, name, repo, type, ?, 2, ?, 'manual' FROM session WHERE address = 'S1'`, address, state, DEAD);
+  const gone = async () => (await made.status()).match(/^waits for you, S\d: the orchestrator is gone/gm) ?? [];
+  another('S4', 'relieved');
+  another('S5', 'active');
+  made.fixture("INSERT INTO lease (session, state) VALUES ('S4', 'relieved')");
+  // Given up, and its group does not stop: it stays there.
+  made.fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, state, deadline)
+    VALUES ('S1', 1, 'S5', 'x', 'given-up', 0)`);
+  made.fake.set({ stuck: 'S5' });
+  assert.deepEqual(await gone(), []);
+  assert.match(await made.status(), /^S5, which relieves nobody any more, cannot be ended: the group of S5 does not stop$/m);
+  made.set('process', DEAD, 'S1');
+  assert.deepEqual(await gone(), ['waits for you, S1: the orchestrator is gone']);
+});
+
+test('status: what waits for the human first, then the sessions and the plans that wait; the same in JSON', async (t) => {
+  const made = setUp(t);
+  made.set('listener', null, 'S3');
+  made.set('process', DEAD, 'S1');
+  made.fixture("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', 'closure', 'S3', 'q', '[]')");
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'gate-waiting', 'G1', 'G1 waits\nNext: look')");
+  made.commit({ 'q.md': planText('q') });
+  const queued = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'q', 'q.md', ?, 'queued')";
+  made.fixture(queued, made.repo, made.git('rev-parse', 'dev:q.md'));
+  const shown = await made.status();
+  const lines = [
+    'waits for you, S3: G1 \\(closure\\) waits for your answer since \\S+Z',
+    'waits for you, G1: notice 1: G1 waits since \\S+Z, addressed to the human, who closes it with jorch ack 1 in a terminal, '
+      + 'unless its cause ends first',
+    'waits for you, S1: the orchestrator is gone: jorch resume S1, or if that fails: jorch start \\S+ --permission-mode manual --replace',
+    'S1 ORCHESTRATOR: active, interrupted',
+    '  context: unknown',
+    'S2 RUN: active',
+    '  context: unknown; plan p: running, 0 of 5 attempts; interactive: unknown',
+    '  in flight: .*',
+    '  closure: .*',
+    'S3 TALK: active, waiting since \\S+Z, no wait',
+    '  context: unknown; interactive: unknown',
+    '  in flight: .*',
+    '  closure: .*',
+    'slots: 1 of 3, held by S2 \\(p\\)',
+    'plan q has its go and waits: jorch launch q',
+  ];
+  assert.match(shown, new RegExp(`^${lines.join('\n')}\n$`));
+  const { human, sessions, plans, problems } = JSON.parse(await made.status('--json'));
+  assert.deepEqual(human.map(({ kind, about }) => `${kind} ${about}`), ['gate S3', 'notice G1', 'orchestrator S1']);
+  assert.partialDeepStrictEqual(sessions, [
+    { address: 'S1', observed: 'interrupted', noWait: false },
+    { address: 'S2', run: { plan: 'p', attempts: 0 }, noWait: false, background: null },
+    { address: 'S3', observed: 'waiting', noWait: true, run: null },
+  ]);
+  assert.deepEqual([plans, problems], [[{ name: 'q', next: 'jorch launch q', waits: null, shares: [] }], []]);
+});
+
+test('status says which sessions a key pays, and only the commands and notices for the human name its file', async (t) => {
+  const made = setUp(t);
+  for (const address of ['S1', 'S3']) made.set('key_file', '/nowhere/the-key', address);
+  const shown = await made.status();
+  assert.match(shown, /^S1 ORCHESTRATOR: active, paid by a key$/m);
+  assert.match(shown, /^S3 TALK: active, paid by a key$/m);
+  assert.match(shown, /^S2 RUN: active$/m);
+  assert.doesNotMatch(shown, /the-key/);
+  const json = await made.status('--json');
+  assert.deepEqual(JSON.parse(json).sessions.map(({ payer }) => payer), ['key', 'claude', 'key']);
+  assert.doesNotMatch(json, /the-key/);
+
+  made.set('process', DEAD, 'S1'); // gone: the command for the human names it
+  const start = "jorch start \\S+ --permission-mode manual --api-key-file '/nowhere/the-key' --replace";
+  const again = `^waits for you, S1: the orchestrator is gone: jorch resume S1, or if that fails: ${start}$`;
+  assert.match(await made.status(), new RegExp(again, 'm'));
+  made.set('state', 'closed', 'S1'); // nobody holds the lease
+  assert.match(await made.status(), new RegExp(`^waits for you, S1: the orchestrator is gone: ${start}$`, 'm'));
+});
+
+test('status gives the size of the context of each session, read at that moment and kept nowhere', async (t) => {
+  const made = setUp(t);
+  const reach = (address, tokens) => {
+    const row = { type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 3, cache_read_input_tokens: tokens - 3 } } };
+    appendFileSync(join(made.root, `TALK-${address}.jsonl`), `${JSON.stringify(row)}\n`);
+  };
+  reach('S1', 212_345);
+  reach('S2', 37_424);
+  const shown = await made.status();
+  assert.match(shown, /^S1 ORCHESTRATOR: active\n {2}context: 212345\nS2 RUN: active\n {2}context: 37424; plan p: .*; interactive: /m);
+  assert.match(shown, /^S3 TALK: active\n {2}context: unknown; interactive: /m);
+  reach('S1', 90_453);
+  const { sessions } = JSON.parse(await made.status('--json'));
+  assert.deepEqual(sessions.map(({ context }) => context), [90_453, 37_424, null]);
+  assert.doesNotMatch(JSON.stringify(made.registry.dump()), /212345|37424|90453/);
+});
+
+test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {
+  const made = setUp(t);
+  made.set('hooks', HOOKS, 'S1');
+  const add = 'INSERT INTO notice (recipient, kind, object, text) VALUES (?, ?, ?, ?)';
+  made.fixture(add, 'H', 'gate-unproven', 'G1', 'no proof\nNext: look');
+  made.fixture(add, 'S0', 'turn-failed', 'S2', 'S2 failed\nNext: tell the human');
+  const ack = (id, env = {}) => made.jorch(['ack', id], { env: { ...made.fake.env, ...env } });
+  const S1 = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const human = 'addressed to the human, who closes it with jorch ack 1 in a terminal';
+  const shown = await made.status();
+  assert.match(shown, new RegExp(`^waits for you, G1: notice 1: no proof since \\S+Z, ${human}$`, 'm'));
+  assert.match(shown, /^waits for you, S2: notice 2: S2 failed since \S+Z, addressed to the orchestrator, who closes it with jorch ack 2, unless its cause/m);
+  assert.equal(JSON.parse(await made.status('--json')).human[0].closes, human);
+
+  const first = (result) => [result.code, result.stderr.split('\n')[0]];
+  assert.deepEqual(first(await ack('1', S1)), [3, `refused: not-yours: notice 1 is ${human}`]);
+  assert.match(first(await ack('2'))[1], /^refused: not-yours: notice 2 is addressed to the orchestrator, /);
+  assert.deepEqual(first(await ack('9', S1)), [3, 'refused: unknown-notice: there is no notice 9']);
+  const open = () => made.registry.all('SELECT id FROM notice WHERE handled = 0 AND id < 3').map(({ id }) => id);
+  assert.deepEqual(open(), [1, 2]);
+  assert.equal((await ack('1')).code, 0);
+  assert.equal((await ack('2', S1)).code, 0);
+  assert.deepEqual(open(), []);
+  assert.match(first(await ack('1', S1))[1], /^refused: not-yours: notice 1 is addressed to the human, and is closed$/);
+});
+
+test('show attaches the window of an open session, and of no other', async (t) => {
+  const made = setUp(t);
+  const show = (address) => made.jorch(['show', address], { env: made.fake.env });
+  assert.equal((await show('S2')).stdout, 'window of S2-1\n');
+  assert.match((await show('S9')).stderr, /^refused: unknown-session: /);
+});
+
+const O = { session: 'S1', attempt: 1 };
+const notices = (made, kind) => made.registry.all('SELECT handled FROM notice WHERE kind = ? ORDER BY id', kind).map((row) => row.handled);
+// A hook or a command of `S2`, as its harness runs it.
+const asRun = (made, args, options = {}) => {
+  made.set('hooks', HOOKS);
+  return made.jorch(args, { env: { ...made.fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' }, ...options });
+};
+async function hook(made, event, more = {}) {
+  const input = { hook_event_name: event, session_id: 'TALK-S2', transcript_path: join(made.root, 'TALK-S2.jsonl'), ...more };
+  assert.equal((await asRun(made, ['hook'], { input: JSON.stringify(input) })).code, 0);
+}
+
+test('a report sent back long after it was filed starts the silence anew', (t) => {
+  const made = setUp(t);
+  made.fixture(`INSERT INTO report (session, version, verdict, fields, detail, precheck, anomalies)
+    VALUES ('S2', 1, 'question', '{}', 'd', 'ANOMALY', '[]')`);
+  made.set('state', 'reported');
+  made.set('turn_at', made.ago(3 * HOUR));
+  ack(made.registry, O, 'S2', 'the answer is 4');
+  made.look();
+  assert.deepEqual(made.signals(), []);
+});
+
+test('a send-back to a session whose end of turn was lost is signalled after its own delay', (t) => {
+  const made = setUp(t);
+  made.fixture(`INSERT INTO report (session, version, verdict, fields, detail, precheck, anomalies)
+    VALUES ('S2', 1, 'question', '{}', 'd', 'ANOMALY', '[]')`);
+  made.set('state', 'reported');
+  made.set('turn', 1);
+  made.set('turn_at', made.ago(3 * HOUR));
+  ack(made.registry, O, 'S2', 'the answer is 4');
+  assert.notEqual(made.registry.get("SELECT since FROM notice WHERE kind = 'sent-back'").since, null);
+});
+
+test('a permission approved after hours, which no hook tells: the turn goes on from now, written once', (t) => {
+  const made = setUp(t);
+  made.set('hooks', HOOKS);
+  made.dialog(8 * HOUR);
+  made.fixture(`INSERT INTO notice (recipient, kind, object, text, marks, marked_at, mark_attempt)
+    VALUES ('S2', 'sent-back', 'S2', 'x', 1, ?, 1)`, made.ago(8 * HOUR));
+  made.set('listener', null);
+  made.said('S2', 'user', 1000);
+  made.look();
+  assert.deepEqual([made.one().dialog, made.signals(), notices(made, 'late')], [null, [], []]);
+  assert.deepEqual(take(made.registry, { session: 'S2', attempt: 1 }), [], 'not given again in the middle of its turn');
+  const events = () => made.registry.get('SELECT count(*) AS n FROM event').n;
+  const before = events();
+  made.look();
+  assert.deepEqual([events(), made.one().deaf_since, made.signals()], [before, null, []]);
+});
+
+test('status says since when a session is silent, and that its turn failed, told once until it works again', async (t) => {
+  const made = setUp(t);
+  made.set('turn_at', made.ago(HOUR), 'S3');
+  const since = new Date(made.one('S3').turn_at).toISOString();
+  assert.ok((await made.status()).includes(`in flight: turn over since ${since},`));
+
+  await hook(made, 'StopFailure', { error: 'overloaded' });
+  await hook(made, 'Interrupt', { reason: 'stop' });
+  assert.deepEqual(notices(made, 'turn-failed'), [0]);
+  const shown = await made.status();
+  assert.match(shown, /^waits for you, S2: notice \d+: a turn of S2 ended on an error \(overloaded\)/m);
+  assert.match(shown, /in flight: turn failed since \S+Z,/);
+  const run = JSON.parse(await made.status('--json')).sessions.find(({ address }) => address === 'S2');
+  assert.deepEqual([run.turn, run.lastSign], ['failed', made.one().turn_at]);
+
+  await hook(made, 'UserPromptSubmit');
+  made.look();
+  assert.deepEqual(notices(made, 'turn-failed'), [1]);
+  await hook(made, 'Interrupt', { reason: 'stop' });
+  assert.deepEqual(notices(made, 'turn-failed'), [1, 0]);
+});
+
+test('an interruption is over once the session has a new attempt, a closure to ask once its gate is asked', (t) => {
+  const made = setUp(t);
+  made.set('process', DEAD);
+  made.look();
+  assert.deepEqual(notices(made, 'interrupted'), [0]);
+  made.set('process', identity());
+  made.set('attempt', 2);
+  made.look();
+  assert.deepEqual(notices(made, 'interrupted'), [1]);
+
+  made.set('state', 'reported');
+  made.set('hooks', HOOKS);
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S2', 'closure-needed', 'S2', 'x')");
+  ask(made.registry, { session: 'S2', attempt: 2 }, 'closure');
+  assert.deepEqual(notices(made, 'closure-needed'), [1]);
+});
+
+test('status names the command that starts an orchestrator when nobody holds the lease', async (t) => {
+  const made = setUp(t);
+  made.set('state', 'closed', 'S1'); // as after a --replace whose harness died
+  const gone = /waits for you, S1: the orchestrator is gone: jorch start \S+ --permission-mode manual --replace\n/g;
+  assert.equal((await made.status()).match(gone)?.length, 1);
+  made.fixture("UPDATE session SET state = 'closed'");
+  assert.equal(await made.status(), 'no session is open\n');
+});
+
+test('a command that is refused is a sign of life, recorded when the former one is old; a wrong usage is none', async (t) => {
+  const made = setUp(t);
+  made.set('turn', 1);
+  const old = made.ago(3 * HOUR);
+  made.set('turn_at', old);
+  assert.equal((await asRun(made, ['integrate'])).code, 2);
+  assert.equal(made.one().turn_at, old);
+  for (const args of [['ack', '99'], ['status']]) {
+    made.set('turn_at', old);
+    await asRun(made, args);
+    assert.ok(made.one().turn_at > old, args[0]);
+    assert.deepEqual(made.signals(), [], 'it does not signal its own session');
+  }
+  const signed = () => made.registry.get("SELECT count(*) AS n FROM event WHERE act = 'sign'").n;
+  const before = signed();
+  await asRun(made, ['gate', 'list']);
+  assert.equal(signed(), before);
+});
+
+test('the first status already shows what is due', async (t) => {
+  const made = setUp(t);
+  made.fixture("INSERT INTO notice (recipient, kind, object, text, since) VALUES ('S0', 'report', 'S2', 'r', ?)", made.ago(HOUR));
+  assert.match(await made.status(), /S1 is late: report S2/);
+});
+
+test('several gates: all shown with their session, the oldest first; one answered or lapsed leaves the others', async (t) => {
+  const made = setUp(t);
+  const gate = "INSERT INTO gate (session, type, target, question, options, asked_at) VALUES (?, 'closure', ?, 'q', '[]', ?)";
+  for (const [address, ago] of [['S1', MIN], ['S2', HOUR], ['S3', 2 * HOUR]]) made.fixture(gate, address, address, made.ago(ago));
+  const shown = async () => JSON.parse(await made.status('--json')).human.filter(({ kind }) => kind === 'gate')
+    .map(({ about }) => about);
+  assert.deepEqual(await shown(), ['S3', 'S2', 'S1']);
+  made.fixture("UPDATE gate SET state = 'decided' WHERE session = 'S2'");
+  assert.deepEqual(await shown(), ['S3', 'S1']);
+  made.set('state', 'closed', 'S3');
+  assert.deepEqual(await shown(), ['S1']);
+});
+
+test('status: the slots, each plan with its command or why it waits and what it shares, whatever cannot be read', async (t) => {
+  const project = await startProject(t, { 'p.md': planText(), 'other.md': planText('other') });
+  await project.launch();
+  await project.go('other.md');
+  const status = async (...words) => ok(await project.H('status', ...words)).stdout;
+  const shared = 'shares files with S2 (hello): src/**, test/**';
+  assert.ok((await status()).endsWith(`slots: 1 of 3, held by S2 (hello)\nplan other has its go and waits: jorch launch other; ${shared}\n`));
+  writeFileSync(join(project.state, 'config.json'), '{"slots": 1}');
+  const full = JSON.parse(await status('--json'));
+  assert.deepEqual(full.slots, { used: 1, total: 1 });
+  assert.deepEqual(full.plans, [{ name: 'other', next: null,
+    waits: { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (hello)' },
+    shares: [{ session: 'S2', plan: 'hello', files: ['src/**', 'test/**'], more: 0 }] }]);
+  writeFileSync(join(project.state, 'config.json'), 'null');
+  assert.match(await status(), /^waits for you, config\.json: \S+config\.json must hold a JSON object\n[^]*\nslots: 1 of unknown/);
+  writeFileSync(join(project.state, 'config.json'), '{"slots": 3}');
+  // Raised: the command is there at once, and the orchestrator is woken.
+  assert.match(await status(), /\nplan other has its go and waits: jorch launch other; /);
+  const main = project.as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
+  assert.match((await main('wait', '--hook', '86400')).stderr, /slot-free \d+\n[^]*Next: jorch launch other\n/);
+  // The repository goes: of the live run, and of the plan that is queued.
+  renameSync(project.repo, `${project.repo}-gone`);
+  const broken = ok(await project.jorch(['status'], { cwd: project.root })).stdout;
+  assert.match(broken, /\nS2 HELLO: active[^]*\n {2}closure: refused: [^\n]+\nslots: 1 of 3[^\n]+\nplan other has its go and waits: [^\n]+\n$/);
+  renameSync(`${project.repo}-gone`, project.repo);
+});

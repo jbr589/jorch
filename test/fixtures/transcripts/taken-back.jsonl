@@ -1,0 +1,7 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","content":"a"}
+{"type":"queue-operation","operation":"enqueue","content":"b"}
+{"type":"queue-operation","operation":"popAll"}

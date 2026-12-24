@@ -1,0 +1,354 @@
+// The one way to start a harness, whether for the orchestrator, a run or a resume, and the end of a start that failed.
+import { mkdirSync, realpathSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { HOLDS_LEASE, PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
+import { planOf, withdrawGo } from './gates.mjs';
+import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
+import { settle } from './handover.mjs';
+import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
+import { obstructed, said } from './instruction.mjs';
+import { giveNotes } from './note.mjs';
+import { findPlan } from './plan.mjs';
+import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
+import { voidRequests } from './request.mjs';
+import { liveRuns, shares, waits } from './slots.mjs';
+
+const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present one and all the former ones
+const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
+const worktreeOf = (tx, { address, repo }) =>
+  tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
+// Who pays for a new session: as for the last orchestrator of any repository, since a key pays for every session. A start that
+// failed changes nothing, unless there was no other; one in progress counts already.
+const PAYER = `SELECT key_file ${HOLDERS} ORDER BY harness_id IS NULL AND lease.state = 'closed', id DESC`;
+// The repository of the last orchestrator, or `repo` when given, and the permission mode that the human gave to its harness.
+export const lastHolder = (tx, repo = null) =>
+  tx.get(`SELECT repo, permission_mode AS mode, (${PAYER}) AS keyFile
+    ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
+    refuse('unknown-repository', 'no orchestrator was ever started on it: jorch start');
+
+// The file of the present conversation of a session, never of one that the human has cleared; undefined when none is known.
+export const transcriptOf = (tx, { address, harness_id: id }) =>
+  tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', address, id)?.path;
+
+// A session row as it is seen now. `dialogWaits`, of the adapter, reads the transcript of a session that has a dialog.
+export function looked(tx, row, dialogWaits) {
+  if (!row?.dialog) return seen(row);
+  return { ...seen(row), awaits: dialogWaits(transcriptOf(tx, row), JSON.parse(row.dialog).since) };
+}
+
+// What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
+// transaction or the registry. A start in progress is none of them.
+export function observedState(tx, session) {
+  if (session.state === 'launched') return holds(session) ? null : 'failed-start';
+  if (!['active', 'reported'].includes(session.state)) return null;
+  // A reservation still there is a start never reported: it alone counts, even if the silent harness lives.
+  const alive = session.holder ? holds(session) : isAlive(session.process);
+  if (!alive) return 'interrupted';
+  const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked'", session.address);
+  return gated || asks(session) ? 'waiting' : null;
+}
+
+// A reservation that only the end of its process frees. While a worktree is made or removed, however long it takes, nobody else
+// may end the session: what git still does there would reach the session once reopened.
+const ENDLESS = 10 ** 14;
+
+// The folder where the harness runs. The worktree of a launch is created here, which may be long: the window then gets the whole
+// delay of a start, unless somebody has taken the session meanwhile.
+function ownFolder(registry, session) {
+  // Before its transfer, the incoming session of a run is in the worktree of the outgoing one, which owns it.
+  const relieved = "SELECT outgoing AS address FROM handover WHERE incoming = ? AND state = 'open'";
+  const row = worktreeOf(registry, { ...session, ...registry.get(relieved, session.address) });
+  const created = row?.state === 'wanted';
+  if (created) { createWorktree(session.repo, row, session.kept); row.state = 'owned'; }
+  try {
+    registry.write(TOOL, 'opening', (tx, event) => {
+      event.object = session.address;
+      checkMine(tx, 'session', session);
+      if (created) tx.run("UPDATE worktree SET state = 'owned' WHERE session = ?", session.address);
+      tx.run('UPDATE session SET deadline = ? WHERE address = ?', Date.now() + START_DELAY, session.address);
+    });
+  } catch (error) {
+    // Whoever released this start may have looked before it was there.
+    if (created) removeWorktree(session.repo, row, row.trunk, session.kept === 'branch');
+    throw error;
+  }
+  if (!row) return session.repo;
+  assertOwned(row);
+  return row.path;
+}
+
+// `condition(tx)` checks in the transaction that this start is allowed, and returns { address, prompt } of a session that
+// has its row. What it refuses is thrown. After it, nothing is: `failure` is null once the harness has reported its start, else
+// the reason, and the caller decides what becomes of the session. `look` is the command that shows the window.
+export async function startHarness(registry, actor, act, condition, target) {
+  const { fingerprint, open, stop, takeFailure } = await loadAdapters();
+  let prompt;
+  await releaseFailed(registry);
+  const session = registry.write(actor, act, (tx, event) => {
+    ({ address: event.object, prompt } = condition(tx));
+    tx.run('UPDATE session SET started_by = ? WHERE address = ?', actor.session ?? actor.name, event.object);
+    const taken = take(tx, 'session', event.object, ENDLESS); // until the folder is there
+    prompt += giveNotes(tx, event.object, PROMPT_NOTES); // the reservation has made it forget what it was told
+    tx.run('INSERT INTO sent_prompt (session, fingerprint) VALUES (?, ?)', event.object, fingerprint(prompt));
+    return taken;
+  }, { target });
+  let look;
+  try {
+    // The role is cleared of its closed holders: whoever replaced one of them may have died before stopping it. Never of a relieved
+    // one, nor of the one that hands over: they go on, and only the human closes them.
+    const closed = `SELECT address ${HOLDERS} WHERE session.state = 'closed'`;
+    const role = session.type === 'orchestrator' ? registry.all(closed).map((row) => row.address) : [];
+    if (session.type === 'orchestrator') await settle(registry); // and of who was to relieve one that this start has replaced
+    for (const address of new Set([session.address, ...role])) await stop(registry, { address, attempt: session.attempt });
+    checkMine(registry, 'session', session);
+    const cwd = ownFolder(registry, session);
+    look = open(registry, session, { cwd, prompt });
+    // From the claim on, the reservation is the one of the window: it falls with it, without waiting for the deadline.
+    for (;;) {
+      const now = sessionOf(registry, session.address);
+      checkMine(registry, 'session', session);
+      if (!now.holder) return { session, look, failure: null };
+      // Its window cannot claim it any more: nobody waits for the deadline.
+      const [, held] = (!now.process && obstructed(registry, { session: session.address }, 'claim')) || [];
+      if (held) {
+        uncount(registry, session.address);
+        refuse('instructed', `${said(held)}: ${session.address} has not started`);
+      }
+      if (!holds(now)) {
+        const why = takeFailure(registry, session);
+        refuse('start-failed', `the harness of ${session.address} has not reported its start${why ? `: ${why}` : ''}`);
+      }
+      await pause(50);
+    }
+  } catch (failure) {
+    return { session, look, failure };
+  }
+}
+
+// Nothing was tried: the go of a run gets its attempt back.
+function uncount(registry, address) {
+  const sql = `UPDATE plan SET attempts = attempts - 1 WHERE state = 'running' AND attempts > 0
+    AND id = (SELECT plan FROM run WHERE session = ? AND live = 1)`;
+  registry.write(TOOL, 'release', (tx, event) => void tx.run(sql, (event.object = address)));
+}
+
+// The last transaction of a release and of an abandon, once the groups are gone. `attempt` is what `takeRights` returned to the
+// caller. False, with nothing changed: somebody else has taken the session since. The go stays as the human has set it meanwhile.
+export function endSession(tx, address, attempt) {
+  const session = sessionOf(tx, address);
+  if (session.attempt !== attempt || session.state === 'closed') return false;
+  // A live run only, asked before the closure ends it: the plan of an ended one may be carried by another session.
+  const live = "SELECT plan.* FROM plan JOIN run ON plan.id = plan WHERE session = ? AND live = 1 AND state = 'running'";
+  const plan = tx.get(live, address);
+  voidRequests(tx, address); // before the closure closes what was sent to it
+  tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
+  // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role. A
+  // closure goes with its target, whoever asked it. The other gates of a relieved session are the role's too, maybe not read yet.
+  const over = `'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked',
+    'handover-failed'`;
+  const gates = `kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE type <> 'go'
+    AND iif(type = 'closure', target, iif(?, NULL, session)) = ?)`;
+  const relieved = Number(session.state === 'relieved');
+  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, relieved, address);
+  if (!plan) return true;
+  if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
+  else withdrawGo(tx, plan, `plan ${plan.name} has used its ${plan.ceiling} attempts`, 0); // no act of the human
+  return true;
+}
+
+// Ends a start that failed. `mine`: the attempt of the caller when the start is its own, whose reservation may still hold.
+// False: there was nothing to release, or another call does it.
+async function release(registry, address, mine) {
+  const attempt = registry.write(TOOL, 'release', (tx, event) => {
+    const session = sessionOf(tx, address);
+    const failed = session.state === 'launched' && (mine ? session.attempt === mine : !holds(session));
+    Object.assign(event, { object: address, detail: { failed } });
+    if (!failed) return null;
+    const own = takeRights(tx, address);
+    // Reserved while it clears: a second release would take a half-removed worktree for one that is to be kept.
+    tx.run('UPDATE session SET holder = ?, deadline = ? WHERE address = ?', identity(), Date.now() + ENDLESS, address);
+    return own;
+  });
+  if (attempt === null) return false;
+  const { stop, takeFailure } = await loadAdapters();
+  await stop(registry, { address, attempt }).catch((error) => {
+    const free = 'UPDATE session SET holder = NULL, deadline = NULL WHERE address = ? AND attempt = ?';
+    registry.write(TOOL, 'release', (tx) => void tx.run(free, address, attempt)); // still shown as failed, and tried again
+    throw error;
+  });
+  takeFailure(registry, { address }); // nobody else reads it
+  const session = sessionOf(registry, address);
+  const row = worktreeOf(registry, session);
+  let left;
+  try {
+    // `removing`: a killed removal left only a part. What a reopening found there stays, all of it or the branch.
+    const gone = row && session.kept !== 'all' && { ...row, state: 'removing' };
+    if (gone) removeWorktree(session.repo, gone, row.trunk, session.kept === 'branch');
+  } catch (error) {
+    // Whatever the reason: a folder that cannot be removed must not block the next launches.
+    left = `${address} has not started, but its worktree ${row.path} is kept: ${error.message}`;
+  }
+  return registry.write(TOOL, 'released', (tx, event) => {
+    event.object = address;
+    if (!endSession(tx, address, attempt)) return false;
+    tx.run('UPDATE worktree SET state = ? WHERE session = ?', left || session.kept === 'all' ? 'owned' : 'removed', address);
+    tx.run('UPDATE gate SET executed = 0 WHERE id = ?', session.gate); // its go, unless taken back meanwhile, serves again
+    const next = 'tell the human, who alone removes this worktree. What failed can be started again';
+    if (left) notify(tx, 'S0', 'worktree-kept', address, left, next);
+    return true;
+  });
+}
+
+// Whatever its type, a start that failed is cleared by the next one, and by `status`. One that cannot be cleared stays as it is
+// and stops no other one: returns why.
+export async function releaseFailed(registry) {
+  const problems = [];
+  for (const row of registry.all("SELECT * FROM session WHERE state = 'launched'").filter((one) => !holds(one))) {
+    await release(registry, row.address).catch((error) => problems.push(`${row.address} cannot be released: ${error.message}`));
+  }
+  return problems;
+}
+
+// A start that leaves nothing when it fails: all of them but a resume.
+export async function startOrRelease(registry, ...start) {
+  const started = await startHarness(registry, ...start);
+  const { session, failure } = started;
+  if (!failure) return started;
+  const released = await release(registry, session.address, session.attempt);
+  // Not released and still ours: the harness has reported at the last moment.
+  if (released || !isMine(registry, 'session', session)) throw failure;
+  return started;
+}
+
+// The orchestrator. `trunk` undefined: the one already known for this repository, else dev.
+// `before`: who paid for a new session until then; undefined at the first start.
+export async function startOrchestrator(registry, actor, { path, trunk: asked, mode, replace, keyFile = null }) {
+  const repo = mainCheckout(path);
+  // Said at once: the start may then fail, or wait long for a question of the harness in its window.
+  (await loadAdapters()).preflight(repo, mode, keyFile, (text) => console.error(`warning: ${text}`));
+  let before;
+  const started = await startOrRelease(registry, actor, 'start', (tx) => {
+    const former = tx.get(`SELECT session.* ${HOLDERS} WHERE ${HOLDS_LEASE}`);
+    if (former && !replace && observedState(tx, former) !== 'failed-start') {
+      const lost = former.key_file && former.key_file !== keyFile;
+      const keep = lost ? `. To keep its payer, add --api-key-file ${shellQuote(former.key_file)}` : '';
+      const gone = observedState(tx, former) === 'interrupted';
+      const back = gone ? `jorch resume ${former.address} brings it back; if that fails, ` : '';
+      refuse('lease-held', `${former.address} is the orchestrator: ${back}--replace closes it and starts another one${keep}`);
+    }
+    before = tx.get(PAYER);
+    if (former) endSession(tx, former.address, takeRights(tx, former.address));
+    const known = tx.get('SELECT trunk FROM repo WHERE path = ?', repo)?.trunk;
+    const trunk = asked ?? known ?? 'dev';
+    if (!commitOf(repo, `refs/heads/${trunk}`)) refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
+    if (known && known !== trunk && liveRuns(tx).length) refuse('run-live', `the trunk stays ${known} during a run`);
+    tx.run('INSERT INTO repo VALUES (?, ?) ON CONFLICT DO UPDATE SET trunk = excluded.trunk', repo, trunk);
+    // The attempt number is the one of the role: it goes up from holder to holder.
+    const { attempt } = tx.get(`SELECT ifnull(max(attempt), 0) AS attempt ${HOLDERS}`);
+    const { address } = newSession(tx, { repo, name: 'MAIN', type: 'orchestrator', mode, attempt, keyFile });
+    tx.run('INSERT INTO lease (session) VALUES (?)', address);
+    const prompt = `You are session ${address} of jorch, named MAIN: the orchestrator of ${repo}, whose trunk is ${trunk}.
+You only read this checkout, you never write in it.
+Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
+    return { address, prompt };
+  });
+  return { ...started, before };
+}
+
+// The row of a new session, and the one of its worktree, to be made from `base`: without it, the session owns none. Who pays is
+// read here, unless the caller says it: another orchestrator may have been started since the caller looked.
+export function newSession(tx, {
+  dir, repo, base, name, type, mode, need = null, gate = null, attempt = 0, keyFile = lastHolder(tx).keyFile,
+}) {
+  const address = newAddress(tx);
+  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate, attempt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  tx.run(sql, address, name, repo, type, mode, keyFile, need, gate, attempt);
+  if (!base) return { address };
+  mkdirSync(join(dir, 'worktrees'), { recursive: true });
+  const path = join(realpathSync(join(dir, 'worktrees')), address); // git lists real paths
+  // Seen absent here, whatever is found there later was made by this start, and a release may remove it.
+  if (observeWorktree({ repo, path, branch: address }) !== 'absent') {
+    refuse('worktree-conflict', `the branch ${address} or the folder ${path} is not of this registry: rename or remove it`);
+  }
+  tx.run('INSERT INTO worktree (session, path, branch, base) VALUES (?, ?, ?, ?)', address, path, address, base);
+  return { address, path };
+}
+
+export const RESUMED = `\
+What ran before is stopped, in the background too; your files are as they were. Look at git status and jorch status.`;
+// What is told to a session without a live run, at its start, `resumed` or `reopened`. The need is quoted: it is data.
+export const ownPrompt = ({ address, type, need }, path, again) => `\
+You are session ${address} of jorch${again ? `, ${again}` : ''}: a ${type} with the human.
+Your worktree is ${path}, on the branch ${basename(path)}: write nowhere else.
+${need ? `The need: ${JSON.stringify(need)}\n` : ''}${again === 'resumed' ? `${RESUMED}\n` : ''}\
+${again === 'reopened' ? 'Your worktree may have been made again: look at git status and jorch status.\n' : ''}\
+${type === 'run' ? 'Your run is over: nothing more is merged. Report a verdict and your open points.\n' : ''}\
+Load the session sheet jorch:${type === 'framing' ? 'frame' : type} with the Skill tool, then follow it.`;
+
+// The go of a need, used once: what it allows to start.
+function useGo(tx, id) {
+  const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0";
+  const { target: need, subject: type } = tx.get(sql, id) ?? refuse('no-go', `G${id} is no unused go of a need: jorch gate list`);
+  tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${id}`);
+  return { type, need, gate: id, name: `${type.toUpperCase()}-G${id}` };
+}
+
+// The repository and the mode of a new session, its start checked. A start that failed is cleared first: it has no say on who pays.
+async function checkStart(registry, wanted, asked) {
+  await releaseFailed(registry);
+  const { repo, mode, keyFile } = lastHolder(registry, wanted);
+  (await loadAdapters()).preflight(repo, asked ?? mode, keyFile);
+  return { repo, mode: asked ?? mode };
+}
+
+// A talk or a framing, which has a worktree and no run: by the human, or by the orchestrator on the go of a need, `gate`.
+export async function startSession(registry, actor, act, { gate, path, mode: asked, ...wanted }) {
+  if (gate) checkOrchestrator(registry, actor);
+  const { repo, mode } = await checkStart(registry, path && mainCheckout(path), asked);
+  return startOrRelease(registry, actor, act, (tx) => {
+    const row = gate ? useGo(tx, gate) : wanted;
+    const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
+    const base = commitOf(repo, `refs/heads/${trunk}`) ?? refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
+    if (row.type === 'framing') checkTrunkFree(repo, trunk); // refused now, not once all the work is done: it could not land
+    if (row.type === 'framing' && !readProject(repo, base).documents) refuse('no-documents', 'jorch.json has no documents');
+    const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode, ...row });
+    return { address, prompt: ownPrompt({ ...row, address }, own) };
+  }, { repo });
+}
+
+export async function launch(registry, actor, name) {
+  checkOrchestrator(registry, actor); // once is enough: replaced after this, its attempt number is old, and `write` refuses it
+  const { id, repo } = findPlan(registry, name);
+  const { mode } = await checkStart(registry, repo);
+  let warnings;
+  const started = await startOrRelease(registry, actor, 'launch', (tx) => {
+    const plan = planOf(tx, id);
+    const own = tx.get('SELECT session.* FROM run JOIN session ON address = session WHERE plan = ? AND live = 1', id);
+    if (own?.state === 'launched') refuse('launch-in-progress', `${own.address} is being started or released: try later`);
+    if (own) refuse('run-live', `plan ${plan.name} has its run already: ${own.address} is not closed`);
+    if (plan.state !== 'queued') refuse('no-go', `plan ${plan.name} waits for no launch: it is ${plan.state}`);
+    const wait = waits(tx, plan, registry.dir, false);
+    // The slots hold the orchestrator back, never the human, who is told.
+    const over = wait && !actor.session && ['no-slot', 'bad-config'].includes(wait.code);
+    if (wait && !over) refuse(wait.code, wait.reason);
+    const same = ({ session, plan: other, files, more }) =>
+      `${session} (${other}) may change the same files: ${files.join(', ')}${more ? ` and ${more} more` : ''}`;
+    warnings = [...(over ? [wait.reason] : []), ...shares(tx, plan).map(same)];
+    const base = commitOf(repo, `refs/heads/${plan.trunk}`);
+    checkTrunkFree(repo, plan.trunk); // refused now rather than once all the work is done
+    readProject(repo, base); // refused now rather than at the first check of the work
+    const { address, path } = newSession(tx, { dir: registry.dir, repo, base, name: plan.name.toUpperCase(), type: 'run', mode });
+    const run = 'INSERT INTO run (plan, session, revision, version) VALUES (?, ?, ?, ?)';
+    tx.run('INSERT INTO task (run) VALUES (?)', tx.run(run, id, address, plan.revision, VERSION).lastInsertRowid);
+    tx.run("UPDATE plan SET state = 'running', attempts = attempts + 1 WHERE id = ?", id);
+    const prompt = `You are session ${address} of jorch. You run the plan ${plan.name} (${plan.path}, revision ${plan.revision}).
+The authorized text is what this prints, and nothing else: git cat-file blob ${plan.revision}
+Your worktree is ${path}, on the branch ${address}, made from the trunk ${plan.trunk}: write nowhere else.
+Load the session sheet jorch:run with the Skill tool, then follow it.`;
+    return { address, prompt };
+  }, { repo, plan: id });
+  return { ...started, warnings };
+}

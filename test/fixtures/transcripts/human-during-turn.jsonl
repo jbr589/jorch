@@ -1,0 +1,7 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"attachment","attachment":{"type":"environment"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}
+{"type":"queue-operation","operation":"enqueue","content":"Take the left one"}
+{"type":"queue-operation","operation":"remove","content":"Take the left one"}
+{"type":"attachment","attachment":{"type":"queued_command","prompt":"Take the left one","commandMode":"prompt","origin":{"kind":"human"}}}

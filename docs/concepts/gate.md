@@ -1,0 +1,73 @@
+# Gate
+
+A gate is a closed question put to you, so that your decision is written down where jorch can find it.
+
+## What it is for
+
+Agents do a lot on their own, but some choices are yours. A **closed question** comes with a short list of answers to
+pick from, with the recommended one first.
+
+The question appears in a **session**, which is one agent working on one job in its own window. You answer in that
+window. The question and your answer go into the **gate log**, the record of everything you have been asked. Later, you
+and the agents can look up what was decided instead of guessing.
+
+## Example
+
+A hiking club has a website where members sign up for walks. A session is adding a limit on the number of places.
+
+It asks you: "What happens when a walk is full?" There are two answers, "Open a waiting list (recommended)" and "Close
+the signup". You pick the waiting list, and the session carries on. A month later someone asks why full walks still
+accept names. The gate log has the question, your answer and the time.
+
+## States
+
+A state says whether a question still needs you.
+
+### `asked`
+
+The question is open and has no answer yet. It is waiting for you.
+
+### `decided`
+
+You have answered. The answer is kept in the gate log, next to what the question was about.
+
+### `lapsed`
+
+The question went out of date before it got an answer. There is nothing left to answer, and it counts neither as a yes
+nor as a no.
+
+## Kinds
+
+The kind says what sort of decision is asked of you.
+
+### `go`
+
+May this piece of work start, in this project and with an agent of this strength? Your yes, given with the expected
+[cost](cost.md) in view, is what people mean by "giving the go", and a later "not now" takes it back: work already under
+way is kept, but does not join the shared code.
+
+### `arbitration`
+
+Which way should it be done, or how far should it reach? You choose between designs, or between what is in and what is
+out.
+
+### `acceptance`
+
+Is the result what you wanted? You try the work of a [plan](plan.md) before it joins the shared code, or look at the
+whole of an [epic](epic.md), a group of plans with one goal.
+
+### `publication`
+
+May something be shown to the outside world, such as a new release of your software or code sent to a public server?
+
+### `closure`
+
+May a session be closed? Your yes is about the last report you read: if the session files a new one, you are asked again.
+
+### `instruction`
+
+Should work in several sessions be restricted or stopped, or allowed again? You confirm the words and how far they reach.
+
+## In the model
+
+[Gate, in the model](../spec/model.md#gate)

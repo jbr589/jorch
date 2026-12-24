@@ -1,0 +1,165 @@
+# Coverage of the failure classes
+
+The [scenarios](spec/scenarios.md) list 18 classes of failure. This version carries the sixteen below. **Full**: the tests show
+the whole expected outcome, for the acts that go through jorch. **Partial**: the rest comes with a later
+[increment](spec/increments.md), or stays out by design. The test suite fails if a test named here is missing, skipped or
+red.
+
+| Class | Failure | Coverage | Tests | Missing |
+| --- | --- | --- | --- | --- |
+| F1 | A session closes while the human still works in it | full | `test/e2e/closure.test.mjs: once the human has written, only their closure gate closes, given on the last report`, `test/e2e/closure.test.mjs: each origin that is not the machine forbids the closure, and ends the agreement given before it`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate` | nothing |
+| F2 | A session resumed by hand is lost for the others | full | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/reopen.test.mjs: a closed run is made again from its merge, and reports and closes like a talk`, `test/e2e/reopen.test.mjs: a reopened run whose plan another session carries changes neither that plan nor its go`, `test/e2e/requests.test.mjs: a reopened run can ask again under its new attempt, and a talk asked to close stays open` | nothing |
+| F3 | A finished session is never closed because it never reported | full | `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled`, `test/e2e/requests.test.mjs: a finished run that never reported is signalled, asked for its report by a request, and reports` | nothing |
+| F4 | The outgoing session of a handover is closed automatically and the human loses their window layout | full | `test/e2e/handover-main.test.mjs: a relieved orchestrator stays open until the human says yes, through another handover, a resume and a replacement`, `test/e2e/handover-run.test.mjs: a run relieved in the middle of its task: the files are as they were, and the new one ends it, merges and reports` | nothing |
+| F5 | A talk closes on a relayed request | full | `test/e2e/closure.test.mjs: a message that asks to close closes nothing, and what the machine writes leaves the closure to the orchestrator`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/requests.test.mjs: a reopened run can ask again under its new attempt, and a talk asked to close stays open` | nothing |
+| F6 | A message or a report never reaches the orchestrator, or a question is missed | full | `test/e2e/delivery.test.mjs: an item is given at work, again 10 minutes after the turn, never a third time, and signalled once`, `test/e2e/delivery.test.mjs: an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness`, `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled`, `test/e2e/requests.test.mjs: a request stays open whatever was delivered, its answer reaches the sender at work, and past its deadline it is signalled`, `test/e2e/requests.test.mjs: the orchestrator dies before answering: the human sees what waits, and the next one finds the report and the open requests` | nothing |
+| F7 | Runs are launched before their prerequisites are done | partial | `test/e2e/parallel.test.mjs: a dead run keeps its slot; a plan waits for its prerequisite, then is named; a changed one waits for the human`, `test/slots.test.mjs: a plan waits until each plan that it requires is done, for the human too` | `requires` is checked at launch only, among the plans of the same repository: orphans and cycles are not looked for, and come with a later increment, as does the check again at the merge once a done plan can be undone. A dependency that no plan writes in `requires` is not seen |
+| F9 | A handover relays a stale queue copied from a note | full | `test/e2e/scenario-c.test.mjs: scenario C: cut before the transfer the job stays, cut after it only the new holder is resumed, and nothing asked is lost`, `test/e2e/handover-main.test.mjs: the orchestrator hands over at its threshold with two runs alive: nothing is lost, and the open question is asked again` | nothing |
+| F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
+| F12 | An instruction relayed by the orchestrator widens the scope of a running framing | full | `test/e2e/authority.test.mjs: a framing that is asked, and told by the human, to change code still lands documents only`, `test/e2e/authority.test.mjs: a launch, a run, its integration, its report and its closure: a text that allows it changes no refusal` | nothing |
+| F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
+| F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. An empty test suite can pass for a test: see Integration below |
+| F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds` | only the checks and the merges that jorch plays take turns. A heavy command that an agent or its sub-agents start by themselves is not counted, and no command can be declared heavy: this comes with the next version |
+| F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota. A session that a quota has stopped cannot hand its job over, since that takes a turn of its own: it is resumed once it can go on |
+| F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
+| F18 | An act moves the HEAD of a checkout that belongs to somebody else | full | `test/e2e/guard.test.mjs: a checkout that the session does not own: every act is refused before any HEAD changes`, `test/e2e/guard.test.mjs: a launch takes neither a branch nor a folder that is already there, nor a trunk that is checked out` | nothing |
+
+F18 is about the acts of jorch. An agent that runs git by itself in a checkout of somebody else is not stopped.
+
+The tests of F4 that CI runs have no panes. That a pane which the human has opened beside the window of a run survives its stop is
+checked on a workstation only, with tmux, by `npm run check:host` (`test/host/handover.test.mjs`).
+
+## Scenarios
+
+One of the adversarial [scenarios](spec/scenarios.md), interrupted or concurrent acts, is followed here as the classes are.
+
+| Scenario | Case | Coverage | Tests | Missing |
+| --- | --- | --- | --- | --- |
+| C | The incoming session starts, then the handover is interrupted just before or just after the transfer | full | `test/e2e/scenario-c.test.mjs: scenario C: cut before the transfer the job stays, cut after it only the new holder is resumed, and nothing asked is lost`, `test/e2e/handover-main.test.mjs: the orchestrator hands over at its threshold with two runs alive: nothing is lost, and the open question is asked again` | nothing |
+
+## Several runs
+
+- **A command started by an agent is not counted.** jorch plays its checks and its merges one at a time. What an agent or its
+  sub-agents run by themselves starts at once, beside these and beside the commands of the other runs: nothing bounds the
+  memory that they take together. The number of slots is what holds it down.
+- **A fixed port.** Where the tests listen on a fixed port, two commands that run them cannot both be green: a command of an
+  agent can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more; a red
+  merge is not. Such a project makes the port free to choose, or keeps one slot.
+- **Red together, seen by the tests that are played only.** A merge is judged by the tests of the work, those that its
+  criterion names, the test files that the trunk has changed since the worktree of the run was made, those that the criteria
+  of the runs landed there name, and by the criterion itself when the merge holds other files than the checked head. What none
+  of these shows lands. A project that wants more names its whole suite in its criteria.
+
+## Known limits
+
+None of these merges work twice. Two of them can lose work: they say so.
+
+**Launch**
+
+- A launcher killed while git creates the worktree: git goes on alone. If it ends after the next launch has cleared the
+  failed start, a folder and a branch stay that jorch no longer knows. Nothing runs there. Remove them by hand, with
+  `git worktree remove <path>`, then `git branch -D <Sn>`. Never so for a session that was reopened: its branch may hold
+  commits that never landed. `jorch reopen` is refused as long as that git fills the folder. If it was killed too, the
+  folder is only a part of the work: `git worktree remove -f -f <path>`, and the reopening makes it again.
+- `jorch` and git killed together while git creates the worktree: git may leave the folder locked, and jorch cannot remove
+  it. The orchestrator is told that it is kept, and `git worktree remove -f -f <path>` removes it.
+
+**Conversation**
+
+- Words typed at the very moment when the harness dies, before it writes them, are lost, and do not stop a closure.
+- A new conversation in the same window is not seen if every one of its hooks is lost. Each hook waits 25 seconds for the
+  registry.
+- If the hook that tells of a turn ended by an error is lost, the orchestrator is only told after two hours that the session
+  stays silent.
+- A permission or a question that still waits may be hidden by what a call made in parallel writes in the conversation: it is
+  then no longer shown as waiting.
+
+**Gates**
+
+An answer to a gate is judged on the source that the conversation gives it, in the row written after the answer. Only a source
+`hook` refuses it, in the terminal as by Remote Control: this was a choice of the human, so that no go is lost for want of a
+proof.
+
+- The answer of a hook would be counted when the conversation cannot say who answered: a Claude Code that writes no source, a
+  conversation file that is gone or unreadable, or one that holds no row of the answer once a turn of the session that asked is
+  over. The same holds for a source that is neither `hook` nor `user_temporary`. `jorch status` then shows the answer as not
+  proven, and the report of the session has to be read. A closure answered after that report is shown in the status only.
+- An answer takes effect once its row is read: at the next command or hook of jorch, or within a second while a `jorch wait`
+  lives. When no row can be found, that is at the end of the turn: until then a command that needs the decision is refused.
+- A closure counted without proof closes nothing when the conversation itself cannot be read: the conversation then reads as
+  newer than every yes, so no yes is enough, as said under **Closure**.
+- An orchestrator that `jorch start` replaces loses an answer that is not judged yet, because it died between the answer and
+  its row, or because its conversation cannot be read before the end of its turn: the gate lapses with it, and the go is asked
+  again. A handover does not lose it: the answer is judged before the transfer.
+
+**Task**
+
+- The criterion is the authorized one, but a script of the repository that it calls is the one of the branch: a run can
+  change it. The review has to see it.
+- A preparation, a criterion or a test run that does not end is killed by jorch: the preparation after 10 minutes, the other
+  two after 15. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
+  cannot be run in this version.
+- A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit, until the
+  next check or merge of a run, of any session: that one first kills the process group of the command, sees it gone and removes
+  the folder. If none comes, the command runs until its session is stopped.
+- A process that leaves the process group of its command on purpose (`setsid`) is not reached this way: it lives on until its
+  session is stopped. One exception: when a call is killed at the very moment it starts a command, every process that its checkout
+  has started is stopped.
+
+**Integration**
+
+- When the work is already on the trunk by another commit, `jorch integrate` answers `conflict` if the commits of the run
+  are there, and `nothing-to-merge` if only their changes are, after a squash or a cherry-pick. The run cannot be done from
+  there: either it adds a commit that brings something new, or the human ends it (`jorch abandon`, or the `closure` gate).
+- An empty test suite is refused only when nothing else ran. Beside any other test file, or in the results of a tool other
+  than the test runner of Node, it is counted as a test that ran. The review has to see it.
+- A trunk moved back by hand after a merge is not noticed: the merge is still said integrated. `jorch close` then refuses,
+  since the commits are missing from the trunk.
+- A test result of more than 64 million characters is cut, and refused as unreadable. A criterion with such an output is
+  judged on its exit code alone.
+- A word of the criterion selects no test if it holds `..` or two `{`, or if it has about 1,000 characters or more.
+
+**Report**
+
+- `jorch ack` accepts the current report, even if the session has filed it after you read the former one. Compare the version
+  that it prints.
+
+**Framing**
+
+- A framing is kept from the rules by their paths only. A file that `CLAUDE.md` imports, or that a link of the trunk reaches
+  from such a path (`CLAUDE.md` itself, or `.claude/skills`, as a link to a folder of `docs/`), is landed like any document
+  when `documents` lists it. The review has to see it.
+- A framing lands without any test. Where a test of the project reads its documents, a framing can turn the trunk red, and only
+  the next run of the whole suite shows it.
+
+**Requests, instructions and texts**
+
+- A request to a run that is still starting is accepted. If that start fails, the request lapses and its sender is told.
+- An instruction that blocks `push` is shown and has to be acknowledged, but jorch does not enforce it: it makes no push.
+- The guard against secrets catches a mistake, not malice. It knows a short list of forms: an unknown or a disguised secret
+  passes. It reads what a command is given to record, not what a hook gives (a free answer in the dialog of a gate, the command
+  of a background task) nor the output of a criterion or of the tests.
+
+- Only a line of a handover note that names an object of jorch together with a word of state is pointed out. A state told in
+  other words passes: it changes no act of jorch, which reads no note to decide, but the new session may believe it.
+
+**Closure**
+
+- Work can be lost here: the files that git ignores in the worktree of a run, a talk or a framing are removed with it,
+  without a word. A worktree
+  nested in an ignored folder, in `.claude/worktrees/` for example, goes that way with its files not committed.
+- A line of a conversation that cannot be read, cut by the death of the harness for example, or a conversation whose file
+  is gone, counts as newer than any agreement: no closure is accepted, and the refusal sends the human to `jorch abandon <Sn>`.
+  A plan that is done stays done, and the worktree is kept.
+- Work can be lost here: a changed file that the session has marked `assume-unchanged` or `skip-worktree` is not seen, and it
+  is removed with the worktree.
+- A removal stopped inside a submodule, once its `.git` is gone, is not finished by jorch. The same holds for a removal that
+  failed after git had forgotten the worktree. Delete the folder by hand, then run `jorch close <Sn>` again.
+- If the remote of a submodule has rewritten its branch, the old commits are on no remote any more: the removal is refused,
+  although nothing of the session would be lost.
+
+**Registry**
+
+- A program that keeps a read of the registry open, such as a database browser, blocks every write. A jorch command then
+  fails after 5 seconds with `database is locked`, and what a hook had to record is lost after 25 seconds. Close that program
+  and run the command again. To look at the registry, use `jorch export`.

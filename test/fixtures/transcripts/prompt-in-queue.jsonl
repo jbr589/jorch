@@ -1,0 +1,4 @@
+{"type":"mode","mode":"normal"}
+{"type":"queue-operation","operation":"enqueue","content":"Follow the plan."}
+{"type":"queue-operation","operation":"dequeue"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
