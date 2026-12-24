@@ -77,6 +77,31 @@ test('every conversation counts, and a missing one is unknown', () => {
   assert.equal(whoWrote([], [], []), 'unknown');
 });
 
+test('a conversation without any input proves nothing, alone or beside others, whatever the time given', (t) => {
+  const dir = tempDir(t);
+  const made = (name, ...rows) => {
+    writeFileSync(join(dir, name), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+    return join(dir, name);
+  };
+  const silent = [made('empty'), made('no-row-that-counts', { type: 'summary', summary: 'x' }, { type: 'assistant', message: {} })];
+  for (const path of silent) {
+    assert.equal(whoWrote([path], [PROMPT], []), 'unknown');
+    assert.equal(whoWrote([file('started'), path], [PROMPT], []), 'unknown');
+    assert.equal(whoWrote([path, file('typed')], [PROMPT], []), 'human');
+    assert.equal(whoWrote([path], [PROMPT], [], Date.now()), 'unknown');
+  }
+});
+
+test('nothing written since a yes, in conversations that hold an input, whoever wrote it: the machine only', (t) => {
+  const late = Date.parse('2001-01-01T00:00:00Z');
+  assert.equal(whoWrote([file('dated')], [PROMPT, PROMPT], ['toolu_q'], late), 'machine-only');
+  assert.equal(whoWrote([file('dated'), file('machine-prompts')], [PROMPT, PROMPT, PROMPT], ['toolu_q'], late), 'machine-only');
+  const cleared = join(tempDir(t), 'cleared'); // twice in a row: nothing else is in the conversation between the two
+  writeFileSync(cleared, JSON.stringify(user(1, '<command-name>/clear</command-name>', {})));
+  assert.equal(whoWrote([file('dated'), cleared], [PROMPT, PROMPT], ['toolu_q'], late), 'machine-only');
+  assert.equal(whoWrote([cleared], [], []), 'unknown');
+});
+
 // `dated`: the prompt at 10:00, words of the human and a message without content at 10:01, the answer to a gate at 10:02, a message
 // left in the queue at 10:03, the prompt again at 10:04.
 const since = (time, sent = [PROMPT, PROMPT], answers = ['toolu_q']) =>

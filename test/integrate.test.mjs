@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { git as gitIn } from '../src/config.mjs';
+import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
 import { ask, answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends } from './helpers/e2e.mjs';
@@ -833,6 +833,53 @@ test('the tests of others never make up for those of the work', async (t) => {
   made.ready({ 'code.js': '2\n', 'test/new.test.mjs': SKIPPED });
   refused(await made.integrate(), 'tests-not-run');
   assert.equal(made.merges(), 0);
+});
+
+const EMPTY = "import { describe } from 'node:test';\ndescribe('nothing', () => {});\n";
+test('an empty suite of the work is no test, whatever ran beside it, in the work or not', async (t) => {
+  const nested = "import { test } from 'node:test';\ntest('parent', async (t) => { await t.test('child', () => {}); });\n";
+  const made = setUp(t);
+  made.commit({ 'test/limit.test.mjs': limit('/./'), 'test/nested.test.mjs': nested });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': EMPTY });
+  refused(await made.integrate(), 'tests-not-run');
+  made.ready({ 'code.js': '2\n', 'test/none.test.mjs': NONE });
+  refused(await made.integrate(), 'tests-not-run');
+  assert.equal(made.merges(), 0);
+  made.ready({ 'code.js': '2\n', 'test/none.test.mjs': null, 'test/mine.test.mjs': nested });
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
+test('the tests of the work are played once, those of others after them, all within the reservation of a merge', async (t) => {
+  // Red in a checkout where it has already run.
+  const once = "import { mkdirSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('once', () => mkdirSync('out'));\n";
+  const made = setUp(t);
+  made.commit({ 'test/void.test.mjs': EMPTY, 'test/skipped.test.mjs': SKIPPED });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': once });
+  const [hurry, delays] = [new URL('./helpers/hurry.mjs', import.meta.url).href, join(made.root, 'delays')];
+  ok(await made.integrate({ NODE_OPTIONS: `--import=${hurry}`, DELAYS: delays, TIMES: '1' }));
+  assert.deepEqual(last(made).evidence.tests.files, ['test/new.test.mjs', 'test/skipped.test.mjs', 'test/void.test.mjs']);
+  const limits = readFileSync(delays, 'utf8').trim().split('\n').map(Number);
+  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000, 15 * 60_000]); // prepared, the criterion, then the tests
+  assert.ok(limits.reduce((sum, limit) => sum + limit) < INTEGRATION_DELAY);
+  // A red one of others refuses as before.
+  made.commit({ 'test/limit.test.mjs': limit('/^2/') });
+  made.ready({ 'code.js': '3\n', 'test/more.test.mjs': GREEN });
+  refused(await made.integrate(), 'tests-red');
+});
+
+test('a tool that fails when all is skipped: such files of others refuse nothing, a real failure does', async (t) => {
+  const script = 'node --test --test-reporter=junit "$@"; case "$*" in test/skipped*) exit 5;; esac';
+  const made = setUp(t, { 'jorch.json': project({ test: { ...PROJECT.test, command: ['sh', '-c', script, 'sh'] } }) });
+  made.commit({ 'test/skipped.test.mjs': SKIPPED });
+  const named = "import { describe, test } from 'node:test';\ndescribe.skip('test/new.test.mjs', () => {});\ntest('real', () => {});\n";
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': named }); // a skipped suite with the name of its file takes nothing away
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.tests.ran, 1);
+  made.commit({ 'test/skipped2.test.mjs': GREEN });
+  made.ready({ 'code.js': '3\n', 'test/more.test.mjs': GREEN });
+  refused(await made.integrate(), 'tests-red');
+  assert.equal(made.merges(), 1);
 });
 
 test('the criterion of a run landed beside names tests that are played too', async (t) => {

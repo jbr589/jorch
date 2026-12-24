@@ -133,15 +133,19 @@ function whoWroteRow(row, rows, sent, gateAnswers) {
 
 // Who wrote in a session since a time in ms: `human`, `machine-only` or `unknown`. `transcripts`: all its files; `sentPrompts`:
 // fingerprints; `gateAnswers`: tool-use ids of the answers that decided a gate. The format is not documented: what is not
-// recognized is unknown, never the machine, and what has no readable time counts.
+// recognized is unknown, never the machine, and what has no readable time counts. A conversation without any input, of whatever
+// time or origin, proves nothing: it may have been emptied.
 export function whoWrote(transcripts, sentPrompts, gateAnswers, since = 0) {
   const sent = [...sentPrompts];
   const seen = new Set(transcripts.length ? [] : ['unknown']);
-  const lines = transcripts.flatMap((path) => tryOr(() => readFileSync(path, 'utf8').split('\n').filter(Boolean), ['?']));
-  const rows = lines.map((line) => tryOr(() => Object(JSON.parse(line)), { type: 'user' })); // without a message: unknown
-  for (const row of rows) {
-    const who = tryOr(() => whoWroteRow(row, rows, sent, gateAnswers), 'unknown');
-    if (!(Date.parse(row.timestamp) < since)) seen.add(who);
+  const lines = (path) => tryOr(() => readFileSync(path, 'utf8').split('\n').filter(Boolean), ['?']);
+  const read = (line) => tryOr(() => Object(JSON.parse(line)), { type: 'user' }); // without a message: unknown
+  const files = transcripts.map((path) => lines(path).map(read));
+  const rows = files.flat();
+  for (const file of files) {
+    const all = file.map((row) => [row, tryOr(() => whoWroteRow(row, rows, sent, gateAnswers), 'unknown')]);
+    for (const [row, who] of all) if (!(Date.parse(row.timestamp) < since)) seen.add(who);
+    if (!all.some(([, who]) => who)) seen.add('unknown');
   }
   return seen.has('human') ? 'human' : seen.has('unknown') ? 'unknown' : 'machine-only';
 }

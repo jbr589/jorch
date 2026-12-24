@@ -50,8 +50,8 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 // How long a reservation holds when its process lives but gives no result, in milliseconds.
 export const START_DELAY = 2 * 60_000;
 export const MISSING_DELAY = 10_000; // for a harness whose command is missing, as during its update
-export const CHECK_DELAY = 45 * 60_000; // the preparation and two tries of the criterion, at their longest
-export const INTEGRATION_DELAY = 60 * 60_000;
+export const CHECK_DELAY = 55 * 60_000; // two tries, each a preparation then the criterion, at their longest
+export const INTEGRATION_DELAY = 60 * 60_000; // a preparation, the criterion and the two commands of the tests, at their longest
 
 // The most bytes of notes that a start prompt holds. It is one argument of the harness command, and Linux refuses one of 128 KB
 // or more: the rest of the prompt keeps the other half. A note is never edited: above this, its plan could never start again.

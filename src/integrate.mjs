@@ -144,20 +144,28 @@ async function runTests(registry, repo, { expected, merge, head }, now) {
       if (code !== 0) refuse('tests-red', `the criterion is red once merged ${end}`);
       if (!files.length) return { files, ran: 0, ...merged };
     }
-    const { code, signal, stdout, stderr } = await run([...project.test.command, ...files]);
-    const why = `(${signal ?? code}) ${stderr.trim().slice(-500)}`;
-    const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why}`);
-    const red = cases.filter((one) => (one.failure || one.error) && !one.skipped).map((one) => one.name);
-    if (code !== 0 || red.length) refuse('tests-red', `${red.join(', ')} ${why}`);
     const inTree = (name = '') => relative(realpathSync(path), resolve(realpathSync(path), name));
-    const unseen = files.filter((file) => !cases.some((one) => inTree(one.file) === file));
-    if (unseen.length) refuse('tests-not-run', `the result does not name the file ${unseen.join(', ')}`);
-    const ran = cases.filter((one) => !one.skipped && files.includes(inTree(one.file)) && inTree(one.name) !== inTree(one.file));
-    const judged = own.length ? own : files; // the tests of others never make up for those of the work
-    if (!ran.some((one) => judged.includes(inTree(one.file))) || /<!-- pass 0 -->/.test(stdout)) {
-      refuse('tests-not-run', `no test really ran in ${judged.join(', ')}`);
+    // Those of the work alone, then those of others, which never make up for them: Node gives an empty suite as a test case, and
+    // tells it only by the count of what passed, one for the whole command, where a file without any test is one more.
+    const groups = [own, files.filter((file) => !own.includes(file))].filter((group) => group.length);
+    let ran = 0;
+    for (const group of groups) {
+      const { code, signal, stdout, stderr } = await run([...project.test.command, ...group]);
+      const why = `(${signal ?? code}) ${stderr.trim().slice(-500)}`;
+      const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why}`);
+      const red = cases.filter((one) => (one.failure || one.error) && !one.skipped).map((one) => one.name);
+      // Some tools fail when all is skipped: alone in the second command, such files of others say nothing of this merge.
+      const idle = group !== groups[0] && !signal && cases.every((one) => one.skipped);
+      if ((code !== 0 && !idle) || red.length) refuse('tests-red', `${red.join(', ')} ${why}`);
+      const unseen = group.filter((file) => !cases.some((one) => inTree(one.file) === file));
+      if (unseen.length) refuse('tests-not-run', `the result does not name the file ${unseen.join(', ')}`);
+      const isFile = (one) => inTree(one.name) === inTree(one.file);
+      const real = cases.filter((one) => !one.skipped && group.includes(inTree(one.file)) && !isFile(one)).length;
+      const passed = (/[^]*<!-- pass (\d+) -->/.exec(stdout)?.[1] ?? Infinity) - cases.filter((one) => !one.skipped && isFile(one)).length;
+      if (group === groups[0] && Math.min(real, passed) < 1) refuse('tests-not-run', `no test really ran in ${group.join(', ')}`);
+      ran += Math.max(0, Math.min(real, passed));
     }
-    return { files, ran: ran.length, ...merged };
+    return { files, ran, ...merged };
   });
 }
 

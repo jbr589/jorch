@@ -644,6 +644,31 @@ test('the human withdraws the go of a need by its number; a session cannot, and 
   assert.equal(withdraw(registry, HUMAN, 'G2'), 'G2 is withdrawn. S4 runs on it and is not stopped: jorch abandon S4');
 });
 
+test('a plan named like a question: the word alone withdraws neither, and the refusal says how to write each', async (t) => {
+  const made = setUp(t, plan('Say hello.', 'G1'));
+  const { registry, gate, jorch, fixture, plan: row } = made;
+  fixture("INSERT INTO repo VALUES ('/other', 'dev')"); // its plan has the same name, and comes first in the registry
+  fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES ('/other', 'G1', 'other.md', 'r', 'queued')");
+  answer(registry, MAIN, reply(need(registry, MAIN), 0)); // G1, the go of a need
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
+  const states = () => [gate(1).decision, ...registry.all('SELECT state FROM plan ORDER BY id').map(({ state }) => state)];
+  const { code, stderr } = await jorch(['gate', 'withdraw', 'G1']);
+  assert.deepEqual([code, states()], [3, ['go', 'queued', 'queued']]);
+  assert.match(stderr, /^refused: ambiguous-name: .*jorch gate withdraw G1 --plan.*jorch gate withdraw G1 --gate/m);
+  assert.equal((await jorch(['gate', 'withdraw', 'G1', '--plan'])).code, 0);
+  assert.deepEqual(states(), ['go', 'queued', 'no go'], 'the plan of the repository of the orchestrator');
+  assert.throws(() => withdraw(registry, HUMAN, 'G1'), refused('ambiguous-name'), 'nothing left to withdraw of the plan');
+  assert.equal((await jorch(['gate', 'withdraw', 'G1', '--gate'])).stdout, 'G1 is withdrawn\n');
+  assert.deepEqual(states(), [null, 'queued', 'no go']);
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
+  assert.equal((await jorch(['gate', 'withdraw', 'p.md'])).code, 0, 'the path of the plan goes on working');
+  assert.equal(row().state, 'queued');
+  assert.equal(states().at(-1), 'no go');
+  for (const words of [['p.md', '--gate'], ['--gate'], ['G1', '--gate', '--plan']]) {
+    assert.equal((await jorch(['gate', 'withdraw', ...words])).code, 2, words.join(' '));
+  }
+});
+
 test('an unanswered gate is asked again once, whatever the number of turns, then shown to H at the silence delay', async (t) => {
   const { registry, jorch, notices, gate, fixture } = setUp(t);
   const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };

@@ -414,8 +414,9 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
 - A file that neither `test.match` nor `notCode` lists is code, and **code that changes without a test is not merged**: the run must change
   a test, or the criterion of the plan must name one.
 - **jorch does not run your whole suite.** Before a merge, it runs the test files that the work changed, those that the criterion names, and
-  those that other runs have merged meanwhile. To have the whole suite run each time, make it the criterion.
-- `prepare` is killed after 10 minutes; a criterion, and the tests of a merge, after 15.
+  those that other runs have merged meanwhile, these last in a second command. To have the whole suite run each time, make it the
+  criterion.
+- `prepare` is killed after 10 minutes; a criterion, and each of the two commands of the tests of a merge, after 15.
 - Whatever `documents` says, a framing never merges `jorch.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`.
 - `*` and `**` do not match a name that starts with a dot. For such files, write the dot: `.gitignore`, `.github/**`.
 
@@ -936,6 +937,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
+| `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`) or `MAIN`: the reason says what to type instead |
 
 `jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
@@ -955,8 +957,10 @@ git branch -D S2
 
 What jorch does not do is in the [README](../README.md#what-it-refuses). These are smaller, and can surprise:
 
-- A file that git ignores is deleted with the working copy of a closed run, without a word. So is a change to a file marked
-  `assume-unchanged` or `skip-worktree`.
+- A file that git ignores is deleted with the working copy of a closed run, without a word. A changed file that a
+  mark (`assume-unchanged`, `skip-worktree`) or a setting of git hides from your `git status` is not: jorch names it, and waits.
+  [Two exceptions](coverage.md#known-limits) go without a word too: a change of mode where `core.fileMode` is `false`, and what a `clean`
+  filter takes out.
 - A heavy command that an agent starts by itself is not counted: only the checks and merges of jorch run one at a time.
 - Two changes that are green alone and wrong together are seen only by the tests that run at the merge.
 - After a task that failed twice, a new go on the same text gives that run no third try: abandon it, and launch the plan again.

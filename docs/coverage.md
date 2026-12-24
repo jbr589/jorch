@@ -18,7 +18,7 @@ red.
 | F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
 | F12 | An instruction relayed by the orchestrator widens the scope of a running framing | full | `test/e2e/authority.test.mjs: a framing that is asked, and told by the human, to change code still lands documents only`, `test/e2e/authority.test.mjs: a launch, a run, its integration, its report and its closure: a text that allows it changes no refusal` | nothing |
 | F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
-| F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. An empty test suite can pass for a test: see Integration below |
+| F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. With another tool than the test runner of Node, an empty test suite can pass for a test: see Integration below |
 | F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds` | only the checks and the merges that jorch plays take turns. A heavy command that an agent or its sub-agents start by themselves is not counted, and no command can be declared heavy: this comes with the next version |
 | F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota. A session that a quota has stopped cannot hand its job over, since that takes a turn of its own: it is resumed once it can go on |
 | F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
@@ -48,8 +48,8 @@ Two of the adversarial [scenarios](spec/scenarios.md), of interrupted or concurr
   sub-agents run by themselves starts at once, beside these and beside the commands of the other runs: nothing bounds the
   memory that they take together. The number of slots is what holds it down.
 - **A fixed port.** Where the tests listen on a fixed port, two commands that run them cannot both be green: a command of an
-  agent can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more; a red
-  merge is not. Such a project makes the port free to choose, or keeps one slot.
+  agent can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more, in a
+  new checkout; a red merge is not. Such a project makes the port free to choose, or keeps one slot.
 - **Red together, seen by the tests that are played only.** A merge is judged by the tests of the work, those that its
   criterion names, the test files that the trunk has changed since the worktree of the run was made, those that the criteria
   of the runs landed there name, and by the criterion itself when the merge holds other files than the checked head. What none
@@ -101,8 +101,10 @@ proof.
 
 - The criterion is the authorized one, but a script of the repository that it calls is the one of the branch: a run can
   change it. The review has to see it.
+- The second try of a red criterion has a checkout of its own. What the first one has left elsewhere, in `/tmp` or in a database, is
+  still there.
 - A preparation, a criterion or a test run that does not end is killed by jorch: the preparation after 10 minutes, the other
-  two after 15. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
+  two after 15 for each command. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
   cannot be run in this version.
 - A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit, until the
   next check or merge of a run, of any session: that one first kills the process group of the command, sees it gone and removes
@@ -116,10 +118,13 @@ proof.
 - When the work is already on the trunk by another commit, `jorch integrate` answers `conflict` if the commits of the run
   are there, and `nothing-to-merge` if only their changes are, after a squash or a cherry-pick. The run cannot be done from
   there: either it adds a commit that brings something new, or the human ends it (`jorch abandon`, or the `closure` gate).
-- An empty test suite is refused only when nothing else ran. Beside any other test file, or in the results of a tool other
-  than the test runner of Node, it is counted as a test that ran. The review has to see it.
-- A trunk moved back by hand after a merge is not noticed: the merge is still said integrated. `jorch close` then refuses,
-  since the commits are missing from the trunk.
+- An empty test suite of the work is no test, but in the results of a tool other than the test runner of Node, where it may be counted
+  as one that ran. The review has to see it.
+- The tests of a merge are played after the criterion, in the same checkout, when something has landed beside the run: a test that needs
+  a file which only the criterion makes is green there. The review has to see it.
+- A trunk moved back by hand after a merge is noticed by the `done` report and by `jorch close`, which refuse. `jorch integrate` still
+  says that the merge is integrated, and a trunk moved back after the report leaves the plan done. A `git revert` is not noticed: the
+  commits are still there.
 - A test result of more than 64 million characters is cut, and refused as unreadable. A criterion with such an output is
   judged on its exit code alone.
 - A word of the criterion selects no test if it holds `..` or two `{`, or if it has about 1,000 characters or more.
@@ -168,8 +173,8 @@ proof.
 - A line of a conversation that cannot be read, cut by the death of the harness for example, or a conversation whose file
   is gone, counts as newer than any agreement: no closure is accepted, and the refusal sends the human to `jorch abandon <Sn>`.
   A plan that is done stays done, and the worktree is kept.
-- Work can be lost here: a changed file that the session has marked `assume-unchanged` or `skip-worktree` is not seen, and it
-  is removed with the worktree.
+- Work can be lost here: where `core.fileMode` is `false`, a change of nothing but the mode of a file is not seen, and it is removed with
+  the worktree. So is what a `clean` filter of git takes out of a file: git compares what is left.
 - A removal stopped inside a submodule, once its `.git` is gone, is not finished by jorch. The same holds for a removal that
   failed after git had forgotten the worktree. Delete the folder by hand, then run `jorch close <Sn>` again.
 - If the remote of a submodule has rewritten its branch, the old commits are on no remote any more: the removal is refused,

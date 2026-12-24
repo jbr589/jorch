@@ -96,14 +96,47 @@ function lostRepositories(repo, path, trees) {
   return all.filter((dir) => existsSync(join(dir, 'HEAD')) && existsSync(join(dir, 'objects')));
 }
 
+// Each of these settings has been seen to hide a changed or a new file from `git status`: what a closure deletes, or a check leaves
+// out, must not depend on them. With the last two, nor does the mark `skip-worktree` of a file that is there.
+const SHOWN = ['core.untrackedCache=false', 'core.fsmonitor=false', 'core.trustctime=true', 'core.checkStat=default',
+  'core.sparseCheckout=true', 'sparse.expectFilesOutsideOfPatterns=false'].flatMap((one) => ['-c', one]);
+// `dirty`: each submodule is asked for its own files.
+const STATUS = [...SHOWN, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=dirty'];
+
+// The lines of `git status` in one checkout. The mark `assume-unchanged`, which `core.ignoreStat` puts on every file, hides a change
+// too: it is taken off in a copy of the index, with its time, by which git knows what to read again.
+function statusOf(tree, status = STATUS) {
+  const marked = list(tree, ['ls-files', '-v', '-z']).filter((line) => /^[a-z]/.test(line)).map((line) => line.slice(2));
+  if (!marked.length) return list(tree, status);
+  const folder = mkdtempSync(join(tmpdir(), 'jorch-index-'));
+  try {
+    const copy = { GIT_INDEX_FILE: join(folder, 'index') };
+    spawnSync('cp', ['-p', git(tree, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), copy.GIT_INDEX_FILE]);
+    git(tree, ['update-index', '-z', '--no-assume-unchanged', '--stdin'], marked.join('\0'), copy);
+    return git(tree, status, '', copy).split('\0').filter(Boolean);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// The same, with what `core.ignoreCase` hides: a new file, or a folder of new files, that has the name of a tracked one in another
+// case. Not the rest of what differs without it: the ignore patterns of the repository are read as the repository reads them.
+function changesIn(tree) {
+  const seen = statusOf(tree);
+  if (git(tree, ['config', '--type=bool', '--default=false', 'core.ignoreCase']) === 'false') return seen;
+  const tracked = list(tree, ['ls-files', '-z']).map((name) => name.toLowerCase());
+  const isTwin = (name) => tracked.some((one) => one === name || (name.endsWith('/') && `${one}/`.startsWith(name))); // or a submodule
+  const exact = statusOf(tree, ['-c', 'core.ignoreCase=false', ...STATUS]).filter((line) => !seen.includes(line));
+  return [...seen, ...exact.filter((line) => line.startsWith('?? ') && isTwin(line.slice(3).toLowerCase()))];
+}
+
 // What this one worktree and branch would lose: { files, commits }. Either of the two may be gone already. A commit of a submodule
 // is lost unless a remote has it, even when nothing but the reflog names it: the trunk only holds its number. Not `whole`: the
 // worktree stays, so neither these commits nor a submodule that git cannot read matter.
 export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
   const trees = existsSync(path) ? checkouts(path, whole) : [];
-  // `dirty`: each submodule is asked for its own files. What a removal that was stopped has already deleted is in a commit.
-  const status = ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=dirty'];
-  const lines = (tree) => list(tree, status).filter((line) => state !== 'removing' || !line.startsWith(' D '));
+  // What a removal that was stopped has already deleted is in a commit.
+  const lines = (tree) => changesIn(tree).filter((line) => state !== 'removing' || !line.startsWith(' D '));
   const files = trees.flatMap((tree) => lines(tree).map((line) => join(relative(path, tree), line.slice(3))));
   const entry = worktrees(repo).find((one) => one.path === path);
   const tips = [`refs/heads/${branch}`, entry?.head].map((name) => name && commitOf(repo, name)).filter(Boolean);

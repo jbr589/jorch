@@ -60,17 +60,16 @@ export async function check(registry, actor) {
     return { run, head, criterion, prepare, ...found };
   });
   if (taken) {
-    result = await atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
-      const judge = async () => {
-        const { code, signal, stdout, stderr } = await checkout.run(criterion);
-        const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-        return code === 0 ? { green: true } : { green: false, why };
-      };
-      const first = await judge();
-      // The machine is shared: beside another live run, a red is played once more, and the second result counts.
-      const beside = () => registry.get('SELECT 1 FROM run WHERE live = 1 AND id <> ?', run.id);
-      return first.green || !beside() ? first : { ...(await judge()), tries: 2 };
-    }).catch((error) => ({ error }));
+    const judge = () => atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
+      const { code, signal, stdout, stderr } = await checkout.run(criterion);
+      const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
+      return code === 0 ? { green: true } : { green: false, why };
+    });
+    // The machine is shared: beside another live run, a red is played once more, and the second result counts. In a new checkout:
+    // what the first try has left in its own could turn the second one green.
+    const beside = () => registry.get('SELECT 1 FROM run WHERE live = 1 AND id <> ?', run.id);
+    const twice = async (first) => (first.green || !beside() ? first : { ...(await judge()), tries: 2 });
+    result = await judge().then(twice).catch((error) => ({ error }));
     registry.write(actor, 'task-checked', (tx, event) => {
       finish(tx, 'task', taken);
       Object.assign(event, { object: head, detail: result.error ? { error: result.error.message } : result });

@@ -131,6 +131,23 @@ test('each refusal says where to write instead, and leaves nothing', async (t) =
   }
 });
 
+test('a run whose plan is named like the role or a session: the word alone reaches nobody, the path of the plan reaches it', async (t) => {
+  for (const [name, other] of [['MAIN', 'S0'], ['S0', 'MAIN'], ['S4', 'MAIN'], ['S3', 'MAIN']]) {
+    await t.test(name, async (t) => {
+      const { send, fixture, request, one } = setUp(t);
+      fixture("UPDATE plan SET name = ? WHERE name = 'other'", name); // S3 runs it
+      refused(await send('S2', name, 'question'), 'ambiguous-addressee', new RegExp(`ask q\\.md for its run, or ${other} `));
+      if (name !== 'S3') refused(await send('S2', 'S3', 'question'), 'by-plan');
+      assert.equal(one('SELECT count(*) AS n FROM request').n, 0);
+      ok(await send('S2', 'q.md', 'question'));
+      ok(await send('S2', other, 'question'));
+      assert.deepEqual([request(1).addressee, request(2).addressee], ['S3', 'S0']);
+      fixture("UPDATE run SET live = 0 WHERE session = 'S3'"); // over, it takes no word from anybody
+      if (name === 'S4') ok(await send('S2', name, 'question'));
+    });
+  }
+});
+
 test('the deadline: nothing before, one signal at it, to the orchestrator, or to the human when it is the addressee', async (t) => {
   const made = setUp(t);
   const { O, send, request, items, registry, fixture, one } = made;

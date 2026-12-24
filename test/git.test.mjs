@@ -1,9 +1,11 @@
 import { makeRepo, run } from './helpers/repo.mjs';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
+  writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
 import { git as gitIn, tryOr } from '../src/config.mjs';
 import * as jorch from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
@@ -280,6 +282,103 @@ test('in flight: the files and the commits of this branch only', (t) => {
   gitIn(row.path, ['checkout', '-q', '--detach']);
   gitIn(row.path, ['commit', '-q', '-a', '-m', 'detached']);
   assert.equal(jorch.inFlight(repo, row, 'dev').commits.length, 2);
+});
+
+// Each setting, of the repository or of a submodule, that has been seen to hide a file from `git status`, and what it hides.
+const HIDES = {
+  'core.ignoreCase=true': (dir) => writeFileSync(join(dir, 'Code.js'), 'new'), // beside `code.js`
+  'core.untrackedCache=true': (dir) => { // it keeps the list of new files that another setting has made
+    gitIn(dir, ['config', 'core.ignoreCase', 'true']);
+    writeFileSync(join(dir, 'Code.js'), 'new');
+    const past = new Date(Date.now() - 60_000); // of a folder that has just changed, it keeps nothing
+    utimesSync(dir, past, past);
+    gitIn(dir, ['status'], '', { GIT_OPTIONAL_LOCKS: '1' });
+  },
+  'core.ignoreStat=true': (dir) => writeFileSync(join(dir, 'code.js'), 'changed'),
+  'core.fsmonitor=MUTE': (dir) => writeFileSync(join(dir, 'code.js'), 'changed'),
+  'core.trustctime=false': sameTimes,
+  'core.checkStat=minimal': sameTimes,
+  'sparse.expectFilesOutsideOfPatterns=true': (dir) => {
+    gitIn(dir, ['update-index', '--skip-worktree', 'code.js']);
+    writeFileSync(join(dir, 'code.js'), 'changed');
+  },
+};
+// Another content of the same length, under the time of the former one.
+function sameTimes(dir) {
+  const file = join(dir, 'code.js');
+  const { atime, mtime } = statSync(file);
+  writeFileSync(file, 'edoc');
+  utimesSync(file, atime, mtime);
+}
+for (const [setting, hide] of Object.entries(HIDES)) {
+  test(`in flight, and not removed, in a submodule too, whatever the repository says: ${setting}`, async (t) => {
+    const { repo, git, root } = makeRepo(t, { 'code.js': 'code' });
+    const mute = join(root, 'mute');
+    writeFileSync(mute, '#!/bin/sh\nprintf "token\\0"\n', { mode: 0o700 }); // a monitor that never tells of a change
+    const [key, value] = setting.replace('MUTE', mute).split('=');
+    const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+    const lib = join(row.path, 'lib');
+    const past = new Date(Date.now() - 60_000); // a file as recent as its index is read again, whatever the settings
+    git('config', key, value);
+    jorch.createWorktree(repo, row);
+    git('init', '-q', lib);
+    for (const [name, one] of [['user.name', 'test'], ['user.email', 'test'], [key, value]]) gitIn(lib, ['config', name, one]);
+    writeFileSync(join(lib, 'code.js'), 'code');
+    gitIn(lib, ['add', '-A']);
+    gitIn(lib, ['commit', '-q', '-m', 'x']);
+    gitIn(row.path, ['add', 'lib']);
+    gitIn(row.path, ['commit', '-q', '-m', 'lib']);
+    for (const dir of [row.path, lib]) {
+      utimesSync(join(dir, 'code.js'), past, past);
+      gitIn(dir, ['-c', 'core.ignoreStat=false', 'status'], '', { GIT_OPTIONAL_LOCKS: '1' });
+    }
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev', false).files, []);
+    if (hide === sameTimes) await pause(1100); // git compares the seconds of a time
+    for (const dir of [row.path, lib]) hide(dir);
+    const name = existsSync(join(lib, 'Code.js')) ? 'Code.js' : 'code.js';
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev', false).files, [name, `lib/${name}`]);
+    assert.throws(() => jorch.removeWorktree(repo, row, 'dev', true), refused('in-flight'));
+    assert.ok(existsSync(join(row.path, name)));
+  });
+}
+
+test('a file changed as soon as the index was written is seen under a mark too: its time says nothing, it is read', (t) => {
+  const { repo, row } = setUp(t, { 'code.js': 'code' });
+  gitIn(row.path, ['update-index', '--assume-unchanged', 'code.js']);
+  const index = gitIn(row.path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(join(row.path, 'code.js'), past, past);
+  gitIn(row.path, ['update-index', '--really-refresh']);
+  sameTimes(row.path);
+  utimesSync(index, past, past); // as recent as the file: git reads it again, and would not with the time of a copy made now
+  assert.deepEqual(jorch.inFlight(repo, row, 'dev').files, ['code.js']);
+});
+
+test('without the case, nothing is hidden but what the repository ignores, and nothing that its own git shows is left out', (t) => {
+  const ignore = 'Build/\n*.LOG\n*.env\n!Example.env\nnotes\n';
+  const { repo, git, row } = setUp(t, { '.gitignore': ignore, 'code.js': 'code', 'sub/a.js': 'a', 'sub/b.js': 'b' });
+  const files = () => jorch.inFlight(repo, row, 'dev').files;
+  const ignored = ['build/out.o', 'run.log', 'logs/run.log', 'prod.env'];
+  const lost = { 'Sub/a.js': 'Sub/', 'Lib/new.js': 'Lib/' }; // and how git names it
+  for (const name of ['Code.js', 'example.env', ':notes', ':!x']) lost[name] = name;
+  const lib = join(row.path, 'lib'); // a submodule
+  git('init', '-q', lib);
+  gitIn(lib, ['-c', 'user.name=test', '-c', 'user.email=test', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  gitIn(row.path, ['add', 'lib']);
+  gitIn(row.path, ['commit', '-q', '-m', 'lib']);
+  git('config', 'core.ignoreCase', 'true');
+  for (const name of ignored) {
+    mkdirSync(dirname(join(row.path, name)), { recursive: true });
+    writeFileSync(join(row.path, name), 'x');
+  }
+  assert.deepEqual(files(), []);
+  for (const [name, shown] of Object.entries(lost)) {
+    mkdirSync(dirname(join(row.path, name)), { recursive: true });
+    writeFileSync(join(row.path, name), 'x');
+    assert.deepEqual(files(), [shown]);
+    assert.throws(() => jorch.removeWorktree(repo, row, 'dev', true), refused('in-flight'));
+    rmSync(join(row.path, name.split('/')[0]), { recursive: true });
+  }
 });
 
 test('the new commit of a submodule is a changed file, whatever a setting says to ignore', (t) => {

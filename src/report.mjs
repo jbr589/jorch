@@ -69,6 +69,9 @@ export function report(registry, actor, file) {
       const last = merges.at(-1);
       const drop = last ? `, or git reset --hard ${last.head} to drop what came after` : '';
       if (last?.head !== head) refuse('not-integrated', `${commits.join(', ') || head}: jorch integrate${drop}`);
+      // The same proof as its closure: `git revert` keeps these commits, and is not seen.
+      const back = `${run.trunk} was moved back and no longer holds the merge ${last.merge}`;
+      if (commits.length) refuse('not-integrated', `${back}: report blocked, and the human puts it back or abandons the run`);
       const range = `${last.expected}..${last.merge}`;
       if (!fields.Integration.includes(range) || !fields.SHA.includes(head)) bad(`Integration must give ${range}, and SHA ${head}`);
       tx.run("UPDATE plan SET state = 'done' WHERE id = ?", run.plan);

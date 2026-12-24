@@ -420,10 +420,16 @@ export function answer(registry, actor, payload) {
 }
 
 // The act of the human outside any gate: takes back the go of a plan, by its name, or by the number of its gate the go of a need
-// or the yes given ahead to close, whose question may still be open.
-export function withdraw(registry, actor, name) {
+// or the yes given ahead to close, whose question may still be open. `as`, `plan` or `gate`: which of the two, for a plan
+// that is named like the number of a gate.
+export function withdraw(registry, actor, name, as) {
   return registry.write(actor, 'withdraw', (tx, event) => {
-    if (!/^G[1-9]\d*$/.test(name)) {
+    const isGate = /^G[1-9]\d*$/.test(name) && as !== 'plan';
+    if (isGate && !as && tx.get('SELECT 1 FROM plan WHERE ?1 IN (name, path)', name)) {
+      const act = `jorch gate withdraw ${name}`;
+      refuse('ambiguous-name', `${name} is a plan too: ${act} --plan for the go of that plan, ${act} --gate for the question`);
+    }
+    if (!isGate) {
       const plan = findPlan(tx, name);
       if (!withdrawGo(tx, plan)) refuse('no-go', `plan ${plan.name} has no go: it is ${plan.state}`);
       event.object = plan.name;

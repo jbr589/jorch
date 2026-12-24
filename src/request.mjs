@@ -26,6 +26,12 @@ export function nameOf(tx, end) {
 
 // Who a word designates, among those that can be asked. Each refusal says where to write instead.
 function addresseeOf(tx, word) {
+  // A plan may be named like the role or a session: while it runs, that word alone does not say who is asked.
+  const named = 'SELECT 1 FROM plan JOIN run ON run.plan = plan.id AND live = 1 WHERE name = ?';
+  if (/^(MAIN|S\d+)$/.test(word) && tx.get(named, word)) {
+    const role = word === 'MAIN' ? 'S0' : 'MAIN';
+    refuse('ambiguous-addressee', `${word} is a plan that runs: ask ${findPlan(tx, word).path} for its run, or ${role} for anything else`);
+  }
   if (['MAIN', 'S0'].includes(word)) return 'S0';
   let address = word;
   if (!/^S\d+$/.test(word)) {

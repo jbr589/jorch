@@ -522,6 +522,14 @@ test('a conversation that cannot be read counts after every yes: the refusal nam
   project.closed({ kept: true });
 });
 
+test('a run whose conversation is empty is not closed without the human', async (t) => {
+  const project = setUp(t);
+  await project.finished();
+  writeFileSync(project.one('SELECT path FROM transcript').path, '');
+  refused(await project.O('close', 'S2'), 'closure-needed', /: unknown\./);
+  assert.deepEqual(project.states(), ['reported', 'done']);
+});
+
 test('a session closed while its resume goes on is not said to go on', async (t) => {
   const project = setUp(t);
   const { O, H, fake } = project;

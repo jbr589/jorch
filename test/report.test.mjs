@@ -372,6 +372,20 @@ test('a commit after the merge refuses done until it is dropped, or merged too',
   assert.deepEqual(made.states(), ['reported', 'done']);
 });
 
+test('a trunk moved back after the merge: not done, until the work is there again, by whatever commit', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  made.write();
+  const merge = made.git('rev-parse', 'dev');
+  made.git('branch', '-f', 'dev', 'dev^1');
+  refused(await made.S('report', made.file), 'not-integrated', /dev was moved back.*report blocked/);
+  assert.deepEqual(made.states(), ['active', 'running']);
+  made.git('branch', '-f', 'dev', merge);
+  made.commit({ 'later.txt': 'x' }); // the trunk goes on
+  ok(await made.S('report', made.file));
+  assert.deepEqual(made.states(), ['reported', 'done']);
+});
+
 test('a done report sent back is corrected without new code, and new code is refused', async (t) => {
   const made = setUp(t);
   const head = await made.merge(WORK, 1, '1 finding');

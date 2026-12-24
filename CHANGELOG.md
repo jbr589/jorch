@@ -12,10 +12,21 @@
 - **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`.
 - **What to launch next.** The orchestrator says which ready plans could go, in what order and why, instead of asking you which
   plan to run.
+- **Fixed: a file deleted at a closure.** With some settings of git (`core.ignoreCase`, `core.untrackedCache`, `core.ignoreStat`,
+  `core.fsmonitor`, `core.trustctime`, `core.checkStat`, `sparse.expectFilesOutsideOfPatterns`), or marked `assume-unchanged` or `skip-worktree`, a new or
+  a changed file was not seen, and went with the worktree. It now holds back the check, the merge and the closure, and is named.
+- **Fixed: a green made by the first try.** A red check beside other runs is played once more in a new checkout, prepared again. A check
+  may now take 55 minutes at most, 45 before.
+- **Fixed: a plan named like something else.** `jorch gate withdraw G1`, or a request to `S2` or `MAIN`, is refused when a plan has that
+  name, and says what to type: `--plan` or `--gate` after the number, or the path of the plan that runs.
+- **Fixed: a run closed on an empty conversation.** Where a conversation holds no input at all, jorch no longer takes it that you wrote
+  nothing: it asks you.
+- **Fixed: a done without its proof.** With the test runner of Node, an empty suite no longer passes for a test: the tests of the work
+  are played alone, then those of others. A `done` report is refused when the trunk was moved back and has lost the merge.
 - The schema of the registry does not change. The version before refuses to read a plan that says `acceptance: yes`
   (`plan-acceptance`).
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 5,432 lines, comments included, for a mark of 5,367 that only warns.
+- The core, `src/`, has 5,492 lines, comments included, for a mark of 5,367 that only warns.
 
 ## [0.1.0]
 

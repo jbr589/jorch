@@ -223,8 +223,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     ends with **one commit** in the session's worktree.
   - `running → failed`: **T** on a negative criterion, or on a stop without result (no new commit) declared by S. One commit has one
     result: checking it again returns that result and counts nothing. A checkout that cannot be prepared judges nothing: no
-    failure is counted, and the check is played again on the same commit. Beside other live runs, a red criterion is played once more
-    in the same checkout, and the second result counts: the machine is shared.
+    failure is counted, and the check is played again on the same commit. Beside other live runs, a red criterion is played once more,
+    and the second result counts: the machine is shared. It is played in a new checkout, prepared again: what the first try has left must
+    not turn the second one green.
   - `failed → running`: **S**, with a fresh agent, once; on the second failure **S** asks H an `arbitration` gate (replan or
     abandon). A `done` task whose branch receives a new commit (review fix) is checked again on the new head, then that head gets a
     fresh review: green, the evidence moves to that head; red, it stays on the old one and T refuses the integration until S
@@ -346,7 +347,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   of a prompt: the return of a background agent and a message of another session submit prompts too. Origins: the human; the
   machine (background agent, other session, reminder of the harness, and the start or resume prompt sent by T, recognized once
   by its recorded fingerprint); anything else is `unknown`. Every event of the harness names its conversation, so that one whose
-  start was not recorded is read too; a session of which no conversation is known is `unknown`. A message seen only in the queue
+  start was not recorded is read too; a session of which no conversation is known is `unknown`, and so is one with a conversation that holds no input at all: an
+  empty file proves nothing. A message seen only in the queue
   of the harness has no origin: it is the machine if it carries the mark that the harness gives to machine messages, or is the
   prompt sent by T, else `unknown`. `unknown` does not make a session interactive, but forbids closing it on criteria: only H
   closes it then. T never types into a window: the harness would record it as the human. A session learns of a decision by a waiting command that T keeps running in the background.
@@ -375,7 +377,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     with no new attestation: a file that is only missing was deleted by the removal that stopped, a changed or new one still
     refuses, and so does a submodule that git can no longer read. A relieved former holder only regains read access, even if reopened.
 - **Nothing in flight** (computed by T): no agent, command or act running (its own `wait` excepted), no modified or untracked file in the worktree
-  (ignored files excluded), no commit of the branch missing from the trunk, and no commit in a
+  (ignored files excluded, whatever the settings of git say of the others), no commit of the branch missing from the trunk, and no commit in a
   submodule of the worktree that no remote has: its repository goes with the worktree, while the trunk only holds the number of
   the commit. When this cannot be told, nothing is removed. Never computed over all branches of the
   repository. What the harness does not say is `unknown`, and `unknown` is not "nothing".
@@ -399,7 +401,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   ignored; after a send-back, S replaces it with a new version. `blocked` and `question` are possible before merge (reason and
   expected follow-up); fields that do not apply are explicitly marked not applicable, including for a talk. A question to H
   always requires its local gate. For a run, T accepts `done` only with the end evidence of its task, a clean worktree and a branch
-  head equal to the last head this run integrated: a commit made after the merge is integrated too, or dropped by S. Recording
+  head equal to the last head this run integrated, which the trunk still holds: a commit made after the merge is integrated too, or
+  dropped by S; a trunk moved back is for H to settle. Recording
   the deviations and the plan's `done` may happen in the same act. On refusal S stays active and corrects.
 - **Deciders.** Write: **S**. Validate the format and the presence of evidence: **T** (refusal otherwise). Check scope,
   sensitive paths, evidence and the verdict of each review merged (anything but `no finding` is read): **T** first (pre-check

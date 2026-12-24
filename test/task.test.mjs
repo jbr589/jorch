@@ -428,13 +428,36 @@ test('red beside another live run: played once more, and the second result count
   assert.deepEqual([row().failures, Object.keys(results()[bad]), detail().tries], [1, ['green', 'why'], 2]);
 });
 
-test('the preparation and both tries, each at its longest, hold within the reservation of a check', async (t) => {
+test('the second try is made in a new checkout, prepared again: what the first one has left there turns nothing green', async (t) => {
+  const prepare = (root) => ['sh', '-c', 'echo prepared >> "$1/prepared"; touch ready', 'sh', root];
+  const criterion = ['sh', '-c', 'echo judged >> "$1/log"; test -e ready && test -e made || { touch made; exit 1; }', 'sh', '__root__'];
+  const made = setUp(t, { criterion, prepare });
+  beside(made);
+  await made.task(1, 'start');
+  const head = made.commitWork({ hello: 'x' });
+  says(await made.task(1, 'check'), new RegExp(`^red: ${head}`));
+  assert.equal(made.judged(), 2);
+  assert.equal(readFileSync(made.file('prepared'), 'utf8'), 'prepared\nprepared\n');
+  assert.deepEqual([made.row().failures, made.row().checked], [1, null]);
+});
+
+test('a second try that cannot be prepared judges nothing: no failure is counted', async (t) => {
+  const prepare = (root) => ['sh', '-c', 'test ! -e "$1/prepared" && touch "$1/prepared"', 'sh', root];
+  const made = setUp(t, { criterion: ['false'], prepare });
+  beside(made);
+  await made.task(1, 'start');
+  made.commitWork({ hello: 'x' });
+  refused(await made.task(1, 'check'), 'prepare-failed');
+  assert.deepEqual([made.row(), made.results()], [{ state: 'running', failures: 0, checked: null, ...alive }, {}]);
+});
+
+test('both tries, each prepared, all at their longest, hold within the reservation of a check', async (t) => {
   const made = setUp(t, { criterion: ['sleep', '40'] });
   beside(made);
   await made.task(1, 'start');
   made.commitWork({ hello: 'x' });
   says(await made.hurriedCheck(), /^red: [^]*SIGKILL, out of time/);
   const limits = made.delays();
-  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000]);
+  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 10 * 60_000, 15 * 60_000]);
   assert.ok(limits.reduce((sum, limit) => sum + limit) < CHECK_DELAY);
 });
