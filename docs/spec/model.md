@@ -414,7 +414,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
+  (design or scope choice, or whether what the scanner has found is a secret); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved, or ahead, those that will be);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
@@ -444,6 +444,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
     again; what goes beyond the plan is a replan. The run keeps its slot meanwhile.
+  - The question about a **secret** is worded by T and asked by the session whose merge it stops, or by O for a push. It names each finding
+    by its commit, file, rule and line, never the text. "It is none" frees these findings in this repository, whoever asked, and nothing
+    else; any other answer frees nothing.
   - The `closure` of the former orchestrators may be given **ahead**. H says so in the window of O, which asks it: the question gives its
     end, a date or until H takes it back. It belongs to the role, so every later holder may use it, for an orchestrator whose transfer
     came after the yes, as long as its end has not passed when the closing starts. It does not count for one where H, or nobody can tell
@@ -621,7 +624,8 @@ in its scope, acknowledged or not.
     lands nothing: what it decides for the project goes through a framing.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
     prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
-    targeted tests selected and green (code without a test = refusal), review cited, clean worktree. Base change: T starts
+    targeted tests selected and green (code without a test = refusal), review cited, clean worktree and, in a repository whose trunk T
+    pushes, no secret in the commits of the branch, but one that **H** has said to be none. Base change: T starts
     again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
     After a refusal S corrects and asks again.
   - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
@@ -644,11 +648,12 @@ in its scope, acknowledged or not.
     merge: a go withdrawn or a yes taken back during the tests, or a second call that took the reservation, lands nothing.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
     to launch.
-  - `integrated → pushed`: **T** on the one SHA verified green, as soon as it has landed, unless an instruction blocks it, for a private
-    destination that **H** has named; towards a public one **H** alone
-    executes after the gate and verification, T records. Moving the trunk forward does not extend the evidence. Each merge has a push
-    of its own, never by force. `pushed` is written once the remote is seen to hold the merge, whoever has sent it. A remote that holds
-    commits the trunk lacks is left as it is: T pushes nothing and tells O.
+  - `integrated → pushed`: **T** on a SHA verified green, the newest merge that it has landed, unless an instruction blocks it, for a
+    private destination that **H** has named by its address and where **H** has made the first push; towards a public one **H** alone
+    executes after the gate and verification, T records. Moving the trunk forward does not extend the evidence: what H adds after that
+    merge waits for the next one, or for a push by H. One push may bring several merges, never by force. `pushed` is said of a merge that
+    the remote is seen to hold, whoever has sent it. A remote that holds commits the trunk lacks is left as it is: T pushes nothing and
+    tells O. One that has lost a commit that the trunk still has is not given it back: T tells H.
   - Red: each push has its own result of the CI. **T** has a red played once more; still red, it compares with the results before, job by
     job: the **first merge of the red series still going on** owns it. A push that brought several merges, or a series older than what T
     has seen: owned by **O**. Red, then green when played again: no series. **H** chooses what follows, at an `arbitration` gate that O
@@ -704,7 +709,8 @@ in its scope, acknowledged or not.
 
 1. A session writes only in the worktree it owns; every git mutation names its target (`-C <absolute path>`). T checks
    ownership and branch at every managed mutation, agents included; an explicit but shared target is refused.
-2. No secret in the repository, or in a request, a note, an instruction or a report; secret scan before any push.
+2. No secret in the repository, or in a request, a note, an instruction or a report; secret scan before any push and, where T pushes the
+   trunk, before any merge. What excuses a secret never comes with it: the remote holds it already, or H says it.
 3. An act reserved to H (start or replace the orchestrator, withdraw a go or a yes given ahead, abandon, set an idea aside) is refused from
    a session that T started, unless it executes a decided gate. This stops a mistake, not a malicious agent.
 4. A guard hook is best-effort: it doubles an invariant of the model, it does not replace it.
@@ -754,10 +760,16 @@ request, tag), carried by the increment that publishes.
 - **Q2** jorch has no limit of use: the number of slots is the only setting, and it holds back O, not H (rejected: a quota threshold,
   a `green-light` gate to exceed it).
 - **Q3** One merge of a run at a time, tested on the trunk it will join (rejected: tests side by side, thrown away when the trunk moves).
-- **P1** T pushes the trunk after each merge, once H has named the remote (rejected: a command of O, when it sees fit; a yes of H each
-  time).
+- **P1** T pushes the trunk after a merge, once H has named the remote and made the first push (rejected: a command of O, when it sees fit;
+  a yes of H each time). **Revised by H on 24 December 2026**, before it was built, with P4 to P6: until then T pushed by itself from the
+  setting on, and each merge had its own push.
 - **P2** The trunk is pushed directly, and the CI read on GitHub and GitLab (rejected: a merge request for each plan; GitLab alone).
 - **P3** A red CI is played once more, then T names the merge and H chooses (rejected: a revert by O alone; a warning and nothing else).
+- **P4** In a repository whose trunk is pushed, a branch that holds a secret does not land; a false one stops its run until the yes of H
+  (rejected: a warning; found at the push only, when the trunk has to be rewritten and an older run can bring the secret back).
+- **P5** The push comes first, the reading of the CI after it, in a version of its own (rejected: both at once). Until then, H gives the
+  setting to no repository whose CI runs on its trunk branch. P3 is kept, or changed by H, once a few reds have been seen.
+- **P6** One push may bring several merges, in a short process apart (rejected: one push for each merge; the push inside a `wait`).
 - **N1** One orchestrator for all the repositories, one queue, common slots (rejected: one orchestrator for each repository).
 - **L1** The level of the agent that writes is in the plan, shown at the go (rejected: the role alone; a level given at the launch).
 - **L2** H changes a level at the go, which is asked again with it (rejected: a corrected plan, then another go).

@@ -1,7 +1,7 @@
 # Increments
 
 The [model](model.md) is designed top-down and built bottom-up, in increments. Each increment ends on a **released version**
-(increments 2, 4, 5 and 6 on two) that is used daily from its release on; the previous tooling for a job is retired only once the increment
+(increments 2, 4 and 5 on two, 6 on three) that is used daily from its release on; the previous tooling for a job is retired only once the increment
 has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session, `T` the tool.
 
 | # | Increment | Job delivered | Model concepts | Refused (outside the profile, refused without leftovers) | Exit criterion | Size |
@@ -11,7 +11,7 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
 | 4 | Acceptance, then plans of several tasks | The result: H tries it before it is merged. Order of work: one plan and one go for several tasks, several plans seen at once | **4a**, first after the first public release: `acceptance` gate, before the merge, for a plan of one task. **4b**, after 6a: Plan (several tasks in order, authorized revision under way), Task (one run each, finished or not), prerequisites across drafts, orphans, Epic (generated view + goal/DoD), Idea `framed` | tasks side by side, a prerequisite on a task, reverting a `done` plan (6b), publication (7) | 4a: scenario F for the acceptance in CI; one real plan tried, corrected and accepted before its merge. 4b: F7, F8 and scenarios E and H in CI; one real size-M plan run end to end | 4a S, 4b M |
 | 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, request between two live runs; its Cost (shown, decides nothing) comes earlier, see Order | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
-| 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a**: Integration `pushed` (seen on the remote), one push for each merge, private remotes only, CI read on GitHub and GitLab, red (first push of the series, owner O otherwise, choice of H), Guard 2 (secret scan before any push), instruction `push` enforced. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a: F14 full in CI; push refused on a detected secret; one week without a push by hand. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a M, 6b M |
+| 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a-1**: Integration `pushed` (seen on the remote), one push for the newest merge, private remotes that H has named by their address, first push by H, Guard 2 (secret scan before a merge and before a push), instruction `push` enforced. **6a-2**: CI read on GitHub and GitLab, a red told with the merges since the last green. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a-1: push refused on a detected secret or another address; one week without a push by hand. 6a-2: F14 full in CI. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a-1 S, 6a-2 S, 6b M |
 | 7 | Publication and MR | Towards a public: release sequence, then repositories that refuse a push. No date: built only if its absence is a real hindrance; content proposed, not discussed | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
 
 **Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
@@ -26,9 +26,9 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 Built so far: 1, 2a, 5a, 2b, 3. Then, in the order decided by H on 23 December 2026: the first public release, **4a**, four pieces (items 6
 to 9 below), **6a**, **4b**, **6b**, then OpenCode. On 24 December, H added a small lot right after 4a, in the same release:
-[closing and ideas](#closing-and-ideas-in-detail). The rest of **5b** and **7** have no date: they stay in this spec, and a piece of them
-is built only if its absence is a hindrance several times in real use. The numbers name the increments,
-not their rank. The order follows what the human misses every day.
+[closing and ideas](#closing-and-ideas-in-detail), and cut 6a in two, **6a-1** then **6a-2** just behind it. The rest of **5b** and **7**
+have no date: they stay in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers
+name the increments, not their rank. The order follows what the human misses every day.
 
 1. **Increment 1 first**: it is the path the adversarial review declared sufficient on its own (go, reservation, task with a criterion,
    checked integration, report read, attested closure). Without reservation, resume or end check, the human would have to inspect the
@@ -51,8 +51,9 @@ not their rank. The order follows what the human misses every day.
    amount is the one that Claude Code gives, else the tokens; jorch keeps no price list. Shown, it blocks nothing.
 9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, T puts it on the trunk, H gives
    the go. Tests and review do not change. One version with item 8: see [Cost and small task in detail](#cost-and-small-task-in-detail).
-10. **Push and CI (6a)**, the first half of increment 6: it frees daily use from the push made by hand. It hangs on a merge, not on a
-    plan, so it needs neither 3 nor 4. The CI of `dev` is a light one; the full one is for the merge request to
+10. **Push (6a-1), then the CI (6a-2)**, the first half of increment 6: the push alone frees daily use from the one made by hand, so it comes
+    first, and small. It hangs on a merge, not on a plan, so it needs neither 3 nor 4. Until 6a-2, nobody reads the CI for H: a repository
+    whose CI runs on its trunk branch is not given the setting. The CI of `dev` is a light one; the full one is for the merge request to
     `main`, which O opens, and merges when green, on the yes of H.
 11. **Plans of several tasks (4b)**: the "order" job; it needs Speech (`arbitration` gate, orphans) and 4a. C4 is not needed yet as long
     as no revert is managed.
@@ -1293,78 +1294,120 @@ landed beside it, the slot kept by a dead run, the go before each plan.
 
 ## Increment 6 in detail
 
-### Two versions
+### Three versions
 
-Increments 6 and 7 are cut again into three deliveries, by what each one needs. Of what is not built, 6a takes only the name of a repository (item 6 of [Order](#order)).
+Increments 6 and 7 are cut again into four deliveries, by what each one needs. `6a` stands for the first two. H has separated them on 24
+December 2026, after a review that attacked the first text on paper: the push first, and small; the reading of the CI just behind it.
 
 | Version | What daily use gains | What stays by hand until the next one |
 | --- | --- | --- |
-| **6a** Push and CI | The trunk leaves the workstation by itself after each merge; a red CI is played once more, then has an owner; the human is asked what to do | a red is repaired by a new plan, or by a revert made by hand |
+| **6a-1** Push | The trunk leaves the workstation by itself after a merge; a branch that holds a secret does not land | the CI is not read, and `status` says so. H gives the setting to no repository whose CI runs on its trunk branch: a red would pass in silence there |
+| **6a-2** CI | A red on the trunk is told once, with the merges since the last green (criteria 7 and 8). The second try, the owner job by job and the question to H (criteria 9 to 11) are decided once it has been used | a red is repaired by a new plan, or by a revert made by hand |
 | **6b** Revert | A merged work is taken back out by one act; the plans that depend on it are held, played again, and only the red ones are done again | - |
 | **7** Publication and MR | no date: see [Increment 7 in detail](#increment-7-in-detail) | - |
 
-What H has decided is listed in the plan of the increment, with what each version takes for granted; the rest of the rules below is
-proposed until H accepts that plan. 6a needs version 5a and nothing of increments 3 and 4. 6b comes after increment 4: it takes back "this
-task is done" and "this plan is accepted", two facts that increment 4 writes.
+What H has decided is listed in the plan of the increment, with what each version takes for granted. H has accepted that plan, so the rules
+of 6a-1, on 24 December 2026; 6a-2 and 6b wait for a plan of their own. 6a-1 needs the version of the several repositories, for the name of a repository (item 6 of
+[Order](#order)), and nothing of increment 4. 6b comes after increment 4: it takes back "this task is done" and "this plan is accepted",
+two facts that increment 4 writes.
 
-### Scope of 6a
+### Scope of 6a-1
 
-- **Named by H.** `push` in `config.json` of the state folder gives, for each repository, one remote and its forge:
-  `{ "push": { "<name of the repository>": { "remote": "origin", "forge": "gitlab" } } }`, or `github`, or `none`. Read at each use.
-  Without it nothing is pushed, as before. It is not in the project file: a plan could then change where the code goes.
-- **When.** Each merge of a run or of a framing leaves one push to do, written in the transaction that lands it. A live `wait`, whichever
-  sees it first, makes it within seconds, beside the session's work and never in the call that lands. An idea, or a commit that H adds to
-  the trunk, leaves with the next push, or with `jorch push`.
-- **What.** That one commit, to the branch of the same name, **never by force**. Neither a tag nor the commits of a submodule leave with
-  it, whatever the settings of git say. Before it: what the remote holds, whether it is private, a secret scan of every commit that would
-  leave.
-- **Private only.** T asks the forge about the address where git really pushes, which may not be the one it fetches from, and pushes
-  nothing unless the project is private: a push towards a public is an act of H. With `none`, nobody can be asked: the setting itself is
-  the word of H that this remote is private.
-- **CI.** Read through the command of the forge that H is already signed in to: `gh` or `glab`. No token goes through jorch. With `none`,
-  the push is made, the CI is not followed, and `status` says so.
-- **`jorch push`**, by O or H, does at once what is left to do: a push that waits, a CI to read. It is never needed on the nominal path.
-- **Red.** Played once more by the forge. Still red: T names the merge, tells O, and O asks H. **Nothing is held back**: launches and
-  merges go on, each with a warning.
-- **Refused**: a push by force; a push to a public or internal project; a revert by jorch (6b); a merge request (7).
+- **Named by H.** `push` in `config.json` of the state folder gives, for each repository, one remote, the exact address that git pushes
+  to there, as `git remote get-url --push` prints it, and its forge: `{ "push": { "<name of the repository>": { "remote": "origin",
+  "address": "<address>", "forge": "gitlab" } } }`, or `github`, or `none`. Read at each use. Without it nothing is pushed, as before.
+  It is not in the project file: a plan could then change where the code goes. When git would push to any other address, or to several,
+  nothing leaves (`other-address`), whatever has changed: the remote, a setting of git, or the repository that bears this name. A
+  credential that git keeps in the address is left out of the setting and of the comparison, and is never shown.
+- **The first push is made by H**, whether the branch is on the remote already or not. `jorch push <name>` makes every check, shows the
+  project, its branches, how many commits and which files would leave, and **sends nothing**; with `--first`, it sends, and creates the branch
+  if it is missing. From then on T pushes by itself. It is about one folder, one trunk and one address: a repository moved, copied or given
+  another name, another trunk or another address wait for H again (`first-push`). T alone never creates the branch (`no-branch`).
+- **When.** T looks at a trunk that has moved since the last try: a merge of a run or of a framing that the remote is not seen to hold is a
+  push to make. T finds it in git, among the merges that it has recorded before landing them, so a call killed right after the landing
+  forgets nothing. A live `wait`, whichever looks first, starts the push within seconds, as a short process in a group of its own: neither an
+  item to deliver nor the closure of a session cuts it short. An idea, or a commit that H adds to the trunk, leaves with the next push, or
+  with `jorch push`.
+- **What.** The newest merge that T has landed, to the branch of the same name, **never by force**. With it leaves every commit that it
+  contains and the remote lacks, and so each file that a branch has added and then removed. Neither a tag, nor the commits of a
+  submodule, nor a file of Git LFS towards another server leaves with it, whatever the settings of git or a `.lfsconfig` say.
+- **Secrets.** Once a repository has made its first push, a branch whose commits hold a secret does not land: only its session has it, and
+  corrects it there. This goes on when the first push has to be made again, as long as the last commit seen on the remote is known; else each
+  merge says that it was not scanned. The same scan is made of every commit that would leave, its message included, before each push. A false
+  secret waits for the yes of H.
+- **Private only.** T asks the forge at the host of the address where git really pushes, and believes only an answer that names the same
+  host and the same path. It pushes nothing unless the project is private: a push towards a public is an act of H. A project that its
+  forge copies to a public one counts as public: H leaves it out of the setting. With `none`, nobody can be asked: the setting, which
+  holds the address, is the word of H that this remote is private.
+- **CI.** 6a-1 does not read it, and `status` says so, with a link to the project.
+- **`jorch push [<name>]`**, by O or H, does at once what is left to do, and always looks at the remote. By H, it sends the head of the trunk,
+  with what H has added after the last merge. It is never needed on the nominal path, but for the first push.
+- **Refused**: a push by force; a push to a public or internal project; reading the CI (6a-2); a revert by jorch (6b); a merge request (7).
 
-### Full path of 6a
+### Full path of 6a-1
 
 | # | Act | Decides | T checks and writes |
 | --- | --- | --- | --- |
-| 1 | H names the remote, once | H | - |
-| 2 | S integrates | S | the merge lands as before, and one push to do is written with it |
-| 3 | A live `wait` makes the push | T | instruction, remote, private, secrets; pushes the commit; **looks at the remote** and only then writes `pushed`, for every merge that it now holds |
-| 4 | S reports, O closes | S, O | neither waits for the push nor for the CI |
-| 5 | The CI ends | T | green: nothing is said. Red: played once more |
-| 6 | Red twice | T | names the owner, job by job; `trunk-red` to O; a warning at each launch and each merge |
-| 7 | O asks, when H is there | O, then H | `arbitration` gate, worded by T: a new plan to fix it, or nothing now |
-| 8 | The fix lands and its CI is green | T | the red is over, its notice and its open question with it |
+| 1 | H names the remote by its address, once | H | - |
+| 2 | H runs `jorch push`, reads, then runs it with `--first` | H | every check of step 4; shows what would leave and where; at the second call, sends, and notes what the remote holds |
+| 3 | S integrates | S | no secret in the commits of its branch, then the merge lands as before |
+| 4 | A live `wait` starts the push | T | instruction, address, remote, secrets, private; sends the newest merge; **looks at the remote** and only then says `pushed`, for every merge that it now holds |
+| 5 | S reports, O closes | S, O | neither waits for the push |
+| 6 | Something holds the push back | T | `push-blocked` to O, once for each reason; tried again at the next merge, or after 10 minutes. `status` says what has not left, and why |
 
-### Hard cases of 6a
+### Hard cases of 6a-1
 
 Each has one rule and one test, named by its criterion.
 
 | Case | Rule | Criterion |
 | --- | --- | --- |
-| T dies between the push and its record | The record follows what the remote is seen to hold, never the exit code. The next one looks first: there, it writes `pushed` and sends nothing. | 2 |
-| Several merges land while one push is under way, or the network is down | Each merge has its own push, in the order of the merges. A forge that cancels the pipeline of the one before leaves it `unknown`: the guide says how to turn that off. | 3 |
-| The remote holds commits that the trunk lacks | Nothing is overwritten and the trunk does not move: `push-blocked`, to O, with the commits. H, or a plan, merges them into the trunk. Then the oldest merge that contains what the remote holds goes, else the head of the trunk; those before it leave with it. Work goes on meanwhile. | 4 |
-| A secret in what would leave, even in a commit that a later one corrects, or in a merge itself | Not pushed, and H is told the commit, the file and the rule, never the text. The trunk is not cleaned by T: H removes the secret, or says that it is none in the file that the scanner reads. | 5 |
-| No scanner on the machine; a scan that fails | Not pushed: H is told what to install, or it is tried again. A scan that read nothing is a failed scan. | 5 |
+| T dies between the push and its record | The record follows what the remote is seen to hold, never the exit code. The next one looks first: there, it says `pushed` and sends nothing. | 2 |
+| A push is stopped at its limit, or killed | It has written when it began. The next look finds that mark too old, tells it, and leaves the next try to 10 minutes later. A push made by hand has a limit too. | 2 |
+| Several merges land while one push is under way, or the network is down | The next push takes the newest one, which brings the others. Each is `pushed` once the remote holds it. | 3 |
+| The remote holds commits that the trunk lacks | Nothing is overwritten and the trunk does not move: `push-blocked`, to O, with the commits. H, or a plan, merges them into the trunk. Then the newest merge that T has landed goes when it contains what the remote holds, else the head of the trunk. Work goes on meanwhile. | 4 |
+| The remote no longer holds a commit that it was seen to hold, and that the trunk still has | Somebody took it off (`taken-off`): nothing leaves, and H is told. It goes again once the trunk no longer has it either, or when H runs `jorch push`. What H pushes by hand and takes off before T has looked is not seen. | 4 |
+| The trunk branch is not on the remote: a first push, or a request that has deleted its source | `no-branch`, told apart from a server that does not answer. `jorch push --first`, run by H, makes it, whether a merge has landed since or not. The scan then leaves out what the remote was last seen to hold, and what its main branch holds, read first; its exceptions come from the former, else from the latter. | 4 |
+| H rewrites the trunk, as to take a secret out of it | The merges that T has recorded may no longer be there, and T alone would send nothing: H is told to run `jorch push` (`rewritten`). That call ends the alert, even when nothing was left to send. `status` counts every commit that has not left, whoever made it. | 4 |
+| H has copied the address of another project, as in a folder made by a copy | The address agrees, and T cannot tell: such a folder even knows the last commits of that project. This is why the first call sends nothing. It shows the page of the project, its branches, and whether this repository knows the last commit of any of them. | 6 |
+| A secret in the commits of a branch that asks for its merge | The merge is refused (`secret`), with the commit, the file, the line and the rule, never the text. S rewrites its branch, which nobody else has: the trunk never holds the secret, and no later run brings it back. Without a scanner: a warning, and the merge goes on. | 5 |
+| A secret on the trunk all the same: an idea, a commit of H, a merge from before the first push | Not pushed, and H is told in the same way. The trunk is not cleaned by T: H removes it, or says that it is none. A run begun before the cleaning would bring it back: its merge is refused. | 5 |
+| A false secret | The session that is refused, or O for a push, asks H (`jorch gate ask secret`): "It is a secret", or "It is none". The yes frees these findings, each by its commit, file, rule and line, and nothing else. It is kept with the answers of H. | 5 |
+| An exception, or a setting of the scanner, that the remote does not hold yet | Not read, in a checkout or on the trunk: the work that brings a secret could bring its excuse. Nor is a `gitleaks:allow` mark in a line. Once the remote holds it, it counts, for a branch older than it too. | 5 |
+| An exception that lands first and alone, before the secret that it excuses | It counts once it has left: this is a limit. The report names to O a branch that changes what the scanner excuses. | 5 |
+| The rules that the remote holds cannot be used: they name another file, which would be read in a checkout, or the scanner does not understand them | The rules of the scanner itself, with no exception, which is stricter; it is said. The push that repairs them can then leave. | 5 |
+| No scanner on the machine; a scan that fails | Not pushed: H is told what to install, or it is tried again. The scanner reads the commits from an empty repository that borrows them: no setting, attribute or replacement of git, of H or of this repository, can hide a text from it. An error line is a failure, whatever the exit code. A scan that has read nothing is a failed one only when git counts an added line in the range: a rename, a deletion or a changed right alone leaves. At a merge, a scan has 2 minutes, then a warning. | 5 |
 | A false secret, already declared, comes back in the merge of an older branch | Not seen again: of a merge, only what it brings itself is read. | 5 |
-| An exception, or a setting of the scanner, in a checkout but not on the trunk | Not read. Declared on the trunk, even after the refusal, it frees the push that waits. | 5 |
-| A remote that pushes to another address than the one it fetches from, or to several | The address of the push is the one that is checked and used. Several: refused, by name. | 6 |
-| The project becomes public; the forge does not answer | Asked before each push: refused from the next one on. No answer: tried again, not pushed. | 6 |
+| A remote that pushes to another address than the one it fetches from, or to several; an address that git rewrites | What counts is where git really pushes, every setting applied: the one address of the setting, or nothing leaves. | 6 |
+| The project becomes public; the forge does not answer | Asked before each push: refused from the next one on. No answer: tried again, not pushed, and told once it has lasted 30 minutes. | 6 |
+| Signed out of the forge, or a project that it does not show | This is an answer, not a silence: told at once, with the command that signs in, which is for H. | 6 |
+| The server refuses, as for a protected branch; a hook refuses | Told at once with its words, quoted. Tried again at the next merge, or by `jorch push`. | 6 |
+| A `.lfsconfig` or a setting names another server for the files of Git LFS | They go to the server of the address that H has named: T gives it to git at each push. | 6 |
+| A second repository names the same project and the same trunk | The newcomer is refused (`same-address`): each would block the other in turn. | 6 |
+| A credential that needs the human (locked key, password) | T never waits for a prompt, and opens no window: its push fails, and H is told. `jorch push`, run by H in a terminal, lets git ask there. | 6 |
 | A plan that waits for the `acceptance` of H | What lands is pushed, and nothing else is looked at. The work of a plan of one task lands only after the yes of H: before it, there is nothing to push. The first tasks of a larger plan land before that yes, and are pushed like any merge. | 1 |
-| A credential that needs the human (locked key, password) | jorch never waits for a prompt: the push fails, H is told, and runs `jorch push` in their terminal. | 6 |
+| A file outside the scope of its plan, in any commit of the branch, even one that a later commit removes | It leaves with the merge. `jorch task check` names it, so that S takes it out of its branch in time, and the report names it to O. Nothing waits. | 12 |
+| No session is open, or H closes the last window just after a merge | Nothing starts by itself: a push begun goes on to its end, another waits for the next live `wait`, or for `jorch push`. `status` says how many commits are on this machine only. | 12 |
+
+### 6a-2 in short
+
+It starts from what 6a-1 has shown in real use, and has its own plan then.
+
+- **Read** through the command of the forge that H is already signed in to, `gh` or `glab`: no token goes through jorch. With `none`, the
+  push is made and the CI is never followed, and `status` says so.
+- **A red is told once** to O, with every merge since the last green; `status` shows it. **Nothing is held back**: launches and merges go on.
+- **To be decided after some use**: played once more by the forge before it is told; an owner, job by job; a question to H, a warning at
+  each launch and each merge.
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
 | No CI on this branch, or a CI that never ends | None seen after 5 minutes: `none`. No end after 3 hours, cancelled, or waiting for a hand: `unknown`. Neither is green nor red, and `status` says which. | 8 |
+| The forge cancels the pipeline of the push before | `unknown`: the guide says how to turn that off. | 8 |
+| A request is open on the trunk branch, and the forge then runs its CI on the request only | To be settled by the plan of 6a-2: the CI of the branch says nothing meanwhile. | 8 |
 | Red by chance | Played once more by the forge; green then: green, and `status` counts it as unstable. | 9 |
 | Red already before this merge | The owner of a red job is the first push of the reds of **that job** that still go on. A later merge is not blamed for it. | 10 |
-| A push that brings several merges, a first push, a result that is missing between green and red | T names every merge that it may be, and blames none: O owns it. | 10 |
-| H is away when it turns red | The question waits: O asks it when H writes next, as for a go. `status` shows it first. | 11 |
+| A push that brings several merges, a first push, a result that is missing between green and red | T names every merge that it may be, and blames none: O owns it. | 7, 10 |
 | The fix lands and the job is still red | The notice stays, and says after which merge it was still red. | 10 |
-| No session is open | Nothing runs by itself: the push and the CI wait for the next live `wait`, or for `jorch push`. | 12 |
+| H is away when it turns red | The question waits: O asks it when H writes next, as for a go. `status` shows it first. | 11 |
 
 ### Scope of 6b
 
@@ -1380,7 +1423,7 @@ Each has one rule and one test, named by its criterion.
 
 | # | Act | Decides | T checks and writes |
 | --- | --- | --- | --- |
-| 1 | The question of 6a now has two more answers: revert and do it again; revert and wait | H | - |
+| 1 | The question about a red, which 6b brings if 6a-2 has left it out, has two answers more: revert and do it again; revert and wait | H | - |
 | 2 | O, or H, runs `jorch revert` | H | session closed, merges found; the inverse prepared and tested |
 | 3 | It lands | T | in one transaction: the integrations `reverted`; the plan `queued` or `no go`; its dependents marked; one push to do |
 | 4 | The plan runs again | O | a new session, from the trunk, told what was taken out, why, and how to get the former work back |
@@ -1399,7 +1442,8 @@ Each has one rule and one test, named by its criterion.
 | waiting for `acceptance`, its first tasks landed | the same; what has landed stays, and its tests are played at its next merge | the prerequisite is `done` again |
 
 The push of the trunk is **not** held back for a suspended plan: the trunk is one line, the revert has to go out, and the dependents are
-in what the remote already holds. Only a publication is (increment 7). The model says otherwise today: see "Amendments" in the plan.
+in what the remote already holds, or leave with the revert, in one push. Only a publication is (increment 7). The model says otherwise
+today: see "6b, in short" in the plan.
 
 ### Hard cases of 6b
 
@@ -1417,32 +1461,54 @@ in what the remote already holds. Only a publication is (increment 7). The model
 
 ### Exit criteria
 
-Criteria 1 to 12 and 16 to 23 are tests in CI, with the fake harness, a bare repository as the remote, and false `gh` and `glab` commands
-that play recorded answers. Version **6a**:
+Criteria 1 to 12 and 16 to 23 are tests in CI, with the fake harness, a bare repository as the remote, and false `gh`, `glab` and scanner
+commands that play recorded answers. Version **6a-1**:
 
-1. **Nominal path** 1 → 4 scripted: three runs land, the remote holds the three merges in order, each integration is `pushed`, the reports
-   are `OK`; a remote that takes a minute delays neither `jorch integrate`, nor a report, nor a closure. A plan of one task that waits for
-   its `acceptance` ⇒ no push; the yes, then the merge ⇒ one push. Without the setting ⇒ no push, no network call, the same end state as
-   in 5a.
-2. **Crash**: the `wait` killed, or ended by an item to deliver, before the push, during it, after it, and before its record ⇒ one state
-   at the end, one commit on the remote; two processes that push at once ⇒ one record; a push left without its caller ends within its
-   limit.
-3. **Order**: the remote out of reach during three merges, then back ⇒ three pushes in order; delays between two tries just before and at
-   their deadline; told once when it lasts 30 minutes. An idea alone ⇒ no push; it leaves with the next one.
+1. **Nominal path** 1 → 5 scripted: three runs land, the remote holds the three merges, `jorch status` says that each is `pushed`, the
+   reports are `OK`; a remote that takes a minute delays neither `jorch integrate`, nor an item to deliver, nor a report, nor a closure. A
+   plan of one task that waits for its `acceptance` ⇒ no push; the yes, then the merge ⇒ one push. Without the setting ⇒ no push, no
+   network call, no scan, the same end state as before. The setting without a first push ⇒ nothing leaves, told once; `jorch push` by a
+   session ⇒ refused; by H ⇒ project, commits and files shown, nothing sent; with `--first` ⇒ sent, branch made.
+2. **Crash**: the `wait` ended by an item to deliver, or its session closed, during the push ⇒ the push goes on to its end; the push killed
+   before, during and after the sending ⇒ the next one ends in the same state, one commit on the remote; two that start at once ⇒ one
+   sends; a hook that leaves a process behind ⇒ the next push is not held; a push without an end, started by T or by hand ⇒ stopped at its
+   limit, its hook included, told by the next look, and not started again at once.
+3. **Order**: the remote out of reach during three merges, then back ⇒ one push, and the three are `pushed`; a framing that lands during
+   the tests of a run ⇒ the last one to land leaves, with the other; the next try just before and at its deadline; told once when it lasts
+   30 minutes, and not again once O has acknowledged it. A call killed between the landing and its record ⇒ the merge leaves all the same.
+   An idea alone, or a commit of H after the last merge ⇒ no push; it leaves with the next one.
 4. **Remote ahead**: one commit made on the forge ⇒ nothing overwritten, both branches where they were, `push-blocked` once, launches and
-   merges go on; once merged into the trunk by the hand of H, with no other landing ⇒ everything leaves by itself. No command of jorch
-   holds `--force` nor a `+` refspec; with `push.followTags` and `submodule.recurse` set, a tag and a submodule on the way ⇒ neither
-   leaves.
-5. **Secret**: planted in a commit; in a commit corrected by the next one; in a merge commit only ⇒ remote unchanged, the text in no
-   output, notice or registry row; an exception that the trunk declares, before the refusal or after it ⇒ pushed, and still so when a
-   branch older than it is merged; the same exception, or a setting, in a checkout only ⇒ not pushed; planted in a merge of three parents
-   ⇒ found; the scanner missing ⇒ not pushed, told once; an unreadable range, for which the scanner ends with 0 ⇒ not pushed.
-6. **Private**: `public` and `internal` ⇒ refused, by both commands; a forge that does not answer ⇒ tried again, not pushed; `none` ⇒
-   pushed; an address of push that is public while the other one is private, or two addresses ⇒ refused; a setting that cannot be read, or
-   an unknown forge ⇒ nothing pushed, H warned, everything else goes on; a remote that asks for a password ⇒ fails within its limit, no
-   process left, H told.
+   merges go on; once merged into the trunk by the hand of H, with no other landing ⇒ everything leaves by itself. The branch moved back on
+   the remote while the trunk still holds what was there ⇒ nothing leaves, H told; taken off on both sides ⇒ the next merge leaves; the branch
+   gone ⇒ `no-branch`, and `jorch push --first` by H makes it; both again with no merge since ⇒ the same; the trunk rewritten with merges not
+   sent yet ⇒ H told, then all leaves, and an idea after that ⇒ not told again. No command of jorch holds `--force` nor a `+` refspec; with
+   `push.followTags` and `submodule.recurse` set, a tag and a submodule on the way ⇒ neither leaves.
+5. **Secret**: planted in a branch, in a commit, in one corrected by the next one, in a merge commit only, in a commit message ⇒ merge
+   refused, trunk unchanged, the text in no output, notice or registry row; the branch rewritten ⇒ merged; a run begun before H has cleaned
+   the trunk ⇒ refused. The same planted on the trunk ⇒ remote unchanged. An exception that the remote already holds ⇒ accepted, and still so
+   for a branch older than it; an exception, a setting or a `gitleaks:allow` mark that comes with the secret or stays in a checkout ⇒ refused
+   until H frees it; freed ⇒ this finding passes at the merge and at the push, another one beside it does not. A setting of git that hides a
+   text from the scanner (colours, format, attributes, `git replace`) ⇒ still found; an image, a rename, a deletion or a changed right alone ⇒
+   pushed; planted in a merge of three parents ⇒ found; a second secret while the first one waits ⇒ told too; the scanner missing ⇒ merged
+   with a warning, not pushed, told once; an unreadable range, for which the scanner ends with 0 ⇒ not pushed; rules that name another file ⇒
+   those of the scanner are used, and the push that repairs them leaves; the repository moved ⇒ a branch with a secret is still refused.
+6. **Address and private**: `origin` changed, a rewriting by `pushInsteadOf`, two addresses, or the name given to another repository ⇒
+   nothing leaves; the address of another project ⇒ the first call shows it and sends nothing; the folder copied or moved, the address or the
+   trunk changed ⇒ `first-push` again; a second repository on the same project ⇒ refused. `public`
+   and `internal` ⇒ refused, by both commands; the same path on another host ⇒ the host of the address is asked; an answer that names
+   another project ⇒ refused; a forge that does not answer ⇒ tried again, not pushed; signed out ⇒ told at once; `none` ⇒ pushed.
+   `.lfsconfig`, `lfs.url` or `lfs.pushurl` naming another server ⇒ the files go to the one of the address. A setting that cannot be read,
+   or an unknown forge ⇒ nothing pushed, H warned, everything else goes on; a remote that asks for a password ⇒ fails within its limit, no
+   process left, H told; asked in the terminal of H.
+12. **Held, forgotten, seen**: an instruction that blocks `push` or `all` ⇒ no push, the merges go on, everything leaves when it ends; scope
+    of one plan ⇒ a range that holds a merge of this plan; no session open ⇒ `jorch push` in a terminal does what was left, and `status`
+    said it. A file outside the scope, added then removed ⇒ named by `jorch task check` and by the report, and merged.
+
+Version **6a-2**, criteria 7 and 8 first, 9 to 11 if H wants them after some use:
+
 7. **CI read**: running, green, red for each forge, on the full commit and on this branch; a run started by another event, a job allowed
-   to fail ⇒ not counted; several workflows ⇒ green when all are; an error text given with exit code 0 ⇒ no result.
+   to fail ⇒ not counted; several workflows ⇒ green when all are; an error text given with exit code 0 ⇒ no result; a red ⇒ told once, with
+   every merge since the last green.
 8. **No result**: none, cancelled, waiting for a hand, never ending ⇒ neither green nor red, tested just before and at 5 minutes and 3
    hours; one reader at a time whatever the number of live `wait`s, and none of them delivers later than without it.
 9. **Second try**: red then green ⇒ green, unstable; red twice ⇒ red, and the state read before the second try has begun is not the second
@@ -1452,16 +1518,15 @@ that play recorded answers. Version **6a**:
     said, same notice.
 11. **Question**: worded by T, asked by O only; two answers; the red over before the answer ⇒ lapsed; an answer starts nothing by itself.
     Meanwhile launch, merge, report and closure are accepted, the first two with one line of warning.
-12. **Held and forgotten**: an instruction that blocks `push` or `all` ⇒ no push, the merges go on, everything leaves when it ends; scope
-    of one plan ⇒ a range that holds a merge of this plan; no session open ⇒ `jorch push` in a terminal does what was left.
 
 Outside CI, for **each** version (recorded findings):
 
-13. **Coverage table**: 6a, F14 full; 6b, scenario G full, F7 full with increment 4.
-14. **Host check** with the real commands, on a private throwaway project of each forge made by H: push, green, red, second try. It pins
-    what the framing has not tried.
-15. **Size**: a mark, not a block: the size when the version starts, + 430 lines for 6a and + 400 for 6b. **Real use.** 6a: one week in
-    which nobody pushes the trunk of a private project by hand. 6b: one real revert, or a rehearsed one on a copy if none is needed.
+13. **Coverage table**: 6a-1, no class of failure becomes full by it; 6a-2, F14 full; 6b, scenario G full, F7 full with increment 4.
+14. **Host check** with the real commands, on a private throwaway project of each forge made by H: 6a-1, a first push, a push after a merge,
+    a push that outlives the closure of its session; 6a-2, green, red. It pins what the framing has not tried.
+15. **Size**: a mark, not a block: the size when the version starts, + 280 lines for 6a-1, + 60 for 6a-2 without criteria 9 to 11, + 400 for
+    6b. **Real use.** 6a-1: one week in which nobody pushes the trunk of a private project by hand. 6a-2: one real red, told. 6b: one real
+    revert, or a rehearsed one on a copy if none is needed.
 
 Version **6b**:
 
@@ -1486,20 +1551,21 @@ The executable breakdown is in the plan of the increment.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
-| T1 | 6a | Registry, setting, push | implement | version 5a, name of a repository | criteria 1 to 6, 12 |
-| T2 | 6a | CI of both forges, second try | implement | T1 | criteria 7, 8, 9 |
-| T3 | 6a | Owner of a red, question, warnings, status | implement | T2 | criteria 10, 11 |
-| T4 | 6a | End-to-end scenarios, host check, coverage | test | T3 | criteria 1 to 14 |
-| T5 | 6a | Session sheets, guide | edit | T3 | guide followed on a dry run |
-| T6 | 6a | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 15 |
+| T1 | 6a-1 | Trials on the forges; setting, scan and refusal at the merge; push | implement | several repositories | criteria 1 to 6, 12 |
+| T2 | 6a-2 | CI of both forges; a red told once | implement | T1, used for a while | criteria 7, 8 |
+| T3 | 6a-2 | Second try, owner of a red, question: if H wants them | implement | T2, used for a while | criteria 9 to 11 |
+| T4 | 6a-1, then 6a-2 | End-to-end scenarios, host check, coverage | test | T1, then T2 | criteria 1 to 6, 12 to 14, then 7 to 14 |
+| T5 | 6a-1, then 6a-2 | Session sheets, guide | edit | T1, then T2 | guide followed on a dry run |
+| T6 | 6a-1, then 6a-2 | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 15 |
 | T7 | 6b | Inverse, act, new run | implement | T6, increment 4 | criteria 17 to 21, 23 |
 | T8 | 6b | Dependents: suspended, held, played again | implement | T7 | criteria 16, 22 |
 | T9 | 6b | Scenarios, sheets, fresh review | test, edit, review | T8 | criteria 13 to 23 |
 
-**If the increment slips**, cut in this order, each cut recorded here. In 6a: the second try; the owner job by job (then the whole result
-of the push); GitHub or GitLab, whichever is not in daily use. In 6b: `--from`; the revalidation by jorch (each dependent then waits for a
-yes of H). Never cut: no force, the look at the remote before `pushed`, private only, the scan, a red that holds nothing back, the revert
-tested before it lands, the dependents that are suspended.
+**If the increment slips**, cut in this order, each cut recorded here. In 6a-1: the files outside the scope named commit by commit; the
+message of a commit read by the scanner; GitHub or GitLab, whichever is not in daily use. In 6a-2: everything but a red told once. In 6b:
+`--from`; the revalidation by jorch (each dependent then waits for a yes of H). Never cut: the address that H has named, no force, the look at
+the remote before `pushed`, private only, the scan, a red that holds nothing back, the revert tested before it lands, the dependents that are
+suspended.
 
 ## Increment 7 in detail
 
@@ -1557,7 +1623,7 @@ Tests in CI, with a bare repository and false forge commands, but for 7:
 5. **MR, nominal**: one request, opened once after a crash; merged ⇒ local trunk forward, `integrated` and `pushed` at once; slot free
    while it waits; closed without a merge ⇒ the plan is not `done`, O is told.
 6. **MR, other commit**: squash with the same tree ⇒ accepted; a different tree, green ⇒ accepted, red ⇒ red of the trunk, by the rule of
-   6a.
+   6a-2.
 7. **Real use** (finding): one real release of a project led by jorch; one merge request on a repository that refuses a push.
 
 ### Tasks
