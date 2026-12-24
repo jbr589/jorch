@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { HOOKS, Refusal, VERSION, refuse, restartCommand, stateDir } from './config.mjs';
+import { HOLDS_LEASE, HOOKS, Refusal, VERSION, refuse, resumeCommand, stateDir } from './config.mjs';
 import { seen, turnRuns } from './hold.mjs';
 import { guard, refused } from './instruction.mjs';
 
@@ -234,6 +234,32 @@ ${[
   // Schema 4. Who pays the session, set at its start: the path of the file of an API key, never the key; null, as Claude Code is
   // set up.
   'ALTER TABLE session ADD key_file TEXT;',
+  // Schema 5. The handover of a session: `outgoing` keeps the job until it is `transferred`. Nothing reads `note` to decide.
+  `
+CREATE TABLE handover (
+  id INTEGER PRIMARY KEY, outgoing TEXT NOT NULL REFERENCES session, outgoing_attempt INTEGER NOT NULL,
+  incoming TEXT NOT NULL UNIQUE REFERENCES session, note TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'transferred', 'given-up')), reason TEXT, -- why it is given up
+  at INTEGER, deadline INTEGER NOT NULL, stopping INTEGER, -- when the stop of the former session of a run began
+  ended_at INTEGER, lapsed TEXT NOT NULL DEFAULT '[]' -- JSON: the gates that its transfer has lapsed, which keep no time of it
+) STRICT;
+CREATE UNIQUE INDEX one_open_handover ON handover (outgoing) WHERE state = 'open';
+${stamp('handover_at', 'handover', 'INSERT', 'at')}
+${stamp('handover_ended', 'handover', 'UPDATE OF state', 'ended_at', "NEW.state <> 'open'")}
+-- On a constant: on the state, a lease that is being handed over would stand beside an active one.
+DROP INDEX one_active_lease;
+CREATE UNIQUE INDEX one_active_lease ON lease ((1)) WHERE state IN ('active', 'handing-over');
+-- As before, and the question of closing it, which another session may have asked, has no object any more.
+DROP TRIGGER session_closed;
+CREATE TRIGGER session_closed AFTER UPDATE OF state ON session WHEN NEW.state = 'closed' BEGIN
+  UPDATE run SET live = 0 WHERE session = NEW.address;
+  UPDATE lease SET state = 'closed' WHERE session = NEW.address;
+  UPDATE gate SET state = 'lapsed' WHERE state = 'asked'
+    AND (session = NEW.address OR type IN ('arbitration', 'closure') AND target = NEW.address);
+  UPDATE notice SET handled = 1 WHERE recipient = NEW.address;
+  UPDATE session SET holder = NULL, deadline = NULL, closed_at = ifnull(closed_at, ${NOW}) WHERE address = NEW.address;
+END;
+`,
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 
@@ -249,13 +275,13 @@ const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen'];
 // of its own), `all`, or never, which also owes no acknowledgement. Nothing pushes yet. Every kind of notice follows. Both lists
 // are published in docs/registry.md: any other name is a defect.
 const CLASSES = {
-  launch: 'talk frame reopen launch resume claim',
+  launch: 'talk frame reopen launch resume claim handover',
   integration: 'integrate integrated idea',
   all: 'task-start',
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
-    request answer request-withdraw request-lapse note`,
+    request answer request-withdraw request-lapse note stopping takeover give-up given-up`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
@@ -264,6 +290,7 @@ export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
+  'context', 'handover-failed',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.
@@ -316,9 +343,10 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
     const row = get('SELECT * FROM session WHERE address = ?', session);
     if (row?.attempt !== attempt) refuse('old-attempt', `${session} no longer acts under attempt ${attempt}`);
     if (row.state === 'closed') refuse('session-closed', `${session} is closed`);
+    checkHandover({ get }, session, act);
     if (!(row.hooks >= HOOKS)) {
-      const replace = `the human runs: ${restartCommand(row)}`;
-      const out = row.type === 'orchestrator' ? replace : `close its window, then jorch resume ${session}`;
+      const main = `the human closes its window, then runs: ${resumeCommand(row)}`;
+      const out = row.type === 'orchestrator' ? main : `close its window, then jorch resume ${session}`;
       refuse('old-hooks', `${session} was started with hooks older than this version of jorch: ${out}`);
     }
     // What a waiting command does by itself is no sign of life: a turn whose end was lost would run again.
@@ -385,24 +413,44 @@ export const newAddress = (tx) => `S${tx.get('SELECT count(*) + 1 AS n FROM sess
 // `recipient`: an address, or `S0` for the orchestrator, whoever it is. `next`: what its reader has to do.
 export function notify(tx, recipient, kind, object, what, next, attempt = null) {
   if (!KINDS.includes(kind)) throw new Error(`there is no kind of notice ${kind}`);
-  const holder = "SELECT session.* FROM lease JOIN session ON address = session WHERE lease.state = 'active'";
+  const holder = `SELECT session.* FROM lease JOIN session ON address = session WHERE ${HOLDS_LEASE}`;
   const to = recipient === 'S0' ? tx.get(holder) : tx.get('SELECT * FROM session WHERE address = ?', recipient);
   const since = to && turnRuns(seen(to), Date.now()) ? null : Date.now(); // while a turn runs, its delays start at its end
   const sql = 'INSERT INTO notice (recipient, kind, object, text, attempt, since) VALUES (?, ?, ?, ?, ?, ?)';
   tx.run(sql, recipient, kind, object, `${what}\nNext: ${next}`, attempt, since);
 }
 
+// `?1`, and the sessions that it has relieved, one after the other.
+export const LINE = `WITH RECURSIVE line (it) AS (SELECT ?1 UNION SELECT outgoing FROM handover JOIN line ON incoming = it)
+  SELECT it FROM line`;
+
+// What a handover takes from its two sessions: the incoming one only starts, listens and takes over until its transfer, and the
+// outgoing one does nothing after it. The events of a harness, which have a capital, are recorded all the same, and give no right.
+function checkHandover(tx, address, act = '') {
+  if (/^[A-Z]/.test(act)) return;
+  const sql = `SELECT state, (SELECT session FROM lease WHERE ${HOLDS_LEASE}) AS holder,
+    (SELECT outgoing FROM handover WHERE incoming = address AND state <> 'transferred') AS former FROM session WHERE address = ?`;
+  const { state, holder, former } = tx.get(sql, address) ?? {};
+  const next = 'say it to the human, and end your turn';
+  if (state === 'relieved') refuse('relieved', `${address} has been relieved, and ${holder ?? 'nobody'} holds the job now: ${next}`);
+  const allowed = ['claim', 'sign', 'listen', 'stopping', 'takeover'].includes(act);
+  if (former && !allowed) refuse('not-yet', `${former} holds the job until you have taken it over: jorch takeover`);
+}
+
 // For the acts of the orchestrator, which the human may do too. `write` refuses the human where they may not.
 export function checkOrchestrator(tx, { session, attempt }) {
   const holder = `SELECT 1 FROM lease JOIN session ON address = session
-    WHERE lease.state = 'active' AND address = ? AND attempt = ?`;
-  if (session && !tx.get(holder, session, attempt)) refuse('not-orchestrator', `${session} does not hold the lease`);
+    WHERE ${HOLDS_LEASE} AND address = ? AND attempt = ?`;
+  if (!session || tx.get(holder, session, attempt)) return;
+  checkHandover(tx, session);
+  refuse('not-orchestrator', `${session} does not hold the lease`);
 }
 
 // What the session that acts works on: its live run; else what it owns without one, which has a `type` here, `run` if reopened.
 export function ownWork(tx, actor) {
   const sql = `SELECT address AS session, type, repo, trunk FROM session JOIN repo ON repo.path = repo
-    WHERE address = ? AND type <> 'orchestrator' AND NOT EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1)`;
+    JOIN worktree ON worktree.session = address
+    WHERE address = ? AND NOT EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1)`;
   const own = tx.get(sql, actor.session ?? null);
   return own ? { ...own, worktree: worktreeOf(tx, actor) } : ownRun(tx, actor);
 }
@@ -414,6 +462,6 @@ export function ownRun(tx, { session }) {
   if (!session) refuse('no-session', 'only the session of a run does this');
   const sql = `SELECT run.*, name, plan.path AS file, repo, trunk FROM run JOIN plan ON plan.id = plan
     JOIN repo ON repo.path = repo WHERE session = ? AND live = 1`;
-  const run = tx.get(sql, session) ?? refuse('no-run', `${session} has no live run`);
+  const run = tx.get(sql, session) ?? checkHandover(tx, session) ?? refuse('no-run', `${session} has no live run`);
   return { ...run, worktree: worktreeOf(tx, { session }) };
 }

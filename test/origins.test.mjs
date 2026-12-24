@@ -45,6 +45,10 @@ const EXPECTED = {
   'broken-line': 'unknown',
   'broken-then-human': 'human',
   dated: 'human',
+  'context-answered': 'machine-only', // these four are for the size of a context: test/context.test.mjs
+  'context-compacted': 'machine-only',
+  'context-after-compaction': 'machine-only',
+  'context-cut': 'unknown',
 };
 
 for (const [name, expected] of Object.entries(EXPECTED)) {

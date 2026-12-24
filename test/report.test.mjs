@@ -218,6 +218,23 @@ test('a talk started on a go that nothing proves says so in its report', async (
   assert.match(made.current().anomalies, /answers without proof: G7/);
 });
 
+test('an answer without proof, given in a session that this one has relieved, however long ago, is read with its report', async (t) => {
+  const made = setUp(t);
+  for (const [address, gate] of [['S3', 7], ['S4', 8], ['S5', 9]]) {
+    made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt) VALUES (?, 'HELLO', ?, 'run', 'closed', 1)`, address, made.repo);
+    made.fixture(`INSERT INTO gate (id, session, type, target, subject, question, options, state)
+      VALUES (?, ?, 'arbitration', 'hello', 'port', '', '[]', 'decided')`, gate, address);
+    made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'gate-unproven', ?, '')", `G${gate}`);
+  }
+  // `S3`, then `S4`, then `S2`; `S5` has relieved nobody of them.
+  for (const [outgoing, incoming] of [['S3', 'S4'], ['S4', 'S2']]) {
+    made.fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, state, deadline)
+      VALUES (?, 1, ?, 'x', 'transferred', 0)`, outgoing, incoming);
+  }
+  ok(await made.S('report', made.write({ Verdict: 'blocked', 'Open points': 'no disk', Detail: 'n/a' })));
+  assert.match(made.current().anomalies, /answers without proof: G7, G8"/);
+});
+
 test('scenario D: done on an empty branch, with the task to do, is refused, and the session stays active', async (t) => {
   const made = setUp(t);
   refused(await made.S('report', made.write()), 'task-not-done', /todo/);

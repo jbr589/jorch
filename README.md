@@ -48,6 +48,9 @@ way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder: the comm
    does it merge into the **trunk**, a local branch of your repository, `dev` by default.
 5. The run reports, and is closed. Its worktree and its branch are removed.
 
+When the conversation of the orchestrator or of a run grows long, it [hands its job
+over](docs/getting-started.md#when-a-conversation-is-full) to a fresh session, which goes on from there.
+
 Several plans go at once, three unless you set another number, and a plan can wait for others. Beside them, you can open a **talk**, to ask
 and explore, or a **framing**, to turn a need into a plan.
 
@@ -68,6 +71,7 @@ itself.
 
 - **One task per plan.** A larger piece of work is several plans that wait for one another.
 - **One orchestrator**, which serves one repository at a time. You can [move it to another one](docs/getting-started.md#your-own-project).
+- **No handover for a talk or a framing.** When its conversation is full, you start another one.
 - **Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until jorch
   follows.
 - **Not your whole test suite.** Before a merge, jorch runs the tests that the change touches or that its plan names. A plan can name the
@@ -77,11 +81,6 @@ itself.
   mistakes, not a malicious agent.
 
 The guide has the [smaller ones](docs/getting-started.md#limits-worth-knowing).
-
-### When a conversation is full
-
-A session does not hand its work over to a fresh one. When the conversation of the orchestrator has grown too long, you [start a new
-one](docs/getting-started.md#when-a-conversation-is-full) in its place; a run in that state stops and reports.
 
 ## Versions
 

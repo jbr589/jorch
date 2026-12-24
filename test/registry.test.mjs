@@ -9,7 +9,9 @@ import { mock, test } from 'node:test';
 import { START_DELAY, VERSION, refuse } from '../src/config.mjs';
 import { claim, finish, holds, identity, isAlive, isMine, take, takeRights } from '../src/hold.mjs';
 import { TOOL, caller, newAddress, notify, openRegistry } from '../src/registry.mjs';
+import { evaluate } from '../src/pending.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
+import { ok, planText, refused as refusal, startProject } from './helpers/e2e.mjs';
 
 const HUMAN = caller({});
 const as = (session, attempt) => caller({ JORCH_SESSION: session, JORCH_ATTEMPT: String(attempt) });
@@ -307,6 +309,87 @@ test('the database itself refuses a second holder and a state that is not stored
     const stored = (tx) => tx.run('UPDATE session SET state = ?', state);
     assert.throws(() => registry.write(TOOL, 'opening', stored), /CHECK constraint/);
   }
+});
+
+test('one session holds the lease, whatever the state of its handover; the one it has relieved may still be there', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  const act = (sql) => () => registry.write(TOOL, 'opening', (tx) => tx.run(sql));
+  seed(registry, (tx) => tx.run("INSERT INTO session (address, name, repo, type) VALUES ('S2', 'Q', '/r', 'orchestrator')"));
+  act("INSERT INTO lease (session, state) VALUES ('S1', 'handing-over')")();
+  for (const state of ['active', 'handing-over']) {
+    assert.throws(act(`INSERT INTO lease (session, state) VALUES ('S2', '${state}')`), refused('taken'), state);
+  }
+  act("UPDATE lease SET state = 'relieved'")();
+  act("INSERT INTO lease (session) VALUES ('S2')")();
+  assert.throws(act("UPDATE lease SET state = 'handing-over'"), refused('taken'));
+});
+
+test('a session has one handover open, another session may have its own, and nobody comes in twice', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  seed(registry, (tx) => {
+    for (const address of ['S2', 'S3', 'S4', 'S5']) {
+      tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'Q', '/r', 'run')", address);
+    }
+  });
+  const act = (sql) => () => registry.write(TOOL, 'opening', (tx) => tx.run(sql));
+  const open = (outgoing, incoming) => act(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, deadline)
+    VALUES ('${outgoing}', 1, '${incoming}', 'n', 1)`);
+  open('S1', 'S3')();
+  open('S2', 'S4')();
+  assert.throws(open('S1', 'S5'), refused('taken'));
+  act("UPDATE handover SET state = 'given-up', reason = 'r' WHERE outgoing = 'S1'")();
+  assert.throws(open('S1', 'S3'), refused('taken'));
+  open('S1', 'S5')();
+  const rows = registry.all('SELECT * FROM handover ORDER BY id');
+  assert.deepEqual(rows.map(({ outgoing, incoming, state }) => `${outgoing} ${incoming} ${state}`),
+    ['S1 S3 given-up', 'S2 S4 open', 'S1 S5 open']);
+  assert.deepEqual(rows.map(({ at, ended_at: ended }) => [at > 0, ended > 0]), [[true, true], [true, false], [true, false]]);
+});
+
+test('closing a session lapses the question of its closure, whoever has asked it', (t) => {
+  const registry = makeRepo(t).registry();
+  reserve(registry);
+  seed(registry, (tx) => {
+    for (const address of ['S2', 'S3']) {
+      tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'Q', '/r', 'orchestrator')", address);
+    }
+    for (const [type, target] of [['closure', 'S2'], ['closure', 'S3'], ['green-light', 'S2']]) {
+      tx.run("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', ?, ?, '?', '[]')", type, target);
+    }
+    tx.run("UPDATE session SET state = 'closed' WHERE address = 'S2'");
+  });
+  const gates = registry.all('SELECT type, target, state FROM gate ORDER BY id').map((row) => Object.values(row).join(' '));
+  assert.deepEqual(gates, ['closure S2 lapsed', 'closure S3 asked', 'green-light S2 asked']);
+});
+
+test('an orchestrator whose handover is open keeps the role, with every right', async (t) => {
+  const project = await startProject(t, { 'p.md': planText(), 'q.md': planText('other') });
+  const { H, O, S, state, repo, text } = project;
+  await project.launch();
+  edit(state, "UPDATE lease SET state = 'handing-over'");
+  // It is asked as MAIN during its own turn, is given what is sent to the role, and answers it.
+  ok(await S.jorch('request', 'MAIN', 'question', '--file', text('which port?')));
+  const [{ since }] = (await project.rows('notice')).filter(({ kind }) => kind === 'request');
+  assert.equal(since, null, 'the delays of an item start at the end of the turn of its reader');
+  assert.match(ok(await O.jorch('status')).stderr, /^notice \d+: request Q1\n/);
+  ok(await O.jorch('answer', '1', '--file', text('8080')));
+  ok(await O.jorch('request', 'hello', 'question', '--file', text('is it free?')));
+  assert.deepEqual((await project.rows('request')).map(({ sender, state: now }) => `${sender} ${now}`), ['S2 answered', 'S0 open']);
+  await project.go('q.md');
+  ok(await O.jorch('launch', 'other'));
+  refusal(await H('start', repo, '--permission-mode', 'manual'), 'lease-held', /S1 is the orchestrator/);
+  // Late, it is named, and the human is told, for the items of the role as for its own.
+  await O.endTurn();
+  const registry = project.registry();
+  seed(registry, (tx) => {
+    tx.run("UPDATE notice SET handled = 1 WHERE recipient <> 'S0'");
+    notify(tx, 'S1', 'sent-back', 'S1', 'what', 'next');
+  });
+  evaluate(registry, Date.now() + 60 * 60_000);
+  const late = registry.all("SELECT recipient, object FROM notice WHERE kind = 'late' ORDER BY id").map(Object.values);
+  assert.deepEqual(late, [['H', 'S1']]);
 });
 
 test('a registry or a live run of a newer version is refused, also by a process that is already open', async (t) => {

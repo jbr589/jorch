@@ -56,7 +56,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   assert.deepEqual(project.left(), NOTHING);
   assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
   assert.deepEqual(project.fake.groups(), ['S1-1']);
-  assert.equal(ok(await O.jorch('status')).stdout, 'S1 MAIN: active\n');
+  assert.equal(ok(await O.jorch('status')).stdout, 'S1 MAIN: active\n  context: unknown\n');
 
   // The registry. What git, the harness and this test know is replaced by its name, times and processes by what they are.
   const revision = git('rev-parse', 'dev:p.md');
@@ -79,7 +79,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 4, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 5, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');

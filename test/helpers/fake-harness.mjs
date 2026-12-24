@@ -20,7 +20,9 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 
 // ---- The interface of src/adapters.mjs ----
 
-export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from '../../src/harness/claude-code.mjs';
+export {
+  answeredBy, callerConversation, contextSize, dialogWaits, fingerprint, humanSaid, isRules, whoWrote,
+} from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode, keyFile) {
   // The one point of a launch before its reservation: a test stops two of them here, then lets them race.
@@ -260,7 +262,13 @@ const ACTS = {
   },
   // The harness shows the human a permission, or a question.
   permission: (tool = 'Bash') => hook('PermissionRequest', { tool_name: tool }),
+  // The model answers, its context then holding that many tokens. Until the next answer, that is what jorch reads.
+  think: async (tokens) => {
+    const usage = { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 9 };
+    write({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Working.' }], usage } });
+  },
   async compact() {
+    write({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' });
     user('A summary of what was said.', { isCompactSummary: true });
     await hook('SessionStart', { source: 'compact' });
   },

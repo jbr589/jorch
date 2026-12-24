@@ -61,11 +61,11 @@ test('three plans, two of them launched at once, a talk beside them: three merge
   assert.equal(project.merges(), 3);
   for (const [name] of runs) assert.equal(git('show', `dev:test/${name}.test.mjs`), testFile(name).trim());
   const left = await status(project);
-  assert.match(left, /^S1 MAIN: active\nS2 CHAT: active\n/);
+  assert.match(left, /^S1 MAIN: active\n {2}context: unknown\nS2 CHAT: active\n/);
   assert.doesNotMatch(left, /slots:|S[3-5] /, 'no run is left');
   // Nothing of it is in a table or a column of its own: the schema has moved since for other reasons.
   const [{ schema }] = await project.rows('meta');
-  assert.equal(schema, 4);
+  assert.equal(schema, 5);
 });
 
 test('scenario R: two launches for one slot make one run; the other waits, and the orchestrator is told when', async (t) => {

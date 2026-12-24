@@ -1,10 +1,11 @@
 // The one way to start a harness, whether for the orchestrator, a run or a resume, and the end of a start that failed.
 import { mkdirSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
+import { HOLDS_LEASE, PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
+import { settle } from './handover.mjs';
 import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
 import { obstructed, said } from './instruction.mjs';
 import { giveNotes } from './note.mjs';
@@ -26,11 +27,14 @@ export const lastHolder = (tx, repo = null) =>
     ${HOLDERS} WHERE repo = ifnull(?, repo) ORDER BY id DESC`, repo) ??
     refuse('unknown-repository', 'no orchestrator was ever started on it: jorch start');
 
+// The file of the present conversation of a session, never of one that the human has cleared; undefined when none is known.
+export const transcriptOf = (tx, { address, harness_id: id }) =>
+  tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', address, id)?.path;
+
 // A session row as it is seen now. `dialogWaits`, of the adapter, reads the transcript of a session that has a dialog.
 export function looked(tx, row, dialogWaits) {
   if (!row?.dialog) return seen(row);
-  const current = tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', row.address, row.harness_id);
-  return { ...seen(row), awaits: dialogWaits(current?.path, JSON.parse(row.dialog).since) };
+  return { ...seen(row), awaits: dialogWaits(transcriptOf(tx, row), JSON.parse(row.dialog).since) };
 }
 
 // What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
@@ -52,7 +56,9 @@ const ENDLESS = 10 ** 14;
 // The folder where the harness runs. The worktree of a launch is created here, which may be long: the window then gets the whole
 // delay of a start, unless somebody has taken the session meanwhile.
 function ownFolder(registry, session) {
-  const row = worktreeOf(registry, session);
+  // Before its transfer, the incoming session of a run is in the worktree of the outgoing one, which owns it.
+  const relieved = "SELECT outgoing AS address FROM handover WHERE incoming = ? AND state = 'open'";
+  const row = worktreeOf(registry, { ...session, ...registry.get(relieved, session.address) });
   const created = row?.state === 'wanted';
   if (created) { createWorktree(session.repo, row, session.kept); row.state = 'owned'; }
   try {
@@ -89,8 +95,11 @@ export async function startHarness(registry, actor, act, condition, target) {
   }, { target });
   let look;
   try {
-    // The role is cleared of all its holders: whoever replaced one of them may have died before stopping it.
-    const role = session.type === 'orchestrator' ? registry.all('SELECT session FROM lease').map((row) => row.session) : [];
+    // The role is cleared of its closed holders: whoever replaced one of them may have died before stopping it. Never of a relieved
+    // one, nor of the one that hands over: they go on, and only the human closes them.
+    const closed = `SELECT address ${HOLDERS} WHERE session.state = 'closed'`;
+    const role = session.type === 'orchestrator' ? registry.all(closed).map((row) => row.address) : [];
+    if (session.type === 'orchestrator') await settle(registry); // and of who was to relieve one that this start has replaced
     for (const address of new Set([session.address, ...role])) await stop(registry, { address, attempt: session.attempt });
     checkMine(registry, 'session', session);
     const cwd = ownFolder(registry, session);
@@ -134,10 +143,14 @@ export function endSession(tx, address, attempt) {
   const plan = tx.get(live, address);
   voidRequests(tx, address); // before the closure closes what was sent to it
   tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
-  // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role.
-  const over = "'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked'";
-  const gates = "kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE session = ? AND type <> 'go')";
-  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, address);
+  // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role. A
+  // closure goes with its target, whoever asked it. The other gates of a relieved session are the role's too, maybe not read yet.
+  const over = `'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked',
+    'handover-failed'`;
+  const gates = `kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE type <> 'go'
+    AND iif(type = 'closure', target, iif(?, NULL, session)) = ?)`;
+  const relieved = Number(session.state === 'relieved');
+  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, relieved, address);
   if (!plan) return true;
   if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
   else withdrawGo(tx, plan, `plan ${plan.name} has used its ${plan.ceiling} attempts`, 0); // no act of the human
@@ -215,11 +228,13 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
   const warning = (await loadAdapters()).preflight(repo, mode, keyFile);
   let before;
   const started = await startOrRelease(registry, actor, 'start', (tx) => {
-    const former = tx.get(`SELECT session.* ${HOLDERS} WHERE lease.state = 'active'`);
+    const former = tx.get(`SELECT session.* ${HOLDERS} WHERE ${HOLDS_LEASE}`);
     if (former && !replace && observedState(tx, former) !== 'failed-start') {
       const lost = former.key_file && former.key_file !== keyFile;
       const keep = lost ? `. To keep its payer, add --api-key-file ${shellQuote(former.key_file)}` : '';
-      refuse('lease-held', `${former.address} is the orchestrator: --replace closes it and starts another one${keep}`);
+      const gone = observedState(tx, former) === 'interrupted';
+      const back = gone ? `jorch resume ${former.address} brings it back; if that fails, ` : '';
+      refuse('lease-held', `${former.address} is the orchestrator: ${back}--replace closes it and starts another one${keep}`);
     }
     before = tx.get(PAYER);
     if (former) endSession(tx, former.address, takeRights(tx, former.address));
@@ -228,12 +243,9 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
     if (!commitOf(repo, `refs/heads/${trunk}`)) refuse('no-trunk', `there is no branch ${trunk} in ${repo}`);
     if (known && known !== trunk && liveRuns(tx).length) refuse('run-live', `the trunk stays ${known} during a run`);
     tx.run('INSERT INTO repo VALUES (?, ?) ON CONFLICT DO UPDATE SET trunk = excluded.trunk', repo, trunk);
-    const address = newAddress(tx);
     // The attempt number is the one of the role: it goes up from holder to holder.
     const { attempt } = tx.get(`SELECT ifnull(max(attempt), 0) AS attempt ${HOLDERS}`);
-    const sql = `INSERT INTO session (address, name, repo, type, attempt, permission_mode, key_file)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`;
-    tx.run(sql, address, 'MAIN', repo, 'orchestrator', attempt, mode, keyFile);
+    const { address } = newSession(tx, { repo, name: 'MAIN', type: 'orchestrator', mode, attempt, keyFile });
     tx.run('INSERT INTO lease (session) VALUES (?)', address);
     const prompt = `You are session ${address} of jorch, named MAIN: the orchestrator of ${repo}, whose trunk is ${trunk}.
 You only read this checkout, you never write in it.
@@ -243,19 +255,22 @@ Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
   return { ...started, before, warning };
 }
 
-// The row of a session that owns a worktree, to be made from `base`, and the one of this worktree. Who pays is read here: another
-// orchestrator may have been started since the caller looked.
-function newSession(tx, { dir, repo, base, name, type, mode, need = null, gate = null }) {
+// The row of a new session, and the one of its worktree, to be made from `base`: without it, the session owns none. Who pays is
+// read here, unless the caller says it: another orchestrator may have been started since the caller looked.
+export function newSession(tx, {
+  dir, repo, base, name, type, mode, need = null, gate = null, attempt = 0, keyFile = lastHolder(tx).keyFile,
+}) {
   const address = newAddress(tx);
+  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate, attempt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  tx.run(sql, address, name, repo, type, mode, keyFile, need, gate, attempt);
+  if (!base) return { address };
   mkdirSync(join(dir, 'worktrees'), { recursive: true });
   const path = join(realpathSync(join(dir, 'worktrees')), address); // git lists real paths
   // Seen absent here, whatever is found there later was made by this start, and a release may remove it.
   if (observeWorktree({ repo, path, branch: address }) !== 'absent') {
     refuse('worktree-conflict', `the branch ${address} or the folder ${path} is not of this registry: rename or remove it`);
   }
-  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
-  tx.run(sql, address, name, repo, type, mode, lastHolder(tx).keyFile, need, gate);
   tx.run('INSERT INTO worktree (session, path, branch, base) VALUES (?, ?, ?, ?)', address, path, address, base);
   return { address, path };
 }
@@ -265,7 +280,7 @@ What ran before is stopped, in the background too; your files are as they were. 
 // What is told to a session without a live run, at its start, `resumed` or `reopened`. The need is quoted: it is data.
 export const ownPrompt = ({ address, type, need }, path, again) => `\
 You are session ${address} of jorch${again ? `, ${again}` : ''}: a ${type} with the human.
-Your worktree is ${path}, on the branch ${address}: write nowhere else.
+Your worktree is ${path}, on the branch ${basename(path)}: write nowhere else.
 ${need ? `The need: ${JSON.stringify(need)}\n` : ''}${again === 'resumed' ? `${RESUMED}\n` : ''}\
 ${again === 'reopened' ? 'Your worktree may have been made again: look at git status and jorch status.\n' : ''}\
 ${type === 'run' ? 'Your run is over: nothing more is merged. Report a verdict and your open points.\n' : ''}\

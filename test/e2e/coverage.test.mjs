@@ -1,4 +1,5 @@
-// The table of docs/coverage.md names every failure class of the increments so far, and tests that exist, run and pass.
+// The tables of docs/coverage.md name every failure class of the increments so far, and scenario C, and tests that exist, run and
+// pass.
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,18 +8,19 @@ import { fileURLToPath } from 'node:url';
 import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1 and versions 2a, 2b and 5a.
+// As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, and increment 3.
 const CLASSES = {
-  ...{ F1: 'full', F2: 'full', F3: 'full', F5: 'full', F6: 'full', F7: 'partial' },
-  ...{ F11: 'full', F12: 'full', F13: 'partial' },
+  ...{ F1: 'full', F2: 'full', F3: 'full', F4: 'full', F5: 'full', F6: 'full', F7: 'partial' },
+  ...{ F9: 'full', F11: 'full', F12: 'full', F13: 'partial' },
   ...{ F14: 'partial', F15: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
+  C: 'full',
 };
 
 const text = readFileSync(`${ROOT}docs/coverage.md`, 'utf8');
-const rows = [...text.matchAll(/^\| (F\d+) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
+const rows = [...text.matchAll(/^\| (F\d+|C) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
 const named = (cell) => [...cell.matchAll(/`(test\/[\w./-]+\.test\.mjs): ([^`]+)`/g)].map(([, file, name]) => ({ file, name }));
 
-test('one line per failure class of the increment, with its tests, and what is missing where it is partial', () => {
+test('one line for scenario C and per failure class of the increment, with its tests and what a partial one misses', () => {
   assert.deepEqual(Object.fromEntries(rows.map(([id, , coverage]) => [id, coverage])), CLASSES);
   assert.equal(rows.length, Object.keys(CLASSES).length);
   for (const [id, , coverage, tests, missing, ...more] of rows) {

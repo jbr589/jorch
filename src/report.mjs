@@ -4,7 +4,7 @@ import { matchesGlob } from 'node:path';
 import { refuse } from './config.mjs';
 import { changedFiles, headOf, inFlight } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
-import { checkOrchestrator, notify, ownWork } from './registry.mjs';
+import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { openQuestions, pendingFor } from './request.mjs';
 import { screened } from './secrets.mjs';
 
@@ -81,9 +81,10 @@ export function report(registry, actor, file) {
     const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
     const [outside, review] = [others.join(', ') || 'none', doubts.join('; ') || 'none'];
-    // What this session owes its rights to, or has asked: an answer counted without proof of who gave it is read with the report.
+    // What this session owes its rights to, or has asked, it or one that it has relieved: an answer counted without proof of who
+    // gave it is read with the report.
     const doubted = `SELECT object FROM notice JOIN gate ON object = 'G' || gate.id WHERE kind = 'gate-unproven'
-      AND (session = ?1 OR gate.id = (SELECT gate FROM session WHERE address = ?1)
+      AND (session IN (${LINE}) OR gate.id = (SELECT gate FROM session WHERE address = ?1)
       OR gate.id = (SELECT id FROM gate WHERE type = 'go' AND state = 'decided' -- the last go of its plan, not the former ones
         AND plan = (SELECT plan FROM run WHERE session = ?1 AND live = 1) ORDER BY decided_at DESC, id DESC))`;
     const unproven = tx.all(doubted, session).map(({ object }) => object).join(', ') || 'none';

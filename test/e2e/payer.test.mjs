@@ -294,16 +294,20 @@ test('every command that jorch gives to start the orchestrator again keeps its p
   assert.equal((await held(['--api-key-file', other])).stderr, kept);
   assert.equal((await held(['--api-key-file', spaced])).stderr, `${lease}\n`);
 
-  const gone = await H('resume', 'S2');
-  assert.equal(gone.stderr, `refused: no-run: S2 runs no plan (for an orchestrator: ${again})\n`);
+  const stuck = await H('resume', 'S2');
+  assert.ok(stuck.stderr.startsWith('refused: not-interrupted: S2 is "active"'), stuck.stderr);
+  assert.ok(stuck.stderr.endsWith(`the human ends it: ${again}\n`), stuck.stderr);
+  const gone = await H('close', 'S2');
+  assert.ok(gone.stderr.startsWith('refused: no-run: S2 runs no plan.'), gone.stderr);
+  assert.ok(gone.stderr.endsWith(`if it no longer runs, jorch resume S2, or if that fails: ${again}\n`), gone.stderr);
   // A line feed in what a refusal quotes never makes a second line.
   assert.equal((await H('resume', 'S9\n9')).stderr, 'refused: unknown-session: there is no session S9 9\n');
   const { harness_id: id } = await project.session('S2');
   const byHand = await H('status', { CLAUDE_CODE_SESSION_ID: id });
-  assert.ok(byHand.stderr.endsWith(`run from a terminal: ${again}\n`), byHand.stderr);
+  assert.ok(byHand.stderr.endsWith(`run from a terminal: jorch resume S2, or if that fails: ${again}\n`), byHand.stderr);
 
   await project.harness('S2').die();
-  const line = `waits for you, S2: the orchestrator is gone: ${again}\n`;
+  const line = `waits for you, S2: the orchestrator is gone: jorch resume S2, or if that fails: ${again}\n`;
   await until('the end of the orchestrator', async () => ok(await H('status')).stdout.includes(line));
   // Its hooks are those of a former version: what it asks is refused.
   const file = join(project.state, 'registry.db');
@@ -312,7 +316,7 @@ test('every command that jorch gives to start the orchestrator again keeps its p
   const { attempt } = await project.session('S2');
   const old = await project.as({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: String(attempt) })('note', 'hello', '--file', project.text('x'));
   assert.ok(old.stderr.startsWith('refused: old-hooks: '), old.stderr);
-  assert.ok(old.stderr.includes(`the human runs: ${again}`), old.stderr);
+  assert.ok(old.stderr.includes(`then runs: jorch resume S2, or if that fails: ${again}`), old.stderr);
 });
 
 test('a turn that a key pays and that fails is told with the key file', async (t) => {

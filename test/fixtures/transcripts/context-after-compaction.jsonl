@@ -1,0 +1,5 @@
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"assistant","message":{"model":"claude","role":"assistant","content":[{"type":"text","text":"Working."}],"usage":{"input_tokens":9,"cache_creation_input_tokens":6720,"cache_read_input_tokens":370000,"output_tokens":120}}}
+{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":376729}}
+{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation."},"isCompactSummary":true}
+{"type":"assistant","message":{"model":"claude","role":"assistant","content":[{"type":"text","text":"Working."}],"usage":{"input_tokens":4,"cache_creation_input_tokens":90449,"cache_read_input_tokens":0,"output_tokens":120}}}

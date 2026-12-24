@@ -8,7 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, START_DELAY } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
-import { identity, takeRights } from '../src/hold.mjs';
+import { identity, isAlive, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';
 import { TOOL } from '../src/registry.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
@@ -104,9 +104,10 @@ function setUp(t, files = { 'p.md': planText() }) {
 }
 
 const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
-function refused(result, code) {
+function refused(result, code, words = /./) {
   assert.equal(result.code, 3, result.stderr);
   assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
+  assert.match(result.stderr, words);
 }
 // SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
 const paused = ({ child }) =>
@@ -183,7 +184,10 @@ test('only the human starts the orchestrator, once, in a main checkout and on a 
   nothing();
   fake.set({});
   ok(await start());
-  refused(await start(), 'lease-held');
+  refused(await start(), 'lease-held', /S1 is the orchestrator: --replace closes it/);
+  await fake.harness('S1').die();
+  await until('the end of the orchestrator', () => !isAlive(read.get('SELECT process FROM session').process));
+  refused(await start(), 'lease-held', /jorch resume S1 brings it back; if that fails, --replace closes it/);
   assert.equal(fake.runs().length, 1);
 });
 
@@ -236,6 +240,32 @@ test('--replace closes the former orchestrator, stops every former one, and hand
   // The former one has no right left.
   const env = { ...fake.env, JORCH_SESSION: 'S2', JORCH_ATTEMPT: String(sessions[1][2]) };
   refused(await jorch(['launch', 'hello'], { env }), 'not-orchestrator');
+});
+
+test('the start of an orchestrator stops the former ones that are closed, never one that was relieved', async (t) => {
+  const { repo, state, jorch, registry } = makeRepo(t);
+  const fake = useFake(t, state);
+  const start = (...args) => jorch(['start', repo, '--permission-mode', 'manual', ...args], { env: fake.env });
+  ok(await start());
+  seed(registry(), (tx) => ['session', 'lease'].forEach((table) => tx.run(`UPDATE ${table} SET state = 'relieved'`)));
+  ok(await start());
+  assert.deepEqual(fake.groups(), ['S1-1', 'S2-2']);
+  ok(await start('--replace'));
+  assert.deepEqual(fake.groups(), ['S1-1', 'S3-4']); // the rights of S2 were taken first
+});
+
+test('a launch cut by the closure of the former orchestrator is released, and the plan is launched again', async (t) => {
+  const project = setUp(t);
+  const group = `jorch-${project.registry.id}-S1-1`;
+  const first = project.launch({ FAKE_GROUP: group, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', POINT: 'stop:SIGSTOP' });
+  await paused(first);
+  project.fixture("UPDATE session SET state = 'relieved' WHERE address = 'S1'");
+  project.fixture("UPDATE lease SET state = 'relieved'");
+  ok(await project.jorch(['close', 'S1'], { env: project.env }));
+  await until('the end of the launcher, stopped with the group of its session', () => first.child.signalCode);
+  ok(await project.launch());
+  project.gone('S2');
+  assert.equal(project.session('S3').state, 'active');
 });
 
 test('an orchestrator replaced while it starts: its launcher says so, and its window starts nothing', async (t) => {

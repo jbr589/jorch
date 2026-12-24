@@ -1,6 +1,6 @@
 // What one agent asks of another, which somebody must close. The state of a request lives in its row; what a session has to read
 // of it is an item like any other. Its two ends are `S0`, the role MAIN, or the address of a session, shown by its plan.
-import { REQUEST_DEADLINE, quoted, refuse, tryOr } from './config.mjs';
+import { HOLDS_LEASE, REQUEST_DEADLINE, quoted, refuse, tryOr } from './config.mjs';
 import { commitOf } from './git.mjs';
 import { owes } from './instruction.mjs';
 import { findPlan, revisionOf } from './plan.mjs';
@@ -13,7 +13,7 @@ const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address =
 // The plan of the run of a session, over or not.
 const planRun = (tx, address) =>
   tx.get('SELECT name, live FROM run JOIN plan ON plan.id = plan WHERE session = ? ORDER BY run.id DESC', address);
-const holds = (tx, address) => Boolean(tx.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address));
+const holds = (tx, address) => Boolean(tx.get(`SELECT 1 FROM lease WHERE ${HOLDS_LEASE} AND session = ?`, address));
 // The end that the caller speaks for.
 const endOf = (tx, { session }) => (holds(tx, session) ? 'S0' : session);
 const needSession = ({ session }) => session ?? refuse('no-session', 'only a session asks or answers: jorch request --list');

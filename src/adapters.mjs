@@ -6,7 +6,9 @@ import * as harness from './harness/claude-code.mjs';
 import * as scope from './runner/scope.mjs';
 import * as tmux from './runner/tmux.mjs';
 
-export { answeredBy, callerConversation, dialogWaits, fingerprint, humanSaid, isRules, whoWrote } from './harness/claude-code.mjs';
+export {
+  answeredBy, callerConversation, contextSize, dialogWaits, fingerprint, humanSaid, isRules, whoWrote,
+} from './harness/claude-code.mjs';
 export { stop } from './runner/scope.mjs';
 export { show, takeFailure } from './runner/tmux.mjs';
 

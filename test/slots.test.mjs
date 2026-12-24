@@ -330,6 +330,20 @@ test('a plan that an instruction holds waits with its own code, is named to nobo
   assert.deepEqual(told().lines, ['plan a can start', 'plan b can start']);
 });
 
+test('an instruction on the repository of the orchestrator alone holds the plans of another one, also while it hands over', (t) => {
+  const { registry, state, plan, fixture } = queueing(t);
+  fixture("INSERT INTO repo VALUES ('/main', 'dev')");
+  fixture("UPDATE session SET repo = '/main' WHERE address = 'S1'");
+  fixture("INSERT INTO gate (session, type, target, question, options, state) VALUES ('S1', 'instruction', '', '', '[]', 'decided')");
+  fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session) VALUES ('not here', 'repo', '["/main"]', 'launch',
+    (SELECT max(id) FROM gate), 'S1')`);
+  const code = () => waits(registry, plan('a'), state)?.code;
+  for (const [lease, held] of [['active', 'instructed'], ['handing-over', 'instructed'], ['closed', 'no-slot']]) {
+    fixture('UPDATE lease SET state = ?', lease);
+    assert.equal(code(), held, lease);
+  }
+});
+
 test('a start made by the human that fails: the open notice still names the plan, renewed meanwhile or not', (t) => {
   for (const renewed of [false, true]) {
     const { state, told, launch, end, commit, free } = queueing(t);

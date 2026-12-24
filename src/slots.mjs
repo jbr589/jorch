@@ -2,7 +2,7 @@
 // what is there: no list is kept.
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
-import { Refusal, orRefuse, refuse, tryOr } from './config.mjs';
+import { HOLDS_LEASE, Refusal, orRefuse, refuse, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './instruction.mjs';
 import { planAt, revisionOf } from './plan.mjs';
@@ -117,7 +117,7 @@ export function followNeeds(tx) {
   const sql = `SELECT gate.id AS gate, max(notice.id) AS id, text,
     handled AND NOT EXISTS (SELECT 1 FROM session WHERE session.gate = gate.id) AS over FROM gate JOIN notice ON kind = 'gate-decided'
     AND object = 'G' || gate.id WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0
-    AND EXISTS (SELECT 1 FROM lease WHERE state = 'active') GROUP BY gate.id`;
+    AND EXISTS (SELECT 1 FROM lease WHERE ${HOLDS_LEASE}) GROUP BY gate.id`;
   return tx.all(sql).flatMap(({ gate, id, text, over }) => {
     const [what, former = ''] = text.split('\nNext: ');
     const next = goNext(`--gate ${gate}`, held && said(held));

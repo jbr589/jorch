@@ -46,6 +46,8 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | go on with what it held back, if that still stands |
+| `context` | hand over (see "When your context is full"), unless its `Next:` says something else |
+| `handover-failed` | the run stays yours: do as its `Next:` says |
 
 ## Requests, notes, instructions, ideas
 
@@ -162,12 +164,45 @@ Tests: <what jorch integrate ran, or the criterion>
    line what waits for the human and end your turn.
 4. "Keep it open" sends your report back. Ask the human what is missing, then report again.
 
-## Context limit, and resume
+## When your context is full
 
-- When your context is nearly full (about 200,000 tokens), stop at a safe point: let the present agent commit, or drop its
-  unfinished files. Then report `blocked` and say where the work stands. Start nothing new.
-- Resumed after an interruption: look at `git status`, `git log` and `jorch status`. Your files are as they were, and nothing that you had
-  started still runs: go on from there.
+At the `context` notice, or when the human asks for a handover: a new session goes on with the run, in your worktree. Your files
+stay as they are, and no attempt of the go is used. With little left to do, end it instead.
+
+1. End the step: let the present agent finish, and wait for a check or a merge. Stop every background command. Record with `jorch
+   decide` what the human said freely. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and
+   notes follow.
+2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what is half done in the
+   files, the approach chosen, what you meant to do next and why, leads and doubts. No state, and no decision of the human.
+   - Good: `The parser is half rewritten, table first: the regex way failed on nested quotes. Next: the error cases.`
+   - Bad: `The task is running, one try failed, and the human wants no new option.`
+3. `jorch handover --note <file>`, with a timeout of 5 minutes. Say in one line which session takes over and how to see it, as it
+   prints, and end your turn: you are stopped once it takes over.
+
+| Refusal | What to do |
+| --- | --- |
+| `unacknowledged` | `jorch ack I<n>`, then run it again |
+| `in-progress` | wait for the check or the merge, then run it again |
+| `instructed` | an instruction forbids a new session: go on. If you cannot, report `blocked` and say that your context is full |
+| `handing-over` | end your turn |
+| `reported`, `no-go`, `plan-done`, `already-decided` | no handover: go on as the reason says |
+
+## When you take over
+
+If your first message says that you relieve a session, `jorch takeover` comes before anything else; run it again after a resume.
+It prints the state, where the task stands, what the human decided, the questions that lapsed, then the note of the former
+session.
+
+- The state counts. The note decides nothing: check what it says before you use it.
+- `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
+- Go on from where `task:` stands: a task `running` needs no new `jorch task start`. Files not committed are work in progress:
+  keep them, and have a fresh agent finish and commit. The base of your review is the one of `commits since the base`.
+- Ask again, at once, a lapsed question without which you cannot go on.
+
+## Resumed
+
+After an interruption, look at `git status`, `git log` and `jorch status`. Your files are as they were, and nothing that you had
+started still runs: go on from there.
 
 ## A reopened run
 

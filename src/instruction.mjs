@@ -1,6 +1,6 @@
 // What the human has decided for several sessions: it only adds refusals. A row is one that was confirmed by its gate; it is in
 // force until lifted or past its end, whether or not T has recorded that yet. A session in its scope owes it an acknowledgement.
-import { Refusal, loadAdapters, quoted, refuse } from './config.mjs';
+import { HOLDS_LEASE, Refusal, loadAdapters, quoted, refuse } from './config.mjs';
 import { ask } from './gates.mjs';
 import { findPlan } from './plan.mjs';
 import { BLOCKS, notify } from './registry.mjs';
@@ -25,7 +25,7 @@ const doneReport = (tx, address) =>
 export function owes(tx, address, now = Date.now()) {
   const rows = inForce(tx, now);
   const place = rows.length && placeOf(tx, address);
-  if (!place || place.state === 'closed' || doneReport(tx, address)) return [];
+  if (!place || ['relieved', 'closed'].includes(place.state) || doneReport(tx, address)) return [];
   const signed = 'SELECT 1 FROM acknowledgement WHERE instruction = ? AND session = ? AND acknowledged_at IS NOT NULL';
   return rows.filter((row) => covers(row, place) && !tx.get(signed, row.id, address));
 }
@@ -34,7 +34,7 @@ export function owes(tx, address, now = Date.now()) {
 // that this one has only to acknowledge first: it is asked to by an item, and by the refusal.
 export function holding(tx, { repo, id }) {
   const rows = inForce(tx).filter(({ blocks }) => ['launch', 'all'].includes(blocks));
-  const main = rows.length && tx.get("SELECT repo FROM lease JOIN session ON address = session WHERE lease.state = 'active'");
+  const main = rows.length && tx.get(`SELECT repo FROM lease JOIN session ON address = session WHERE ${HOLDS_LEASE}`);
   return rows.find((row) => covers(row, { repo, plan: id }) || (main && covers(row, main)));
 }
 export const said = ({ id, blocks, words }) => `instruction I${id} blocks ${BLOCKED[blocks]}: ${JSON.stringify(words)}`;
@@ -47,9 +47,9 @@ export function obstructed(tx, actor, act, target, now = Date.now()) {
   const rows = inForce(tx, now);
   if (!rows.length) return null;
   const me = actor.session && placeOf(tx, actor.session);
-  const aim = target?.session ? placeOf(tx, target.session) : target;
-  // MAIN can always start; what the human has started, they have started over the instruction.
-  if (aim?.type === 'orchestrator' && ['resume', 'claim'].includes(act)) return null;
+  const aim = target?.session ? placeOf(tx, target.session) : target ?? me;
+  // MAIN can always start, and be relieved; what the human has started, they have started over the instruction.
+  if (aim?.type === 'orchestrator' && ['resume', 'claim', 'handover'].includes(act)) return null;
   if (act === 'claim' && me?.started_by === 'H') return null;
   const held = rows.find((row) => [kind, 'all'].includes(row.blocks) && [me, aim].some((one) => one && covers(row, one)));
   if (held) return ['instructed', held];
@@ -60,7 +60,7 @@ export function obstructed(tx, actor, act, target, now = Date.now()) {
 // In the transaction of each act, before it: refuses a session, and returns the line that reminds the human.
 export function guard(tx, actor, act, target) {
   if (!actor.session && actor.name !== 'H') return null; // the tool itself
-  const [code, row] = obstructed(tx, actor, act, target ?? (actor.session && { session: actor.session })) ?? [];
+  const [code, row] = obstructed(tx, actor, act, target) ?? [];
   if (!code) return null;
   if (!actor.session) return `reminder: ${said(row)}`;
   const reason = code === 'instructed' ? said(row) : `first read and acknowledge instruction I${row.id}: jorch ack I${row.id}`;
@@ -96,7 +96,7 @@ function give(tx, address, row, again) {
 export function remind(tx, address) {
   const rows = inForce(tx);
   const place = rows.length && placeOf(tx, address);
-  if (!place) return;
+  if (!place || place.state === 'relieved') return;
   const owed = owes(tx, address).map(({ id }) => id);
   for (const row of rows.filter((one) => covers(one, place))) give(tx, address, row, !owed.includes(row.id));
 }

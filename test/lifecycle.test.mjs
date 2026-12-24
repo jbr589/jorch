@@ -9,7 +9,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { DELIVERY_DELAY } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
-import { holds, identity } from '../src/hold.mjs';
+import { holds, identity, isAlive } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
 import { evaluate } from '../src/pending.mjs';
 import { KEPT, NOTHING, startProject } from './helpers/e2e.mjs';
@@ -860,7 +860,7 @@ test('the worktree kept by a failed start is not removed by a closure, which nam
   refused(await launching, 'start-failed');
   assert.match(ok(await project.O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. Only the human .*${project.path()}`));
   project.closed({ kept: true });
-  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\nslots: 0 of 3\nplan hello has its go and waits: jorch launch hello\n');
+  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\n  context: unknown\nslots: 0 of 3\nplan hello has its go and waits: jorch launch hello\n');
 });
 
 test('killed with files not committed: interrupted, then resumed at the same place, and nothing old can act', async (t) => {
@@ -985,7 +985,7 @@ export const open = (registry, session, more) => {
   assert.equal(project.session().attempt, 2);
 });
 
-test('no resume without a go, in a worktree that is no longer its own, or for an orchestrator', async (t) => {
+test('no resume without a go, or in a worktree that is no longer its own', async (t) => {
   const project = setUp(t);
   const { O, H, git } = project;
   await project.launch();
@@ -1000,8 +1000,72 @@ test('no resume without a go, in a worktree that is no longer its own, or for an
   assert.equal(git('-C', project.path(), 'rev-parse', '--abbrev-ref', 'HEAD'), 'mine');
   project.fake.set({ preflight: 'no-tmux' });
   refused(await O('resume', 'S2'), 'no-tmux');
-  refused(await H('resume', 'S1'), 'no-run', /--replace/);
   assert.equal(project.fake.runs().length, 1);
+});
+
+// ---- The orchestrator, dead ----
+
+const dead = (project, address) =>
+  until(`the end of ${address}`, async () => !isAlive((await project.session(address)).process));
+
+test('a dead orchestrator is resumed by the human: same address, conversation, payer and pending items, and the runs go on', async (t) => {
+  const project = await startProject(t);
+  const { H, O, S, fake } = project;
+  const key = join(project.root, 'key');
+  writeFileSync(key, 'false-key-of-the-resume-tests\n', { mode: 0o600 });
+  seed(project.registry(), (tx) => tx.run("UPDATE session SET key_file = ? WHERE address = 'S1'", key));
+  await project.launch();
+  ok(await S.jorch('request', 'MAIN', 'question', '--file', project.text('Which port?')));
+  const given = /^notice \d+: request Q1$/m;
+  assert.match(ok(await O.jorch('status')).stderr, given);
+  const log = await O.detach();
+  await O.die();
+  await dead(project, 'S1');
+  // What the status says is what works.
+  const [, address] = ok(await H('status')).stdout.match(/^waits for you, S1: the orchestrator is gone: jorch resume (S\d+), or if that/m);
+  assert.match(ok(await H('resume', address)).stdout, /^S1 goes on/);
+  const [first, second] = project.startedIn('S1');
+  assert.deepEqual([second.id, second.resumed, second.cwd, second.attempt], [first.id, true, first.cwd, 2]);
+  assert.match(second.prompt, /^You are session S1 of jorch, named MAIN, resumed: [^]*jorch status\.\nYou only read[^]*jorch:orchestrate/);
+  assert.doesNotMatch(second.prompt, /takeover/, 'it has relieved nobody');
+  assert.deepEqual(fake.groups(), ['S1-2', 'S2-1']);
+  const size = readFileSync(log).length;
+  await pause(100);
+  assert.equal(readFileSync(log).length, size, 'a child of the dead one still writes');
+  assert.match(ok(await O.jorch('status')).stderr, given);
+  ok(await O.jorch('answer', '1', '--file', project.text('8080')));
+  refused(await project.as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' })('gate', 'ask', 'go', 'p.md'), 'old-attempt');
+  assert.equal((await project.session('S1')).key_file, key);
+  assert.equal(JSON.parse(readFileSync(project.out('settings.json', 'S1'), 'utf8')).apiKeyHelper, `cat '${key}'`);
+});
+
+test('an orchestrator is resumed by the human only, once, and not while it lives; what fails leaves it to be resumed again', async (t) => {
+  const project = await startProject(t);
+  const { H, O, S, fake, repo } = project;
+  await project.launch();
+  const replace = new RegExp(`the human ends it: jorch start '${repo}' --permission-mode manual --replace$`, 'm');
+  refused(await H('resume', 'S1'), 'not-interrupted', replace);
+  refused(await O.jorch('resume', 'S1'), 'human-only');
+  refused(await S.jorch('resume', 'S1'), 'not-orchestrator');
+  for (const verb of ['close', 'abandon', 'reopen']) {
+    refused(await H(verb, 'S1'), 'no-run', /jorch resume S1, or if that fails: jorch start/);
+  }
+  await O.die();
+  await dead(project, 'S1');
+  refused(await project.as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' })('resume', 'S1'), 'human-only');
+  fake.set({ start: 'die' });
+  refused(await H('resume', 'S1'), 'start-failed');
+  const lease = async () => (await project.rows('lease')).map(({ session, state }) => `${session} ${state}`);
+  assert.deepEqual([(await project.session('S1')).state, await lease()], ['active', ['S1 active']]);
+  fake.set({ claimDelay: 300 });
+  const both = await Promise.all([H('resume', 'S1'), H('resume', 'S1')]);
+  assert.deepEqual(both.map(({ code }) => code).sort(), [0, 3]);
+  refused(both.find(({ code }) => code === 3), 'not-interrupted');
+  assert.deepEqual([project.startedIn('S1').map(({ attempt }) => attempt), fake.groups()], [[1, 2, 3], ['S1-3', 'S2-1']]);
+  // Replaced, it is over: only the new one is resumed.
+  ok(await H('start', repo, '--permission-mode', 'manual', '--replace'));
+  refused(await H('resume', 'S1'), 'not-orchestrator', /S1 is not the orchestrator, and S3 holds .*: if it is gone, jorch resume S3/);
+  assert.deepEqual(await lease(), ['S1 closed', 'S3 active']);
 });
 
 test('at the ceiling the go is withdrawn, and a new one allows the resume again; a plan that is done counts nothing', async (t) => {
@@ -1515,4 +1579,98 @@ test('a session that cannot be released stays shown as failed, and stops neither
   fake.set({});
   ok(await H('status'));
   assert.equal(await stored(project), 'closed');
+});
+
+// ---- The former orchestrator ----
+
+const CLOSE_IT = 'Close it (Recommended)';
+const closure = (project, by, of, option = CLOSE_IT) => project.gate(project.harness(by), option, 'closure', '--session', of);
+async function relieve(project, from, to) {
+  ok(await project.harness(from).jorch('handover', '--note', project.text('x')));
+  await project.harness(from).endTurn();
+  return ok(await project.harness(to).jorch('takeover'));
+}
+const gatesDecided = async (project) => (await project.rows('notice'))
+  .filter(({ kind, handled }) => kind === 'gate-decided' && !handled).map(({ object }) => object);
+
+test('a yes to close the former orchestrator is carried out by whoever holds the job then, on its own processes only', async (t) => {
+  const project = await startProject(t);
+  const { H, O, fake } = project;
+  // A choice made in S1, which nobody has read: it is for the role, and outlives S1.
+  const choice = project.text(JSON.stringify({ about: 'S1', subject: 'port', question: 'Which port?',
+    options: [{ label: 'One', description: 'The first.' }, { label: 'Two', description: 'The second.' }] }));
+  await project.gate(O, 'Two', 'arbitration', '--file', choice);
+  await relieve(project, 'S1', 'S2');
+  const N = project.harness('S2');
+  refused(await N.jorch('close', 'S1'), 'closure-needed', /jorch gate ask closure --session S1.*jorch close S1/);
+  const lines = ok(await H('status')).stdout.split('\n');
+  const at = lines.indexOf('S1 MAIN: relieved by S2');
+  assert.ok(at > lines.findIndex((line) => line.startsWith('S2 MAIN: active')), lines.join('\n'));
+  assert.equal(lines[at + 2], '  closure: jorch close S1');
+  const listed = JSON.parse(ok(await H('status', '--json')).stdout).sessions.at(-1);
+  assert.partialDeepStrictEqual(listed, { address: 'S1', relievedBy: 'S2', closure: 'jorch close S1' });
+  assert.equal(ok(await H('show', 'S0')).stdout, ok(await H('show', 'S2')).stdout);
+
+  await closure(project, 'S2', 'S1');
+  const told = await relieve(project, 'S2', 'S3');
+  assert.match(told.stderr, /gate-decided G2[^]*run jorch close S1$/m);
+  assert.deepEqual(fake.groups(), ['S1-1', 'S2-2', 'S3-3']);
+  // The one that asked is closed before it has carried the yes out: by the human, without a question.
+  assert.match(ok(await H('close', 'S2')).stdout, /^S2 is closed: its conversation is kept$/m);
+  assert.deepEqual(fake.groups(), ['S1-1', 'S3-3']);
+  assert.deepEqual(await gatesDecided(project), ['G1', 'G2'], 'S3 is still told of both');
+  ok(await project.harness('S3').jorch('close', 'S1'));
+  assert.deepEqual(fake.groups(), ['S3-3']);
+  assert.deepEqual(await gatesDecided(project), ['G1'], 'the choice is still to be read');
+  assert.equal((await project.session('S1')).state, 'closed');
+});
+
+test('"Keep it open" leaves it relieved, and words written there after a yes have the question asked again', async (t) => {
+  const project = await startProject(t);
+  const { O, H, fake } = project;
+  await relieve(project, 'S1', 'S2');
+  const N = project.harness('S2');
+  const stays = async (words) => {
+    refused(await N.jorch('close', 'S1'), 'closure-needed', words);
+    assert.equal((await project.session('S1')).state, 'relieved');
+    assert.deepEqual(fake.groups(), ['S1-1', 'S2-2']);
+  };
+  await closure(project, 'S2', 'S1', 'Keep it open');
+  await stays(/has not agreed/);
+  refused(await O.jorch('launch', 'hello'), 'relieved', /S2 holds the job now/);
+  refused(await O.jorch('gate', 'ask', 'closure', '--session', 'S1'), 'relieved');
+  await closure(project, 'S2', 'S1');
+  await O.clear();
+  await O.type('Wait, I was not done there.');
+  await stays(/wrote in S1 after the yes: human\. Ask again/);
+  await closure(project, 'S2', 'S1');
+  await closure(project, 'S2', 'S1', 'Keep it open'); // the later answer is the one that counts
+  await stays(/has not agreed/);
+  await closure(project, 'S2', 'S1');
+  assert.match(ok(await N.jorch('close', 'S1')).stdout, /^S1 is closed/);
+  assert.deepEqual(fake.groups(), ['S2-2']);
+  assert.match(ok(await N.jorch('close', 'S1')).stdout, /^S1 is closed/, 'run again');
+  assert.doesNotMatch(ok(await H('status')).stdout, /^S1 /m);
+});
+
+test('the human closes a relieved orchestrator without a question, and it is never brought back', async (t) => {
+  const project = await startProject(t);
+  const { H } = project;
+  await relieve(project, 'S1', 'S2');
+  const N = project.harness('S2');
+  const by = { CLAUDE_CODE_SESSION_ID: (await project.session('S1')).harness_id };
+  const sent = async () => {
+    const result = await H('status', by);
+    refused(result, 'resumed-by-hand', /S1 does not hold the job: look at S2, and leave this one/);
+    assert.doesNotMatch(result.stderr, /jorch start/);
+    refused(await H('resume', 'S1'), 'relieved', /S1 has been relieved, and S2 holds .*: if it is gone, jorch resume S2/);
+    refused(await H('reopen', 'S1'), 'relieved', /S1 has been relieved: look at S2 for its job/);
+  };
+  await sent();
+  const asked = JSON.parse(ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1')).stdout);
+  assert.match(asked.questions[0].question, /^Close S1, the former orchestrator\? Its conversation is kept\..*jorch show S1$/);
+  assert.match(ok(await H('close', 'S1')).stdout, /^S1 is closed/);
+  assert.partialDeepStrictEqual((await project.rows('gate'))[0], { target: 'S1', state: 'lapsed' });
+  await sent();
+  assert.equal(project.startedIn('S1').length, 1);
 });

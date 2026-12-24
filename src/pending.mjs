@@ -1,9 +1,12 @@
 // The items that wait for somebody (rows of `notice`): what is due for each, how it reaches its session, what T says when not.
-import { DELIVERY_DELAY, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr } from './config.mjs';
+import {
+  CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr,
+} from './config.mjs';
 import { judge, planOf } from './gates.mjs';
+import { kept } from './handover.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
-import { looked, observedState } from './launch.mjs';
+import { looked, observedState, transcriptOf } from './launch.mjs';
 import { giveNotes, newNotes } from './note.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 import { moved, overdue } from './request.mjs';
@@ -12,7 +15,7 @@ import { followNeeds, full, waits, wakeUp } from './slots.mjs';
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf', 'request-overdue'];
 const UNSIGNALLED = [...SIGNALS, 'instruction-again']; // nothing is asked of its reader
-const { answeredBy, dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
+const { answeredBy, contextSize, dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
 
 // What is due at `now` for an item, among `deliver`, `again` and `signal`; `session` is the one of its recipient, as `seen`
 // gives it, or undefined when nobody holds the role. Pure.
@@ -41,11 +44,22 @@ export function due(item, session, now) {
 
 const sessionOf = (tx, address) => looked(tx, tx.get('SELECT * FROM session WHERE address = ?', address), dialogWaits);
 
+// In a handover, nothing goes to the incoming session before the transfer, and the outgoing one is not told to ask a question again:
+// its dialog would hold the transfer back, and the question is about to lapse.
+const HELD = `EXISTS (SELECT 1 FROM handover WHERE incoming = ? AND state <> 'transferred'
+  OR outgoing = ? AND state = 'open' AND kind = 'gate-unanswered')`;
+
+// Whether T says nothing of a session that is dead or deaf: a handover that can still be made settles it, and nobody resumes the
+// incoming session of one that was given up.
+const relieving = (tx, address, now) => Boolean(tx.get(`SELECT 1 FROM handover WHERE incoming = ?1 AND state = 'given-up'
+  OR ?1 IN (incoming, outgoing) AND state = 'open' AND deadline > ?2`, address, now));
+
 // Nothing for a session that may no longer act: it could not mark.
 function toDeliver(tx, { session: address, attempt }, now) {
   const session = sessionOf(tx, address);
   if (session?.attempt !== attempt || session.state === 'closed' || !(session.hooks >= HOOKS)) return [];
-  const items = tx.all(`SELECT * FROM notice WHERE handled = 0 AND ${MINE} ORDER BY id`, address, address);
+  const sql = `SELECT * FROM notice WHERE handled = 0 AND ${MINE} AND NOT ${HELD} ORDER BY id`;
+  const items = tx.all(sql, address, address, address, address);
   return items.filter((item) => due(item, session, now).some((what) => what !== 'signal'));
 }
 
@@ -89,7 +103,7 @@ function unseen(tx, now) {
   return tx.all(sql).flatMap((session) => {
     const { address, attempt, plan, over } = session;
     const kind = observedState(tx, session);
-    if (!['interrupted', 'failed-start'].includes(kind)) return [];
+    if (!['interrupted', 'failed-start'].includes(kind) || relieving(tx, address, now)) return [];
     const wait = (own) => own.run('UPDATE session SET deadline = ? WHERE address = ?', now + DELIVERY_DELAY, address);
     if (session.settled && !(now >= (session.deadline ?? Infinity))) return session.deadline ? [] : [wait];
     const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
@@ -104,7 +118,7 @@ function unseen(tx, now) {
 }
 
 // Whose item it is: for `S0`, whoever holds the lease now.
-const ADDRESS = "iif(recipient = 'S0', ifnull((SELECT session FROM lease WHERE state = 'active'), 'S0'), recipient)";
+const ADDRESS = `iif(recipient = 'S0', ifnull((SELECT session FROM lease WHERE ${HOLDS_LEASE}), 'S0'), recipient)`;
 
 // The item of a go whose plan still waits for its launch.
 const TO_LAUNCH = `kind = 'gate-decided' AND object IN (SELECT 'G' || gate.id FROM gate JOIN plan ON plan.id = plan
@@ -113,7 +127,8 @@ const TO_LAUNCH = `kind = 'gate-decided' AND object IN (SELECT 'G' || gate.id FR
 // One signal at a time for a session, whatever the number of its late items. A go is not late while its plan cannot start: its
 // delay starts at the last closure of a run, or when `slot-free` named the plan, whichever is later.
 function late(tx, now) {
-  const items = tx.all(`SELECT *, ${ADDRESS} AS address, ${TO_LAUNCH} AS launch FROM notice WHERE handled = 0 AND recipient <> 'H'`);
+  const items = tx.all(`SELECT *, ${ADDRESS} AS address, ${TO_LAUNCH} AS launch FROM notice WHERE handled = 0 AND recipient <> 'H'
+    AND NOT EXISTS (SELECT 1 FROM handover WHERE incoming = recipient AND state <> 'transferred')`); // it is given nothing yet
   const planFor = ({ object }) => tx.get("SELECT plan AS id FROM gate WHERE 'G' || id = ?", object).id;
   const taken = full(tx, tx.dir); // no plan is read then
   const stuck = (item) => taken || Boolean(waits(tx, planOf(tx, planFor(item)), tx.dir));
@@ -128,7 +143,7 @@ function late(tx, now) {
   return [...reset, ...overdue.map(({ id, recipient, address, kind, object }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
     const unsigned = kind === 'instruction'; // to the human, whoever has not acknowledged, and not to MAIN as well
-    const main = unsigned || recipient === 'S0' || own.get("SELECT 1 FROM lease WHERE state = 'active' AND session = ?", address);
+    const main = unsigned || recipient === 'S0' || own.get(`SELECT 1 FROM lease WHERE ${HOLDS_LEASE} AND session = ?`, address);
     const to = main ? 'H' : 'S0';
     if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND recipient = ? AND handled = 0", address, to)) return;
     const what = unsigned ? `has not acknowledged instruction ${object}` : `is late: ${kind} ${object} has waited too long for it`;
@@ -168,9 +183,39 @@ function quiet(tx, now) {
     // The delay runs from the moment this is first seen.
     const mark = (own) => own.run('UPDATE session SET deaf_since = ? WHERE address = ?', deaf ? now : null, address);
     if (deaf !== (since !== null)) return [...out, mark];
-    if (!deaf || now < since + DELIVERY_DELAY || told('deaf', since)) return out;
+    if (!deaf || now < since + DELIVERY_DELAY || relieving(tx, address, now) || told('deaf', since)) return out;
     return [...out, tell('deaf', type === 'orchestrator' ? 'H' : 'S0', 'is idle and out of reach: no jorch wait of it lives')];
   });
+}
+
+// What a session whose context is nearly full has to do, by its job; the last one for a session without any.
+const RELIEF = {
+  orchestrator: 'at a safe point, jorch handover --note <file>: a new session takes the job over',
+  run: 'at a safe point, with nothing left in the background, jorch handover --note <file>: a new session goes on here',
+  other: 'report where it stands, then tell the human, who opens another one',
+};
+
+// The context of the session that calls: one item at the threshold, then one at each step above, which closes the former one. The
+// row keeps the step that was told, acknowledged or not. Back under the threshold, its `attempt` is erased: it counts no more, and
+// every step is told again. A run that has reported works no more, while the human may go on in a talk. Once it hands over, it has
+// done what the item asks. A run that could not hand over is told what is left to do.
+function context(tx) {
+  const { session: address, attempt } = caller();
+  const job = "iif(EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1), 'run', iif(type = 'run', '', type)) AS job";
+  const row = address && tx.get(`SELECT *, ${job} FROM session WHERE address = ? AND attempt = ?
+    AND (state = 'active' OR state = 'reported' AND type <> 'run')
+    AND NOT EXISTS (SELECT 1 FROM handover WHERE outgoing = address AND state = 'open')`, address, attempt);
+  const size = row ? contextSize(transcriptOf(tx, row)) : null;
+  if (size === null) return [];
+  const step = size < CONTEXT_THRESHOLD ? 0 : size - ((size - CONTEXT_THRESHOLD) % CONTEXT_STEP);
+  const items = "kind = 'context' AND recipient = ? AND attempt IS NOT NULL";
+  const { told } = tx.get(`SELECT ifnull(max(CAST(object AS INTEGER)), 0) AS told FROM notice WHERE ${items}`, address);
+  if (step ? step <= told : !told) return [];
+  return [(own) => {
+    own.run(`UPDATE notice SET handled = 1${step ? '' : ', attempt = NULL'} WHERE ${items}`, address);
+    const [, , next = `${RELIEF[row.job] ?? RELIEF.other}. If little is left to do, end it instead`] = kept(own, address) ?? [];
+    if (step) notify(own, address, 'context', String(step), `the context of ${address} has reached ${step} tokens`, next, attempt);
+  }];
 }
 
 // What T closes itself: a signal whose cause is over, an item about a gate that is no longer open.
@@ -205,7 +250,7 @@ export function prove(registry, ended = null) {
 }
 
 // Each case reads, and returns what T has to write: nothing when nothing is due.
-const CASES = [unseen, overdue, uninformed, late, waiting, quiet, over];
+const CASES = [unseen, overdue, uninformed, late, waiting, quiet, context, over];
 
 // Writes as T, never as the session that calls: the signals are no sign of its life.
 export function evaluate(registry, now = Date.now()) {
@@ -232,7 +277,7 @@ export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the huma
   || iif(handled, ', and is closed', ', who closes it with jorch '
   || iif(kind = 'request', 'answer ' || substr(object, 2), 'ack ' || iif(kind = 'instruction', object, id)) || iif(recipient = 'H', ' in a terminal', '')
   || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free',
-    'request-overdue'), ', unless its cause ends first', ''))`;
+    'request-overdue', 'context', 'handover-failed'), ', unless its cause ends first', ''))`;
 
 // Closes an item of the caller. `id`: the number of the item, or `I<n>`, an instruction, also named by its item.
 export function acknowledge(registry, actor, id) {

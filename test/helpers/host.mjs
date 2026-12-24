@@ -43,8 +43,10 @@ export async function answerTrust(server) {
 }
 
 // What the refusal `not-trusted` asks of the human: the harness run once in `repo`, by hand, and its question accepted. No model call.
+// A tmux server of its own each time: a window asked of one that is ending is lost, and nobody is told.
+let accepted = 0;
 export async function acceptTrust(repo, ...options) {
-  const server = `jorch-trust-${process.pid}`;
+  const server = `jorch-trust-${process.pid}-${++accepted}`;
   tmux(server, '-f', '/dev/null', 'new-session', '-d', '-c', repo, '--', 'claude', ...options);
   try {
     for (const end = Date.now() + 60_000; !isTrusted(repo); await pause(200)) {

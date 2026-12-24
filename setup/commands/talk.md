@@ -31,6 +31,7 @@ A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | go on with what it held back, if that still stands |
+| `context` | report where the work stands, then tell the human, who opens another session. With little left to do, end it instead |
 
 ## Requests, notes, instructions, ideas
 

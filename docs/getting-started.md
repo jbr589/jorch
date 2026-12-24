@@ -248,8 +248,9 @@ jorch status
 
 ```
 S1 MAIN: active
+  context: 24310
 S2 GREET-BY-NAME: active
-  plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
   in flight: turn running, background 0, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
 slots: 1 of 3, held by S2 (greet-by-name)
@@ -257,6 +258,7 @@ slots: 1 of 3, held by S2 (greet-by-name)
 
 What waits for you comes first, when there is something. The lines under `S2` say:
 
+- how full its conversation is, in tokens (`context`): see [When a conversation is full](#when-a-conversation-is-full);
 - where its plan is. An **attempt** is one start of the session: this one may be started again four times, after a crash for example;
 - what is not finished yet;
 - why it cannot be closed now. `refused` is normal here: it has not reported yet.
@@ -294,7 +296,7 @@ The orchestrator stays open and waits for the next plan. You can leave its windo
 WSL2, Windows may stop the whole machine once its last terminal is closed, and a server may stop your sessions when you log out. Nothing is
 lost then: see [the machine has restarted](#when-something-goes-wrong).
 
-To stop the orchestrator, type `/exit` in its window.
+To stop the orchestrator, type `/exit` in its window. `jorch resume S1` brings it back, with its conversation.
 
 ## A first talk
 
@@ -430,8 +432,9 @@ It is easier than from an empty file.
 ```
 waits for you, S4: G5 (closure) waits for your answer since <time>
 S1 MAIN: active
+  context: 58020
 S4 GROUPS: reported, waiting since <time>
-  interactive: no
+  context: 40115; interactive: no
   in flight: turn running, background unknown, files 0, commits 0
   closure: refused: gate-open: G5 waits for the human in S4
 ```
@@ -635,8 +638,9 @@ Then type `/exit`, and [start the orchestrator](#4-start-the-orchestrator) with 
 - **A repository can win over it.** When its `.claude/settings.json` sets `ANTHROPIC_API_KEY` under `env`, that other key pays, although
   `jorch start` says that yours does. One that sets another provider there, such as `CLAUDE_CODE_USE_BEDROCK`, may win too: this was not
   tried.
-- **A session keeps its payer** until its end, even resumed or reopened. To change the payer of the next sessions, start the orchestrator
-  again with `--replace`, with the option or without it. The commands that jorch gives you repeat the option.
+- **A session keeps its payer** until its end, even resumed or reopened, and the one that takes over from it pays the same way. To
+  change the payer of the next sessions, start the orchestrator again with `--replace`, with the option or without it. The
+  commands that jorch gives you repeat the option.
 - **Missing, empty or unreadable**, the file is refused (`no-key`), and nothing is started.
 - **Removing the file does not stop an open session**: it goes on with the key that it has read. It only prevents starts and resumes. To
   stop a session, see [Stop everything now](#stop-everything-now).
@@ -648,20 +652,50 @@ Then type `/exit`, and [start the orchestrator](#4-start-the-orchestrator) with 
 
 ## When a conversation is full
 
-The conversation of a session has a limited size, its **context**. When it is nearly full, Claude Code replaces it by a summary, and details
-are lost. In this version, a session does not hand its work over to a fresh one:
+The conversation of a session has a limited size, its **context**. When it is nearly full, Claude Code replaces it by a summary,
+and details are lost. Before that, the orchestrator, or a run, hands its job over to a fresh session: a
+[**handover**](concepts/handover.md).
 
-- **the orchestrator**: when it forgets what you said or repeats itself, start a new one in its place, with `--replace` and the options of
-  the first time, `--api-key-file` included if a key pays. The plans, the gos that you gave, the runs and their questions are in the
-  registry, not in its conversation: the new one finds them there. Only a question of the former one itself is lost, such as a go that you
-  had not answered: name that plan again;
+`jorch status` shows the size of each conversation, in tokens: `context: 212345`, or `unknown` when jorch cannot read it, just
+after the start or a compaction for example. At 200,000 tokens, and again at every 50,000 more, jorch tells the session, which
+chooses its moment. To have it done earlier, say so in its window: `Hand over`. With a model whose window is not well above
+200,000 tokens, Claude Code compacts before that size is reached, and only you or the session start a handover.
 
-  ```sh
-  jorch start . --permission-mode auto --replace
-  ```
+The session writes a short note of what jorch does not record, such as what it meant to do next, and starts its successor in a new
+window. It keeps the job until the successor has taken it over. You have nothing to do.
 
-- **a run** stops at a safe point and reports `blocked`. Its plan is too large: end the run with `jorch abandon`, cut the plan in two, and
-  give a new go.
+**The orchestrator.** The runs go on and report to the new one. The former one stays open, and can do nothing more:
+
+```
+S2 GREET-BY-NAME: active
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  in flight: turn running, background 0, files 2, commits 0
+  closure: refused: not-reported: S2 has no current report
+S3 MAIN: active
+  context: 24800
+S1 MAIN: relieved by S3
+  context: 212345
+  closure: jorch close S1
+slots: 1 of 3, held by S2 (greet-by-name)
+```
+
+A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator waits
+until you write in its window. It then asks again what still matters, and whether to close the former one: **Close it** or **Keep
+it open**. You can also close it yourself, at any time. Its conversation is kept either way.
+
+```sh
+jorch close S1
+```
+
+**A run** hands over in the same working copy and on the same branch. Its files stay as they are, committed or not, and no attempt
+of the go is used. The former session is stopped and closed at once. The new one asks again the questions that it cannot go on
+without. The branch and the folder keep the name of the first session, `S2` here, although the run now has another address. A run
+cannot hand over under an instruction that blocks `launch`: it says in its report if it cannot go on.
+
+**A talk or a framing** is not handed over: it says where it stands, and you start another one.
+
+**If a handover fails**, because the new session does not start or has not taken over after 10 minutes, the former one keeps the
+job and is told why. After a second failure in a row, `jorch status` tells you too.
 
 ## Stop everything now
 
@@ -679,7 +713,7 @@ systemctl --user stop 'jorch-1a2b3c4d-*'
 ```
 
 A wrong name says nothing. So check with `jorch status`: every session must be `interrupted`. Nothing is lost: files, branches and gos stay,
-and the sessions go on once you start the orchestrator again with `--replace`.
+and the sessions go on once you bring the orchestrator back, with its address: `jorch resume S1`.
 
 To end one session for good instead, use `jorch abandon <session>`: it stops at once, and its files are kept. To let the runs finish and
 start nothing more, see [Stop the queue](#stop-the-queue).
@@ -699,19 +733,24 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | a plan does not start | `jorch status` says on its line what it waits for |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
-| `lease-held` | an orchestrator is already recorded. If its window is gone, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
+| `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume S1`, with its address. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
+| the orchestrator is gone | `jorch resume S1`, with its address, brings it back with its conversation; `jorch status` gives the command. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
+| the orchestrator forgets what you said or repeats itself | say `Hand over` in its window. If it cannot, start a new one with that `--replace` command. The plans, the gos, the runs and their questions are in the registry; only a question of the former one itself is lost: name that plan again |
+| `relieved` | that session has handed its job over: go to the one that the reason names |
 | `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again |
-| the machine has restarted | start the orchestrator again with `--replace`, and `--api-key-file` if a key pays: `jorch status` gives the whole command. It finds the sessions `interrupted`, and resumes them with their files |
+| the machine has restarted | `jorch resume S1`, with the address of the orchestrator: it finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
 | `waiting` in `jorch status` | a question is open in the window of that session |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 
-`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch reopen` and `jorch abandon` are yours: run them in a terminal of
-your own. jorch refuses them to a session, except to carry out what you have decided in a question.
+`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch reopen`, `jorch abandon` and the `jorch resume` of the
+orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry out what you have
+decided in a question.
 
-An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them:
+An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them
+(after a handover, the branch has the address of the first session):
 
 ```sh
 git worktree remove --force <path>
@@ -743,7 +782,8 @@ As long as the version is `0.y.z`, `y` goes up when the registry, a command, `jo
 A new version upgrades the registry by itself, on its first command. **There is no way back**, and jorch makes no copy: make one.
 
 1. End every run, by its closure or by `jorch abandon`: the registry is not upgraded while one is live (`live-run`).
-2. Type `/exit` in the window of the orchestrator, and of each talk and framing.
+2. Close each former orchestrator that is still open, with `jorch close <address>`. Then type `/exit` in the window of the
+   orchestrator, and of each talk and framing.
 3. Copy the registry, here from its usual place:
 
    ```sh
@@ -757,11 +797,14 @@ A new version upgrades the registry by itself, on its first command. **There is 
    git switch --detach v0.2.0
    ```
 
-5. In your repository, start the orchestrator again. Add `--api-key-file` if a key pays:
+5. Bring the orchestrator back, with its address. It keeps its conversation and its payer:
 
    ```sh
-   jorch start . --permission-mode auto --replace
+   jorch resume S1
    ```
+
+   If that fails, start a new one in your repository, with `--api-key-file` if a key pays:
+   `jorch start . --permission-mode auto --replace`.
 
 6. The orchestrator resumes the talks and the framings that you left open. If `jorch status` still says `interrupted` for one, resume it
    yourself, by its address: `jorch resume S3`.
@@ -773,8 +816,9 @@ for [an abandoned run](#when-something-goes-wrong).
 
 ## Remove jorch
 
-1. `jorch status` shows what is open. End each run, talk and framing with `jorch abandon <session>`, then type `/exit` in the window of the
-   orchestrator. `jorch status` still shows it, as `interrupted`: this is fine.
+1. `jorch status` shows what is open. End each run, talk and framing with `jorch abandon <session>`, close a former orchestrator
+   with `jorch close <address>`, then type `/exit` in the window of the orchestrator. `jorch status` still shows it, as
+   `interrupted`: this is fine.
 2. Remove the command, then the state folder. **It holds the working copies of the sessions**: look first for files that you want to keep.
 
    ```sh

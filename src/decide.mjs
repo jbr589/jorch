@@ -56,8 +56,8 @@ export async function decide(registry, actor, { about, subject, words }) {
 }
 
 // Every text is quoted: whole, and unable to pass for a line of its own.
-function described({ id, type, state, source, session, target, subject, plan, revision, ...gate }) {
-  const { question, answer, decision, executed, entry, decided_at: at } = gate;
+export function described({ id, type, state, source, session, target, subject, plan, revision, ...gate }) {
+  const { question, answer, note, decision, executed, entry, decided_at: at } = gate;
   const need = type === 'go' && plan === null && state === 'decided';
   const use = need && (decision ? ['not used', 'used'][executed] : 'allows nothing');
   const keyed = subject && ` on ${JSON.stringify(subject)}`;
@@ -66,6 +66,7 @@ function described({ id, type, state, source, session, target, subject, plan, re
     `G${id} ${type} ${state}, source ${source}, ${session}, about ${on}${use ? `: ${use}` : ''}`,
     question && `  question: ${JSON.stringify(question)}`,
     answer && `  answer: ${JSON.stringify(answer)}, ${when(at)}${state === 'asked' ? ', not counted yet' : ''}`,
+    note && `  written in the place of an answer: ${JSON.stringify(note)}`,
     entry && `  entry: ${JSON.stringify(entry)}`,
   ].filter(Boolean).join('\n');
 }

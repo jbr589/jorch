@@ -181,6 +181,60 @@ test('a deaf orchestrator is signalled to the human, and never its own silence',
   assert.deepEqual(made.signals(), ['H deaf S1 0']);
 });
 
+test('the two sessions of a handover are told as dead or deaf from its deadline on; one that is relieved or given up, never', (t) => {
+  // `S2` hands its run over to `S4`. The deadline comes after the delivery delay.
+  const relief = (dead) => {
+    const made = setUp(t);
+    made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, process, listener, turn, turn_at)
+      SELECT 'S4', name, repo, type, 'active', 2, process, listener, 0, turn_at FROM session WHERE address = 'S2'`);
+    made.fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, deadline)
+      VALUES ('S2', 1, 'S4', 'x', ?)`, Date.now() + 3 * D);
+    for (const address of ['S2', 'S4']) made.set(dead ? 'process' : 'listener', dead ? DEAD : null, address);
+    const told = () => made.registry.all("SELECT recipient, kind, object FROM notice WHERE kind IN ('interrupted', 'deaf', 'late')")
+      .map((row) => Object.values(row).join(' '));
+    return { ...made, told };
+  };
+  for (const [dead, kind] of [[true, 'interrupted'], [false, 'deaf']]) {
+    const made = relief(dead);
+    for (const after of [0, D, 3 * D - MIN]) made.look(after);
+    assert.deepEqual(made.told(), [], kind);
+    made.look(3 * D + MIN); // whether or not anybody has given it up
+    assert.deepEqual(made.told(), [`S0 ${kind} S2`, `S0 ${kind} S4`]);
+
+    const other = relief(dead);
+    other.fixture("UPDATE handover SET state = 'given-up'");
+    other.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S4', 'instruction', 'I1', 'x')"); // held back
+    for (const after of [0, D, 9 * D]) other.look(after);
+    assert.ok(other.told().includes(`S0 ${kind} S2`));
+    assert.deepEqual(other.told().filter((line) => line.endsWith(' S4')), [], 'nobody resumes the incoming one');
+  }
+  const made = setUp(t);
+  made.fixture("UPDATE lease SET state = 'relieved'");
+  made.set('state', 'relieved', 'S1');
+  made.set('listener', null, 'S1');
+  for (const after of [0, D, 9 * D]) made.look(after);
+  assert.deepEqual(made.signals(), []);
+});
+
+test('status says that the orchestrator is gone of the one that holds the job only, neither relieved nor to relieve it', async (t) => {
+  const made = setUp(t);
+  const another = (address, state) => made.fixture(`INSERT INTO session
+    (address, name, repo, type, state, attempt, process, permission_mode)
+    SELECT ?, name, repo, type, ?, 2, ?, 'manual' FROM session WHERE address = 'S1'`, address, state, DEAD);
+  const gone = async () => (await made.status()).match(/^waits for you, S\d: the orchestrator is gone/gm) ?? [];
+  another('S4', 'relieved');
+  another('S5', 'active');
+  made.fixture("INSERT INTO lease (session, state) VALUES ('S4', 'relieved')");
+  // Given up, and its group does not stop: it stays there.
+  made.fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, state, deadline)
+    VALUES ('S1', 1, 'S5', 'x', 'given-up', 0)`);
+  made.fake.set({ stuck: 'S5' });
+  assert.deepEqual(await gone(), []);
+  assert.match(await made.status(), /^S5, which relieves nobody any more, cannot be ended: the group of S5 does not stop$/m);
+  made.set('process', DEAD, 'S1');
+  assert.deepEqual(await gone(), ['waits for you, S1: the orchestrator is gone']);
+});
+
 test('status: what waits for the human first, then the sessions and the plans that wait; the same in JSON', async (t) => {
   const made = setUp(t);
   made.set('listener', null, 'S3');
@@ -195,14 +249,15 @@ test('status: what waits for the human first, then the sessions and the plans th
     'waits for you, S3: G1 \\(closure\\) waits for your answer since \\S+Z',
     'waits for you, G1: notice 1: G1 waits since \\S+Z, addressed to the human, who closes it with jorch ack 1 in a terminal, '
       + 'unless its cause ends first',
-    'waits for you, S1: the orchestrator is gone: jorch start \\S+ --permission-mode manual --replace',
+    'waits for you, S1: the orchestrator is gone: jorch resume S1, or if that fails: jorch start \\S+ --permission-mode manual --replace',
     'S1 ORCHESTRATOR: active, interrupted',
+    '  context: unknown',
     'S2 RUN: active',
-    '  plan p: running, 0 of 5 attempts; interactive: unknown',
+    '  context: unknown; plan p: running, 0 of 5 attempts; interactive: unknown',
     '  in flight: .*',
     '  closure: .*',
     'S3 TALK: active, waiting since \\S+Z, no wait',
-    '  interactive: unknown',
+    '  context: unknown; interactive: unknown',
     '  in flight: .*',
     '  closure: .*',
     'slots: 1 of 3, held by S2 \\(p\\)',
@@ -232,10 +287,28 @@ test('status says which sessions a key pays, and only the commands and notices f
   assert.doesNotMatch(json, /the-key/);
 
   made.set('process', DEAD, 'S1'); // gone: the command for the human names it
-  const again = /waits for you, S1: the orchestrator is gone: jorch start \S+ --permission-mode manual --api-key-file '\/nowhere\/the-key' --replace/;
-  assert.match(await made.status(), again);
+  const start = "jorch start \\S+ --permission-mode manual --api-key-file '/nowhere/the-key' --replace";
+  const again = `^waits for you, S1: the orchestrator is gone: jorch resume S1, or if that fails: ${start}$`;
+  assert.match(await made.status(), new RegExp(again, 'm'));
   made.set('state', 'closed', 'S1'); // nobody holds the lease
-  assert.match(await made.status(), again);
+  assert.match(await made.status(), new RegExp(`^waits for you, S1: the orchestrator is gone: ${start}$`, 'm'));
+});
+
+test('status gives the size of the context of each session, read at that moment and kept nowhere', async (t) => {
+  const made = setUp(t);
+  const reach = (address, tokens) => {
+    const row = { type: 'assistant', message: { role: 'assistant', usage: { input_tokens: 3, cache_read_input_tokens: tokens - 3 } } };
+    appendFileSync(join(made.root, `TALK-${address}.jsonl`), `${JSON.stringify(row)}\n`);
+  };
+  reach('S1', 212_345);
+  reach('S2', 37_424);
+  const shown = await made.status();
+  assert.match(shown, /^S1 ORCHESTRATOR: active\n {2}context: 212345\nS2 RUN: active\n {2}context: 37424; plan p: .*; interactive: /m);
+  assert.match(shown, /^S3 TALK: active\n {2}context: unknown; interactive: /m);
+  reach('S1', 90_453);
+  const { sessions } = JSON.parse(await made.status('--json'));
+  assert.deepEqual(sessions.map(({ context }) => context), [90_453, 37_424, null]);
+  assert.doesNotMatch(JSON.stringify(made.registry.dump()), /212345|37424|90453/);
 });
 
 test('a notice that status shows to the human is closed by them only, and whoever else tries is told whose it is', async (t) => {

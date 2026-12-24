@@ -37,7 +37,12 @@ function failed(tx, session, how, error = false) {
 }
 
 const EVENTS = {
-  SessionStart: (tx, session, { source }) => ['compact', 'clear'].includes(source) && forget(tx, session),
+  SessionStart: (tx, session, { source }) => {
+    if (!['compact', 'clear'].includes(source)) return;
+    // Its context is no longer full: given this again before its next answer tells the size, it would hand over for nothing.
+    tx.run("UPDATE notice SET handled = 1 WHERE kind = 'context' AND recipient = ?", session);
+    forget(tx, session);
+  },
   // What was said of a former turn is over at once: this one may fail too before anything looks.
   UserPromptSubmit: (tx, session) => {
     tx.run('UPDATE session SET turn = 1, dialog = NULL, deaf_since = NULL WHERE address = ?', session);

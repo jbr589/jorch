@@ -80,13 +80,13 @@ function setUp(t) {
 
 // Every act, by the values of `blocks` that refuse it. An act added to ACTS without its line here is red.
 const CELLS = {
-  'talk frame reopen launch resume claim': ['launch', 'all'],
+  'talk frame reopen launch resume claim handover': ['launch', 'all'],
   'integrate integrated idea': ['integration', 'all'],
   'task-start': ['all'],
   [`start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit Stop
     StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found integration-refused
     report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver request answer
-    request-withdraw request-lapse note`]: [],
+    request-withdraw request-lapse note stopping takeover give-up given-up`]: [],
 };
 const cells = new Map(Object.entries(CELLS).flatMap(([acts, values]) => acts.split(/\s+/).map((act) => [act, values])));
 
@@ -132,6 +132,8 @@ test('the actor or what it touches is in the scope; MAIN and what the human star
   confirm(registry, { blocks: 'all' });
   assert.equal(code('S1', 'resume', { session: 'S1' }), null, 'the resume of MAIN');
   assert.equal(code('S1', 'claim', { session: 'S1' }), null, 'the start of MAIN');
+  assert.equal(code('S1', 'handover'), null, 'the handover of MAIN');
+  assert.equal(code('S2', 'handover'), 'instructed', 'the one of a run');
   assert.equal(code('S4', 'claim', { session: 'S4' }), 'instructed');
   fixture("UPDATE session SET started_by = 'H' WHERE address = 'S4'");
   assert.equal(code('S4', 'claim', { session: 'S4' }), null, 'a talk that the human opens');
@@ -271,6 +273,19 @@ test('past its end it blocks nothing at once, and T then records that it has exp
   evaluate(registry, ends);
   assert.equal(rows()[0].state, 'expired');
   assert.deepEqual([items('S0', 'instruction-over').length, items('S2', 'instruction').length], [1, 0]);
+});
+
+test('a relieved orchestrator owes nothing, and is given nothing again when its conversation is cleared', (t) => {
+  const { registry, fixture, items } = setUp(t);
+  confirm(registry);
+  assert.equal(owes(registry, 'S1').length, 1);
+  fixture("UPDATE session SET state = 'relieved' WHERE address = 'S1'");
+  fixture("UPDATE lease SET state = 'relieved'");
+  assert.deepEqual(owes(registry, 'S1'), []);
+  evaluate(registry);
+  registry.write(TOOL, 'observed', (tx) => forget(tx, 'S1'));
+  assert.deepEqual(['instruction', 'instruction-again'].flatMap((kind) => items('S1', kind)), []);
+  assert.equal(items('S2', 'instruction').length, 1);
 });
 
 test('an acknowledgement that is late is signalled to the human, once, and not to MAIN', (t) => {

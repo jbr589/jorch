@@ -163,7 +163,8 @@ test('a conversation of a session, resumed by hand, cannot act', async (t) => {
   const before = (await project.rows()).length;
   refused(await H('abandon', 'S2', former), 'resumed-by-hand', /jorch resume S2/);
   refused(await H('talk', 'MORE', await by('S2')), 'resumed-by-hand');
-  refused(await H('status', await by('S1')), 'resumed-by-hand', new RegExp(`jorch start '${repo}' --permission-mode manual --replace`));
+  const back = new RegExp(`jorch resume S1, or if that fails: jorch start '${repo}' --permission-mode manual --replace`);
+  refused(await H('status', await by('S1')), 'resumed-by-hand', back); // it holds the job: a new one would lose its conversation
   assert.equal((await project.rows()).length, before);
   assert.equal((await H('hook', former)).code, 0);
   assert.equal((await H('talk', former)).code, 2, 'a wrong usage is told as such');

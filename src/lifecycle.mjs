@@ -1,24 +1,60 @@
 // How a run ends (closure, abandon) or goes on (resume), and what stands in the way: one verb each, which bears being run again.
 import { existsSync } from 'node:fs';
-import { Refusal, loadAdapters, orRefuse, refuse, restartCommand, shellQuote, tryOr } from './config.mjs';
+import {
+  HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
+} from './config.mjs';
 import { checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
+import { settle } from './handover.mjs';
 import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
-import { RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease } from './launch.mjs';
+import {
+  RESUMED, endSession, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
+} from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { currentReport, declared } from './report.mjs';
 import { openRequests, pendingFor } from './request.mjs';
 import { holders, liveRuns, queued, shares, slotsOf, waits } from './slots.mjs';
 
-const { dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
+const { contextSize, dialogWaits, preflight, show: attach, stop, whoWrote } = await loadAdapters();
 
-function rowsOf(tx, address) {
+const holderOf = (tx) => tx.get(`SELECT session FROM lease WHERE ${HOLDS_LEASE}`)?.session;
+// Whether another session has taken its job over, be it still open or closed since.
+const wasRelieved = (tx, address) => Boolean(tx.get(`SELECT 1 FROM session WHERE address = ?1 AND state = 'relieved'
+  UNION ALL SELECT 1 FROM handover WHERE outgoing = ?1 AND state = 'transferred'`, address));
+// Who has its job now: the role, which a replacement gives too, or its run, handed from one to the next. A run that it never took
+// over is still the one of the other session.
+export function heirOf(tx, address) {
+  const { type } = tx.get('SELECT type FROM session WHERE address = ?', address);
+  if (type === 'orchestrator') return holderOf(tx) ?? 'nobody';
+  const sql = `SELECT iif(incoming = ?1, outgoing, incoming) AS next FROM handover
+    WHERE outgoing = ?1 AND state = 'transferred' OR incoming = ?1 AND state <> 'transferred'`;
+  const { next } = tx.get(sql, address) ?? {};
+  return next ? heirOf(tx, next) : address;
+}
+// Refuses whoever has handed its job over, and whoever never took the one it was started for: neither owns a worktree.
+function checkJob(tx, address) {
+  const heir = wasRelieved(tx, address) && heirOf(tx, address);
+  if (heir) refuse('relieved', `${address} has been relieved: look at ${heir === 'nobody' ? 'jorch status' : heir} for its job`);
+  const sql = "SELECT outgoing, state FROM handover WHERE incoming = ? AND state <> 'transferred'";
+  const { outgoing, state } = tx.get(sql, address) ?? {};
+  if (state === 'open') refuse('handing-over', `${address} is there to relieve ${outgoing}, which holds the job until then`);
+  if (state) refuse('given-up', `${address} never took the job of ${outgoing} over: it does not come back`);
+}
+// For the prompt of a resume: it may not have read the note that it was left.
+function noteFor(tx, address) {
+  const former = tx.get("SELECT outgoing FROM handover WHERE incoming = ? AND state = 'transferred'", address)?.outgoing;
+  return former ? `Run jorch takeover again: it shows the state, then the note that ${former} left you.\n` : '';
+}
+
+// `main`: the act is for an orchestrator too, which has neither run nor worktree.
+function rowsOf(tx, address, main = false) {
   const row = (table, key) => tx.get(`SELECT * FROM ${table} WHERE ${key} = ?`, address);
   const session = row('session', 'address') ?? refuse('unknown-session', `there is no session ${address}`);
-  if (session.type === 'orchestrator') {
-    refuse('no-run', `${address} runs no plan (for an orchestrator: ${restartCommand(session)})`);
+  if (session.type === 'orchestrator' && !main) {
+    const held = holderOf(tx) === address ? `. It is the orchestrator: if it no longer runs, ${resumeCommand(session)}` : '';
+    refuse('no-run', `${address} runs no plan${held}`);
   }
   // None for a talk, a framing, and a run that was reopened: whatever its type, it has no plan any more.
   const run = tx.get('SELECT * FROM run WHERE session = ? AND live = 1', address);
@@ -89,7 +125,9 @@ function end(tx, address, attempt, gate) {
 
 // What is left of a closed session: removed if its closure has decided so, else kept and named.
 function removeRest(registry, address) {
-  const { session: { repo }, trunk, worktree, worktree: { path, state } } = rowsOf(registry, address);
+  const { session: { repo }, trunk, worktree } = rowsOf(registry, address);
+  if (!worktree) return `${address} is closed`; // it went with its run to another session, or this one never took any over
+  const { path, state } = worktree;
   // Reserved while it goes, without a deadline: however long it takes, only the end of this process frees the session.
   const claimed = state === 'removing' && registry.write(TOOL, 'removing', (tx, event) => {
     const { session, worktree: now } = rowsOf(tx, (event.object = address));
@@ -108,11 +146,42 @@ function removeRest(registry, address) {
   return `${address} is closed${existsSync(path) ? `. Only the human removes what is kept: ${path} and its branch` : ''}`;
 }
 
+// The former orchestrator is closed by the human, or by the holder on their yes, whoever asked it: it has no right left, so
+// neither its turn nor what it runs counts. Returns `closed`, or `gate`, the yes to carry out.
+function checkFormer(tx, actor, address) {
+  const session = tx.get('SELECT * FROM session WHERE address = ?', address);
+  if (session.state === 'closed') return { closed: true };
+  if (!actor.session) return {}; // the command of the human is the yes
+  // The last answer about it, judged or not: an earlier yes does not stand against a later "Keep it open".
+  const sql = `SELECT * FROM gate WHERE type = 'closure' AND target = ? AND decided_at IS NOT NULL
+    ORDER BY decided_at DESC, id DESC`;
+  const gate = tx.get(sql, address);
+  const again = `jorch gate ask closure --session ${address}, or the human runs jorch close ${address}`;
+  const yes = gate?.state === 'decided' && gate.decision === 'close';
+  if (!yes) refuse('closure-needed', `the human has not agreed to close ${address}: ${again}`);
+  const who = wrote(tx, session, gate.decided_at);
+  if (who !== 'machine-only') refuse('closure-needed', `wrote in ${address} after the yes: ${who}. Ask again: ${again}`);
+  return { gate };
+}
+
+async function closeFormer(registry, actor, { address, attempt }) {
+  checkFormer(registry, actor, address);
+  await stop(registry, { address, attempt });
+  registry.write(actor, 'close', (tx, event) => {
+    const { closed, gate } = checkFormer(tx, actor, (event.object = address));
+    if (!closed) end(tx, address, attempt, gate);
+  });
+  return `${address} is closed: its conversation is kept`; // it owns no worktree
+}
+
 // By the orchestrator, when the run is over or the human agrees. Nobody can write any more when the conditions are read again.
 export async function close([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkOrchestrator(registry, actor); // once is enough: replaced after this, its attempt number is old, and `write` refuses it
-  const { session } = rowsOf(registry, address);
+  const { session } = rowsOf(registry, address, true);
+  const former = session.type === 'orchestrator' && ['relieved', 'closed'].includes(session.state);
+  if (former) return closeFormer(registry, actor, session);
+  rowsOf(registry, address); // the orchestrator that holds the job, or is to take it, has nothing to close
   try {
     checkClosure(registry, address);
     await stop(registry, session);
@@ -135,16 +204,21 @@ export async function close([address]) {
   return [removeRest(registry, address), ...(report ? declared(report) : [])].join('\n');
 }
 
+function alreadyClosed(tx, address) {
+  const heir = heirOf(tx, address);
+  refuse('session-closed', `${address} is already closed${heir === address ? '' : `: look at ${heir} for its run`}`);
+}
+
 // By the human, or by the orchestrator when the arbitration gate of this very session says so, and what becomes of the plan.
 export async function abandon([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   // Before the rights: a command run again after it was done must not send its caller to the human.
-  if (rowsOf(registry, address).session.state === 'closed') refuse('session-closed', `${address} is already closed`);
+  if (rowsOf(registry, address).session.state === 'closed') alreadyClosed(registry, address);
   const gate = pendingArbitration(registry, address);
   const begin = (tx, event) => {
     checkOrchestrator(tx, actor);
     const { session, plan } = rowsOf(tx, (event.object = address));
-    if (session.state === 'closed') refuse('session-closed', `${address} is already closed`);
+    if (session.state === 'closed') alreadyClosed(tx, address);
     // Its worktree is being made, or removed after a failed start: no window has claimed it.
     const by = session.state === 'launched' && !session.process && holds(session) && JSON.parse(session.holder).pid;
     if (by) refuse('in-progress', `process ${by} makes or removes the worktree of ${address}: try later, or stop it if it hangs`);
@@ -156,26 +230,52 @@ export async function abandon([address]) {
   const attempt = registry.write(actor, gate?.decision ?? 'abandon', begin, { gate: gate?.id ?? null });
   await stop(registry, { address, attempt });
   registry.write(TOOL, 'abandoned', (tx, event) => end(tx, (event.object = address), attempt, gate));
+  await settle(registry); // its handover, if one was open: the session that was to relieve it goes too
   return removeRest(registry, address);
+}
+
+// Of an orchestrator, only the one that holds the role is resumed. The role goes on under a new attempt number.
+function resumeMain(tx, session, trunk) {
+  const { address, repo } = session;
+  const holder = holderOf(tx);
+  if (holder !== address) {
+    const relieved = wasRelieved(tx, address);
+    const [code, what] = relieved ? ['relieved', 'has been relieved'] : ['not-orchestrator', 'is not the orchestrator'];
+    const next = holder ? `if it is gone, jorch resume ${holder}` : restartCommand(session);
+    refuse(code, `${address} ${what}, and ${holder ?? 'nobody'} holds the job now: ${next}`);
+  }
+  const prompt = `You are session ${address} of jorch, named MAIN, resumed: the orchestrator of ${repo}, whose trunk is ${trunk}.
+${RESUMED}\n${noteFor(tx, address)}You only read this checkout, you never write in it.
+Load the session sheet jorch:orchestrate with the Skill tool, then go on from there.`;
+  return { address, prompt };
 }
 
 // A start that fails changes nothing: the session is interrupted again. Once its plan is done, no attempt is counted.
 export async function resume([address]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkOrchestrator(registry, actor);
-  const { repo, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address).session;
+  const { repo, type, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address, true).session;
+  const main = type === 'orchestrator';
+  if (main && actor.session) refuse('human-only', `the human brings it back, in a terminal: jorch resume ${address}`);
   preflight(repo, mode, keyFile);
+  await settle(registry);
   const start = startHarness(registry, actor, 'resume', (tx) => {
-    const { session, plan, worktree } = rowsOf(tx, address);
-    const stuck = `it runs, is being started, or is over. If it is stuck, the human ends it: jorch abandon ${address}`;
+    const { session, trunk, plan, worktree } = rowsOf(tx, address, true);
+    const resumed = main ? resumeMain(tx, session, trunk) : checkJob(tx, address);
+    const end = main ? restartCommand(session) : `jorch abandon ${address}`;
+    const stuck = `it runs, is being started, or is over. If it is stuck, the human ends it: ${end}`;
     if (observedState(tx, session) !== 'interrupted') refuse('not-interrupted', `${address} is "${session.state}": ${stuck}`);
+    const open = tx.get("SELECT * FROM handover WHERE outgoing = ? AND state = 'open'", address);
+    const until = open && `${open.incoming} takes its job over, or this is given up at ${new Date(open.deadline).toISOString()}`;
+    if (open) refuse('handing-over', `the relief of ${address} goes on without it: ${until}`);
+    if (resumed) return resumed;
     if (!plan) return { address, prompt: ownPrompt(session, worktree.path, 'resumed') };
     const { id, name, state, revision, attempts, ceiling } = plan;
     if (!['running', 'done'].includes(state)) refuse('no-go', `plan ${name} is "${state}": nothing goes on without a go`);
     if (state === 'running' && attempts >= ceiling) refuse('ceiling', `plan ${name} has used the ${ceiling} attempts of its go`);
     tx.run("UPDATE plan SET attempts = attempts + 1 WHERE id = ? AND state = 'running'", id);
     const prompt = `You are session ${address} of jorch, resumed. You run the plan ${name} (revision ${revision}).\n${RESUMED}
-Load the session sheet jorch:run with the Skill tool, then go on from there.`;
+${noteFor(tx, address)}Load the session sheet jorch:run with the Skill tool, then go on from there.`;
     return { address, prompt };
   }, { session: address });
   const { session, look, failure } = await start.catch((error) => {
@@ -184,7 +284,7 @@ Load the session sheet jorch:run with the Skill tool, then go on from there.`;
     if (error.code === 'ceiling') registry.write(TOOL, 'ceiling', (tx, event) => spent(tx, rowsOf(tx, (event.object = address))));
     throw error;
   });
-  const now = rowsOf(registry, address).session;
+  const now = rowsOf(registry, address, true).session;
   if (failure && (now.attempt !== session.attempt || now.state === 'closed' || now.holder)) throw failure; // else it runs
   return `${address} goes on. See it with: ${look}`;
 }
@@ -192,6 +292,7 @@ Load the session sheet jorch:run with the Skill tool, then go on from there.`;
 // By the human: the same address, conversation and worktree. Its run, if it had one, stays over.
 export async function reopen([address]) {
   const [registry, actor] = [openRegistry(), caller()];
+  checkJob(registry, address);
   const { repo, permission_mode: mode, key_file: keyFile } = rowsOf(registry, address).session;
   preflight(repo, mode, keyFile);
   removeRest(registry, address); // a removal that was stopped left only a part of the worktree
@@ -218,7 +319,8 @@ export async function reopen([address]) {
 
 export function show([address]) {
   const registry = openRegistry();
-  const session = registry.get("SELECT * FROM session WHERE address = ? AND state <> 'closed'", address);
+  const wanted = address === 'S0' ? holderOf(registry) ?? address : address; // `S0` is whoever holds the job
+  const session = registry.get("SELECT * FROM session WHERE address = ? AND state <> 'closed'", wanted);
   attach(registry, session ?? refuse('unknown-session', `there is no open session ${address}: jorch status`));
 }
 
@@ -226,8 +328,8 @@ export function show([address]) {
 const closureOf = (registry, address) => Promise.try(checkClosure, registry, address).then(() => `jorch close ${address}`,
   (error) => (error instanceof Refusal ? `refused: ${error.code}: ${error.message}` : Promise.reject(error)));
 
-const orchestratorGone = (row) =>
-  ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${restartCommand(row)}`, since: null, closes: null });
+const orchestratorGone = (row, command) =>
+  ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${command(row)}`, since: null, closes: null });
 
 // One session of the status. What it has for the human is added to `human`.
 async function facts(registry, row, human) {
@@ -240,8 +342,17 @@ async function facts(registry, row, human) {
   const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
   const payer = row.key_file ? 'key' : 'claude'; // never the path here
-  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener), payer };
-  if (type === 'orchestrator' && ['interrupted', 'failed-start'].includes(observed)) human.push(orchestratorGone(row));
+  const context = contextSize(transcriptOf(registry, row)); // read here each time, and kept nowhere
+  const open = registry.get("SELECT outgoing AS relieves FROM handover WHERE incoming = ? AND state = 'open'", address);
+  const found = { address, name, type, state, observed, since, noWait: idle && !isAlive(row.listener), payer, context, ...open };
+  // Not the one that is being relieved, whose job goes on, nor the one that relieves it: neither has a lease that is `active`.
+  const leads = type === 'orchestrator' && registry.get("SELECT 1 FROM lease WHERE session = ? AND state = 'active'", address);
+  const command = leads && { interrupted: resumeCommand, 'failed-start': restartCommand }[observed];
+  if (command) human.push(orchestratorGone(row, command));
+  if (state === 'relieved') {
+    const by = registry.get("SELECT incoming FROM handover WHERE outgoing = ? AND state = 'transferred'", address)?.incoming;
+    return { ...found, relievedBy: by ?? null, closure: `jorch close ${address}` };
+  }
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
   const run = plan ? { plan: plan.name, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling } : null;
@@ -255,14 +366,16 @@ async function facts(registry, row, human) {
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
 function shown({ address, name, type, state, observed, since, noWait, payer, run, ...it }) {
-  const marks = [state, observed && `${observed}${when(since)}`, noWait && 'no wait', payer === 'key' && 'paid by a key'];
-  const head = `${address} ${name}: ${marks.filter(Boolean).join(', ')}`;
-  if (type === 'orchestrator') return [head];
-  const plan = run ? `plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts; ` : '';
+  const held = it.relievedBy ? `${state} by ${it.relievedBy}` : state;
+  const marks = [held, it.relieves && `relieves ${it.relieves}`, observed && `${observed}${when(since)}`, noWait && 'no wait'];
+  const head = `${address} ${name}: ${[...marks, payer === 'key' && 'paid by a key'].filter(Boolean).join(', ')}`;
+  const context = `  context: ${it.context ?? 'unknown'}`;
+  if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : [])];
+  const plan = run ? `; plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts` : '';
   const [turn, tasks, files, commits] = [it.turn, it.background, it.files, it.commits].map((value) => value ?? 'unknown');
   const sign = it.turn === 'running' ? '' : when(it.lastSign);
   const flight = `  in flight: turn ${turn}${sign}, background ${tasks}, files ${files}, commits ${commits}`;
-  return [head, `  ${plan}interactive: ${it.interactive}`, flight, `  closure: ${it.closure}`];
+  return [head, `${context}${plan}; interactive: ${it.interactive}`, flight, `  closure: ${it.closure}`];
 }
 
 // A plan of the queue: its command once it can start, else why it waits, and the live runs whose files it shares.
@@ -286,7 +399,7 @@ ${JSON.stringify(words)}`;
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
 export async function status(words, { json } = {}) {
   const registry = openRegistry();
-  const problems = await releaseFailed(registry);
+  const problems = [...await settle(registry), ...await releaseFailed(registry)];
   observe(registry); // before the reading, which shows what is due now
   const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
     'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text, NULL AS closes
@@ -294,10 +407,11 @@ export async function status(words, { json } = {}) {
     WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')`);
   const lost = registry.get(`SELECT session.* FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
     AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
-  if (lost) human.push(orchestratorGone(lost));
+  if (lost) human.push(orchestratorGone(lost, restartCommand));
   const rows = registry.all(`SELECT session.*, EXISTS (SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = address
     AND handled = 0) AS failed FROM session LEFT JOIN worktree ON session = address
-    WHERE session.state <> 'closed' OR worktree.state = 'removing' ORDER BY session.rowid`);
+    WHERE session.state <> 'closed' OR worktree.state = 'removing'
+    ORDER BY session.state = 'relieved', session.rowid`); // whoever has no job any more comes last
   const sessions = await Promise.all(rows.map((row) => facts(registry, row, human)));
   human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
   // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.

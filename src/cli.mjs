@@ -3,7 +3,7 @@
 // what the command line must be: `usage`, `options` as parseArgs wants them, and `valid(words, options)`, by default one word.
 import { existsSync, readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Refusal, UsageError, loadAdapters, refuse, restartCommand, stateDir } from './config.mjs';
+import { Refusal, UsageError, loadAdapters, refuse, restartCommand, resumeCommand, stateDir, tryOr } from './config.mjs';
 import { screened } from './secrets.mjs';
 
 const folder = new URL('./commands/', import.meta.url);
@@ -16,11 +16,17 @@ async function checkConversation() {
   if (process.env.JORCH_SESSION || !existsSync(`${stateDir()}/registry.db`)) return;
   const id = (await loadAdapters()).callerConversation();
   const sql = 'SELECT session.* FROM transcript JOIN session ON address = session WHERE transcript.harness_id = ?';
-  const found = id && (await import('./registry.mjs')).openRegistry({ readOnly: true }).get(sql, id);
+  const registry = id && (await import('./registry.mjs')).openRegistry({ readOnly: true });
+  const found = registry && registry.get(sql, id);
   if (!found) return;
   const { address, type, state } = found;
-  const own = `jorch ${state === 'closed' ? 'reopen' : 'resume'} ${address}`;
-  const act = type === 'orchestrator' ? restartCommand(found) : own;
+  // A new start would close whoever holds the job now, and a relieved session never comes back. A registry not upgraded yet
+  // knows no run that was handed over.
+  const { heirOf } = await import('./lifecycle.mjs');
+  const heir = tryOr(() => heirOf(registry, address), address);
+  if (![address, 'nobody'].includes(heir)) refuse('resumed-by-hand', `${address} does not hold the job: look at ${heir}, and leave this one`);
+  const main = heir === address ? resumeCommand : restartCommand;
+  const act = type === 'orchestrator' ? main(found) : `jorch ${state === 'closed' ? 'reopen' : 'resume'} ${address}`;
   refuse('resumed-by-hand', `this conversation is one of ${address}: leave it, and run from a terminal: ${act}`);
 }
 

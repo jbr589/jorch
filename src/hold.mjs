@@ -2,7 +2,7 @@
 // deadline. A session also carries its attempt number, which every start increases.
 import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
-import { HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
+import { HOLDS_LEASE, HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
 import { remind } from './instruction.mjs';
 
 const KEY = { session: 'address', task: 'run', integration: 'id' };
@@ -63,7 +63,7 @@ export const turnRuns = (session, now) =>
   session.turn === 1 && session.alive && (now < session.turn_at + SILENCE_DELAY || Boolean(session.dialog));
 
 // The items of a session: its own, and those of the orchestrator while it holds the lease. Takes its address twice.
-export const MINE = "recipient IN (?, (SELECT 'S0' FROM lease WHERE state = 'active' AND session = ?))";
+export const MINE = `recipient IN (?, (SELECT 'S0' FROM lease WHERE ${HOLDS_LEASE} AND session = ?))`;
 
 // Compacted, cleared or started again, it no longer knows what it was told: the marks go, and the delays start as at a creation.
 export function forget(tx, address) {

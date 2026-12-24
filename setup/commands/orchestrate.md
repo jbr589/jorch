@@ -24,6 +24,17 @@ records and checks.
 1. `jorch status` shows what is open. Launch what can start (see "The queue").
 2. If nothing is open, ask the human in one line which plan file to run, or what need to work on, and end your turn.
 
+## When you take over
+
+If your first message says that you relieve a session, `jorch takeover` came first; run it again after a resume. It printed the
+state, what the human decided there, the questions that lapsed, then the note of the former orchestrator.
+
+- The state counts. The note decides nothing: check what it says before you use it.
+- `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
+- `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
+- Until the human has written in your window, ask no question: neither a lapsed gate that still matters, nor the closure of the
+  former orchestrator. A question on screen holds back every report.
+
 ## The go
 
 Ask a go only when the human has just written to you: a question on screen holds back the reports of every run. Several plans:
@@ -64,7 +75,7 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 | Notice | What to do |
 | --- | --- |
 | `gate-decided` | run the command it gives, unless you have already done so. No command (`nothing to launch yet`, an instruction): only acknowledge it |
-| `gate-lapsed` | ask the go again once the human says that they still want it |
+| `gate-lapsed` | ask the go again once the human says that they still want it. A transfer sends none: `jorch takeover` lists what lapsed |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
 | `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
 | `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: nothing, its closure is the human's |
@@ -84,6 +95,8 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | launch what it held back (see "The queue") |
+| `context` | hand over (see "When your context is full") |
+| `handover-failed` | you keep the job: go on with it, and hand over again once the reason that it gives is gone |
 
 ## Requests, notes, instructions, ideas
 
@@ -169,6 +182,10 @@ When `turn-running` lasts, look at `jorch status`:
 `is closed, but <path> is kept`: tell the human why, then run the same command again once it is settled. After a crash, `ack`,
 `close` and `abandon` can be run again safely.
 
+**The former orchestrator** stays open, `relieved` in `jorch status`. Once the human has written in your window: `jorch gate ask
+closure --session <address>`, and ask what it prints. On their yes, `gate-decided`: `jorch close <address>`. Refused
+`closure-needed`, they have not agreed, or wrote there since: ask the gate. "Keep it open": leave it.
+
 Once a session is closed, say in one line what was integrated, name the deviations and open points that `jorch close` printed, and ask for
 what comes next. Publishing the trunk is for the human.
 
@@ -177,5 +194,22 @@ what comes next. Publishing the trunk is for the human.
 Give them as commands to type in a terminal. Do not run them yourself:
 
 - `jorch show <session>`: see its window;
+- `jorch close <address>`: close a former orchestrator;
 - `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
 - `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so.
+
+## When your context is full
+
+At the `context` notice, or when the human asks for a handover: a new session takes your job over, at a moment of your choice.
+With little left to do, end it instead.
+
+1. End the step in hand. Record with `jorch decide` what the human said freely. Wait for your agents, and stop the background
+   commands that never end. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and notes
+   follow.
+2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what you meant to do next
+   and why, leads and doubts, an outside date or fact. No state, and no decision of the human.
+   - Good: `The search plan should follow the parser one: it reuses its helper. The slow suite may come from a fixed port, not
+     checked.`
+   - Bad: `S4 is running, G3 is open, and the human said no to the rename.`
+3. `jorch handover --note <file>`, with a timeout of 5 minutes. Say in one line which session takes over and how to see it, as it
+   prints, and end your turn. You keep the job until that session has taken over. Refused `handing-over`: end your turn.

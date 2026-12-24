@@ -572,14 +572,14 @@ in its scope, acknowledged or not.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
   a go withdrawn once the stop has begun reaches the new session, which commits and reports `blocked`. Files that are not committed
-  stay as they are; so do the state of the task and its failures. The handover is no new attempt of the go. It needs a go that is
-  not withdrawn, like a resume.
+  stay as they are; so do the state of the task and its failures. The handover is no new attempt of the go. To begin,
+  it needs a go that is not withdrawn, like a resume.
 - **Giving up.** The outgoing session keeps the job until the transfer. T gives a handover up when the incoming session fails to
   start, dies or has not taken over at a published deadline, or when the outgoing one has meanwhile reported, been resumed,
-  replaced or abandoned, or, before T began to stop it, has lost its go or been told by the human what becomes of a run that failed
-  twice. It stops the incoming session, closes it, and tells the outgoing one why (resume if dead). Past the deadline, any live `wait`,
-  `jorch status` or command of a handover does it, and the usual signals speak again: a
-  handover never hides a dead session for longer. After the transfer, only the incoming one resumes.
+  replaced or abandoned, been told by the human what becomes of a run that failed twice, or, alive and before T began to stop it,
+  has lost its go. It stops the incoming session, closes it, and tells the outgoing one why (resume if dead), unless it has
+  reported. Past the deadline, any live `wait`, `jorch status` or command of a handover does it, and the usual signals speak again:
+  a handover never hides a dead session for longer. After the transfer, only the incoming one resumes.
 - **Invariant.** After the transfer, the outgoing session no longer acts (read only); one session holds a role, a plan or a
   worktree at a time.
 

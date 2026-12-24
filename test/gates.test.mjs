@@ -533,7 +533,13 @@ test('the go of a need: asked by the orchestrator, quoted whole, and it outlives
 });
 
 test('the notice of the go of a need says what holds its launch, whichever came first, and a new one gives the command', (t) => {
+  // While the orchestrator hands its job over, it still holds it.
+  for (const lease of ['active', 'handing-over']) heldNeeds(t, lease);
+});
+
+function heldNeeds(t, lease) {
   const { registry, fixture, repo, notices } = setUp(t);
+  fixture('UPDATE lease SET state = ?', lease);
   const instruct = (blocks, scope, targets = []) => {
     fixture("INSERT INTO gate (session, type, target, question, options, state) VALUES ('S1', 'instruction', '', '', '[]', 'decided')");
     fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session)
@@ -568,7 +574,7 @@ test('the notice of the go of a need says what holds its launch, whichever came 
   assert.deepEqual(said(), [`${first} ${waits(4, START)}`], 'an instruction given after the go');
   fixture("UPDATE lease SET state = 'closed'");
   assert.deepEqual(said(), [`${first} ${waits(4, START)}`], 'no orchestrator: nobody to launch it');
-  fixture("UPDATE lease SET state = 'active'");
+  fixture('UPDATE lease SET state = ?', lease);
   const second = give('Two.');
   assert.match(notices().at(-1).text, /\nNext: nothing to launch yet: instruction I4 /, 'and before it');
   instruct('all', 'all');
@@ -597,7 +603,7 @@ test('the notice of the go of a need says what holds its launch, whichever came 
   lift(7);
   assert.deepEqual(said(), [`${fifth} run jorch launch --gate ${fifth.slice(1)}`]);
   assert.deepEqual(registry.all('SELECT handled FROM notice WHERE object = ? ORDER BY id', fifth).map(({ handled }) => handled), [1, 0]);
-});
+}
 
 test('a later answer on the same need, yes or no, leaves the former one without effect', (t) => {
   const made = setUp(t);
@@ -972,4 +978,35 @@ test('only an act of the human takes back a go they give after it', async (t) =>
   row(HUMAN_SAID);
   await talk.goOn();
   assert.equal(made.plan().state, 'queued');
+});
+
+test('the closure of another session is asked by the holder, of a relieved orchestrator only, and a no changes no state', (t) => {
+  const made = setUp(t);
+  const { registry, launch, fixture, gate, notices, repo } = made;
+  launch();
+  const of = (address, by = as('S3')) => ask(registry, by, 'closure', undefined, { of: address });
+  const session = `INSERT INTO session (address, name, repo, type, state, attempt)
+    VALUES ('S3', 'MAIN', ?, 'orchestrator', 'active', 1)`;
+  fixture("UPDATE lease SET state = 'relieved'");
+  fixture(session, repo);
+  fixture("INSERT INTO lease (session) VALUES ('S3')");
+  for (const address of ['S1', 'S2', 'S9']) assert.throws(() => of(address), refused('not-relieved'));
+  assert.throws(() => of('S3'), refused('not-reported')); // its own closure, which no orchestrator has
+  fixture("UPDATE session SET state = 'relieved' WHERE address = 'S1'");
+  assert.throws(() => of('S1', RUN), refused('not-orchestrator'));
+  const asked = of('S1');
+  assert.deepEqual(asked.questions[0].options.map(({ label }) => label), ['Close it (Recommended)', 'Keep it open']);
+  const id = Number(asked.questions[0].header.slice(1));
+  assert.partialDeepStrictEqual(gate(id), { session: 'S3', target: 'S1', plan: null, type: 'closure' });
+  answer(registry, as('S3'), reply(asked, 1));
+  assert.partialDeepStrictEqual(gate(id), { state: 'decided', decision: null });
+  const states = registry.all('SELECT state FROM session ORDER BY address').map(({ state }) => state);
+  assert.deepEqual(states, ['relieved', 'active', 'active']);
+  // Its state may change while the question is open: the answer is then about nothing.
+  const again = of('S1');
+  answer(registry, as('S3'), reply(again, 0, 'toolu_2'));
+  assert.match(notices().at(-1).text, /run jorch close S1$/);
+  const last = of('S1');
+  fixture("UPDATE session SET state = 'closed' WHERE address = 'S1'");
+  assert.throws(() => answer(registry, as('S3'), reply(last, 0, 'toolu_3')), refused('gate-over'));
 });

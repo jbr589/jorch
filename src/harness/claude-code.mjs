@@ -1,7 +1,7 @@
 // Claude Code: how to start it, and how to read who wrote in its conversations.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -146,6 +146,30 @@ export function dialogWaits(path, since) {
   const { stdout } = spawnSync('tail', ['-n', '100', '--', path ?? '/dev/null'], read);
   const rows = (stdout ?? '').split('\n').map((line) => tryOr(() => Object(JSON.parse(line)), {}));
   return !rows.some((row) => row.type !== 'queue-operation' && Date.parse(row.timestamp) > since + 2000);
+}
+
+// The tokens of the context, as the harness counts them: what the model was given for its last answer. Only the end of the file is
+// read, and a row cut there is skipped. Null when it cannot be told, as from a compaction to the next answer.
+export function contextSize(path) {
+  const lines = tryOr(() => {
+    const file = openSync(path, 'r');
+    try {
+      const { size } = fstatSync(file);
+      const part = Buffer.alloc(Math.min(size, 512 * 1024));
+      readSync(file, part, 0, part.length, size - part.length);
+      return part.toString().split('\n').reverse();
+    } finally {
+      closeSync(file);
+    }
+  }, []);
+  for (const line of lines) {
+    const { type, subtype, message } = tryOr(() => Object(JSON.parse(line)), {});
+    if (subtype === 'compact_boundary') return null;
+    const { input_tokens: fresh = 0, cache_read_input_tokens: read = 0, cache_creation_input_tokens: written = 0 } =
+      Object(type === 'assistant' && message?.usage);
+    if (fresh + read + written > 0) return fresh + read + written; // zero: a row that the harness itself wrote
+  }
+  return null;
 }
 
 // The id that the harness gives to the commands it starts: its conversation.

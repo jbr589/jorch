@@ -7,13 +7,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { HOOKS } from '../src/config.mjs';
-import { take } from '../src/hold.mjs';
-import { ok, refused, startProject } from './helpers/e2e.mjs';
+import { isAlive, take } from '../src/hold.mjs';
+import { ok, refused, startProject, until } from './helpers/e2e.mjs';
 
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');
-const [OLD, SECOND, THIRD] = [read('registry-1'), read('registry-2'), read('registry-3')];
+const [OLD, SECOND, THIRD, FOURTH] = [1, 2, 3, 4].map((version) => read(`registry-${version}`));
 const MAIN = { session: 'S1', attempt: 1 };
-const NEW = ['acknowledgement', 'instruction', 'note', 'note_plan', 'request']; // the tables of schema 3
+const NEW = ['acknowledgement', 'handover', 'instruction', 'note', 'note_plan', 'request']; // the tables of schemas 3 and 5
 
 // Works on the file as sqlite alone does.
 function onFile(state, fn) {
@@ -48,7 +48,7 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   for (const [table, rows] of Object.entries(before)) {
     const cut = (row, index) => Object.fromEntries(Object.keys(rows[index] ?? {}).map((key) => [key, row[key]]));
     const kept = after[table].map(cut);
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 5, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
     for (const row of after[table]) {
       for (const [key, value] of Object.entries(row)) {
@@ -65,11 +65,11 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
 });
 
-// Several runs added no table to schema 2: what a new registry has is the tables of schema 2 and those of 2b.
-test('a new registry is at schema 4, with these tables and no other', (t) => {
+// Several runs added no table to schema 2: what a new registry has is the tables of schema 2, those of 2b and the handover.
+test('a new registry is at schema 5, with these tables and no other', (t) => {
   const made = makeRepo(t);
   made.registry();
-  assert.equal(schema(made.state), 4);
+  assert.equal(schema(made.state), 5);
   const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
   const second = [...tables, 'session', 'task', 'transcript', 'worktree'];
   assert.deepEqual(Object.keys(everyRow(made.state)), [...second, ...NEW].sort());
@@ -89,7 +89,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
     const one = () => run(process.execPath, ['--input-type=module', '-e', code], { env });
     const ends = await Promise.all(Array.from({ length: 5 }, one));
     assert.deepEqual(ends.map(({ code, stderr }) => code || stderr), Array(5).fill(''));
-    assert.equal(schema(state), 4);
+    assert.equal(schema(state), 5);
   }
 });
 
@@ -119,10 +119,24 @@ test('a session started before the upgrade can do nothing, and is told the way o
   assert.equal(registry.get("SELECT hooks FROM session WHERE address = 'S2'").hooks, HOOKS);
 });
 
+test('the orchestrator that was alive acts again, with its conversation, once its window is closed and it is resumed', async (t) => {
+  const project = await startProject(t);
+  const { H, O } = project;
+  onFile(project.state, (db) => db.exec('UPDATE session SET hooks = NULL'));
+  const way = /the human closes its window, then runs: jorch resume S1, or if that fails: jorch start .* --replace$/m;
+  refused(await O.jorch('gate', 'ask', 'go', 'p.md'), 'old-hooks', way);
+  refused(await H('resume', 'S1'), 'not-interrupted');
+  await O.die();
+  await until('the end of its window', async () => !isAlive((await project.session('S1')).process));
+  ok(await H('resume', 'S1'));
+  ok(await O.jorch('gate', 'ask', 'go', 'p.md'));
+  const [before, after] = project.startedIn('S1');
+  assert.deepEqual([after.id, after.resumed, after.attempt], [before.id, true, 2]);
+});
+
 test('the orchestrator that was alive acts again once the human has replaced it', async (t) => {
   const project = await startProject(t);
   onFile(project.state, (db) => db.exec('UPDATE session SET hooks = NULL'));
-  refused(await project.O.jorch('gate', 'ask', 'go', 'p.md'), 'old-hooks', /--replace/);
   ok(await project.H('start', project.repo, '--permission-mode', 'manual', '--replace'));
   ok(await project.harness('S2').jorch('gate', 'ask', 'go', 'p.md'));
 });
@@ -145,12 +159,12 @@ test('a registry of schema 2 keeps every row and id, and its gates can then be o
   assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
   for (const [table, rows] of Object.entries(before)) {
     const expected = rows.map((row) => ({
-      ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }),
+      ...row, ...(table === 'meta' && { schema: 5, tool: after.meta[0].tool }),
       ...(table === 'session' && { noted: null, key_file: null }),
     }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
   }
-  assert.deepEqual(triggers(), [...former, 'instruction_at', 'note_at', 'request_at'].sort());
+  assert.deepEqual(triggers(), [...former, 'handover_at', 'handover_ended', 'instruction_at', 'note_at', 'request_at'].sort());
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
   seed(registry, (tx) => {
     tx.run("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', 'instruction', 'x', 'q', '[]')");
@@ -177,10 +191,10 @@ test('a registry of schema 3 keeps every row, and every session of it is paid as
   const before = everyRow(made.state);
   made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual(Object.keys(after), Object.keys(before));
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'handover'].sort());
   for (const [table, rows] of Object.entries(before)) {
     const expected = rows.map((row) => ({
-      ...row, ...(table === 'meta' && { schema: 4, tool: after.meta[0].tool }), ...(table === 'session' && { key_file: null }),
+      ...row, ...(table === 'meta' && { schema: 5, tool: after.meta[0].tool }), ...(table === 'session' && { key_file: null }),
     }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
   }
@@ -200,10 +214,44 @@ test('a live run holds the upgrade of a registry of schema 3 back', (t) => {
   assert.equal(schema(made.state), 3);
 });
 
+test('a registry of schema 4 keeps every row, and its lease can then be handed over', (t) => {
+  const made = old(t, '', FOURTH);
+  const before = everyRow(made.state);
+  const registry = made.registry();
+  const after = everyRow(made.state);
+  assert.deepEqual({ ...after.meta[0] }, { ...before.meta[0], schema: 5, tool: after.meta[0].tool });
+  assert.deepEqual({ ...after, meta: before.meta }, { ...before, handover: [] });
+  assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
+  // What the fixture holds for the upgrade to carry: a former orchestrator, one that a key pays, and an open question of closure.
+  assert.deepEqual(after.lease.map(({ session, state }) => `${session} ${state}`), ['S1 closed', 'S2 active']);
+  assert.deepEqual(after.session.map(({ key_file: key }) => key !== null), [false, true, true, true]);
+  assert.deepEqual(after.gate.map(({ type, state }) => `${type} ${state}`), ['go decided', 'instruction decided', 'closure asked']);
+  // Its hooks are those of the former schema, the orchestrator included.
+  const act = (session, attempt) => () => registry.write({ session, attempt }, 'note', () => assert.fail('it ran'));
+  assert.throws(act('S4', 1), { code: 'old-hooks', message: /close its window, then jorch resume S4$/ });
+  assert.throws(act('S2', 3), { code: 'old-hooks', message: /--api-key-file '\/tmp\/jorch-fixture\/key' --replace$/ });
+  seed(registry, (tx) => {
+    tx.run("UPDATE lease SET state = 'handing-over' WHERE state = 'active'");
+    assert.throws(() => tx.run("INSERT INTO lease (session) VALUES ('S4')"), /UNIQUE/);
+  });
+});
+
+test('a live run holds the upgrade of a registry of schema 4 back', (t) => {
+  const made = old(t, 'UPDATE run SET live = 1;', FOURTH);
+  assert.throws(made.registry, (error) => error.code === 'live-run');
+  assert.equal(schema(made.state), 4);
+});
+
 // Read before the upgrade: a row without the column has no key.
 test('a conversation resumed by hand is told the way out by a registry that is not upgraded yet', async (t) => {
-  const made = old(t, '', THIRD);
-  const id = onFile(made.state, (db) => db.prepare("SELECT harness_id FROM session WHERE address = 'S1'").get().harness_id);
-  const done = await run(process.execPath, [CLI, 'status'], { env: { JORCH_STATE_DIR: made.state, CLAUDE_CODE_SESSION_ID: id } });
-  refused(done, 'resumed-by-hand', /jorch start '\/tmp\/jorch-fixture\/repo' --permission-mode manual --replace/);
+  const told = async (fixture, address, words) => {
+    const { state } = old(t, '', fixture);
+    const id = onFile(state, (db) => db.prepare('SELECT harness_id FROM session WHERE address = ?').get(address).harness_id);
+    const done = await run(process.execPath, [CLI, 'status'], { env: { JORCH_STATE_DIR: state, CLAUDE_CODE_SESSION_ID: id } });
+    refused(done, 'resumed-by-hand', words);
+  };
+  await told(THIRD, 'S1', /jorch start '\/tmp\/jorch-fixture\/repo' --permission-mode manual --replace/);
+  // There is no table of handovers in it, and a replacement is known all the same.
+  await told(FOURTH, 'S1', /S1 does not hold the job: look at S2, and leave this one/);
+  await told(FOURTH, 'S3', /one of S3: .* jorch (resume|reopen) S3$/m);
 });

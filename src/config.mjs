@@ -33,6 +33,8 @@ export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 // The command that starts the orchestrator again as `row`, a session, was: without its key file, the payer would change.
 export const restartCommand = ({ repo, permission_mode: mode, key_file: key }) =>
   `jorch start ${shellQuote(repo)} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
+// For one that holds the role and no longer runs: the resume keeps its conversation, which a new one loses.
+export const resumeCommand = (row) => `jorch resume ${row.address}, or if that fails: ${restartCommand(row)}`;
 
 // The same, where the reason does not matter.
 export function tryOr(act, otherwise) {
@@ -60,9 +62,24 @@ export const REQUEST_DEADLINE = 60 * 60_000;
 export const DELIVERY_DELAY = 10 * 60_000;
 export const SILENCE_DELAY = 2 * 60 * 60_000;
 
+// The size of its context, in tokens, at which a session is told to be relieved, and what separates each reminder from the next.
+export const CONTEXT_THRESHOLD = 200_000;
+export const CONTEXT_STEP = 50_000;
+
+// From the command of a handover to its transfer: past it, the outgoing session keeps the job.
+export const HANDOVER_DELAY = 10 * 60_000;
+
+// The words by which a handover note would give a state: the stored and observed ones of the model, and what is said for them.
+export const STATES = `no go, draft, ready, open, framed, abandoned, queued, running, todo, done, failed, launched, active, reported,
+  relieved, closed, waiting, interrupted, handing-over, asked, decided, lapsed, answered, withdrawn, lifted, expired, requested,
+  refused, prepared, integrated, pushed, reverted, merged, pending`.split(/,\s+/);
+
+// Who is the orchestrator: a session keeps the role, with every right, as long as its handover is open.
+export const HOLDS_LEASE = "lease.state IN ('active', 'handing-over')";
+
 // The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
 // session that was given an older one can no longer act.
-export const HOOKS = 4;
+export const HOOKS = 5;
 
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
