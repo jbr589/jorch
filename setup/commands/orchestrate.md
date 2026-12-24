@@ -85,8 +85,8 @@ starts one session.
 
 A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. It comes on the error stream after any `jorch`
 command, or wakes you. Never start `jorch wait` yourself: the harness does. Do what `Next:` says, then run `jorch ack <n>`, unless the act
-has closed it already. Never acknowledge what you have not done. Then end your turn. `jorch status` also shows notices
-`addressed to the human`: only they close those, never you.
+has closed it already. Never acknowledge what you have not done: a notice left open comes back, in the end every two hours. Then end
+your turn. `jorch status` also shows notices `addressed to the human`: only they close those, never you.
 
 | Notice | What to do |
 | --- | --- |
@@ -99,7 +99,7 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
 | `failed-start` | a run: launch the plan again. A talk or a framing: `jorch status` clears it, then `jorch launch --gate <n>` again if it came from a go (`jorch gate list` shows it `not used`). After two failures in a row, tell the human what is printed |
 | `turn-failed` | tell the human: only they can make that session go on, in its window |
-| `silent` | ask for its report, `jorch request <plan, or address without a run> act --file <file>`, and tell the human: `jorch show <session>` |
+| `silent` | a run: ask for its report, `jorch request <plan> act --file <file>`, and tell the human: `jorch show <session>`. Any other session waits for the human: only tell them |
 | `deaf` | tell the human to look, with `jorch show <session>`: nothing can reach it |
 | `late` | tell the human what `jorch status` says of that session |
 | `integration-blocked` | establish the fact (is this commit on the trunk?), or ask the human. Then answer the blocked report |
@@ -153,14 +153,17 @@ has closed it already. Never acknowledge what you have not done. Then end your t
 
 Several reports waiting: close the `OK` runs first, since each closure frees a slot.
 
-An `ANOMALY` is a file outside the scope, a review that found something, an answer without proof, or a verdict other than `done`. The
-notice then holds the whole report.
+An `ANOMALY` is a file outside the scope, work of others taken out, a review that found something, an answer without proof, or a
+verdict other than `done`. The notice then holds the whole report.
 
 `deviations:` and `open points:` are what the session declares: no anomaly by themselves, and they hold no closure back. An `OK` report
 shows them in full too. You may still send the report back, before you close, when one of them needs an answer first.
 
 - `answers without proof:` jorch could not read who answered these gates: tell the human which, before anything else. A go that was
   not theirs is taken back by them with `jorch gate withdraw`, as long as its plan is not done.
+- `work of others taken out:` names the files where the merge removed or rewrote a line that others had landed since the session began.
+  It is on the trunk. The report says why, and it was called for: acknowledge. Else tell the human which files and which session, then
+  acknowledge: to put it back is a new plan. `unknown`: jorch could not compare, tell the human so.
 - `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
   was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
   acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.

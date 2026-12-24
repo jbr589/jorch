@@ -244,7 +244,8 @@ Criteria 1 to 16 are tests in CI with the fake harness, as in increment 1. Versi
 
 1. **Delivery**: an item created while the session works, is idle, is stopped, or has just been compacted or cleared reaches it;
    an item marked by an old attempt is delivered again; second delivery and both signals tested just before and at their deadline;
-   an item is never delivered a third time to the same attempt and conversation; neither second delivery nor signal while a turn
+   an item is delivered a third time to the same attempt and conversation only when its wait ends by itself, once a day, and to the
+   orchestrator, once it is signalled, at each silence delay (since 24 December 2026); neither a delivery again nor a signal while a turn
    runs, even one that starts between the mark and the delivery; a harness killed during a turn, or a turn whose end was lost, does
    not stop the signals; a cause is signalled once, even acknowledged (scenarios J, K and L; I for the items of 2a).
 2. **Talk and framing** (F11): a stated need is enough; each refusal and each failed start leaves no worktree, no branch and no

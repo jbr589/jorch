@@ -379,13 +379,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Nothing in flight** (computed by T): no agent, command or act running (its own `wait` excepted), no modified or untracked file in the worktree
   (ignored files excluded, whatever the settings of git say of the others), no commit of the branch missing from the trunk, and no commit in a
   submodule of the worktree that no remote has: its repository goes with the worktree, while the trunk only holds the number of
-  the commit. When this cannot be told, nothing is removed. Never computed over all branches of the
+  the commit. A commit there under a tag, or anywhere in a shallow copy, came from the remote if it is older than the worktree: it is
+  not work of the session. When this cannot be told, nothing is removed. Never computed over all branches of the
   repository. What the harness does not say is `unknown`, and `unknown` is not "nothing".
 - **Silence signals (T).** A turn of a run that ends on an error of the model is signalled to **O** at once: the turn is over, and
   the session does not go on by itself. When a key pays such a turn, the signal names the key file and says what to check, and
   guesses no cause; outside a live run (orchestrator, talk, framing, reopened run), it goes to **H**, which without a key gets
   none. It ends as soon as a turn begins. An `active` session other than the orchestrator, with no turn and no command for N hours and no report, is signalled to **O**, which
-  asks for its report. A session `waiting` on a gate for N hours is signalled to **H** (see Gate). No session closes by itself; a
+  asks a run for its report, and tells H. A session without a live run waits for H: O only tells them, since a request would only make
+  it speak, then be silent again. A session `waiting` on a gate for N hours is signalled to **H** (see Gate). No session closes by itself; a
   `relieved` session is not signalled.
 - **Invariants.** A worktree has **one** owning session at a time; ownership changes only by handover. No session writes in a
   shared checkout. Every resume goes through the tool, after stopping the old process and
@@ -405,7 +407,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   dropped by S; a trunk moved back is for H to settle. Recording
   the deviations and the plan's `done` may happen in the same act. On refusal S stays active and corrects.
 - **Deciders.** Write: **S**. Validate the format and the presence of evidence: **T** (refusal otherwise). Check scope,
-  sensitive paths, evidence and the verdict of each review merged (anything but `no finding` is read): **T** first (pre-check
+  sensitive paths, evidence, the verdict of each review merged (anything but `no finding` is read) and what each merge takes out of the
+  work of others: a line that they landed since the worktree was made, and that is gone. **T** first (pre-check
   `OK | ANOMALY`, recorded in the registry); **O** reads only the
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
   for the role. An anomaly is what T finds, or a verdict other than `done`. The deviations and the open points that S declares are
@@ -507,6 +510,8 @@ T marks each item that it hands to a session. The mark avoids repeating, it prov
 attempt, only the current attempt writes it, and T erases it when the conversation is compacted or cleared. An item still pending a
 published delay after its mark is handed over once more; two delays after its first mark, it is signalled to **O** (to **H** for O),
 once the second delivery has had its own delay or nobody has come to take it, and at the latest once the silence delay has passed.
+For O only, an item signalled and still pending is handed over again each time the silence delay has passed since its last mark: two
+turns that an outage or a quota ends on an error must not be the last ones, since nobody else goes on. It is not signalled again.
 The delays of a delivered item start at the end of the turn running at its mark, or of the turn that its delivery started; those of
 an item never delivered start at its creation, or at the end of the turn running then. A later turn never moves them, but while a
 turn runs, T neither hands over a marked item again nor signals it. A turn **runs** from its start to its recorded end, as long as
@@ -521,9 +526,10 @@ in its scope, acknowledged or not.
 2. **At a start, at each prompt and at the end of a turn**: a background hook of T starts a `wait` if none lives for the current
    attempt. T asks nothing of the session, and a hook never holds back the end of a turn.
 3. **Idle, or during a turn**: `wait` returns at once for a pending item not marked yet, then on a new one, between two turns on one
-   whose delay since its mark has passed (once), a decided gate, or the state changes that concern its session; never on every
+   whose delay since its mark has passed, a decided gate, or the state changes that concern its session; never on every
    event. Its end gives the text to the session and starts a turn if none runs, so it never ends on an error of its own: it keeps
-   trying. It ends by itself, with nothing to give, before the harness would end it in silence. It is **armed** when the process
+   trying. It ends by itself before the harness would end it in silence: it then gives every item still pending, and says that nothing
+   is only when there is none. It is **armed** when the process
    that recorded itself for the current attempt lives. An idle session without one for a published delay is signalled to O (to H for
    O). The delay starts when T first sees the session without one, not at its last turn: a `wait` that has just ended to wake its
    session is no fault.
@@ -639,9 +645,15 @@ in its scope, acknowledged or not.
     Presence in the history says that the merge landed, not that its work is still there: `reverted` is read in the registry.
   - **Green together.** The criterion has judged the head of the branch, not what landed beside it since. T plays on the merge
     commit the criterion too, when its files are not those of that head, and in every case the tests that others landed since
-    the worktree was made, and those that the criteria of these runs name. The tests of the earlier tasks of the same plan count among
+    the worktree was made, and those that the criteria of these runs name. The tests come first: they see what the preparation makes,
+    not what the criterion does. The tests of the earlier tasks of the same plan count among
     them, however old. Red, it refuses, and S merges the trunk into its
     branch and corrects.
+  - **Project file.** The one of the expected trunk judges the merge. The one that the merge brings must be readable too, else a refusal:
+    on the trunk, it would stop every start and every merge.
+  - **Work of others.** The review judges the work against the merge base of the trunk and the head, so that it shows what a merge of
+    the trunk into the branch, badly solved, takes out. T looks at it too, and says it in the report, after the merge: it refuses
+    nothing.
   - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
     green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
   - Reservation, go, `acceptance`, revision, holder, attempt and active instructions are checked again in the transaction that lands the

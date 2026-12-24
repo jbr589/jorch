@@ -201,6 +201,146 @@ test('a removal never loses a commit of a submodule that no remote has', (t) => 
   kept(deep);
 });
 
+test('a submodule whose commits come from its remote, under a tag or in a shallow copy, holds back no removal', (t) => {
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const past = { GIT_COMMITTER_DATE: '2001-02-03T00:00:00Z' }; // older than the worktree
+  for (const way of ['a tag', 'the pin', 'shallow', 'shallow, at its first commit', 'nested']) {
+    const { repo, root, git } = makeRepo(t);
+    const [sub, inner] = ['sub', 'inner'].map((name) => {
+      const path = join(root, name);
+      git('init', '-q', '-b', 'main', path);
+      gitIn(path, ['config', 'uploadpack.allowReachableSHA1InWant', 'true']);
+      const commit = (text) => gitIn(path, [...local, 'commit', '-q', '--allow-empty', '-m', text], '', past) || gitIn(path, ['rev-parse', 'HEAD']);
+      const first = commit('one');
+      commit('more');
+      return { path, commit, first };
+    });
+    // A release, which only its tag still holds.
+    const release = ({ path, commit }) => {
+      gitIn(path, ['switch', '-q', '-c', 'release']);
+      const id = commit('release');
+      gitIn(path, ['tag', 'v1']);
+      gitIn(path, ['switch', '-q', 'main']);
+      gitIn(path, ['branch', '-q', '-D', 'release']);
+      return id;
+    };
+    const add = (at, from, id, ...more) => {
+      gitIn(at, [...local, 'submodule', '--quiet', 'add', from, 'lib']);
+      for (const [key, value] of more) gitIn(at, ['config', '-f', '.gitmodules', `submodule.lib.${key}`, value]);
+      gitIn(at, ['add', '.gitmodules']);
+      gitIn(at, ['update-index', '--cacheinfo', `160000,${id},lib`]);
+      gitIn(at, [...local, 'commit', '-q', '-m', 'lib'], '', past);
+      gitIn(at, [...local, 'submodule', '--quiet', 'update', '--init', '--recursive']);
+    };
+    let id = gitIn(sub.path, ['rev-parse', 'HEAD']);
+    if (way === 'nested') {
+      add(sub.path, inner.path, release(inner));
+      id = gitIn(sub.path, ['rev-parse', 'HEAD']);
+    } else {
+      const released = release(sub);
+      if (way === 'the pin') id = released;
+      if (way.endsWith('first commit')) id = sub.first;
+    }
+    sub.commit('two');
+    git('checkout', '-q', '--detach', 'dev');
+    add(repo, `file://${sub.path}`, id, ...(way.startsWith('shallow') ? [['shallow', 'true']] : []));
+    git('branch', '-f', 'dev', 'HEAD');
+    git('checkout', '-q', 'main');
+
+    const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+    jorch.createWorktree(repo, row);
+    gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init', '--recursive']);
+    const lib = join(row.path, 'lib');
+    assert.equal(gitIn(lib, ['rev-parse', 'HEAD']), id, way);
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev'), { files: [], commits: [] }, way);
+
+    // Its own commit there is still seen, even with a tag as its only name, which not even the reflog has.
+    const at = way === 'nested' ? join(lib, 'lib') : lib;
+    const tagged = gitIn(at, [...local, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'tagged']);
+    gitIn(at, ['tag', 'tagged', tagged]);
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev').commits.map((text) => text.split(' ')[0]), [tagged], way);
+    gitIn(at, ['tag', '-d', 'tagged']);
+    gitIn(at, [...local, 'commit', '-q', '--allow-empty', '-m', 'mine']);
+    const mine = gitIn(at, ['rev-parse', 'HEAD']);
+    gitIn(at, ['tag', 'mine']);
+    gitIn(at, ['checkout', '-q', 'HEAD~1']);
+    assert.deepEqual(jorch.inFlight(repo, row, 'dev').commits.map((text) => text.split(' ')[0]), [mine], way);
+    assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+    gitIn(at, [...local, 'push', '-q', 'origin', `${mine}:refs/heads/mine`]);
+    gitIn(at, [...local, 'fetch', '-q', 'origin', '+refs/heads/mine:refs/remotes/origin/mine']); // a shallow copy follows one branch
+    jorch.removeWorktree(repo, row, 'dev');
+    assert.ok(!existsSync(row.path));
+  }
+});
+
+test('a commit of a submodule that the base pins and that no remote has is kept: this worktree may hold its only copy', (t) => {
+  const { repo, root, git } = makeRepo(t);
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const sub = join(root, 'sub');
+  git('init', '-q', '-b', 'main', sub);
+  gitIn(sub, [...local, 'commit', '-q', '--allow-empty', '-m', 'one']);
+  git('checkout', '-q', '--detach', 'dev');
+  gitIn(repo, [...local, 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(join(repo, 'lib'), [...local, 'commit', '-q', '--allow-empty', '-m', 'only here']);
+  const own = gitIn(join(repo, 'lib'), ['rev-parse', 'HEAD']);
+  git('add', 'lib');
+  git('commit', '-q', '-m', 'lib');
+  git('branch', '-f', 'dev', 'HEAD');
+  const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+  jorch.createWorktree(repo, row);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init', '--no-fetch', '--reference', join(repo, 'lib')]);
+  assert.equal(gitIn(join(row.path, 'lib'), ['rev-parse', 'HEAD']), own);
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  assert.ok(existsSync(row.path));
+});
+
+test('a removal stopped once git no longer knows when the worktree was made is finished, but not over a commit under a tag', (t) => {
+  const { repo, root, git } = makeRepo(t);
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const sub = join(root, 'sub');
+  git('init', '-q', '-b', 'main', sub);
+  gitIn(sub, [...local, 'commit', '-q', '--allow-empty', '-m', 'one']);
+  git('checkout', '-q', '--detach', 'dev');
+  gitIn(repo, [...local, 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(repo, ['commit', '-q', '-m', 'lib']);
+  git('branch', '-f', 'dev', 'HEAD');
+  const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+  jorch.createWorktree(repo, row);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init']);
+  const kept = join(repo, '.git/worktrees/S1');
+  const lib = join(kept, 'modules/lib');
+  const own = (...args) => gitIn(lib, ['--git-dir=.', '--work-tree=.', ...local, ...args]);
+  own('tag', 'mine', own('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'mine'));
+  rmSync(row.path, { recursive: true });
+  rmSync(join(kept, 'commondir'));
+  assert.throws(() => jorch.removeWorktree(repo, { ...row, state: 'removing' }, 'dev'), refused('in-flight'));
+  own('tag', '-d', 'mine');
+  jorch.removeWorktree(repo, { ...row, state: 'removing' }, 'dev');
+  assert.ok(!existsSync(kept) && !jorch.commitOf(repo, 'refs/heads/S1'));
+});
+
+test('a base dated by a clock that is ahead does not make the commits of the session older than its worktree', (t) => {
+  const { repo, root, git } = makeRepo(t);
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const dated = (minutes) => ({ GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + minutes * 60} +0000` });
+  const sub = join(root, 'sub');
+  git('init', '-q', '-b', 'main', sub);
+  gitIn(sub, [...local, 'commit', '-q', '--allow-empty', '-m', 'one']);
+  git('checkout', '-q', '--detach', 'dev');
+  gitIn(repo, [...local, 'submodule', '--quiet', 'add', sub, 'lib']);
+  gitIn(repo, ['commit', '-q', '-m', 'lib'], '', dated(60));
+  git('branch', '-f', 'dev', 'HEAD');
+  const row = { path: join(realpathSync(root), 'S1'), branch: 'S1', base: git('rev-parse', 'dev'), state: 'owned' };
+  jorch.createWorktree(repo, row);
+  gitIn(row.path, [...local, 'submodule', '--quiet', 'update', '--init']);
+  const lib = join(row.path, 'lib');
+  gitIn(lib, ['tag', 'mine', gitIn(lib, [...local, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'mine'], '', dated(1))]);
+  assert.throws(() => jorch.removeWorktree(repo, row, 'dev'), refused('in-flight'));
+  gitIn(lib, ['tag', '-d', 'mine']);
+  jorch.removeWorktree(repo, row, 'dev');
+  assert.ok(!existsSync(row.path));
+});
+
 test('the repository of a submodule that lives in the worktree itself is looked at too', (t) => {
   const { repo, git, row, work, prepare, land, dev } = setUp(t);
   const lib = join(row.path, 'lib');

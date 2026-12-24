@@ -71,7 +71,7 @@ A notice reads `notice <n>: <kind> <object>`. It comes on the error stream after
 
 ## 1. The plan
 
-Note `git rev-parse HEAD`: it is the base of your review. Read the code and ask until the need is clear. Write one plan, usually
+Read the code and ask until the need is clear. Write one plan, usually
 `plans/<id>.md`:
 
 ````markdown
@@ -116,7 +116,8 @@ Plans run side by side:
 ## 2. The review
 
 1. Start a fresh `jorch:reviewer` agent. Give it the need, your worktree, the base, the **full** id of the head, and ask for the diff
-   between the two to be reviewed, plan included.
+   between the two to be reviewed, plan included. The base is what `git merge-base <trunk> HEAD` prints, read again for each review:
+   once the trunk is merged into your branch, the diff shows what you take out of it.
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`. If that
    line is missing or names another commit, ask the reviewer for it: never write it yourself.
 3. Fix every critical and major finding, commit, and have the new head reviewed by a fresh reviewer. A minor one may stay: write it under
@@ -133,7 +134,7 @@ Plans run side by side:
 | `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |
 | `plan-held` | that plan is not yours to change: tell the human what it says |
 | `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |
-| `merge-conflict` | merge the trunk into your branch (see below), solve, commit, review again |
+| `merge-conflict` | merge the trunk into your branch (see below), solve, keeping what others have written, commit, review again |
 | `unacknowledged` | `jorch ack I<n>`, then run the same command again |
 | `instructed` | an instruction forbids it: end your turn, `instruction-over` wakes you |
 | `reported` | wait for a send-back, or new words of the human, written after their last answer to the closure gate |
@@ -157,6 +158,9 @@ Review: <the Verdict line of the review, on this same line>
 Tests: n/a
 Plan: <path of the plan on the trunk>
 ```
+
+A line that others landed since your branch was made, and that you take out or rewrite, makes the report an anomaly: say in `Detail`
+which one and why.
 
 A `done` report needs a plan that this version can run, landed by you, with nothing left to land. `Verdict: blocked` or `question` when
 you cannot: `Open points` then says why and what you expect, and `Plan: n/a` if there is none.

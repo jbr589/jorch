@@ -41,7 +41,7 @@ export async function run(words, { hook }) {
       if (items.length) return give(render(items));
       // After its own items: this may wait for the end of a group. One that does not end is left alone for a minute.
       if (Date.now() >= later && (await settle(registry)).length) later = Date.now() + 60_000;
-      if (Date.now() >= end) return give('nothing is pending, end your turn');
+      if (Date.now() >= end) return give(render(take(registry, actor, Date.now(), true)) || 'nothing is pending, end your turn');
     } catch (error) {
       // An error of the registry is retried: were it to end, the session would be deaf. A rule ends it, silently for a hook.
       if (!(error instanceof Refusal)) continue;

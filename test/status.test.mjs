@@ -90,6 +90,15 @@ test('a silent session is signalled to the orchestrator at the silence delay, on
   assert.deepEqual(made.signals(), ['S0 silent S2 1', 'S0 silent S2 1'], 'T closes the signal of a silence that is over');
 });
 
+test('a silent session without a run is for the human to look at: it is not asked for a report', (t) => {
+  const made = setUp(t);
+  made.fixture('UPDATE run SET live = 0'); // reopened
+  for (const address of ['S2', 'S3']) made.set('turn_at', made.ago(S + MIN), address);
+  made.look();
+  const texts = made.registry.all("SELECT object, text FROM notice WHERE kind = 'silent' ORDER BY object").map(Object.values);
+  assert.deepEqual(texts, ['S2', 'S3'].map((it) => [it, `${it} stays silent\nNext: tell the human: jorch show ${it}`]));
+});
+
 test('not silent: a command an hour ago, a permission that waits, an open gate, an ended turn or the orchestrator', (t) => {
   const made = setUp(t);
   made.set('turn', 1);

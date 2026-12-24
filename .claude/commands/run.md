@@ -74,7 +74,7 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 
 ## 1. The task
 
-1. Read the authorized text. Note `git rev-parse HEAD`: it is the base of your review.
+1. Read the authorized text.
 2. `jorch task start`
 3. Start a fresh agent with the Agent tool, of the type that the `role` of the plan names: `jorch:implement`, `jorch:test` or `jorch:edit`.
    Give it the command that prints the authorized text, your worktree, and what it cannot guess. It does the work and commits.
@@ -88,7 +88,9 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 ## 2. The review
 
 1. Start a fresh `jorch:reviewer`, never one that has already worked in this run. Give it the command that prints the authorized text,
-   the base, the **full** id of the head, and ask for the diff between the two to be reviewed.
+   the base, the **full** id of the head, and ask for the diff between the two to be reviewed. The base is what
+   `git merge-base <trunk> HEAD` prints, read again for each review: once the trunk is merged into your branch, the diff shows what
+   your work takes out of it. Your first message names the trunk.
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`, which
    `jorch integrate` reads. If that line is missing or names another commit, ask the reviewer for it: never write it yourself.
 3. Have every critical and major finding fixed by a fresh agent, which commits. A minor one may stay: write it under `Open points`.
@@ -131,7 +133,7 @@ what you had started no longer runs: start it again before you ask. `jorch takeo
 | --- | --- |
 | `not-checked`, `not-reviewed` | check or review the present head |
 | `not-accepted` | there is no yes of the human to this head since the last go: section 3. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
-| `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again |
+| `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again. The tests run before the criterion, where only `prepare` of the project file has run: one that needs what the criterion builds is red |
 | `no-tests`, `tests-not-run` | have it corrected, then check and review again |
 | `dirty-worktree` | have the files it names committed or removed, then check and review the new head |
 | `prepare-failed`, `tests-unreadable`, `no-project-file`, `bad-project-file` | if your work is the cause, have it corrected. Else report `blocked`: the project file of the trunk judges, and your branch cannot change it |
@@ -139,7 +141,7 @@ what you had started no longer runs: start it again before you ask. `jorch takeo
 | `unacknowledged` | `jorch ack I<n>`, then run the command again. `jorch task start` can refuse it too |
 | `instructed` | an instruction forbids it: end your turn, `instruction-over` wakes you. So for `jorch task start` |
 | `plan-done` | nothing more is merged: drop the later commit, and name the change under `Open points`, since it needs a new plan |
-| `merge-conflict` | nothing is merged yet, so merge the trunk into your branch, solve, commit, then check and review again. Your first message names the trunk |
+| `merge-conflict` | nothing is merged yet, so merge the trunk into your branch, solve, keeping what others have landed, commit, then check and review again |
 | `trunk-moved`, `in-progress`, `reservation-lost` | run the same command again, once the other call is over |
 | `no-go`, `revision-changed`, `trunk-checked-out`, `conflict`, `unknown`, `nothing-to-merge` | you cannot settle it: report `blocked` |
 
@@ -165,6 +167,8 @@ Tests: <what jorch integrate ran, or the criterion>
   hold nothing back, and `none` when there are some is a false report.
 - In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When `jorch integrate` ran no test, name the criterion.
 - A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is.
+- So does a line that others landed since your branch was made, and that your merge takes out or rewrites: say under `Deviations` which
+  one and why.
 - `Verdict: blocked` when you cannot go on, `Verdict: question` when you need a fact from the orchestrator. `Open points` then says why,
   and what you expect. Write `n/a` where a label does not apply. Both are possible at any time.
 - A plan that is wrong or incomplete is `blocked`: neither you nor the orchestrator changes what was authorized.
@@ -224,7 +228,7 @@ session.
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
 - Go on from where `task:` stands: a task `running` needs no new `jorch task start`. Files not committed are work in progress:
-  keep them, and have a fresh agent finish and commit. The base of your review is the one of `commits since the base`.
+  keep them, and have a fresh agent finish and commit. The base of your review is the one of section 2, not the one of `commits since the base`.
 - Ask again, at once, a lapsed question without which you cannot go on.
 
 ## Resumed

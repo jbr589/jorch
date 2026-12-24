@@ -66,9 +66,18 @@ export function headOf(worktree) {
   return commitOf(worktree.path, 'HEAD');
 }
 
-export const list = (target, args, end = '\0') => git(target, args).split(end).filter(Boolean);
-const DIFF = ['diff-tree', '-r', '--name-only', '--no-renames', '--ignore-submodules=none', '-z']; // a setting could hide one
-export const changedFiles = (repo, from, to) => list(repo, [...DIFF, from, to]);
+export const list = (target, args, end = '\0', input = '') => git(target, args, input).split(end).filter(Boolean);
+const DIFF = ['diff-tree', '-r', '--no-renames', '--ignore-submodules=none']; // a setting could hide one
+export const changedFiles = (repo, from, to) => list(repo, [...DIFF, '--name-only', '-z', from, to]);
+
+// The lines that hold a letter or a digit, among those that a change adds (`+`), takes out (`-`) or leaves (a space) in `file`; in
+// every file without one, but for the binary ones. Without what an indent, or one more line after them, changes. Throws above 32 MB.
+export function linesOf(repo, from, to, signs, file) {
+  const only = file ? ['--text', '-U1000000', from, to, '--', `:(literal)${file}`] : ['-U0', from, to];
+  const args = [...DIFF, '-p', '--no-ext-diff', '--no-textconv', ...only];
+  const lines = runGit(repo, args, [0], '', {}, 'utf8', 2 ** 25).stdout.split('\n').filter((line) => signs.includes(line[0]));
+  return lines.map((line) => line.slice(1).trim().replace(/[,;]$/, '')).filter((line) => /[\p{L}\p{N}]/u.test(line));
+}
 
 // A checkout and those of its initialised submodules, nested ones included. `whole`: one that git cannot read is not left out.
 function checkouts(path, whole) {
@@ -141,9 +150,18 @@ export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
   const entry = worktrees(repo).find((one) => one.path === path);
   const tips = [`refs/heads/${branch}`, entry?.head].map((name) => name && commitOf(repo, name)).filter(Boolean);
   const commits = list(repo, ['rev-list', `^refs/heads/${trunk}`, ...tips], '\n');
-  const alone = ['--git-dir=.', '--work-tree=.', 'rev-list', '--all', '--reflog', '--not', '--remotes'];
-  for (const dir of whole && entry ? lostRepositories(repo, path, trees) : []) {
-    commits.push(...list(dir, alone, '\n').map((id) => `${id} in ${dir}`));
+  // Nor is one that came from the remote, on none of its branches here: under a tag, or all that a shallow copy names, which does not know
+  // what these branches hold; if it is older than the worktree, since nothing that the session has made is.
+  const alone = ['--git-dir=.', '--work-tree=.', 'rev-list'];
+  const lost = whole && entry ? lostRepositories(repo, path, trees) : [];
+  // Written once, at its creation. A removal that was stopped may have deleted it: nothing is older than 0, while -1 would be no limit.
+  const madeAt = () => Math.floor(statSync(join(keptFolders(repo, path)[0], 'commondir')).mtimeMs / 1000);
+  const old = `--min-age=${lost.length && tryOr(() => madeAt() - 1, 0)}`;
+  for (const dir of lost) {
+    const names = existsSync(join(dir, 'shallow')) ? ['--all', '--reflog'] : ['--tags'];
+    const known = list(dir, [...alone, '--no-walk', ...names, old], '\n').map((id) => `^${id}\n`).join('');
+    const own = list(dir, [...alone, '--all', '--reflog', '--not', '--remotes', '--stdin'], '\n', known);
+    commits.push(...own.map((id) => `${id} in ${dir}`));
   }
   return { files, commits };
 }

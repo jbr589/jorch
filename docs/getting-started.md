@@ -410,7 +410,8 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
 | `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
 
 - The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
-  the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need.
+  the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need,
+  a build for example. What a criterion makes does not count: before a merge, the tests run first.
 - A file that neither `test.match` nor `notCode` lists is code, and **code that changes without a test is not merged**: the run must change
   a test, or the criterion of the plan must name one.
 - **jorch does not run your whole suite.** Before a merge, it runs the test files that the work changed, those that the criterion names, and
@@ -418,6 +419,8 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
   criterion.
 - `prepare` is killed after 10 minutes; a criterion, and each of the two commands of the tests of a merge, after 15.
 - Whatever `documents` says, a framing never merges `jorch.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`.
+- Write each pattern from the root, `docs/**`. One that starts with `!`, `./` or `/`, or ends with `/`, would match nothing, and is refused
+  (`bad-project-file`): name what you want. A `!` leaves something out only as in `!(vendor)/**`.
 - `*` and `**` do not match a name that starts with a dot. For such files, write the dot: `.gitignore`, `.github/**`.
 
 ### 2. The result of the tests

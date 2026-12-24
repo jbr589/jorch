@@ -84,6 +84,7 @@ export function report(registry, actor, file) {
     const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
     const [outside, review] = [others.join(', ') || 'none', doubts.join('; ') || 'none'];
+    const undone = [...new Set(merges.flatMap((row) => JSON.parse(row.evidence)?.undone ?? []))].join(', ') || 'none';
     // What this session owes its rights to, or has asked, it or one that it has relieved: an answer counted without proof of who
     // gave it is read with the report.
     const doubted = `SELECT object FROM notice JOIN gate ON object = 'G' || gate.id WHERE kind = 'gate-unproven'
@@ -91,7 +92,8 @@ export function report(registry, actor, file) {
       OR gate.id = (SELECT id FROM gate WHERE type = 'go' AND state = 'decided' -- the last go of its plan, not the former ones
         AND plan = (SELECT plan FROM run WHERE session = ?1 AND live = 1) ORDER BY decided_at DESC, id DESC))`;
     const unproven = tx.all(doubted, session).map(({ object }) => object).join(', ') || 'none';
-    const anomalies = said({ verdict: done ? 'none' : verdict, review, 'outside the scope': outside, 'answers without proof': unproven });
+    const found = { review, 'outside the scope': outside, 'work of others taken out': undone, 'answers without proof': unproven };
+    const anomalies = said({ verdict: done ? 'none' : verdict, ...found });
     const precheck = anomalies.length ? 'ANOMALY' : 'OK'; // the tool acknowledges what is OK
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
     tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session); // only the new one is to be read

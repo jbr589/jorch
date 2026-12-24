@@ -23,10 +23,22 @@
   nothing: it asks you.
 - **Fixed: a done without its proof.** With the test runner of Node, an empty suite no longer passes for a test: the tests of the work
   are played alone, then those of others. A `done` report is refused when the trunk was moved back and has lost the merge.
+- **Fixed: work of others that disappeared.** A run or a framing that merges the trunk into its branch could take out what others had just
+  merged, in silence. Its reviewer is now given what the merge will change on the trunk, and its report is an anomaly that names the files.
+- **Fixed: a red test merged as green.** When something had been merged meanwhile, the tests of a merge ran after the criterion of the plan,
+  and saw what it had built. They now run before it. A test that needs a build is refused every time: make the build in `prepare`.
+- **Fixed: a `jorch.json` that stopped everything.** A run whose `jorch.json` cannot be read is refused at its merge.
+- **Fixed: patterns that protected nothing.** In `jorch.json`, a pattern that starts with `!` (but for `!(`), `./` or `/`, or ends with
+  `/`, is refused. If yours has one, correct it on the trunk by hand: until then nothing starts and nothing is merged.
+- **Fixed: a run that could not be closed because of a submodule.** An older tag of its remote, or a shallow copy, no longer passes for a
+  lost commit.
+- **Fixed: an orchestrator that an outage left asleep.** A notice left open was given twice, then never again. Once you have been told, the
+  orchestrator is now given it every two hours, and the daily wake-up no longer says that nothing is pending when something is.
+- **Fixed: a talk left open woke the orchestrator every two hours.** For a session without a run, it only tells you.
 - The schema of the registry does not change. The version before refuses to read a plan that says `acceptance: yes`
   (`plan-acceptance`).
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 5,492 lines, comments included, for a mark of 5,367 that only warns.
+- The core, `src/`, has 5,543 lines, comments included, for a mark of 5,367 that only warns.
 
 ## [0.1.0]
 

@@ -82,6 +82,20 @@ test('documents, what a framing may land, is a list that may be left out', (t) =
   for (const wrong of ['docs/**', [1], [''], null]) assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'));
 });
 
+test('a pattern that no file can match is refused by name, not the forms that look like one', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const at = (key, glob) => {
+    const project = structuredClone({ ...PROJECT, documents: [] });
+    (key === 'match' ? project.test.match : project[key]).push(glob);
+    return commit({ 'jorch.json': JSON.stringify(project) }, `${key} ${glob}`);
+  };
+  const dead = ['!docs/secret/**', './test/*.test.mjs', '/docs/**', '../docs/**', 'docs/', '!!a.md'];
+  for (const key of ['match', 'notCode', 'documents']) for (const glob of dead) {
+    assert.throws(() => readProject(repo, at(key, glob)), (error) => refused('bad-project-file')(error) && error.message.includes(` ${glob} `));
+  }
+  for (const glob of ['!(vendor)/**', '.github/**', '**', 'LICENSE', '.gitignore', 'a/./b.md']) readProject(repo, at('notCode', glob));
+});
+
 test('a framing of this repository lands its documentation and its plans, never a script, a test nor a generated sheet', (t) => {
   const { repo, commit } = makeRepo(t);
   const own = readFileSync(new URL('../jorch.json', import.meta.url), 'utf8');

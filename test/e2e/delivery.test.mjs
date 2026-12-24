@@ -77,6 +77,34 @@ test('an item is given at work, again 10 minutes after the turn, never a third t
   assert.equal((await project.rows('notice')).find((row) => row.id === Number(id)).marks, 2);
 });
 
+test('two turns of the orchestrator end on an error: the report comes back once the outage is over, and is never called nothing', async (t) => {
+  const project = await startProject(t);
+  const { O } = project;
+  await project.launch();
+  ok(await O.jorch('ack', '1'));
+  await O.endTurn();
+  await project.finish();
+  const pass = mover(project);
+  // The wait that a hook starts, with a time limit such that it has `left` seconds before it ends by itself.
+  const wait = async (left) => (await O.jorch('wait', '--hook', String(3600 + left))).stderr;
+  const report = /^notice \d+: report S2$/m;
+  for (const later of [0, D]) {
+    pass(later);
+    const text = await wait(60);
+    assert.match(text, report);
+    await O.type(text, { origin: 'task-notification' });
+    await O.failTurn('overloaded_error');
+  }
+  pass(D);
+  assert.doesNotMatch(ok(await O.jorch('status')).stderr, report); // what else is due is given here
+  assert.match(await wait(0), report, 'its last word names what is open');
+  assert.match(await status(project), /S1 is late: report S2 has waited too long/);
+  pass(SILENT);
+  assert.match(await wait(60), report);
+  ok(await O.jorch('close', 'S2'));
+  assert.equal(await wait(0), 'nothing is pending, end your turn\n');
+});
+
 test('an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness', async (t) => {
   const project = await startProject(t);
   const { O, S, fake } = project;

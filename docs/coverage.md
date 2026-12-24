@@ -12,7 +12,7 @@ red.
 | F3 | A finished session is never closed because it never reported | full | `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled`, `test/e2e/requests.test.mjs: a finished run that never reported is signalled, asked for its report by a request, and reports` | nothing |
 | F4 | The outgoing session of a handover is closed automatically and the human loses their window layout | full | `test/e2e/handover-main.test.mjs: a relieved orchestrator stays open until the human says yes, through another handover, a resume and a replacement`, `test/e2e/handover-run.test.mjs: a run relieved in the middle of its task: the files are as they were, and the new one ends it, merges and reports`, `test/e2e/closing.test.mjs: one yes ahead closes both former orchestrators of a night, and the live run beside them is not touched`, `test/e2e/closing.test.mjs: a yes ahead covers neither who was relieved before it, nor who the human has answered about`, `test/e2e/closing.test.mjs: words of the human in the former window since its note, or of nobody knows who: asked about, not closed`, `test/e2e/closing.test.mjs: taken back, or words of the human, while the window is being stopped: not closed, and the human is asked` | nothing |
 | F5 | A talk closes on a relayed request | full | `test/e2e/closure.test.mjs: a message that asks to close closes nothing, and what the machine writes leaves the closure to the orchestrator`, `test/e2e/reopen.test.mjs: a talk closes on an agreement that its last report has, keeps what is not merged, and is reopened as it was`, `test/e2e/requests.test.mjs: a reopened run can ask again under its new attempt, and a talk asked to close stays open` | nothing |
-| F6 | A message or a report never reaches the orchestrator, or a question is missed | full | `test/e2e/delivery.test.mjs: an item is given at work, again 10 minutes after the turn, never a third time, and signalled once`, `test/e2e/delivery.test.mjs: an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness`, `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled`, `test/e2e/requests.test.mjs: a request stays open whatever was delivered, its answer reaches the sender at work, and past its deadline it is signalled`, `test/e2e/requests.test.mjs: the orchestrator dies before answering: the human sees what waits, and the next one finds the report and the open requests` | nothing |
+| F6 | A message or a report never reaches the orchestrator, or a question is missed | full | `test/e2e/delivery.test.mjs: an item is given at work, again 10 minutes after the turn, never a third time, and signalled once`, `test/e2e/delivery.test.mjs: two turns of the orchestrator end on an error: the report comes back once the outage is over, and is never called nothing`, `test/e2e/delivery.test.mjs: an idle session is woken with the text, again after a compaction, a clear and a resume of its dead harness`, `test/e2e/delivery.test.mjs: a permission, a failed turn, a silence, a killed wait and a question left open are shown and signalled`, `test/e2e/requests.test.mjs: a request stays open whatever was delivered, its answer reaches the sender at work, and past its deadline it is signalled`, `test/e2e/requests.test.mjs: the orchestrator dies before answering: the human sees what waits, and the next one finds the report and the open requests` | nothing |
 | F7 | Runs are launched before their prerequisites are done | partial | `test/e2e/parallel.test.mjs: a dead run keeps its slot; a plan waits for its prerequisite, then is named; a changed one waits for the human`, `test/slots.test.mjs: a plan waits until each plan that it requires is done, for the human too` | `requires` is checked at launch only, among the plans of the same repository: orphans and cycles are not looked for, and come with a later increment, as does the check again at the merge once a done plan can be undone. A dependency that no plan writes in `requires` is not seen |
 | F9 | A handover relays a stale queue copied from a note | full | `test/e2e/scenario-c.test.mjs: scenario C: cut before the transfer the job stays, cut after it only the new holder is resumed, and nothing asked is lost`, `test/e2e/handover-main.test.mjs: the orchestrator hands over at its threshold with two runs alive: nothing is lost, and the open question is asked again` | nothing |
 | F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
@@ -76,6 +76,10 @@ None of these merges work twice. Two of them can lose work: they say so.
   registry.
 - If the hook that tells of a turn ended by an error is lost, the orchestrator is only told after two hours that the session
   stays silent.
+- What an outage of the server, or a quota that is used up, does to the orchestrator is played with a false harness only. Its notices
+  come back every two hours once the human has been told, those of any other session only when its wait ends, once a day; that a real
+  Claude Code whose quota has come back takes them, in the terminal or by Remote Control, has not been tried. A signal (`silent`,
+  `deaf`, `late`, `request-overdue`) is given twice, then only when the wait of its session ends, once a day.
 - A permission or a question that still waits may be hidden by what a call made in parallel writes in the conversation: it is
   then no longer shown as waiting.
 
@@ -120,8 +124,15 @@ proof.
   there: either it adds a commit that brings something new, or the human ends it (`jorch abandon`, or the `closure` gate).
 - An empty test suite of the work is no test, but in the results of a tool other than the test runner of Node, where it may be counted
   as one that ran. The review has to see it.
-- The tests of a merge are played after the criterion, in the same checkout, when something has landed beside the run: a test that needs
-  a file which only the criterion makes is green there. The review has to see it.
+- The tests of a merge, then its criterion when something has landed beside the run, are played in the same checkout: the criterion
+  finds there what the tests have left. It has judged the head of the branch in a checkout of its own.
+- Work of others that a merge takes out is said in the report, once it is on the trunk: nothing refuses it. jorch compares lines. One
+  that others have removed and that comes back is not seen, nor is one that the merge adds or leaves elsewhere in the files that it
+  changes, or that others had only moved. A line rewritten for a good reason is named too: the report has to say why. Above 32 MB of
+  changes, jorch does not compare, and says `unknown`.
+- A `jorch.json` that can be read, but whose `prepare` fails, still lands: the next check or merge of any run is refused
+  (`prepare-failed`), until it is corrected on the trunk by hand.
+- A pattern of `jorch.json` that matches nothing for another reason than its first or last character is not pointed out.
 - A trunk moved back by hand after a merge is noticed by the `done` report and by `jorch close`, which refuse. `jorch integrate` still
   says that the merge is integrated, and a trunk moved back after the report leaves the plan done. A `git revert` is not noticed: the
   commits are still there.
@@ -177,6 +188,12 @@ proof.
   the worktree. So is what a `clean` filter of git takes out of a file: git compares what is left.
 - A removal stopped inside a submodule, once its `.git` is gone, is not finished by jorch. The same holds for a removal that
   failed after git had forgotten the worktree. Delete the folder by hand, then run `jorch close <Sn>` again.
+- Work can be lost here: a commit made in a submodule under a tag, or in a shallow copy, is taken for one of the remote when it is
+  older than the worktree. The session makes one only with a false date, or after its clock was set back. Another session may have
+  landed one without pushing it: once the folder of that session is deleted by hand, this one may be the last to have it.
+- A commit of a submodule that is on no branch of its remote still holds back the removal when it has no tag, or when it is younger than
+  the worktree: a release made since, or a shallow copy that the run has moved to a newer commit. Nothing is lost.
+  `git fetch --unshallow`, or `jorch abandon <Sn>`, settles it.
 - If the remote of a submodule has rewritten its branch, the old commits are on no remote any more: the removal is refused,
   although nothing of the session would be lost.
 

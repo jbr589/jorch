@@ -688,6 +688,20 @@ test('a framing lands its documents on the review alone: no go, no task, no prep
   assert.match(made.git('show', '-s', '--format=%B', merge), /^Merge session S2\n\nJorch-Session: S2\nJorch-Attempt: 1$/);
 });
 
+test('a framing that takes out what another one has decided has it in its evidence, but not what it had landed itself', async (t) => {
+  const made = framing(t, { 'docs/notes.md': '# Notes\n' });
+  made.commit({ 'docs/notes.md': '# Notes\n- the price is 10\n' });
+  made.ready({ 'docs/notes.md': '# Notes\n- the color is blue\n' });
+  refused(await made.integrate(), 'merge-conflict');
+  gitIn(made.path, ['merge', '-q', '-X', 'ours', '-m', 'trunk', 'dev']);
+  made.ready({ 'docs/a.md': 'a\n' });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.undone, ['docs/notes.md']);
+  made.ready({ 'docs/a.md': 'b\n' });
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.undone, undefined);
+});
+
 test('one file that a framing may not land refuses the whole range, and is named', async (t) => {
   const made = framing(t, { 'docs/tool.md': 'x\n' });
   const cases = [
@@ -860,7 +874,7 @@ test('the tests of the work are played once, those of others after them, all wit
   ok(await made.integrate({ NODE_OPTIONS: `--import=${hurry}`, DELAYS: delays, TIMES: '1' }));
   assert.deepEqual(last(made).evidence.tests.files, ['test/new.test.mjs', 'test/skipped.test.mjs', 'test/void.test.mjs']);
   const limits = readFileSync(delays, 'utf8').trim().split('\n').map(Number);
-  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000, 15 * 60_000]); // prepared, the criterion, then the tests
+  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000, 15 * 60_000]); // prepared, the tests, then the criterion
   assert.ok(limits.reduce((sum, limit) => sum + limit) < INTEGRATION_DELAY);
   // A red one of others refuses as before.
   made.commit({ 'test/limit.test.mjs': limit('/^2/') });
@@ -880,6 +894,121 @@ test('a tool that fails when all is skipped: such files of others refuse nothing
   made.ready({ 'code.js': '3\n', 'test/more.test.mjs': GREEN });
   refused(await made.integrate(), 'tests-red');
   assert.equal(made.merges(), 1);
+});
+
+test('a test that needs what the criterion makes is red whether the trunk has moved or not; a build of the criterion alone is fine', async (t) => {
+  const build = (file) => ['sh', '-c', `mkdir -p dist && cp code.js dist/ && grep -q . dist/code.js && node --test ${file}`];
+  const needs = (file) => `import { readFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('it', () => readFileSync('${file}'));\n`;
+  const made = setUp(t, { '.gitignore': 'dist/\n' }, build('test/new.test.mjs'));
+  const trunk = made.dev();
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': needs('dist/code.js') });
+  refused(await made.integrate(), 'tests-red');
+  const moved = made.commit({ 'beside.txt': 'x\n' });
+  refused(await made.integrate(), 'tests-red');
+  assert.deepEqual([made.dev(), made.merges()], [moved, 0]);
+  assert.notEqual(moved, trunk);
+  made.ready({ 'test/new.test.mjs': needs('code.js') });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests, { files: ['test/new.test.mjs'], ran: 1, criterion: true });
+});
+
+test('a project file that jorch could not read stops the run that brings it, and nobody else', async (t) => {
+  const made = setUp(t);
+  const work = { 'code.js': '2\n', 'test/new.test.mjs': GREEN };
+  const bad = [[project({ prepare: 'npm ci' }), 'bad-project-file'], [project({ notCode: ['./docs/**'] }), 'bad-project-file'], [null, 'no-project-file']];
+  for (const [text, code] of bad) {
+    made.ready({ ...work, 'jorch.json': text });
+    refused(await made.integrate(), code);
+    assert.equal(made.dev(), made.base);
+  }
+  const sound = project({ notCode: ['docs/**', '*.md'] });
+  made.ready({ ...work, 'jorch.json': sound });
+  ok(await made.integrate());
+  assert.equal(made.git('show', 'dev:jorch.json'), sound);
+});
+
+const SHOP = 'export const open = 1;\n';
+const undone = (made) => last(made).evidence.undone;
+
+test('the evidence names the files where the merge takes out a line that others landed meanwhile', async (t) => {
+  const made = setUp(t, { 'shop.js': SHOP });
+  const ours = () => gitIn(made.path, ['merge', '-q', '-X', 'ours', '-m', 'trunk', 'dev']);
+  // A conflict where the work keeps its side, in the code; the test beside is rewritten.
+  made.commit({ 'shop.js': `${SHOP}export const stock = 1;\n`, 'test/stock.test.mjs': limit('/^1/') });
+  made.work({ 'shop.js': `${SHOP}export const price = 1;\n`, 'code.js': '2\n' });
+  refused(await made.integrate(), 'not-checked');
+  ours();
+  made.ready({ 'test/stock.test.mjs': limit('/^2/') });
+  ok(await made.integrate());
+  assert.deepEqual(undone(made), ['shop.js', 'test/stock.test.mjs']);
+  // A test deleted, by a second merge of the same run, which also changes again the line that is now its own.
+  made.commit({ 'test/more.test.mjs': limit('/^1/') });
+  ours();
+  made.ready({ 'code.js': '3\n', 'test/stock.test.mjs': limit('/^3/'), 'test/more.test.mjs': null });
+  ok(await made.integrate());
+  assert.deepEqual(undone(made), ['test/more.test.mjs']);
+  // The number of a submodule, put back by a branch that had the former one.
+  const pin = (id) => made.git('update-index', '--add', '--cacheinfo', `160000,${id},lib`);
+  made.git('checkout', '-q', '--detach', 'dev');
+  pin(made.base);
+  made.git('commit', '-q', '-m', 'pin');
+  made.git('branch', '-f', 'dev', 'HEAD');
+  made.git('checkout', '-q', 'main');
+  ours();
+  gitIn(made.path, ['update-index', '--cacheinfo', `160000,${made.dev()},lib`]);
+  made.write({ 'test/new.test.mjs': GREEN });
+  gitIn(made.path, ['add', 'test/new.test.mjs']);
+  gitIn(made.path, ['commit', '-q', '-m', 'number']);
+  const head = commitOf(made.path, 'HEAD');
+  made.check(head);
+  made.judge(head);
+  ok(await made.integrate());
+  assert.deepEqual(undone(made), ['lib']);
+});
+
+test('what others wrote meanwhile, then took to another file, is still theirs', async (t) => {
+  const made = setUp(t, { 'shop.js': SHOP });
+  const stock = `${SHOP}export const stock = 1;\n`;
+  made.commit({ 'shop.js': stock });
+  made.commit({ 'shop.js': null, 'store.js': stock });
+  merged(made);
+  made.ready({ 'store.js': `${SHOP}export const price = 1;\n`, 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.deepEqual(undone(made), ['store.js']);
+});
+
+test('where jorch cannot compare the lines, the evidence says so, and the merge is not held back', async (t) => {
+  const made = setUp(t, { 'shop.js': SHOP });
+  made.commit({ 'shop.js': `${SHOP}export const stock = 1;\n` });
+  merged(made);
+  made.ready({ 'shop.js': `${SHOP}export const stock = 2;\n`, 'docs/big.txt': `${'x'.repeat(2 ** 25)}\n`, 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.deepEqual(undone(made), ['unknown']);
+});
+
+test('nothing of others is lost where their lines have only moved, or are in the way of nobody', async (t) => {
+  const made = setUp(t, { 'shop.js': `${SHOP}try {\n  one();\n} finally {}\n`, 'list.json': '[\n  "a"\n]\n' });
+  const lands = async (changes) => {
+    made.ready(changes);
+    ok(await made.integrate());
+    assert.equal(undone(made), undefined, JSON.stringify(changes));
+  };
+  made.commit({ 'shop.js': `${SHOP}try {\n  one();\n} finally {}\ntry {\n  stock();\n} finally {}\n`, 'list.json': '[\n  "a",\n  "b"\n]\n' });
+  await lands({ 'code.js': '2\n', 'test/new.test.mjs': GREEN }); // the trunk not merged into the branch
+  merged(made);
+  // Its own old lines go, one of them the twin of a line of others; a line more in a list puts a comma after theirs.
+  await lands({ 'shop.js': `${SHOP}try {\n  stock();\n} finally {}\n`, 'list.json': '[\n  "a",\n  "b",\n  "c"\n]\n', 'test/new.test.mjs': `${GREEN}\n` });
+  await lands({ 'shop.js': `${SHOP}if (open) {\n  try {\n    stock();\n  } finally {}\n}\n`, 'test/new.test.mjs': GREEN }); // an indent
+  await lands({ 'shop.js': SHOP, 'store.js': 'try {\n  stock();\n} finally {}\n', 'test/new.test.mjs': `${GREEN}\n` }); // another file
+  await lands({ 'store.js': null, 'moved.js': 'try {\n  stock();\n} finally {}\n', 'test/new.test.mjs': GREEN }); // a new name
+  // Others only give a file a new name, and an old line of it is changed.
+  const old = 'export const a = 1;\nexport const b = 1;\nexport const c = 1;\nexport const d = 1;\n';
+  await lands({ 'old.js': old, 'test/new.test.mjs': `${GREEN}\n\n` });
+  made.commit({ 'old.js': null, 'new.js': old });
+  merged(made);
+  await lands({ 'new.js': old.replace('b = 1', 'b = 2'), 'test/new.test.mjs': GREEN });
+  // What this run has landed itself is its own to take out.
+  await lands({ 'moved.js': null, 'test/new.test.mjs': `${GREEN}\n` });
 });
 
 test('the criterion of a run landed beside names tests that are played too', async (t) => {

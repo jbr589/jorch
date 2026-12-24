@@ -310,6 +310,17 @@ test('each cause of an anomaly is recorded, and the orchestrator is given the re
   assert.equal(made.current().acknowledged, 1);
 });
 
+test('a merge that takes out what others have landed is an anomaly of the report, which names the files', async (t) => {
+  const made = setUp(t);
+  made.commit({ 'src/shop.js': 'the stock\n' });
+  made.work(WORK);
+  gitIn(made.path, ['merge', '-q', '-m', 'trunk', 'dev']);
+  await made.merge({ 'src/shop.js': 'the price\n' });
+  assert.match(ok(await made.S('report', made.write())), /done, ANOMALY/);
+  assert.deepEqual(JSON.parse(made.current().anomalies), ['work of others taken out: src/shop.js']);
+  assert.match(made.notices().at(-1).text, /^S2 reports done \(report 1, ANOMALY\)\nwork of others taken out: src\/shop\.js\nNext: read it, /);
+});
+
 test('what a done report declares is shown in full to the orchestrator, and is no anomaly', async (t) => {
   const made = setUp(t);
   await made.merge(WORK);

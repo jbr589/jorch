@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { matchesGlob, normalize, relative, resolve } from 'node:path';
 import { INTEGRATION_DELAY, Refusal, git, loadAdapters, readProject, refuse, tryOr } from './config.mjs';
-import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, list, observeMerge,
+import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
 import { checkAccepted } from './gates.mjs';
 import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
@@ -70,19 +70,35 @@ function readReview(file, head) {
   return refuse('not-reviewed', `${file} must hold one line "Verdict: <findings>, commit ${head}", of a review of that commit`);
 }
 
-// What others landed since the worktree was made, along the first parents of the trunk: the files that each commit changed, and
-// the words of the criteria of the runs landed there. Always counted from the base: the merge base of git, or the last merge of
-// the run, would forget some of them. The merges of this run are its own work.
-function landedSince(registry, repo, { id, worktree: { base } }, expected) {
-  const rows = registry.all('SELECT run, revision, "merge" FROM integration JOIN run ON run.id = run');
-  const merged = new Map(rows.map((row) => [row.merge, row]));
-  const commits = list(repo, ['rev-list', '--first-parent', `${base}..${expected}`], '\n')
-    .filter((commit) => merged.get(commit)?.run !== id);
-  const runs = commits.flatMap((commit) => merged.get(commit) ?? []);
-  return {
-    changed: commits.flatMap((commit) => changedFiles(repo, `${commit}^`, commit)),
-    words: runs.flatMap(({ revision }) => planAt(repo, revision).criterion),
-  };
+// What others landed since the worktree was made, along the first parents of the trunk: each commit with the files that it changed,
+// and the plan of its run, if it is of one. Always counted from the base: the merge base of git, or the last merge of the run, would
+// forget some of them. The merges of this run, or of this framing, are its own work.
+function landedSince(registry, repo, { id, session, worktree: { base } }, expected) {
+  const sql = `SELECT "merge", revision, ifnull(run = ?, integration.session = ?) AS own
+    FROM integration LEFT JOIN run ON run.id = run`;
+  const merged = new Map(registry.all(sql, id ?? null, session).map((row) => [row.merge, row]));
+  return list(repo, ['rev-list', '--first-parent', `${base}..${expected}`], '\n')
+    .filter((commit) => !merged.get(commit)?.own)
+    .map((commit) => ({ commit, changed: changedFiles(repo, `${commit}^`, commit), revision: merged.get(commit)?.revision }));
+}
+
+// The files from which the merge takes out a line that others landed there meanwhile: the report says it, since no test may. A line
+// that is still there, or that the merge adds elsewhere, has only moved. One that others took elsewhere without having written it is not
+// theirs.
+function undoneIn(repo, { expected, merge }, landed) {
+  const by = (file) => landed.filter(({ changed }) => changed.includes(file));
+  const files = changedFiles(repo, expected, merge).filter((file) => by(file).length);
+  const added = files.length ? linesOf(repo, expected, merge, '+') : [];
+  const diff = (commit, signs, file) => linesOf(repo, `${commit}^`, commit, signs, file);
+  const wrote = new Set(!files.length ? [] : landed.flatMap(({ commit }) => {
+    const moved = new Set(diff(commit, '-'));
+    return diff(commit, '+').filter((line) => !moved.has(line));
+  }));
+  return files.filter((file) => {
+    const theirs = new Set(by(file).flatMap(({ commit }) => diff(commit, '+', file)).filter((line) => wrote.has(line)));
+    const left = new Set([...added, ...linesOf(repo, expected, merge, ' +', file)]);
+    return linesOf(repo, expected, merge, '-', file).some((line) => theirs.has(line) && !left.has(line));
+  });
 }
 
 // The files to run on the prepared commit: `own`, those of the work alone, and with them those of what landed beside it. A test
@@ -91,13 +107,15 @@ function selectTests(repo, { expected, merge }, { test, notCode }, criterion, la
   const isIn = (file, globs) => globs.some((glob) => matchesGlob(file, glob));
   const changed = changedFiles(repo, expected, merge);
   const named = (words) => words.map(normalize).filter((word) => !/\.\.|\{.*\{|.{999}/s.test(word)); // too long to compare
-  const [mine, theirs] = [named(criterion), named(landed.words)];
+  const others = landed.flatMap(({ revision }) => (revision ? planAt(repo, revision).criterion : []));
+  const [mine, theirs] = [named(criterion), named(others)];
+  const beside = new Set(landed.flatMap((one) => one.changed));
   const present = list(repo, ['ls-tree', '-r', '--name-only', '--full-tree', '-z', merge]);
   const tests = present.filter((file) => isIn(file, test.match));
   const own = tests.filter((file) => changed.includes(file) || isIn(file, mine));
   const code = changed.filter((file) => !isIn(file, [...test.match, ...notCode]));
   if (code.length && !own.length) refuse('no-tests', `no test changed, none named by the criterion, for ${code.join(', ')}`);
-  const files = tests.filter((file) => own.includes(file) || landed.changed.includes(file) || isIn(file, theirs));
+  const files = tests.filter((file) => own.includes(file) || beside.has(file) || isIn(file, theirs));
   return { files, own };
 }
 
@@ -128,22 +146,16 @@ export function readJunit(text) {
 
 // Green, or a refusal. The exit code is not enough: `node --test` is green on a missing file beside another one, and counts a
 // file without any test as one test, named after the file.
-async function runTests(registry, repo, { expected, merge, head }, now) {
+async function runTests(registry, repo, { expected, merge, head }, now, landed) {
   const { prepare, ...project } = readProject(repo, expected); // of the trunk: the work must not choose what judges it
+  readProject(repo, merge); // it judges what comes next: unreadable, nothing would start or land any more, its repair included
   const { criterion } = planAt(repo, now.revision);
-  const landed = landedSince(registry, repo, now, expected);
   const { files, own } = selectTests(repo, { expected, merge }, project, criterion, landed);
   // The check has judged these files already, unless something landed beside the branch.
   const tree = (commit) => git(repo, ['rev-parse', `${commit}^{tree}`]);
   const merged = tree(merge) !== tree(head) && { criterion: true };
   if (!files.length && !merged) return { files, ran: 0 };
   return atCommit({ repo, dir: registry.dir, commit: merge, prepare }, async ({ path, run }) => {
-    if (merged) {
-      const { code, signal, stdout, stderr } = await run(criterion);
-      const end = `(${signal ?? code ?? 'no start'}) ${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-      if (code !== 0) refuse('tests-red', `the criterion is red once merged ${end}`);
-      if (!files.length) return { files, ran: 0, ...merged };
-    }
     const inTree = (name = '') => relative(realpathSync(path), resolve(realpathSync(path), name));
     // Those of the work alone, then those of others, which never make up for them: Node gives an empty suite as a test case, and
     // tells it only by the count of what passed, one for the whole command, where a file without any test is one more.
@@ -164,6 +176,12 @@ async function runTests(registry, repo, { expected, merge, head }, now) {
       const passed = (/[^]*<!-- pass (\d+) -->/.exec(stdout)?.[1] ?? Infinity) - cases.filter((one) => !one.skipped && isFile(one)).length;
       if (group === groups[0] && Math.min(real, passed) < 1) refuse('tests-not-run', `no test really ran in ${group.join(', ')}`);
       ran += Math.max(0, Math.min(real, passed));
+    }
+    // After the tests: what it makes in this checkout, a build for instance, would turn green one that is red on the trunk.
+    if (merged) {
+      const { code, signal, stdout, stderr } = await run(criterion);
+      const end = `(${signal ?? code ?? 'no start'}) ${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
+      if (code !== 0) refuse('tests-red', `the criterion is red once merged ${end}`);
     }
     return { files, ran, ...merged };
   });
@@ -201,9 +219,12 @@ async function work(registry, actor, row, now, review) {
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
   const kept = row.expected === expected && commitOf(repo, row.merge);
   const merge = kept || prepareMerge({ repo, expected, head, run, session: actor.session, attempt: actor.attempt });
+  const landed = landedSince(registry, repo, now, expected);
+  const undone = tryOr(() => undoneIn(repo, { expected, merge }, landed), ['unknown']); // it warns, and holds nothing back
+  if (undone.length) evidence.undone = undone;
   save('prepared', { expected, merge, evidence: JSON.stringify(evidence) });
   if (!type) {
-    const tests = await runTests(registry, repo, row, now);
+    const tests = await runTests(registry, repo, row, now, landed);
     save('prepared', { evidence: JSON.stringify({ ...evidence, tests }) }); // now, or a crash at the landing would lose it
   }
   save('integrated', {}, (tx) => {

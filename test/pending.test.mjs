@@ -25,6 +25,8 @@ const IDLE = { attempt: 1, turn: 0, turn_at: T - MIN, alive: true };
 const NEW = { recipient: 'S1', kind: 'sent-back', handled: 0, at: T, since: T, marks: 0, marked_at: null, mark_attempt: null, signalled: 0 };
 const MARKED = { ...NEW, marks: 1, marked_at: T - MIN, mark_attempt: 1 };
 const TWICE = { ...MARKED, marks: 2, marked_at: T + D };
+const OFTEN = { ...TWICE, marks: 9, marked_at: T + 5 * S };
+const MAIN_IDLE = { ...IDLE, type: 'orchestrator' };
 const running = (at) => ({ ...IDLE, turn: 1, turn_at: at });
 const LOST = running(T); // its end of turn is never told
 const DEAD = { ...LOST, alive: false };
@@ -63,6 +65,14 @@ const CASES = [
   ['harness dead in a turn, never delivered', { ...NEW, since: null }, DEAD, D, [deliver, signal]],
   ['harness dead in a turn, delivered', { ...MARKED, since: null, marked_at: T }, DEAD, D, [again]],
   ['signalled already', { ...NEW, signalled: 1 }, IDLE, S, [deliver]],
+  ['signalled, delivered once', { ...MARKED, signalled: 1 }, IDLE, D, [again]],
+  ['signalled, delivered twice', { ...TWICE, signalled: 1 }, IDLE, 9 * S, []],
+  ['orchestrator, delivered twice, just before', { ...TWICE, signalled: 1 }, MAIN_IDLE, D + S - 1, []],
+  ['orchestrator, delivered twice', { ...TWICE, signalled: 1 }, MAIN_IDLE, D + S, [again]],
+  ['orchestrator, delivered often, just before', { ...OFTEN, signalled: 1 }, MAIN_IDLE, 6 * S - 1, []],
+  ['orchestrator, delivered often', { ...OFTEN, signalled: 1 }, MAIN_IDLE, 6 * S, [again]],
+  ['orchestrator, delivered often, a turn runs', { ...OFTEN, signalled: 1 }, { ...running(T + 6 * S), type: 'orchestrator' }, 7 * S - 1, []],
+  ['orchestrator, a signal delivered twice', { ...TWICE, kind: 'silent' }, MAIN_IDLE, 9 * S, []],
   ['a signal is never signalled', { ...NEW, kind: 'late' }, IDLE, S, [deliver]],
   ['for the human', { ...NEW, recipient: 'H' }, undefined, S, []],
   ['closed', { ...NEW, handled: 1 }, IDLE, S, []],
@@ -477,6 +487,18 @@ test('a wait ends by itself one hour before the timeout of its hook, and says so
   const made = setUp(t);
   assert.equal(await woken(made.wait('S2', '3601')), 'nothing is pending, end your turn\n');
   await stays(made.wait('S2', '3660'));
+});
+
+test('a wait that ends by itself gives what is still open, however often it was given', async (t) => {
+  const made = setUp(t);
+  made.tell('S2');
+  made.tell('S1', 'for somebody else');
+  const now = Date.now();
+  made.fixture("UPDATE notice SET marks = 2, mark_attempt = 1, marked_at = ?1, since = ?1 WHERE recipient = 'S2'", now);
+  await stays(made.wait('S2', '3660'));
+  made.fixture("UPDATE session SET listener = NULL WHERE address = 'S2'");
+  assert.equal(await woken(made.wait('S2', '3600')), 'notice 1: sent-back S2\ndo it\nNext: do it\n\nOnce this is done: jorch ack 1\n');
+  assert.equal(made.one('SELECT marks FROM notice WHERE id = 1').marks, 3);
 });
 
 test('a wait killed between its mark and its exit: the item is delivered again after 10 minutes', (t) => {

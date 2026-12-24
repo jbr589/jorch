@@ -101,6 +101,36 @@ test('a closed run is made again from its merge, and reports and closes like a t
   assert.equal((await project.plan()).state, 'done');
 });
 
+test('reopened with its folder, a run keeps a commit of a submodule that no remote has, under a tag older than its merge', async (t) => {
+  const project = await startProject(t);
+  const { H, O, S, root, git } = project;
+  await project.launch();
+  const local = ['-c', 'protocol.file.allow=always', '-c', 'user.name=test', '-c', 'user.email=test'];
+  const [sub, lib] = [join(root, 'sub'), join(project.path(), 'lib')];
+  const inLib = (...args) => execFileSync('git', [...local, '-C', lib, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-q', '-b', 'main', sub);
+  git(...local, '-C', sub, 'commit', '-q', '--allow-empty', '-m', 'one');
+  project.inTree('S2', ...local, 'submodule', '--quiet', 'add', sub, 'lib');
+  inLib('commit', '-q', '--allow-empty', '-m', 'only here');
+  inLib('tag', 'mine');
+  const own = inLib('rev-parse', 'HEAD');
+  await project.finish();
+  assert.equal(git('rev-parse', 'dev:lib'), own);
+  ok(await O.jorch('ack', 'S2')); // outside its scope
+  refused(await O.jorch('close', 'S2'), 'in-flight');
+  ok(await H('abandon', 'S2'));
+
+  ok(await H('reopen', 'S2'));
+  await atWork(project, 'S2');
+  project.inTree('S2', 'merge', '-q', 'dev');
+  ok(await blocked(project, 'S2'));
+  await S.endTurn();
+  await agreed(project, 'S2');
+  assert.match(ok(await O.jorch('close', 'S2')).stdout, /Only the human removes what is kept/);
+  assert.deepEqual(project.left(), KEPT);
+  assert.equal(inLib('rev-parse', 'HEAD'), own);
+});
+
 test('a reopened run whose plan another session carries changes neither that plan nor its go', async (t) => {
   const project = await startProject(t, { 'p.md': planText() });
   const { H, O, S, fake } = project;

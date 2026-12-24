@@ -26,7 +26,11 @@ export function due(item, session, now) {
   if (marks && running) return []; // at work on it, however long the turn
   // Null: in a turn, its end will start the delays. Without it, that end was never told: from the last mark, else the creation.
   const start = item.since ?? (running ? null : item.marked_at ?? item.at);
-  const found = !marks ? ['deliver'] : marks === 1 && now >= start + DELIVERY_DELAY ? ['again'] : [];
+  // Twice; then, for the orchestrator only and once signalled, at each silence delay: two turns that an outage has ended must not be its
+  // last ones, since nobody else goes on. For any other session, the orchestrator is told, and a delivery would hide its silence.
+  const more = item.signalled && session?.type === 'orchestrator' && now >= item.marked_at + SILENCE_DELAY;
+  const again = marks === 1 ? now >= start + DELIVERY_DELAY : more;
+  const found = !marks ? ['deliver'] : again ? ['again'] : [];
   if (item.signalled || UNSIGNALLED.includes(item.kind) || start === null) return found;
   // An acknowledgement has its two delays, delivered or not.
   if (item.kind === 'instruction') return now >= start + 2 * DELIVERY_DELAY ? [...found, 'signal'] : found;
@@ -54,21 +58,21 @@ const HELD = `EXISTS (SELECT 1 FROM handover WHERE incoming = ? AND state <> 'tr
 const relieving = (tx, address, now) => Boolean(tx.get(`SELECT 1 FROM handover WHERE incoming = ?1 AND state = 'given-up'
   OR ?1 IN (incoming, outgoing) AND state = 'open' AND deadline > ?2`, address, now));
 
-// Nothing for a session that may no longer act: it could not mark.
-function toDeliver(tx, { session: address, attempt }, now) {
+// Nothing for a session that may no longer act: it could not mark. `all`: what is open, due or not.
+function toDeliver(tx, { session: address, attempt }, now, all) {
   const session = sessionOf(tx, address);
   if (session?.attempt !== attempt || session.state === 'closed' || !(session.hooks >= HOOKS)) return [];
   const sql = `SELECT * FROM notice WHERE handled = 0 AND ${MINE} AND NOT ${HELD} ORDER BY id`;
   const items = tx.all(sql, address, address, address, address);
-  return items.filter((item) => due(item, session, now).some((what) => what !== 'signal'));
+  return items.filter((item) => all || due(item, session, now).some((what) => what !== 'signal'));
 }
 
 // Marks what is to be given to the session that calls, and returns it. It reads first: a `wait` that polls takes no lock and
 // leaves no event.
-export function take(registry, actor, now = Date.now()) {
-  if (!toDeliver(registry, actor, now).length) return [];
+export function take(registry, actor, now = Date.now(), all = false) {
+  if (!toDeliver(registry, actor, now, all).length) return [];
   return registry.write(actor, 'deliver', (tx, event) => {
-    const items = toDeliver(tx, actor, now);
+    const items = toDeliver(tx, actor, now, all);
     // The first mark of an attempt leaves the start of the delays to the end of the turn that receives the item.
     const sql = `UPDATE notice SET marks = iif(mark_attempt IS ?, marks + 1, 1), since = iif(mark_attempt IS ?, since, NULL),
       marked_at = ?, mark_attempt = ?, handled = kind = 'instruction-again' WHERE id = ?`; // a reminder is closed once given
@@ -174,7 +178,8 @@ function quiet(tx, now) {
     const human = `tell the human: jorch show ${address}`;
     const tell = (kind, to, what, next = human) => (own) => notify(own, to, kind, address, `${address} ${what}`, next);
     const plan = () => tx.get('SELECT name FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address)?.name;
-    const asks = () => `ask for its report: jorch request ${plan() ?? address} act --file <text>; then ${human}`;
+    // Without a run, it waits for the human: asked for its report, it would only speak, then be silent again, for ever.
+    const asks = () => (plan() ? `ask for its report: jorch request ${plan()} act --file <text>; then ${human}` : human);
     // Awaited by the human, it is not silent; gone or being started, it is told otherwise.
     const silent = type !== 'orchestrator' && state === 'active' && !row.holder && at !== null && now >= at + SILENCE_DELAY;
     const unheard = silent && !observedState(tx, session) && !told('silent', at);
