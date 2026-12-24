@@ -1,6 +1,6 @@
 # jorch concepts
 
-jorch is a tool that runs coding agents for you, so that you can spend your time on the decisions.
+jorch is a tool that manages coding agents for you, so that you can spend your time on the decisions.
 
 ## The problem
 

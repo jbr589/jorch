@@ -137,8 +137,8 @@ npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
 that holds an Anthropic API key. That key pays for its sessions, a few cents each time, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 
-The session sheets and the typed agents are written in `setup/`. `npx magcc build` compiles them to `.claude/`, which is never edited by
-hand.
+The session sheets and the typed agents are written in `setup/`. `npx @jbr589/magcc build` compiles them to `.claude/`, which is never
+edited by hand.
 
 ## License
 
