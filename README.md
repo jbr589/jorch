@@ -9,11 +9,13 @@ keeps track of what is done, what is stuck and what waits for you.
 - **Linux**, with a systemd user manager and tmux. WSL2 is fine. macOS is not supported, nor Windows without WSL2.
 - **Node 24.15 or later.** The one of your distribution is often older: [nvm](https://github.com/nvm-sh/nvm) installs a recent one, with
   `nvm install 24`.
-- **git 2.38 or later.**
+- **git 2.38 or later**, with your name and e-mail set.
 - **[Claude Code](https://code.claude.com/docs/en/setup)**, the agent that jorch drives. Last tested with version 2.1.357. A newer one
   should work, and may not; versions before 2.1.354 were never tried.
 
-The guide says [how to check each one](docs/getting-started.md#1-what-the-machine-needs).
+The guide says [how to check and install each one](docs/getting-started.md#1-what-the-machine-needs). On Ubuntu 24.04 or Debian 12,
+and later, `sudo apt update && sudo apt install curl git tmux` brings git, tmux, and `curl`, which
+the installers of nvm and Claude Code use.
 
 ## What it costs
 
@@ -21,10 +23,12 @@ jorch is free. The agents are not. Your sessions are paid as Claude Code is set 
 an API key that you name at the start. jorch sets no limit: you answer for your use. See the [terms of
 Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
 
-One example, on 22 December 2026: one small real change took 15 minutes and cost 2.33 $ at API prices, 1.91 $ for the session that did it
-and 0.42 $ for the one that looks after the others.
+One example, on 24 December 2026: the tiny change of the guide took 2 minutes from the go to the end and cost 0.74 $ at API prices, 0.47 $
+for the session that did it and 0.27 $ for the one that looks after the others. A real change takes longer and costs several times more.
 
 ## Install
+
+Once the machine [has what it needs](docs/getting-started.md#1-what-the-machine-needs):
 
 ```sh
 git clone --branch v0.1.0 --depth 1 https://github.com/jbr589/jorch.git
@@ -32,10 +36,11 @@ cd jorch
 npm link
 ```
 
-`jorch version` then prints a line that starts with `jorch 0.1.0`. If `npm link` ends with `EACCES`, there is [another
-way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder: the command runs from it.
+git says that you are in a `detached HEAD` state: this is normal with a tag. `jorch version` then prints a line that starts with
+`jorch 0.1.0`. If `npm link` ends with `EACCES`, there is [another way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder:
+the command runs from it.
 
-**Next: [Getting started](docs/getting-started.md#who-pays)**, from here to a first change merged by an agent, on a tiny example.
+**Next: [Getting started](docs/getting-started.md)**, from here to a first change merged by an agent, on a tiny example.
 
 ## How it works
 
