@@ -25,7 +25,8 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 ## Order
 
 Built so far: 1, 2a, 5a, 2b, 3. Then, in the order decided by H on 23 December 2026: the first public release, **4a**, four pieces (items 6
-to 9 below), **6a**, **4b**, **6b**, then OpenCode. The rest of **5b** and **7** have no date: they stay in this spec, and a piece of them
+to 9 below), **6a**, **4b**, **6b**, then OpenCode. On 24 December, H added a small lot right after 4a, in the same release:
+[closing and ideas](#closing-and-ideas-in-detail). The rest of **5b** and **7** have no date: they stay in this spec, and a piece of them
 is built only if its absence is a hindrance several times in real use. The numbers name the increments,
 not their rank. The order follows what the human misses every day.
 
@@ -38,6 +39,8 @@ not their rank. The order follows what the human misses every day.
    `requires` field of increment 4, of which it takes the check at launch and no more.
 4. **Handover (3)**: the "context" job; it reuses increment 2 (pending items, gates to ask again).
 5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
+   **Closing and ideas** comes with it, in the version 0.2.0: the new orchestrator always proposes to close the former one, H may give that
+   yes ahead, and the ideas can be listed, read again and set aside. See [the detail](#closing-and-ideas-in-detail).
 6. **Several repositories under one orchestrator**: one window, one queue and common slots. Launching, closing and queueing do it
    already, but only for a repository where an orchestrator was started once, and not for two plans of the same name. The go of a
    plan or of a need of another repository is missing, and the sheet of O. In one version with item 7: see
@@ -376,7 +379,8 @@ Three checks, from the strongest to the weakest:
 No handover waits for the human. A question that shows holds the turn of the session that asks it, so the new orchestrator asks
 nothing while nobody is there, neither a gate that lapsed nor the closure of the former one: it would read no report until the
 answer. It asks when the human first writes in its window. Until then the status shows the former one, with the command that closes
-it. A run asks its lapsed gates at once, since it cannot go on without them.
+it. A run asks its lapsed gates at once, since it cannot go on without them. *H has revised the part about the former orchestrator on 24
+December 2026 (R1): see [Closing and ideas](#closing-and-ideas-in-detail). This section says what increment 3 built.*
 
 ### Delays
 
@@ -556,7 +560,7 @@ with it.
 - **Epic**: one file, its goal and its definition of done; its members are the plans that say `epic: <id>`. `jorch epic <id>` prints
   them in the order of their prerequisites, with their tasks finished and what each waits for. Once all are `done`, O asks H the
   `acceptance` of the whole.
-- **Idea**: a `ready` plan that says `idea: <file>` makes that idea `framed`, by a reading.
+- **Idea**: a `ready` plan that says `idea: <file>` makes that idea `framed`, by a reading: it leaves the list of the open ones.
 - **Refused**, without leftovers: a list of tasks out of order, two tasks with the same text, an item proven by nobody, a second run of
   a plan (`run-live`, as before). Out: tasks side by side, a prerequisite on a task, publication, and the check of the prerequisites at
   the merge, which 6b adds with the first act that can undo a `done`.
@@ -686,6 +690,158 @@ The executable breakdown is in the plan of the increment.
 a whole, which then makes a small version of its own; the warnings on cycles and unknown prerequisites. In 4a nothing: it is the first
 cut already. Never cut: no merge without the yes of H to that commit when the plan asks for it, one run at a time for a plan, the tests
 of the earlier tasks at each merge, a finished task kept, the question of the go that says what will be done again.
+
+## Closing and ideas in detail
+
+### One small lot
+
+Two needs that H met in real use, decided on 24 December 2026. They need nothing of each other, and share one release with 4a, which they
+follow because both change the gates.
+
+| Piece | What daily use gains | What stays as before |
+| --- | --- | --- |
+| **Closing** | The new orchestrator always proposes to close the former one. H may give the yes ahead, with an end: a night of handovers leaves one window, not five | One command closes it, `jorch close <address>`. Its conversation is kept |
+| **Ideas** | The ideas captured can be listed, read again and set aside | The capture |
+
+The registry does not change: no table, no column, no kind of notice. Nothing new blocks.
+
+### Scope of the closing
+
+- **Proposed by T.** `jorch takeover` ends with what to do of each former orchestrator still open: close it now, ask now, say that it is
+  open and ask later, or leave it, as H chose. `jorch status` has the same line under that session, as long as it is open: a holder started
+  with `--replace` relieves nobody, and has no `takeover` to run. That line never says "ask now": the status is read at any time, so the
+  question waits there for the words of H. The status that `takeover` prints leaves the line out: one order only. When a question about that
+  session is open already, both name it, and O asks nothing more.
+- **Ask now** when nothing runs at the end of the transfer. Otherwise the question would hold back a report or a launch: O says in one line
+  that the former one is still open, and asks when H first writes in its window. Something runs when a run is live, a framing is in a turn
+  or has an agent in the background, a plan of the queue can start or waits only for the end of an instruction, or the go of a need has not
+  been used yet. A talk does not count: it reports nothing that O has to carry out.
+- **A yes given ahead.** H says it in the window of `MAIN`: "close the former ones yourself until tomorrow morning". O asks
+  `jorch gate ask closure --ahead [--until <date>]`. The question gives the end in local time, or says that the yes holds until H takes it
+  back. The two answers are "Close them" and "Ask me each time".
+- **What it covers**: each orchestrator whose transfer comes after the yes, and that is closed before its end, a run being live or not.
+  It belongs to the role: the next holders use it.
+- **What it does not cover**: a former orchestrator in which H has written since its note, or where nobody can tell who wrote; one about
+  which H has answered by itself; one relieved before the yes. O asks, as without it.
+- **Seen**: one line of `jorch status`, with its number, its end and the command that takes it back, as long as it is in force.
+- **Ended**: by its date, without a word; by the same question, asked again when H says so in the window; or by
+  `jorch gate withdraw G<n>` in a terminal, even before the answer is judged. The last question counts: once it is asked again, the
+  former yes is over, whatever comes of it, and no former one comes back. Free words, a tool closed or an answer that comes too late thus
+  leave no yes.
+- **Told**: O says each closure in its window, in one line. The event `close` keeps the number of the yes that it used.
+- **Refused**, without leftovers: an end that is not a date to come (`bad-end`); the question asked by another session than the holder
+  (`not-orchestrator`); the withdrawal by a session (`human-only`).
+
+### Scope of the ideas
+
+- **`jorch idea --list`**: one line for each open idea of the trunk, the oldest first: day, name, title, and `by the human` when H captured
+  it. `--all` adds those set aside, and says the state of each. `--json` gives the same facts to a program.
+- **`jorch idea --show <name>`**: the file, whole.
+- **`jorch idea --drop <name>...`**: H sets one or several aside, by one commit that writes `state: abandoned` in each file. All or none:
+  `unknown-idea`, `not-open` and `not-an-idea` (a file that jorch did not write) name the first one that stops it. An act of H, in a
+  terminal: a session that sorts the list with H gives the whole line, ready to be typed.
+- **A file of another form** is listed as open, under its own name.
+- **The repository** is the one that the capture would use.
+- **Not in the status**: it says what waits or runs, and an idea waits for nobody.
+- **The page "Ideas" of the console** was decided for 0.2.0 too. It is made in the repository of the console, by a plan of its own, and
+  reads the trunk as this list does. This lot is merged without waiting for it.
+- **Out**: `framed`, which 4b derives from the plan that cites the idea; until then, H sets aside an idea that a plan has taken up. Also out:
+  bringing in ideas kept by another tool, which is done by capturing again those that still matter; a reason, an order or labels; taking an
+  idea back once it is set aside, which is a new capture.
+
+### What to launch next
+
+Added on the same day, and proposed by the plan: O says what could be launched, instead of asking H. It is two sentences of the sheet of the
+orchestrator, and nothing in jorch.
+
+- **When**: at its start, and when a slot is free with nothing left in the queue that can start, after it has closed a run for example.
+- **What**: in two or three lines, which ready plans could go, in what order and why, the recommended one first. It is text, not a question on
+  the screen, so it holds nothing back. The go stays the one of H, plan by plan, asked as before. When no plan is ready, O says so and asks
+  what need to work on.
+- **A ready plan** is a file of the trunk with an `id` and `status: ready`, whose prerequisites are done.
+- **A plan already delivered** keeps `status: ready` in its file. The registry knows better: `jorch export` gives the state of each plan
+  that has had a question of go, by its repository and its `id`, even when its file has moved. One that is `done`, `abandoned`, `running` or
+  `queued` is not proposed. For the first two, a go asked all the same would be refused (`plan-over`).
+- **A plan asked about, and without a go**, shows there as `no go`: "Not now", a question without an answer, a go withdrawn, a run
+  abandoned, a plan to rewrite. O names it apart, says no more than that, and does not recommend it unless its text has changed since: H
+  takes it up again, or not.
+- **Limit**: a plan delivered without jorch is unknown to the registry. It would be proposed if it has an `id`, and a plan that requires it
+  never is. Any other word than `ready` in its file is enough to take it out. A list of the ready plans in the status would need code: it is
+  left for later.
+
+### Full path
+
+| # | Act | Decides | T checks and writes |
+| --- | --- | --- | --- |
+| 1 | H says that the former orchestrators may be closed until the next morning; O asks | H | `closure` gate about the role, with its end |
+| 2 | The orchestrator hands over, twice in the night | S | as before |
+| 3 | Each new one reads what `takeover` prints, closes the former one and says so | O | the yes in force, given before the transfer, nothing written by H there since the note; read again when `closed` is written |
+| 4 | The end passes; at the next handover, nothing runs: O asks at once | H | `closure` gate about that one, as before |
+| 5 | H looks at the list of the ideas with a session, and picks those that stay | H | read on the trunk |
+| 6 | H types the line that the session gives, with the others | H | one commit on the trunk |
+
+### Hard cases
+
+| Case | Rule | Criterion |
+| --- | --- | --- |
+| H writes in the former window after its note, before or after the transfer | Those words are in no note, and may need that window: O asks. The line of `takeover` says why. | 2 |
+| The yes is answered in the outgoing orchestrator, just before the transfer | The transfer waits until it is judged, as for any answer. It then covers this transfer. | 2 |
+| The end passes between the transfer and the closure | The closure is refused (`closure-needed`), and O asks. | 2 |
+| The end passes while the window is being stopped | The end is read when the closing starts: it goes on. Taken back at that moment, or words of H: `closed` is not written, and O asks, as today; the conversation is kept. | 2 |
+| H says "no" once the end of the question has passed, or answers with words of their own | No yes is left, the former one neither. | 2 |
+| The answer has no proof that H gave it | It counts and is signalled, as today; the notice names the command that takes it back. | 2 |
+| A run is live, and H is away until the morning | With a yes ahead, closed at once. Without it, one line in the window, and the status shows the former one with its command. | 1, 2 |
+| The holder dies before it has closed the former one | Resumed, it runs `takeover` again, which says it again. Replaced, the new one reads it in the status. | 1 |
+| Two former ones are open, H having kept the first | Only the second is proposed. | 1 |
+| The run ends while H is away | The question still waits for the words of H: O had said so, and nothing presses. | 1 |
+| The question about a yes ahead lapsed at a transfer, and another one was asked since, with another end | T does not list the first one among the questions to ask again: asked, it would end the yes in force. | 2 |
+| A former one is closed while the status is being read | The status says that it is closed; it never fails on that line. | 1 |
+| H launches a run by hand while the question shows | Its report waits for the answer. The status shows the question, signalled after 2 hours as any other. | - |
+| The trunk moves while ideas are set aside | Made again on the new trunk, as a capture. An idea that has changed there is read again. | 3 |
+| An instruction blocks the merges | H is reminded, never refused, as for a capture. | 3 |
+
+### Exit criteria
+
+Criteria 1 to 4 are tests in CI with the fake harness.
+
+1. **Always proposed**: nothing runs, or a talk alone ⇒ `takeover` ends with the command of the question; a live run, a framing in a turn or
+   with an agent in the background, a plan that can start or that an instruction holds, a go of a need not used ⇒ with the line to say and
+   the question for later; a plan that waits for its prerequisite ⇒ asked now; run again ⇒ said again; holder replaced ⇒ the status says it,
+   and never "ask now"; a question about it already open ⇒ named, not asked again; once closed, or kept open by H ⇒ no longer proposed; the
+   takeover of a run says nothing of it; one `takeover` gives one order about each of them.
+2. **The yes ahead**: two handovers in a row, one with a live run ⇒ both former ones closed on one yes, the run untouched. Asked about, not
+   closed: transfer before the yes; end passed; words of H after the note, before the transfer and after it; an origin that nobody can tell;
+   "Keep it open" about this one; the question asked again since, whether it got the other answer, that answer after its end, free words or
+   nothing; taken back, before the answer is judged too. A question that lapsed at a transfer is not to be asked again once a later one was
+   asked. An answer that a hook gave leaves no yes. One without proof is signalled, with the command that takes it back. The status shows
+   the yes while it is in force, and not one second after its end.
+3. **Ideas**: list, order, `--all`, `--json`, text shown whole; a text that holds a line `state: abandoned` stays open; a file of another
+   form is listed; several set aside by one commit that changes nothing else and moves no checkout; one name wrong ⇒ no commit; refused to a
+   session; two calls at once ⇒ both done or one refused, no idea lost.
+4. **Nothing else moves**: the schema of a new registry is the one of the version before, byte for byte; a former orchestrator without a
+   yes ahead is closed, or not, as before.
+
+Outside CI (recorded findings):
+
+5. **Host check**, with the real harness: a handover with nothing running ⇒ the question shows in the new window without a word of H; with a
+   live run ⇒ one line, then the question at the first words of H; with a yes ahead ⇒ closed, and said.
+6. **Size**: core files and total published; a mark, not a block: the size when the lot starts, + 170 lines.
+7. **Real use**: one night of at least two handovers on one yes, or two evenings; one Friday sorting of the ideas from the list;
+   three starts where O recommends a plan by itself, and none already delivered, or just refused.
+
+### Tasks
+
+The executable breakdown is in the plan of the lot.
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | Closing: proposal, yes ahead, status | implement | 4a merged | criteria 1, 2, 4 |
+| T2 | Ideas: list, text, setting aside | implement | 4a merged | criterion 3 |
+| T3 | Scenarios, host check, sheets, guide, coverage | test, edit | T1, T2 | criteria 1 to 5 |
+| T4 | Fresh review, release notes | review | T3 | no open critical finding; criterion 6 |
+
+**If the lot slips**, the two pieces part: either one is released alone. Inside them, cut in this order: `--json`, `--all`. Never cut: the
+question asked when H has written in the former window, the last question that counts, the yes that shows in the status.
 
 ## Several repositories and the level of a plan in detail
 

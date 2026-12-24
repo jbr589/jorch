@@ -67,8 +67,8 @@ it. Every act of a session presents it; T refuses an act whose number is not the
 old run therefore has no right left, whatever it believes. A go covers a bounded number of attempts (configured), and a start
 whose harness command is missing is none; above it, T withdraws the go and warns O, and only a new `go` gate starts the plan
 again. The number protects the registry and the trunk, not the files: for those, T stops the old process (see Session). Two rules are not covered by it and stay explicit: a closure
-agreement expires when the human writes or the session files a new report, and a late answer is refused when its target has
-changed.
+agreement expires when the human writes or the session files a new report (one given ahead, at its end too), and a late answer is
+refused when its target has changed.
 
 **Versions frozen during a run.** The registry records its schema version, and each run the version of the tool that started it. T
 refuses a registry or a run written by a newer version than itself, and refuses to upgrade the schema while a run is live. A live
@@ -121,7 +121,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - `handing-over → active`: **T**, when the handover is given up (see Handover).
   - `handing-over → relieved`: **T** transfers the lease when the incoming session confirms; the outgoing one launches nothing
     more.
-  - `relieved → closed`: **H**, by the `closure` gate that the new holder asks about it, or by giving the command.
+  - `relieved → closed`: **H**, by the `closure` gate that the new holder asks about it, by a yes given ahead (see Gate), or by giving the
+    command.
   - Dead holder: **T** restores the same session from the registry after stopping the old process, at the command of **H**, since
     no agent is left to give it; if impossible, **H** restarts the role through T after invalidating the old lease, which closes
     the former holder. Both increase the attempt number of the lease and follow "Starting a harness" (see Session). What was
@@ -138,7 +139,11 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **States.** `open` → `framed` | `abandoned`.
   - capture: **S** or **H** (no analysis); T writes it, by one commit that adds one file to the trunk.
   - `open → framed`: **T**, when a plan citing it becomes `ready`.
-  - `open → abandoned`: **H** (triage proposed by **O**).
+  - `open → abandoned`: **H**, by a command that takes several at once. T writes it in the files, by one commit; their text stays. The
+    triage is proposed by **O**, or by the **S** in which H looks at the list.
+- **Read.** T lists the open ideas of the trunk, the oldest first, and shows the text of one. The list is read in the repository each
+  time, and kept nowhere. A file of another form counts as open, under its own name: nothing is hidden. An idea waits for nobody, so the
+  status does not speak of it.
 
 ## Plan (and single task)
 
@@ -293,7 +298,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   | `reported → closed` | see "Closure" | — |
   | resume (stored state unchanged) | **O**, or **H** for a talk or a framing (for O: the lease rule) | observed `interrupted`, go of a run not withdrawn; T follows "Starting a harness" with the same address and worktree, hands over the pending events |
   | `active → relieved` | **T** (Handover) | confirmed transfer |
-  | `relieved → closed` | **H** for an orchestrator; **T** for a run, in the act of the transfer | deletes neither worktree nor branch (they belong to the incoming session); the processes of a run are stopped before the transfer |
+  | `relieved → closed` | **H** for an orchestrator, each time or ahead; **T** for a run, in the act of the transfer | deletes neither worktree nor branch (they belong to the incoming session); the processes of a run are stopped before the transfer |
   | incoming session of a handover given up `→ closed` | **T** | it never had a right; T takes its attempt away, stops its processes, then closes it; nobody resumes it |
   | working session neither relieved nor closed `→ closed` (abandon) | **H**, directly or by a decided `arbitration` gate that **O** executes | keep branch and worktree; apply the withdrawal of the Plan section if holder; T names to O a merge of the run that may be on the trunk |
   | `closed → launched` (reopen, not an outgoing one) | **H**, through the tool; T recognizes by its harness id a conversation resumed by hand, refuses its acts and names the command that reopens it in its own window | same address, stale report, branch recreated from the merge or the kept base if needed; no execution right restored: a reopened run no longer has a plan, see below; an agreement to close not carried out is over; T follows "Starting a harness" |
@@ -408,7 +413,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
   (design or scope choice); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
-  that has been relieved);
+  that has been relieved, or ahead, those that will be);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
   merge on green and launch from the queue are **T**/**O** transitions.
 - **Attributes.** Type; session; repository and target; question; options, recommendation first; answer; timestamp; for a `go`, the level
@@ -436,6 +441,12 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
     again; what goes beyond the plan is a replan. The run keeps its slot meanwhile.
+  - The `closure` of the former orchestrators may be given **ahead**. H says so in the window of O, which asks it: the question gives its
+    end, a date or until H takes it back. It belongs to the role, so every later holder may use it, for an orchestrator whose transfer
+    came after the yes, as long as its end has not passed when the closing starts. It does not count for one where H, or nobody can tell
+    who, has written since its note, nor for one about which H has answered by itself: O then asks. The last **question** counts: asked
+    again, it ends the former yes at once, whatever comes of it, a "no", free words, or nothing. **H** also takes it back by its number.
+    The status shows it while it is in force.
   - Unanswered (tool closed without a choice): asked again **once** by **S** on the next turn, then it stays the turn's output.
   - **T** keeps the list of undecided gates and signals it to **H** (beyond N hours, at the top of the orchestrator's view).
 - **Invariants.** A gate is decided only by **H**, in the session that asked it. A message (even from `S0`) is never an answer
@@ -561,7 +572,8 @@ in its scope, acknowledged or not.
 - **Transitions.** Trigger: **T** signals (200k), the outgoing **S** chooses the moment; start the incoming session: outgoing
   **S**, **one** command, which records the note; confirm: the incoming **S**, by its first act, which shows that its agent works
   and not only its harness; transfer the lease (orchestrator) or the ownership of the worktree and plan (`run`): **T**, the
-  outgoing session becomes `relieved`; close the outgoing session: **H** for an orchestrator, **T** for a run, deleting nothing.
+  outgoing session becomes `relieved`; close the outgoing session: **H** for an orchestrator, each time or ahead, **T** for a run,
+  deleting nothing.
 - **Transfer point.** S suspends writes and waits for its agents to stop, then ends its turn. The incoming session starts without the
   right to act: until the transfer, T accepts only its confirmation. T transfers in one act, once the outgoing session is **at rest**: its
   turn is over, and for a run nothing works in the background. A dead harness is at rest: the note is already in the registry, and the
@@ -569,8 +581,15 @@ in its scope, acknowledged or not.
   to the human is a turn that runs: their answer is recorded first, under the outgoing session. T keeps `interactive`, hands over
   everything pending, whatever the outgoing session was already given, shows what the human decided there, tells whether they have written
   there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any answer. What was
-  decided stays decided, and what is still to be carried out goes to the new holder. A new orchestrator asks nothing before H writes in
-  its window: a question that shows would hold every report back.
+  decided stays decided, and what is still to be carried out goes to the new holder.
+- **The former orchestrator.** The new one always proposes to close it. T says how at the end of the transfer. With a yes given ahead, O
+  closes it at once, whatever runs, and says so in its window. Else, when nothing runs at that moment, O asks the `closure` gate at once.
+  Else a question that shows would hold back a report or a launch: O says in one line that the former one is still open, and asks when H
+  first writes in its window. Something runs when a run is live, when a framing is in a turn or has an agent in the background, or when a go
+  waits only for its launch or for the end of an instruction; a talk does not count. The status says it too as long as the former one is
+  open, for a holder that comes later, and always leaves the question for the words of H. A question already open is named, not asked again.
+  The gates that lapsed always wait for the words of H. Once H has answered "Keep it open", T says that it is their choice, and O does not
+  ask again.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
   a go withdrawn once the stop has begun reaches the new session, which commits and reports `blocked`. Files that are not committed
@@ -683,8 +702,8 @@ in its scope, acknowledged or not.
 1. A session writes only in the worktree it owns; every git mutation names its target (`-C <absolute path>`). T checks
    ownership and branch at every managed mutation, agents included; an explicit but shared target is refused.
 2. No secret in the repository, or in a request, a note, an instruction or a report; secret scan before any push.
-3. An act reserved to H (start or replace the orchestrator, withdraw a go, abandon) is refused from a session that T started, unless
-   it executes a decided gate. This stops a mistake, not a malicious agent.
+3. An act reserved to H (start or replace the orchestrator, withdraw a go or a yes given ahead, abandon, set an idea aside) is refused from
+   a session that T started, unless it executes a decided gate. This stops a mistake, not a malicious agent.
 4. A guard hook is best-effort: it doubles an invariant of the model, it does not replace it.
 
 ## Out of model (explicitly)
@@ -698,7 +717,7 @@ request, tag), carried by the increment that publishes.
 | Job taken from the human | Concepts that carry it | What the human keeps |
 | --- | --- | --- |
 | Sessions | Session (launch, resume, close), Report, Message, Instruction | closing the sessions they talk in; abandoning |
-| Context | Handover, Task (ceiling, fresh agent) | closing the outgoing orchestrator |
+| Context | Handover, Task (ceiling, fresh agent) | closing the outgoing orchestrator, each time or ahead |
 | Order of work | Plan (`requires`, order of its tasks), Epic (view) | the go, the priority, the orphans |
 | Execution queues | Queue (slots, order, heavy commands), Orchestrator | the go, the number of slots |
 
@@ -748,8 +767,12 @@ request, tag), carried by the increment that publishes.
 - **B3** A fresh agent reads the code for a brief, and O still does not (rejected: O reads it; nobody does before the go).
   K1 and B1 to B3 were asked of H one by one. The rest of Cost and Brief was proposed by the
   plan of that version, and accepted with it.
-- **R1** H closes an orchestrator that has been relieved, at a question that waits until H is there (rejected: T closes it at the next
-  handover).
+- **R1** H closes an orchestrator that has been relieved. The new one always proposes it, and H may give the yes ahead, with an end
+  (rejected: closed without a word of H). **Revised by H on 24 December 2026**, after the first real handover: the new orchestrator had
+  asked which plan to launch, without saying that the former one was still open; and over a night of several handovers, H had wanted to
+  give the yes once. Until then the question waited in every case until H was there, and no yes could be given ahead. The rest is a
+  proposal of the plan of that lot, which H accepts with it: how that yes is worded, shown and taken back, which orchestrators it covers,
+  what "nothing runs" means, and that one kept open is not proposed again.
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a
   hook).
 

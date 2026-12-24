@@ -10,12 +10,15 @@ writing it down loses it.
 An idea is a title and a short text, kept with the project. You can write one, and so can a session, for instance after
 running into an annoyance. Nobody studies it at that moment. Later it may grow into a [plan](plan.md).
 
+The open ideas make a list, the oldest first. You go through it when you want to: pick one, leave it there, or set it
+aside. Nothing reminds you of them, since an idea waits for nobody.
+
 ## Example
 
 While testing a recipe app, you notice that long ingredient lists are hard to read on a phone. You say "idea: a
 shopping mode with big tick boxes" and go back to what you were doing.
 
-Weeks later you look through your ideas and pick this one. A [session](session.md) works it into a plan with you, and
+Weeks later you look through the list and pick this one. A [session](session.md) works it into a plan with you, and
 the idea shows as `framed`.
 
 ## States
@@ -32,7 +35,7 @@ A ready plan takes the idea up. **Framing** is the word for turning a rough need
 
 ### `abandoned`
 
-The idea has been set aside and is not meant to be built.
+You have set the idea aside, and it is not meant to be built. Its text is kept.
 
 ## In the model
 

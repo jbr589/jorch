@@ -62,7 +62,8 @@ May something be shown to the outside world, such as a new release of your softw
 
 ### `closure`
 
-May a session be closed? Your yes is about the last report you read: if the session files a new one, you are asked again.
+May a session be closed? Your yes is about the last report you read, and a new report asks again; for the former
+[orchestrators](orchestrator.md) alone, you may say yes ahead, up to a time that you choose.
 
 ### `instruction`
 

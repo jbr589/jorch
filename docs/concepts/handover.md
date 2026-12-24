@@ -13,8 +13,9 @@ such as what it meant to try next. Until the new one has taken over, the old one
 nothing.
 
 Then the old session stops acting. It happens to the [orchestrator](orchestrator.md), whose old window stays open until
-you agree to close it. It also happens to a session carrying out a long plan. That one is stopped, because its files now
-belong to the new session.
+you agree to close it. The new one offers to do so. You can also agree ahead, until tomorrow morning for example: each old
+window is then closed without a question, unless you have written there. It also happens to a session carrying out a long
+plan. That one is stopped, because its files now belong to the new session.
 
 ## Example
 
