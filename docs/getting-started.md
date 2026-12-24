@@ -27,7 +27,7 @@ own; a run in which you type may then wait for your answer to close. A session t
 | Needed | Check | Why |
 | --- | --- | --- |
 | Linux with a systemd user manager, WSL2 included | `systemctl --user show --property=Version` prints a version | it is what stops a session with everything it started |
-| tmux | `tmux -V` | each session runs in a tmux window |
+| tmux 3.2 or later | `tmux -V` | each session runs in a tmux window |
 | `setpriv`, of util-linux | `setpriv --version` | when jorch is stopped, the git command that it runs stops with it |
 | Node 24.15 or later | `node --version` | jorch is written for it |
 | git 2.38 or later, with your name and e-mail set | `git --version`, `git config user.name`, `git config user.email` | the merge is prepared without touching a checkout |
@@ -235,9 +235,18 @@ S1 is the orchestrator. See it with: tmux -L jorch-1a2b3c4d attach
 With a key, a second line says that this key pays from now on, and that the agents can read its file.
 
 `S1` is the **address** of the session: the first one is `S1`, the next one `S2`, and no address is used twice. To see its window, run the
-`tmux` command that you got, or `jorch show S1` from any terminal. In it, `Ctrl-b n` goes to the next window, and `Ctrl-b d` leaves tmux
-without stopping anything. If you were in tmux already, press `Ctrl-b` twice. Keep a second terminal open for the other commands of this
-guide.
+`tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
+
+At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
+marks an orchestrator.
+
+- **To change tabs**, click on one, or turn the wheel on the bar. With the keyboard, press `Ctrl-b`, release, then press `n` for the next
+  one, `p` for the previous one, or `w` for a list.
+- **To leave**, press `Ctrl-b`, release, then press `d`. Every session goes on, and the same command brings you back. Do not type `/exit` to
+  leave: it stops the session of that tab.
+- **To select text with the mouse**, hold `Shift` in most terminals: tmux has the mouse, for the tabs and to scroll.
+
+If you were in tmux already, press `Ctrl-b` twice instead of once.
 
 The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then says in one message which plans
 are ready to run, in what order and why: here, `greet-by-name`. When no plan is ready, it asks what you need. It starts nothing

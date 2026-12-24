@@ -20,6 +20,8 @@
   `jorch gate withdraw G<n>` takes it back.
 - **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`. With several
   repositories, `--repo` says which one.
+- **A tab for each session.** The tmux of jorch shows a bar at the top, the orchestrator first. Click on a tab to go to it. The mouse is
+  now for tmux: hold `Shift` to select text.
 - **What to launch next.** The orchestrator says which ready plans could go, in what order and why, instead of asking you which
   plan to run.
 - **Fixed: a file deleted at a closure.** With some settings of git (`core.ignoreCase`, `core.untrackedCache`, `core.ignoreStat`,

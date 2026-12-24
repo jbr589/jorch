@@ -66,9 +66,23 @@ export function openWindow(registry, session, command) {
   // live outside its group. A server that does not know where the user manager is cannot; only the window is told.
   const { XDG_RUNTIME_DIR: bus, ...env } = cleanEnv();
   const tmux = (...args) => spawnSync('tmux', ['-L', server, '-f', '/dev/null', ...args], { env, encoding: 'utf8', timeout: 5000 });
-  const window = ['-d', '-n', windowName(session), '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
-  let result = tmux('new-window', '-t', '=jorch:', ...window);
+  const name = windowName(session).replaceAll('#', '##'); // tmux would run the command of a `#(...)`
+  const window = ['-d', '-n', name, '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
+  const main = session.type === 'orchestrator'; // it opens before all the others, which keep their order
+  let result = tmux('new-window', ...(main ? ['-b', '-t', '=jorch:0'] : ['-t', '=jorch:']), ...window);
   if (result.status !== 0) result = tmux('new-session', '-s', 'jorch', ...window);
   if (result.status !== 0) refuse('no-window', `tmux cannot open a window: ${result.stderr || result.error?.message}`);
+  showTabs(registry, main, tmux);
   return `tmux -L ${server} attach`;
+}
+
+// The window is open: whatever tmux refuses of its tabs is a warning at most. The type of a session tells an orchestrator, not its
+// name, which a plan may have too. All are marked each time: one may have been opened by a version without tabs.
+function showTabs(registry, main, tmux) {
+  const mains = registry.all("SELECT address, name FROM session WHERE type = 'orchestrator' AND state <> 'closed'");
+  for (const row of mains) tmux('set-option', '-w', '-t', `=jorch:=${windowName(row)}`, '@jorch-main', '1');
+  // Whoever looks at the former orchestrator goes to the new one; any other tab stays the current one.
+  if (main) tmux('if-shell', '-F', '-t', '=jorch:', '#{@jorch-main}', 'select-window -t =jorch:0');
+  const { status, stderr, error } = tmux('source-file', join(import.meta.dirname, 'tabs.conf'));
+  if (status !== 0) console.error(`warning: tmux refuses a part of the tab bar: ${(stderr || error?.message || '').trim()}`);
 }

@@ -1,0 +1,136 @@
+// The tab bar on a real tmux, read as the human sees it: a second server, that nobody looks at, holds the terminal which is attached.
+// Without tmux these are skipped: the CI has none. What jorch does when tmux refuses is in harness.test.mjs, with a tmux of the test.
+import { makeRepo, seed } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { cleanEnv } from '../src/config.mjs';
+import { available, openWindow } from '../src/runner/tmux.mjs';
+import { stopAtEnd } from './helpers/cleanup.mjs';
+
+const skip = !available() && 'no tmux here';
+const [VIOLET, ORANGE] = ['141', '214'];
+
+function setup(t) {
+  const { state, repo, ...project } = makeRepo(t);
+  const registry = project.registry();
+  seed(registry, (tx) => tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo));
+  const [server, screen] = [`jorch-${registry.id}`, `jorch-${registry.id}-screen`];
+  const call = (socket, ...args) => spawnSync('tmux', ['-L', socket, '-f', '/dev/null', ...args], { env: cleanEnv(), encoding: 'utf8' });
+  for (const socket of [server, screen]) stopAtEnd(t, () => void call(socket, 'kill-server'));
+  const tmux = (...args) => {
+    const { status, stdout, stderr } = call(server, ...args);
+    assert.equal(status, 0, stderr);
+    return stdout.trim();
+  };
+  const add = (address, type, name) => seed(registry, (tx) => {
+    tx.run('INSERT INTO session (address, name, repo, type) VALUES (?, ?, ?, ?)', address, name, repo, type);
+    return tx.get('SELECT * FROM session WHERE address = ?', address);
+  });
+  const open = (address, type, name) => openWindow(registry, add(address, type, name), ['sleep', '600']);
+  const look = (address) => tmux('select-window', '-t', tmux('list-windows', '-F', '#{window_id} #{window_name}').split('\n')
+    .find((line) => line.split(' ')[1] === address).split(' ')[0]);
+
+  // The two lines at the top of the terminal: the text and the style of each tab.
+  function read() {
+    const lines = call(screen, 'capture-pane', '-p', '-e').stdout.split('\n').slice(0, 2);
+    const tabs = lines.flatMap((line) => line.split('│').slice(1)).map((tab) => {
+      const [style] = /^(?:\x1b\[[\d;]*m)*/.exec(tab);
+      const [, colour] = /[34]8;5;(141|214)m/.exec(style) ?? [];
+      return { text: tab.replace(/\x1b\[[\d;]*m/g, ''), bold: style.includes('\x1b[1m'), colour };
+    });
+    return { lines: lines.map((line) => line.replace(/\x1b\[[\d;]*m/g, '')), tabs };
+  }
+  // Waits until the tabs begin with these words, then returns the bar.
+  async function bar(...expected) {
+    if (call(screen, 'has-session').status !== 0) {
+      call(screen, 'new-session', '-d', '-x', '200', '-y', '10', '--', 'tmux', '-u', '-L', server, 'attach');
+    }
+    const seen = ({ tabs }) => tabs.map(({ text }, index) => text.slice(0, (expected[index] ?? text).length));
+    for (const end = Date.now() + 10_000; ; await pause(50)) {
+      const now = read();
+      if (Date.now() < end && seen(now).join('\n') !== expected.join('\n')) continue;
+      assert.deepEqual(seen(now), expected);
+      return now;
+    }
+  }
+  // What a terminal sends for a click, at this column and line.
+  const click = (column, line) => ['M', 'm'].forEach((act) => call(screen, 'send-keys', '-l', `\x1b[<0;${column};${line}${act}`));
+  return { registry, repo, tmux, add, open, look, bar, click };
+}
+
+test('a new server has the bar: two lines, an arrow and bold for the current tab, a diamond for the orchestrator', { skip }, async (t) => {
+  const { tmux, open, look, bar, click } = setup(t);
+  open('S1', 'orchestrator', 'MAIN');
+  open('S2', 'run', 'A-NAME-OF-MORE-THAN-22-SIGNS');
+  const first = await bar('▶S1 MAIN ', ' S2 A-NAME-OF-MORE-THAN');
+  assert.deepEqual(first.tabs.map(({ bold, colour }) => [bold, colour]), [[true, VIOLET], [false, ORANGE]]);
+  assert.match(first.tabs[1].text, /^ S2 A-NAME-OF-MORE-THAN…  /, 'cut at 22');
+  assert.match(first.lines[1], /C-b: n\/p next\/prev · w list · d detach/);
+  look('S2');
+  const { tabs } = await bar('◆S1 MAIN ', '▶S2 A-NAME-OF-MORE-THAN');
+  assert.deepEqual(tabs.map(({ bold, colour }) => [bold, colour]), [[false, VIOLET], [true, ORANGE]]);
+
+  // Opened again and again, the settings are the same, and the tabs past the first line go to the second.
+  const settings = () => ['-g', '-s', '-gw', '-gH'].map((which) => tmux('show-options', which).replace(/^message.*$/gm, ''));
+  const before = settings();
+  for (let index = 3; index <= 9; index++) open(`S${index}`, 'run', 'P');
+  assert.deepEqual(settings(), before);
+  const { lines } = await bar('◆S1', '▶S2', ...[3, 4, 5, 6, 7, 8].map((index) => ` S${index} P `), ' S9 P ');
+  assert.match(lines[1], /^│ S8 P +│ S9 P /);
+  const others = [4, 5, 6, 7].map((index) => ` S${index} P `);
+  click(60, 1);
+  await bar('◆S1', ' S2', '▶S3 P ', ...others, ' S8 P ', ' S9 P ');
+  await pause(500); // sooner, tmux takes it for a double click
+  click(5, 2);
+  await bar('◆S1', ' S2', ' S3 P ', ...others, '▶S8 P ', ' S9 P ');
+});
+
+test('a server that runs already gets the bar, and its orchestrator is known', { skip }, async (t) => {
+  const { tmux, add, open, bar } = setup(t);
+  const { address, name } = add('S1', 'orchestrator', 'MAIN');
+  tmux('new-session', '-d', '-s', 'jorch', '-n', `${address} ${name}`, '--', 'sleep', '600'); // as a version without tabs did
+  open('S2', 'run', 'P');
+  await bar('▶S1 MAIN ', ' S2 P ');
+  tmux('next-window');
+  await bar('◆S1 MAIN ', '▶S2 P ');
+});
+
+test('a new orchestrator is the first tab, whatever the others are called, and only who looks at the former one is moved', { skip }, async (t) => {
+  const { tmux, open, look, bar } = setup(t);
+  open('S1', 'talk', 'MAIN');
+  open('S2', 'orchestrator', 'MAIN'); // the human looks at the first tab, which is no orchestrator
+  await bar('◆S2 MAIN ', '▶S1 MAIN ');
+  open('S3', 'run', 'MAIN'); // of a plan `main`
+  look('S3');
+  open('S4', 'orchestrator', 'MAIN');
+  await bar('◆S4 MAIN ', '◆S2 MAIN ', ' S1 MAIN ', '▶S3 MAIN ');
+  look('S4');
+  open('S5', 'orchestrator', 'MAIN');
+  await bar('▶S5 MAIN ', '◆S4 MAIN ', '◆S2 MAIN ', ' S1 MAIN ', ' S3 MAIN ');
+  // Its window gone, another may take the first place: the next orchestrator takes it back.
+  tmux('kill-window', '-t', '=jorch:0');
+  open('S6', 'run', 'P');
+  look('S6');
+  open('S7', 'orchestrator', 'MAIN');
+  await bar('◆S7 MAIN ', '▶S6 P ', '◆S4 MAIN ', '◆S2 MAIN ', ' S1 MAIN ', ' S3 MAIN ');
+});
+
+test('a name is only text: it runs nothing, gives no style and breaks no tab', { skip }, async (t) => {
+  const { repo, tmux, open, bar } = setup(t);
+  const made = join(repo, 'made');
+  open('S1', 'orchestrator', 'MAIN');
+  // No plan nor session may have such names.
+  const names = [`#(touch ${made})`, '#{pid},}', 'a,b}c', '#[fg=red]x'];
+  names.forEach((name, index) => open(`S${index + 2}`, 'run', name));
+  // A window that something else has renamed: `##` is what makes tmux keep a `#`.
+  tmux('rename-window', '-t', '=jorch:=S4 a,b}c', `##(touch ${made})`);
+  open('S6', 'run', 'LAST');
+  const { tabs } = await bar('▶S1 MAIN ', ' S2 #(touch ', ' S3 #{pid},} ', ' #(touch ', ' S5 ##[fg=red]x ', ' S6 LAST ');
+  assert.deepEqual(tabs.map(({ colour }) => colour), [VIOLET, ...Array(5).fill(ORANGE)]);
+  await pause(1500); // tmux runs the command of a format at most once a second
+  assert.equal(existsSync(made), false);
+});

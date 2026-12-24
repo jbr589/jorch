@@ -356,7 +356,7 @@ exit 0
   const { PATH } = process.env;
   process.env.PATH = `${dir}:${PATH}`;
   t.after(() => (process.env.PATH = PATH));
-  const [registry, session] = [{ id: 'ab', dir }, { address: 'S2', name: 'HELLO', attempt: 3 }];
+  const [registry, session] = [{ id: 'ab', dir, all: () => [] }, { address: 'S2', name: 'HELLO', attempt: 3 }];
   const asked = () => {
     const lines = readFileSync(log, 'utf8').trim().split('\n');
     rmSync(log);
@@ -374,6 +374,28 @@ exit 0
   writeFileSync(lost, '=jorch:=');
   assert.throws(() => tmux.show(registry, session), { code: 'no-window' });
   assert.deepEqual(asked(), [found('S2 HELLO'), found('jorch-ab-S2-3')]);
+});
+
+// A `tmux` of the test that opens a window and refuses all the rest.
+test('a tmux that refuses the tabs opens the window all the same, with one warning', (t) => {
+  const dir = tempDir(t);
+  const log = join(dir, 'log');
+  const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+case "$*" in *' new-window '*) exit 0;; esac
+echo "refused here" >&2
+exit 1
+`;
+  writeFileSync(join(dir, 'tmux'), script, { mode: 0o700 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  const said = t.mock.method(console, 'error', () => {});
+  const session = { address: 'S1', name: 'MAIN', type: 'orchestrator', attempt: 1 };
+  assert.equal(tmux.openWindow({ id: 'ab', dir, all: () => [session] }, session, ['true']), 'tmux -L jorch-ab attach');
+  const acts = readFileSync(log, 'utf8').trim().split('\n').map((line) => line.split(' ')[4]);
+  assert.deepEqual(acts, ['new-window', 'set-option', 'if-shell', 'source-file']);
+  assert.deepEqual(said.mock.calls.map((call) => call.arguments), [['warning: tmux refuses a part of the tab bar: refused here']]);
 });
 
 test('a start: claimed by the window, reported by the harness, its launch file gone', async (t) => {
