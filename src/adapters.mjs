@@ -7,7 +7,8 @@ import * as scope from './runner/scope.mjs';
 import * as tmux from './runner/tmux.mjs';
 
 export {
-  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, humanSaid, isRules, isTrusted, whoWrote,
+  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, isTrusted,
+  typedSince, whoWrote,
 } from './harness/claude-code.mjs';
 export { stop } from './runner/scope.mjs';
 export { show, takeFailure } from './runner/tmux.mjs';

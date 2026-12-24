@@ -425,7 +425,7 @@ test('a plan that waits for the human is named once by reason, even alone, and t
   fixture("UPDATE plan SET state = 'abandoned' WHERE name = 'b'");
   const lost = told();
   assert.deepEqual([lost.lines, lost.object], [['plan a waits for the human: abandoned: b'], `${id('a')}:prerequisite`]);
-  assert.match(lost.next, /^Next: tell the human what waits for them; .*jorch gate ask go <plan file>$/);
+  assert.match(lost.next, /^Next: tell the human what waits for them; .*jorch gate ask go <plan file> --announce$/);
   ack();
   // Another reason of the same plan is told too.
   commit({ 'a.md': planText('a') });

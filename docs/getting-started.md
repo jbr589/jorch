@@ -8,8 +8,8 @@ Four words are enough to begin:
 - a **session** is one conversation of Claude Code, in a window of its own;
 - a **plan** is a file that describes one piece of work;
 - a **run** is a session that does the work of one plan, in its own copy of the code;
-- the **orchestrator** is a session that looks after the others: it asks you whether a plan may start, launches its run, reads what the run
-  reports and closes it.
+- the **orchestrator** is a session that looks after the others: it tells you which plans could start, launches the run of those that you
+  allow, reads what the run reports and closes it.
 
 The other words are explained when they come. Each one also has its page in the [concepts](concepts/README.md).
 
@@ -239,7 +239,7 @@ With a key, a second line says that this key pays from now on, and that the agen
 without stopping anything. If you were in tmux already, press `Ctrl-b` twice. Keep a second terminal open for the other commands of this
 guide.
 
-The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then says in a few lines which plans
+The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then says in one message which plans
 are ready to run, in what order and why: here, `greet-by-name`. When no plan is ready, it asks what you need. It starts nothing
 without your go.
 
@@ -259,22 +259,51 @@ trunk](#the-next-plan), the orchestrator those of the branch that you are on.
 
 ## 5. Give the go
 
-Nothing starts without your **go**, your yes to one plan. In the window of the orchestrator, type:
+Nothing starts without your **go**, your yes to one plan. A go allows this plan, at this exact version of the file, to be launched and
+then merged into `dev` once it is green.
 
-```text
-Run plans/greet-by-name.md
+The orchestrator has **announced** the plan in its message. It gave it a number, such as `G1`, a name and a level, and said what a bare
+`yes` starts, for example:
+
+```
+Ready: G1 greet-by-name (implement, tier standard). "Yes" starts it.
 ```
 
-After a few seconds, it asks you a question, in the dialog where Claude Code asks its own:
+`jorch` has noted the version of the file that this announcement is about. Nothing shows as a dialog, and nothing starts by itself. To give
+the go, type in the window of the orchestrator:
 
-- **Give the go** allows this plan, at this exact version of the file, to be launched and then merged into `dev` once it is green;
+```text
+yes
+```
+
+It then launches the run in the same turn, and says in one line what starts and that you may stop it. Write it as you like: `yes to both`,
+`go greet-by-name`. The orchestrator says which plans your words are about. `jorch` checks the rest: that you typed them in that window,
+after the announcement, and that the plan has not changed. It keeps your whole message with the go: `jorch gate list` shows it.
+
+You can also give the go **by the name of the plan**, announced or not:
+
+```text
+I give you the go for greet-by-name
+```
+
+The name is the `id` of its file, written whole, with its repository if several have it: `web:greet-by-name`. A file or a title is no name.
+The go then holds at the level written in the plan, which the orchestrator says. It is refused when the plan has changed since you wrote, or
+when this go was already asked, answered or withdrawn since that message.
+
+**The question** shows instead when your words are not enough: you say `go` and nothing was announced, you give a file and no name, your
+words can be read two ways, you say "yes, but" about the plan, you want another level, or `jorch` refuses the written go. The orchestrator
+asks it at once, in the dialog where Claude Code asks its own:
+
+- **Give the go** allows this plan, as above;
 - **Not now** starts nothing, and takes back a go that this plan already had;
 - `Type something else`, which Claude Code adds to every question, decides nothing: the question stays open.
 
-Answer in this dialog, in the terminal or by Remote Control: words typed beside it decide nothing. An answer that a hook gives in your place
-is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves it is yours.
+Answer this question in its dialog, in the terminal or by Remote Control: words typed beside it decide nothing. The same holds for every
+other question of jorch, such as the trial of a result or the closure of a session: only a go can be written. An answer that a hook gives in
+your place is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves
+it is yours.
 
-A line of the question also says who writes the work, and at which [level](#the-level-of-a-plan).
+The announcement and the question also say who writes the work, and at which [level](#the-level-of-a-plan).
 
 The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`. What jorch tells a session shows in its window under
 `Stop hook feedback`: it is not an error, and you have nothing to do. Nor is a grey text in the input line, a suggestion of Claude Code that
@@ -299,9 +328,8 @@ S2 GREET-BY-NAME: active
 slots: 1 of 3, held by S2 (greet-by-name)
 ```
 
-When a key pays, each session also says `paid by a key`. What waits for you comes first, when there is something. The question of the go, for
-example, takes two lines there while it is open: one for `G1`, its number, and one for `AskUserQuestion`, its dialog. The lines under `S2`
-say:
+When a key pays, each session also says `paid by a key`. What waits for you comes first, when there is something. A question that is open,
+for example, takes two lines there: one for its number, such as `G2`, and one for `AskUserQuestion`, its dialog. The lines under `S2` say:
 
 - how full its conversation is, in tokens (`context`): see [When a conversation is full](#when-a-conversation-is-full);
 - where its plan is. An **attempt** is one start of the session: this one may be started again four times, after a crash for example;
@@ -388,11 +416,11 @@ merges without asking you, since a plan is only a text: nothing runs before your
 git ls-tree -r --name-only dev plans
 ```
 
-The file is on `dev`, not in your folder, and that is where jorch reads every plan. To run it, tell the orchestrator `Run plans/<name>.md`.
-You get the question of the go, as before.
+The file is on `dev`, not in your folder, and that is where jorch reads every plan. To run it, answer the announcement of the orchestrator,
+or write `I give you the go for <id>` in its window, with the `id` of the plan, as [for the first one](#5-give-the-go).
 
-The orchestrator can also start a talk or a framing for you: say in its window what you need. It asks for a go of that need, which starts
-one session.
+The orchestrator can also start a talk or a framing for you: say in its window what you need. It announces or asks a go of that need, which
+starts one session. An announced need has no name: answer with its number, or `yes`.
 
 ## Your own project
 
@@ -554,10 +582,10 @@ From then on, jorch writes a plan `<repository>:<plan>` in its texts, and `jorch
 `S3 BYE-BY-NAME (farewells): active`. In the window of the orchestrator, type:
 
 ```text
-Run farewells:plans/bye-by-name.md
+I give you the go for farewells:bye-by-name
 ```
 
-Answer the question of the go. It runs as the first plan did. Once it is closed, the work is on the trunk of `farewells`:
+It runs as the first plan did. Once it is closed, the work is on the trunk of `farewells`:
 
 ```sh
 git -C ~/farewells log --oneline dev
@@ -596,14 +624,14 @@ The tiers are `fast`, `standard` and `deep`, and the file `setup/model-policy.to
 are `low`, `medium`, `high`, `xhigh` and `max`. Without them, the tier of the role. Most plans need none. They change neither the
 reviewer nor the session that leads the run.
 
-The question of the go has a line that says the level, where `<model>` is the name of the model of the tier that day:
+The text of a go, announced or asked, has a line that says the level, where `<model>` is the name of the model of the tier that day:
 
 ```
 Writes the work: implement, tier deep (<model> today), effort high.
 ```
 
 If it does not suit you, say so in the window of the orchestrator, for example `Use the tier fast for this one`. It asks the go
-again, and the question says what it replaces:
+again, as a question, which says what it replaces:
 
 ```
 Writes the work: implement, tier fast (<model> today), effort high, instead of tier deep (<model> today), effort high.
@@ -616,7 +644,7 @@ A talk or a framing has a level too, for the session itself: `jorch talk IDEAS "
 go with `jorch frame`, and with a go of a need that the orchestrator asks.
 
 A setting of the trunk or of yours may set the effort by the variable `CLAUDE_CODE_EFFORT_LEVEL`, which wins over the plan. The
-question of the go then says so.
+text of the go that jorch prints then says so.
 
 ## Try the work before it is merged
 
@@ -673,6 +701,9 @@ S4 GROUPS: reported, waiting since <time>
   in flight: turn running, background unknown, files 0, commits 0
   closure: refused: gate-open: G5 waits for the human in S4
 ```
+
+A go that was announced and not answered waits for nobody. It has a line of its own, further down, such as
+`announced, still open: G4 farewells:bye-by-name`.
 
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
 `jorch show S4` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
@@ -807,14 +838,16 @@ stay where you are, run `git rebase dev`, then the same push again. Once it has 
 When a slot is free and no plan that has its go can start, the orchestrator says which ready plans could go, the one that it
 recommends first. You do not have to look for them.
 
-Then type `Run plans/<file>.md` in the window of the orchestrator, and give the go, as for the first plan.
+Then answer `yes` to the announcement, or write `I give you the go for <id>` in the window of the orchestrator, as for the first plan.
 
 To correct a plan that already has its go, commit the new text in the same way. The go was given to the former text, so a new one is needed.
 
 ## Several plans at once
 
-Give the orchestrator several plan files. It asks one go for each, and only just after you have written to it. A plan with its go starts as
-soon as it can, at any hour: the orchestrator launches it, and jorch starts nothing by itself. A plan without a go never starts.
+The orchestrator announces the ready plans in one message: `yes` starts those that its last sentence says. You can also name several: `I
+give you the go for greet-by-name and farewell`. Each plan has its own go. A question of go only shows just after you have written, in the
+cases [above](#5-give-the-go). A plan with its go starts as soon as it can, at any hour: the orchestrator launches it, and jorch starts
+nothing by itself. A plan without a go never starts.
 
 ### Slots
 

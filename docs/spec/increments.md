@@ -26,7 +26,9 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 Built so far: 1, 2a, 5a, 2b, 3. Then, in the order decided by H on 23 December 2026: the first public release, **4a**, four pieces (items 6
 to 9 below), **6a**, **4b**, **6b**, then OpenCode. On 24 December, H added a small lot right after 4a, in the same release:
-[closing and ideas](#closing-and-ideas-in-detail), and cut 6a in two, **6a-1** then **6a-2** just behind it. The rest of **5b** and **7**
+[closing and ideas](#closing-and-ideas-in-detail), and cut 6a in two, **6a-1** then **6a-2** just behind it. The same day, H set what comes
+next: **several repositories** (items 6 and 7), **the go in writing** (item 15), **6a-1**, **6a-2**, then **cost and small task** (items 8 and
+9), before 4b. The items below keep their number, which other texts cite: it is not their rank. The rest of **5b** and **7**
 have no date: they stay in this spec, and a piece of them is built only if its absence is a hindrance several times in real use. The numbers
 name the increments, not their rank. The order follows what the human misses every day.
 
@@ -62,6 +64,9 @@ name the increments, not their rank. The order follows what the human misses eve
 13. **OpenCode**, last: to be framed. Nothing waits for it.
 14. **Without a date**: the rest of the queue (5b) but for its cost, and publication and MR (7), replaceable until then by the
     final act of the human and a written procedure.
+15. **A go in writing**, right after items 6 and 7, whose files it changes, and before 6a-1: O announces the plans that are ready, H writes
+    "yes", and O launches in the same turn; a go that H writes by themselves, by the name of the plan, counts too. Each go takes two turns
+    of H today, several times a day. See [the detail](#a-go-in-writing-in-detail).
 
 With 5a built, "one run at a time", "multi-plan queue" and "prerequisites" that increments 2b, 3 and 4 leave out, in the table or in
 their details, are there already, as far as 5a brings them.
@@ -413,7 +418,7 @@ Each has one rule and one test, named by its criterion.
 | The holder dies in the middle of the handover | Dead, it is at rest, whatever it had in the background: its note is already recorded, the transfer goes on. If the incoming one is dead too, the handover is given up at the deadline by whoever still lives, the death is signalled as usual, and the outgoing one is resumed. | 4 |
 | The holder is stuck in its turn | No transfer over a turn that runs. Given up at the deadline; H replaces or abandons the stuck session, as before. | 4 |
 | Two orchestrators for a moment | Two windows, one lease. Before the transfer the incoming one can only confirm; after it the outgoing one can do nothing. | 5 |
-| Gates open at the transfer | They lapse, and T does not have them asked again by the outgoing session meanwhile; `takeover` prints each question with its options, and the new session asks again those that still matter: a run at once, the orchestrator when the human writes there. A dialog that shows is a turn that runs: the transfer waits for its answer. | 6 |
+| Gates open at the transfer | They lapse, and T does not have them asked again by the outgoing session meanwhile; `takeover` prints each question with its options, and the new session asks again those that still matter: a run at once, the orchestrator when the human writes there (a go is announced again at once since [the go in writing](#a-go-in-writing-in-detail)). A dialog that shows is a turn that runs: the transfer waits for its answer. | 6 |
 | Items and requests pending | Items of the role or of the session go to the new holder with their marks erased, so they are delivered again. Requests of `MAIN` are addressed to the role; those of a run take the new address, in both directions, in the act of the transfer. | 7 |
 | An instruction in force | An acknowledgement is of one session: the new one is given it and acknowledges it. A relieved session owes nothing, and nobody is told that it is late. | 7 |
 | Agreement given to the former holder | An answer to a gate is in the registry: the new holder is shown it and carries it out. One exception: what becomes of a run that failed twice, decided before the transfer, gives the handover up, and `MAIN` carries it out on the outgoing session. Words not recorded give nothing: T says that the human wrote after the note, and the gate is asked again. | 6 |
@@ -999,6 +1004,103 @@ version before anything of it is written.
 the whole second half, which then makes the next version. Never cut: a bare name that two plans have is refused, the question of the go
 names its repository, a folder that is not the same repository is refused, the level that H has seen is the one that runs.
 
+## A go in writing in detail
+
+One version, one merge request, after the several repositories and before 6a-1. No change of schema. What H has decided is listed in its
+plan, and Y1 in the [Decisions](model.md#decisions) holds what outlives it; the other rules come from that plan.
+
+### Scope of the written go
+
+- **The announcement**: `jorch gate ask go <plan file> --announce`, or `--type <talk|framing> --need "<need>"`, with the level and the
+  repository as for the question. T makes every check of the question and binds the gate to the revision and to the level. Nothing shows by
+  itself: O says it as text, with the number of the gate and the full name of the plan, and what a bare "yes" starts.
+- **The yes**: H writes it as they like. O says which gates it is about, `jorch gate yes G<n> --words "<exact words>"` for each, then launches,
+  in the same turn, and says in one line what starts.
+- **O says what the words mean, T checks the facts**: an open go of this session, announced and not asked; a message that H typed there, signed
+  by the harness, that holds the words; written after a text of O that gives the number, the plan and the level asked, or the need; a plan
+  that has not changed and can still run.
+- **The go by name**: H writes by themselves "I give you the go for schema-6". `jorch gate yes schema-6 --words "<exact words>"`: no
+  announcement is needed. T checks the message as above, that its words hold the name, that this name stands for one plan only, that the
+  trunk had the same version of it when H typed, and that nothing was asked, answered or withdrawn on this go since. The level is the one
+  of the plan, and O says it in its line.
+- **The proof**: the whole message, the words quoted, its time and the announcement if there was one, in the gate log.
+- **Else the question**, as today, and at once, since H has just written.
+- **Out**: any gate but a `go`; a need given without an announcement; a no in writing that takes a go back; a question that shows without a
+  word of H when nothing runs.
+
+### Hard cases of the written go
+
+`T`: jorch settles it, by a test. `sheet`: O judges, and the sheet says how.
+
+| Case | Rule | By | Criterion |
+| --- | --- | --- | --- |
+| Two announcements in a row, then "yes" | It is about the last message of O, which ended with what "yes" starts. Another plan has to be named. In doubt, the question. | sheet | 7 |
+| The same plan announced twice | Same version and level: same number, and a yes to either counts. Another version or level: another number, and the former one lapses. | T | 3 |
+| Announced, then asked by the question, or the reverse | Two numbers too: the former one lapses. The question is the one of today, reminders included; "yes" typed beside it decides nothing, and it is asked once more. | T | 3 |
+| O leaves out of its text the level that the plan or the option asks, or shortens the need | Refused (`not-shown`): H has not read what would run. | T | 3 |
+| "Yes" written before the announcement, or typed while O works on it | Refused (`not-shown`): the time of the typing counts, against the one of the text, not of the command. The question shows, unless these words name the plan: then it is a go by name. | T | 2, 10 |
+| "Yes" to something else that O has asked | T cannot tell. O does not take it, unless its last message was the announcement. | sheet | 7 |
+| "Yes, but..." | About the order: followed. A condition that O can see for itself: O waits for it, then gives the yes on the same words. About the content of the plan: no go, the plan is to be corrected. Anything else: the question. | sheet | 7 |
+| "Yes to both", and one of the two has changed | One gate for each call: the other starts. The one that has changed is refused (`revision-changed`), and its question shows with the new version. | T | 3 |
+| Another level: "yes, but stronger" | The question with that level (L2), one tap. | sheet, T | 3 |
+| Written by Remote Control | A message like another: the harness signs it the same way. | T | 2, 9 |
+| The harness does not say who wrote | Refused (`not-said`), and the question shows, which has its own rule for a doubt: no go is lost. | T | 2 |
+| The words are in no message of H, or in one of another session, a task, a dialog | Refused (`not-said`). A go passed on by another session counts for nothing. | T | 2 |
+| The announcement is made in the answer to a notice, or after a closure | The same: it holds nothing back, so it waits for no word. | sheet | 1 |
+| Two repositories have a plan of the same name | Two numbers, and the text must hold the full name. "Go schema-6" alone: refused (`ambiguous-plan`), and O shows the question of the one that H most likely means: it names the repository. | T | 4, 10 |
+| H names a plan that was not announced | The go holds, at the level of the plan. | T | 10 |
+| "Go", "yes", "the first one", and nothing was announced | No name: the question. | T, sheet | 10 |
+| "I give you the go for schema-6 and cache" | One call for each, on the same words. One refused does not stop the other. | T, sheet | 10 |
+| The plan was changed after the message, or was not on the trunk yet | Refused (`revision-changed`): the question shows the version of now. | T | 10 |
+| Git has no log of the trunk, or one that begins after the message | Nobody can tell what H named: refused the same way. | T | 10 |
+| H named it, then said "Not now", withdrew the go, or was asked the question | The later one wins: refused (`not-last`), and so while a question of this version that got free words, or was asked twice, is followed by no decision, even lapsed by an announcement. A message written after it counts again. The same message never gives two gos of one plan. | T | 10 |
+| H withdraws in a terminal a go that is not given yet, and was not announced | Still refused, since there is nothing to withdraw, but T records it: the go by name is refused (`not-last`), and O is told. A name alone counts for every plan of this name that has no go. | T | 10 |
+| H names the plan with another level, or had asked one for it | The question with that level. T refuses (`not-last`) when a go open or in force has one of its own. | T, sheet | 10 |
+| H talks about a plan, or quotes a text that gives its go | T cannot tell. O takes only a go that H gives. | sheet | 7 |
+| A talk or a framing | The same, on the need; the text names the number of the gate. | T | 4 |
+| O hands its job over between the announcement and the "yes" | The gate lapses, and T refuses the one that was relieved. The new O announces again at once; a "yes" written to the former one is told as words since the note. | T | 5 |
+| The conversation was compacted | T still finds the announcement. O no longer sees it: it announces again before it takes a yes. | T, sheet | 5 |
+| An instruction blocks launches | The yes counts, the plan is queued, and T says what holds it, as today. | T | 5 |
+| H withdraws the go before O has read the "yes" | The announcement lapses with it: the yes is refused, and O proposes the plan again only when H says so. | T, sheet | 5 |
+| H writes "stop" after the line of O | Not launched yet: O launches nothing. In any case the question shows, whose "Not now" takes the go back; a run at work commits and merges nothing. | sheet | 7 |
+| No answer | Nothing: no reminder, no second question. The status shows it apart from what waits for H. | T | 6 |
+
+### Exit criteria of the written go
+
+Criteria 1 to 6, and 10, are tests in CI with the fake harness.
+
+1. **Nominal path**: two plans announced, one "yes to both", two gos, two launches; no question was shown, and H has written once. The same
+   from a notice and after a closure.
+2. **Who and when**: signed by H ⇒ given; before the text, during the turn that announces ⇒ `not-shown`; unsigned, of another session, of a task,
+   chosen in a dialog, nowhere ⇒ `not-said`; the text without the number, the plan, the level asked or the need ⇒ `not-shown`; a gate of
+   another type, or asked by its question ⇒ `unknown-gate`.
+3. **What was read is what runs**: plan changed ⇒ refused, the other one given; another level or revision, or the question after the
+   announcement ⇒ another number, the former one lapsed; the same announcement again ⇒ the same number.
+4. **Every go**: two plans of the same name, a need, a level, each on its own number and in its own repository.
+5. **Over**: handover, withdrawal, plan done, go already given ⇒ refused, and nothing starts; compaction ⇒ given; instruction ⇒ queued, with
+   the reason.
+6. **Silence**: an announced gate alone ⇒ no notice, no `waiting`, a line in the status; the question, its answer and its judgement are those
+   of before; a registry of the version before is read without an upgrade.
+7. **Host check** with the real harness and a small model: "yes to both" ⇒ both launched and no question; "yes, but change the first one
+   before" ⇒ that one is not launched; "yes" typed before the announcement shows ⇒ no go on it; the go of a plan by its name, nothing
+   announced ⇒ launched and no question.
+8. **Size**: a mark, not a block: the size when the version starts, + 185 lines.
+9. **Real use**: one week; ten gos in writing, one of them from a phone; the messages of H for each go counted, one expected; no go that
+   H did not mean.
+10. **By name**: never announced, one repository or two, one plan or two in one message ⇒ given, launched, no question, the level printed; the
+    name missing from the words or inside another name, two plans of this name, a plan changed since or without a log to tell, a later
+    answer, question or withdrawal, a message already used, a level of its own ⇒ refused, and nothing has changed in the registry.
+
+| # | Task | Role | Depends on | End criterion |
+| --- | --- | --- | --- | --- |
+| T1 | Announcement and yes | implement | items 6 and 7 | criteria 1 to 6 and 10, at the level of the commands |
+| T2 | Sheet, guide | edit | T1 | guide followed on a dry run |
+| T3 | Scenarios, host check, mutations | test | T2 | criteria 1 to 7 and 10 |
+| T4 | Fresh review, release notes | review | T3 | no open critical finding; criterion 8 |
+
+**If the version slips**, cut the go of a need. Never cut: the author, the text before the words,
+the version and the level that H has read, the whole message kept.
+
 ## Cost and small task in detail
 
 ### One version, two pieces
@@ -1205,7 +1307,7 @@ Each has one rule and one test, named by its criterion (5a unless it says 5b).
 | Two launches race for the last slot | Counted in the transaction that reserves: one starts, the other is refused and stays `queued`. A start that fails gives the slot back, and O is told if a plan waited for it. | 2 |
 | A dead run keeps its slot | It does: its work is not over. O is told at once, as today, and resumes it, which needs no free slot. `status` names who holds each slot. Only a closure or an abandon frees it. | 3 |
 | Heavy commands at the same time (memory, fixed ports) | T plays its own one at a time; the next one first stops the command that a killed call has left. A red check beside other live runs is played once more, and the second result counts. Commands that agents start are counted in 5b; until then, a project whose tests use a fixed port makes it free to choose, or keeps one slot. | 6, 8; 5b: 14 |
-| Several gates in front of H | One window each, as today. `status` lists them all, the oldest first. O asks a go only when H has just written to it: a question that shows holds back the reports of every run. | 11 |
+| Several gates in front of H | One window each, as today. `status` lists them all, the oldest first. O asks a go only when H has just written to it: a question that shows holds back the reports of every run. Since [the go in writing](#a-go-in-writing-in-detail), it announces it instead. | 11 |
 | A go withdrawn while the plan waits | `no go` at once; the launch, checked in its transaction, is refused; no notice proposes it again. | 4 |
 | The orchestrator is gone while runs work | They go on to their report and keep their slots. Nothing starts. The new one gets every report, and `status` tells it what can start. H may launch and close meanwhile. | 10 |
 

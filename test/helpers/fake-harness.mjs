@@ -21,7 +21,8 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 // ---- The interface of src/adapters.mjs ----
 
 export {
-  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, humanSaid, isRules, whoWrote,
+  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, typedSince,
+  whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
@@ -239,7 +240,8 @@ const ACTS = {
     await ACTS.type(prompt, { rest: queued });
   },
   // A message received. `origin`: human, peer, task-notification, auto-continuation, or null for a row without origin.
-  // `during`: it arrives while a turn runs, and leaves no row of type `user`.
+  // `during`: it arrives while a turn runs, and leaves no row of type `user`; `rest` may date it before the rows that follow, as
+  // the harness does, with the time of its typing.
   async type(words, { origin = 'human', during = false, rest = {} } = {}) {
     const content = marked(words, origin);
     const signed = origin ? { origin: { kind: origin } } : {};
@@ -251,8 +253,11 @@ const ACTS = {
     }
     enqueue(content);
     write({ type: 'queue-operation', operation: 'remove', content });
-    write({ type: 'attachment', attachment: { type: 'queued_command', prompt: content, commandMode: 'prompt', ...signed } });
+    const attachment = { type: 'queued_command', prompt: content, commandMode: 'prompt', ...signed };
+    write({ type: 'attachment', attachment, ...rest });
   },
+  // A text of the assistant, which the human reads.
+  say: async (words) => write({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: words }] } }),
   // A message of the human that nothing takes out of the queue.
   queue: async (content) => enqueue(content),
   // The turn is over. `tasks`: what still runs, as [{ id, type, status, description, command }]; `stop` leaves a message of the

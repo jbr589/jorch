@@ -47,7 +47,7 @@ export function observedState(tx, session) {
   // A reservation still there is a start never reported: it alone counts, even if the silent harness lives.
   const alive = session.holder ? holds(session) : isAlive(session.process);
   if (!alive) return 'interrupted';
-  const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked'", session.address);
+  const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked' AND asks > 0", session.address);
   return gated || asks(session) ? 'waiting' : null;
 }
 

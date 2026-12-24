@@ -1,22 +1,24 @@
-// The gates seen from the command line. The answer does not come this way: only the hook of the question tool records it.
+// The gates seen from the command line. Only the hook of the question tool records an answer; a go in writing comes this way.
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
-import { ask, withdraw } from '../gates.mjs';
+import { ask, withdraw, yes } from '../gates.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
-export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>]
-  | gate ask go --type <talk|framing> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>]
+export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
+  | gate ask go --type <talk|framing> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>] [--announce]
+  | gate yes <G<n>|plan id> --words <their exact words>
   | gate ask acceptance --file <what to try>
   | gate ask closure [--session <relieved orchestrator> | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
-const TEXTS = ['type', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort'];
+const TEXTS = ['type', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
-  ...['ahead', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
+  ...['ahead', 'announce', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
   const given = Object.keys(values);
   const only = (...names) => given.every((name) => names.includes(name));
   if (act === 'list') return !what && only('about');
+  if (act === 'yes') return Boolean(what) && !rest.length && only('words') && Boolean(values.words?.trim());
   const either = /^G[1-9]\d*$/.test(what) ? ['plan', 'gate'] : [];
   if (act === 'withdraw') return Boolean(what) && !rest.length && given.length < 2 && only(...either);
   if (!what || act !== 'ask') return false;
@@ -24,22 +26,25 @@ export function valid([act, what, ...rest], values) {
   if (what === 'closure' && ahead) return !rest.length && only('ahead', 'until') && until?.trim() !== '';
   if (what === 'closure' && session !== undefined) return !rest.length && only('session') && Boolean(session.trim());
   if (what === 'go' && (type ?? need) !== undefined) {
-    const known = only('type', 'need', 'repo', 'tier', 'effort') && ['talk', 'framing'].includes(type);
+    const known = only('type', 'need', 'repo', 'tier', 'effort', 'announce') && ['talk', 'framing'].includes(type);
     return !rest.length && known && Boolean(need?.trim());
   }
   if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
   if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
-  if (what === 'go') return only('tier', 'effort') && rest.length === 1;
+  if (what === 'go') return only('tier', 'effort', 'announce') && rest.length === 1;
   return !given.length && !rest.length;
 }
-export async function run([act, what, plan], { type, need, repo, file, again, about, session, ahead, until, tier, effort, ...either }) {
+export async function run([act, what, plan], values) {
+  const { type, need, repo, file, again, about, session, ahead, until, tier, effort, announce, words, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival } = await loadAdapters();
+  if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), rival);
   // The end of a yes given ahead: empty when it has none, undefined for any other question.
   const end = ahead ? until?.trim() ?? '' : undefined;
-  const given = { kind: type, need: need?.trim(), repo, again: again?.trim(), of: session?.trim(), until: end, tier, effort, rival };
+  const asked = { kind: type, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
+  const given = { ...asked, of: session?.trim(), until: end };
   const gate = ask(openRegistry(), caller(), what, plan ?? file, given);
-  return JSON.stringify(gate, null, 2);
+  return announce ? gate : JSON.stringify(gate, null, 2);
 }

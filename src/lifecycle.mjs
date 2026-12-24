@@ -400,7 +400,8 @@ async function facts(registry, row, human) {
   const observed = observedState(registry, session);
   const dialog = observed === 'waiting' && asks(session) && JSON.parse(row.dialog);
   if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since, closes: null });
-  const gated = () => registry.get("SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked'", address).at;
+  const oldest = "SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked' AND asks > 0";
+  const gated = () => registry.get(oldest, address).at;
   const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
   const payer = row.key_file ? 'key' : 'claude'; // never the path here
@@ -479,7 +480,8 @@ export async function status(words, { json, orders = true } = {}) {
   observe(registry); // before the reading, which shows what is due now
   const human = registry.all(`SELECT 'gate' AS kind, session AS about, asked_at AS since,
     'G' || id || ' (' || type || iif(tool_use IS NULL, ') waits for your answer', ') is answered, not counted yet') AS text, NULL AS closes
-    FROM gate WHERE state = 'asked' UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text, ${CLOSES} FROM notice
+    FROM gate WHERE state = 'asked' AND asks > 0
+    UNION ALL SELECT 'notice', object, at, 'notice ' || id || ': ' || text, ${CLOSES} FROM notice
     WHERE handled = 0 AND (recipient = 'H' OR kind = 'turn-failed')`);
   const lost = registry.get(`SELECT session.* FROM lease JOIN session ON address = session WHERE lease.state = 'closed'
     AND id = (SELECT max(id) FROM lease) AND EXISTS (SELECT 1 FROM session WHERE state <> 'closed')`);
@@ -510,7 +512,10 @@ export async function status(words, { json, orders = true } = {}) {
     ({ id, words, scope, targets: JSON.parse(targets), blocks, ends }));
   const yes = aheadOf(registry);
   const ahead = yes ? { gate: yes.id, ends: yes.subject ? Date.parse(yes.subject) : null } : null;
-  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead });
+  // Proposed, and left to the human: it waits for nobody, so it has a line of its own.
+  const announced = registry.all("SELECT * FROM gate WHERE state = 'asked' AND asks = 0 ORDER BY id")
+    .map(({ id, plan, session }) => ({ gate: id, plan: plan ? planOf(registry, plan).ref : null, session }));
+  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead, announced });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
@@ -518,6 +523,7 @@ export async function status(words, { json, orders = true } = {}) {
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
     ...instructions.map((one) => instructionLine(registry, one)),
-    ...requests.map(requestLine), ...count, ...plans.map(planLine), ...problems,
+    ...requests.map(requestLine), ...count, ...plans.map(planLine),
+    ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`), ...problems,
   ].join('\n') || 'no session is open';
 }

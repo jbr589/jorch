@@ -5,7 +5,7 @@ import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { callerConversation, fingerprint, humanSaid, whoWrote } from '../src/harness/claude-code.mjs';
+import { callerConversation, fingerprint, hasWords, humanSaid, typedSince, whoWrote } from '../src/harness/claude-code.mjs';
 
 const folder = new URL('./fixtures/transcripts/', import.meta.url);
 const file = (name) => fileURLToPath(new URL(`${name}.jsonl`, folder));
@@ -182,4 +182,52 @@ test('the conversation of the caller is the one that the harness gives to its co
   assert.equal(callerConversation(), 'abc');
   delete process.env.CLAUDE_CODE_SESSION_ID;
   assert.equal(callerConversation(), null);
+});
+
+test('words are found whole, in capitals or not, and a name inside another name is not that name', () => {
+  const found = (words, text) => hasWords(text, words);
+  for (const [words, text] of [['G1', 'G1 and G2.'], ['yes', 'Yes, go'], ['schema-6', 'schema-6: go'], ['a+b (c)', 'go a+b (c)'],
+    ['schema-6', 'Go schema-6.'], ['web:schema-6', '`web:schema-6`'], ['Tidy the docs.', 'I propose:\nTidy  the\ndocs. Then']]) {
+    assert.equal(found(words, text), true, `${words} in ${text}`);
+  }
+  for (const [words, text] of [['G1', 'G12'], ['yes', 'yesterday'], ['yes', 'oyes'], ['schema-6', 'schema-60'], [' ', 'a b'],
+    ['schema', 'schema-6'], ['web:schema', 'web:schema-6'], ['schema-6', 'web:schema-6'], ['schema-6', 'schema-6:x'], ['schema-62', 'schema-6²'], ['', 'a']]) {
+    assert.equal(found(words, text), false, `${words} in ${text}`);
+  }
+});
+
+const assistant = (minute, text, rest) =>
+  ({ type: 'assistant', timestamp: at(minute), message: { content: [{ type: 'text', text }] }, ...rest });
+function typed(t, rows, asked = ['G1', 'hello'], since = Date.parse(at(1))) {
+  const path = join(tempDir(t), 'c.jsonl');
+  writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n'));
+  return typedSince([path, '/absent'], [fingerprint('yes, sent by jorch')], 'yes', asked, since);
+}
+
+test('a yes is a message that the human typed: not an answer of a dialog, a prompt of jorch, a task, or an unsigned row', (t) => {
+  const rows = [
+    assistant(1, 'G1 hello'),
+    user(2, 'yes, sent by jorch'),
+    user(3, 'yes', { origin: { kind: 'task-notification' } }),
+    user(4, 'yes', {}),
+    answer(5, 'yes'),
+    user(6, 'yesterday'),
+  ];
+  assert.equal(typed(t, rows), null);
+  assert.deepEqual(typed(t, [...rows, user(7, 'yes')]), { text: 'yes', at: Date.parse(at(7)), shown: true });
+});
+
+test('a yes counts after a text that holds all that is asked: the first since the announcement, at the time of typing', (t) => {
+  const shown = (rows, ...more) => typed(t, rows, ...more).shown;
+  assert.equal(shown([user(2, 'yes'), assistant(3, 'G1 hello')]), false, 'typed before the text');
+  assert.equal(shown([assistant(2, 'G1 alone'), assistant(2, 'hello alone'), user(3, 'yes')]), false, 'no one text holds all');
+  assert.equal(shown([assistant(0, 'G1 hello'), user(3, 'yes')]), false, 'said before the announcement');
+  assert.equal(shown([assistant(2, 'G1 hello', { isSidechain: true }), user(3, 'yes')]), false, 'said by a subagent');
+  assert.equal(shown([assistant(2, 'G1 hello'), user(3, 'yes'), assistant(4, 'G1 hello')]), true, 'said again after the yes');
+  // Typed during the turn that announces: its row is dated after the text, the time of its sending before it.
+  const late = user(4, 'yes', { origin: { kind: 'human' }, sentAtMs: Date.parse(at(2)) });
+  assert.deepEqual(typed(t, [assistant(3, 'G1 hello'), late]), { text: 'yes', at: Date.parse(at(2)), shown: false });
+  const attachment = { type: 'queued_command', prompt: 'yes', origin: { kind: 'human' } };
+  const queued = { type: 'attachment', timestamp: at(5), attachment };
+  assert.equal(shown([assistant(3, 'G1 hello'), queued]), true);
 });

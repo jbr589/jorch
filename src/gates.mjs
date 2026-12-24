@@ -1,15 +1,15 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { orRefuse, refuse } from './config.mjs';
-import { consult, targetOf } from './decide.mjs';
+import { loadAdapters, orRefuse, refuse, runGit } from './config.mjs';
+import { consult, heard, targetOf } from './decide.mjs';
 import { headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
-import { findPlan, levelOf, locate, planAt, readPlan, revisionOf } from './plan.mjs';
+import { findPlan, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
-import { jsonIn, textIn } from './secrets.mjs';
+import { jsonIn, screened, textIn } from './secrets.mjs';
 import { goNext, waits } from './slots.mjs';
 
 // The question, then the options: label, act that it allows, description. The recommended one comes first, with the mark that
@@ -239,53 +239,149 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
   return `\nWrites the work: ${text.role}, ${what}${changed}`;
 }
 
-// Records the gate and returns the input of the question tool, to be passed on as it is. An open gate is asked again unchanged, but
-// for its level. `rival`, of the adapter, says when a setting of the harness wins over the effort.
-export function ask(registry, actor, type, file, { need, again, proposal, tier, effort, rival, ...more } = {}) {
+// What the text of an announcement holds for a yes to count: its number, the plan or the need, and the level if one is asked.
+function mustHold(tx, { id, plan, revision, target, tier, effort }) {
+  const { repo, ref = target } = plan ? planOf(tx, plan) : {};
+  const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort }) : { tier, effort };
+  return [`G${id}`, ref, level.tier, level.effort].filter(Boolean);
+}
+const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
+
+// Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go, returns a text to
+// say instead, and nothing is shown.
+export function ask(registry, actor, type, file, { announce, ...more } = {}) {
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file) : null;
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const what = about(tx, actor, type, { file, need, own, proposal, ...more });
-    const asked = { plan: null, revision: null, subject: '', ...what };
-    const plan = asked.plan && planOf(tx, asked.plan);
-    const repo = asked.repo ?? plan?.repo ?? tx.get('SELECT repo FROM session WHERE address = ?', actor.session).repo;
-    const gate = { type, session: actor.session, ...asked, repo };
-    const why = obstacle(tx, gate);
-    if (why) refuse(...why);
-    const { session, revision, target, subject } = gate;
-    const open = "session = ? AND type = ? AND repo = ? AND target = ? AND subject = ? AND state = 'asked'";
-    const key = [session, type, repo, target, subject];
-    tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND revision IS NOT ?`, ...key, revision);
-    const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
-    if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
-    const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
-    const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
-    const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
-    const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
-    const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
-    const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
-    const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
-    const text = question({ ...gate, label: labelOf(tx, repo), level: wins ? `${line}\n${wins}` : line }, plan, trial);
-    const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + 1, question = excluded.question,
-      options = excluded.options, tier = excluded.tier, effort = excluded.effort`;
-    tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), tier ?? null, effort ?? null);
-    const row = tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
+    const row = record(tx, actor, type, file, { own, trial, announce, ...more });
     event.object = `G${row.id}`;
-    if (again) event.detail = { again };
+    if (more.again) event.detail = { again: more.again };
     tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-unanswered' AND object = ?", event.object);
-    if (type === 'closure') tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", session);
-    return { questions: [{ question: row.question, header: event.object, options: shown(row), multiSelect: false }] };
+    if (type === 'closure') tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", row.session);
+    if (!announce) return { questions: [{ question: row.question, header: event.object, options: shown(row), multiSelect: false }] };
+    return `${event.object} is announced: no question shows, and nothing starts by itself.\n${row.question}
+Say it to the human as text, which holds ${listed(mustHold(tx, row))}. Once they say yes:
+jorch gate yes ${event.object} --words "<their exact words>"`;
   });
 }
 
-// A go answered and not judged yet must not give afterwards what is taken back now: its gate lapses, for those answered up to
-// `until`, the time of what takes it back. Returns how many there were.
+// The row of a gate asked or announced. An open one is asked again unchanged, but for its level. `rival`, of the adapter, says when
+// a setting of the harness wins over the effort.
+function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, rival, announce, ...more }) {
+  const what = about(tx, actor, type, { file, need, own, proposal, ...more });
+  const asked = { plan: null, revision: null, subject: '', ...what };
+  const plan = asked.plan && planOf(tx, asked.plan);
+  const repo = asked.repo ?? plan?.repo ?? tx.get('SELECT repo FROM session WHERE address = ?', actor.session).repo;
+  const gate = { type, session: actor.session, ...asked, repo };
+  const why = obstacle(tx, gate);
+  if (why) refuse(...why);
+  const { session, revision, target, subject } = gate;
+  const open = "session = ? AND type = ? AND repo = ? AND target = ? AND subject = ? AND state = 'asked'";
+  const key = [session, type, repo, target, subject];
+  // An announcement and a question never share a number, nor do two levels announced; an answer not judged yet keeps its own.
+  tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND (revision IS NOT ? OR tool_use IS NULL
+    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ?)))`,
+  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null);
+  const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
+  if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
+  const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
+  const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
+  const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
+  const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
+  const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? fixed;
+  const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
+  const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
+  const text = question({ ...gate, label: labelOf(tx, repo), level: wins ? `${line}\n${wins}` : line }, plan, trial);
+  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, asks)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
+    question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort`;
+  tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), tier ?? null, effort ?? null, announce ? 0 : 1);
+  return tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
+}
+
+// Applies a decision, and tells who has to carry it out. Returns what is left to do.
+function conclude(tx, gate, decision) {
+  const { id, type, session, answer: chosen } = gate;
+  // Of an acceptance, the run is told: its merge may have been refused until now, and its turn be over.
+  const [reader, next] = [type === 'acceptance' ? session : 'S0', apply(tx, gate, decision)];
+  notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, next);
+  return next;
+}
+
+// Whether the message of this time is not the last word on the go of a plan: asked, answered, withdrawn or lapsed at that time or
+// since. A question asked twice, or answered with free words, keeps no time of that: it counts for this session and this version
+// until a later go is decided. So does a go open or in force with a level of its own, that no message gives.
+const saidSince = (tx, repo, name, at, session, revision) => tx.get(`WITH own AS (SELECT gate.*, plan.state AS now FROM gate
+    JOIN plan ON plan.id = plan WHERE type = 'go' AND gate.repo = ?1 AND target = ?2)
+  SELECT 1 FROM own WHERE decided_at >= ?3
+    OR asks > 0 AND (asked_at >= ?3 OR session = ?4 AND revision = ?5 AND (asks > 1 OR note IS NOT NULL)
+      AND id > ifnull((SELECT max(id) FROM own WHERE state = 'decided'), 0))
+    OR ifnull(tier, effort) IS NOT NULL AND (state = 'asked' OR decision = 'go' AND now IN ('queued', 'running'))
+  UNION ALL SELECT 1 FROM notice WHERE at >= ?3 AND (kind = 'go-withdrawn' AND object = ?2 || ' in ' || ?1
+    OR kind = 'gate-lapsed' AND object IN (SELECT 'G' || id FROM own))`, repo, name, at, session, revision);
+
+// The go of a plan that the human names by themselves, in a message of this time: a row at the level of its text, to be given.
+function byName(tx, actor, name, at, rival) {
+  const { label, file, path: repo, trunk, id } = namedPlan(tx, name);
+  // The blob that the trunk had a second before, by the log that git keeps: a warning says that this log begins later.
+  const before = `refs/heads/${trunk}@{${Math.floor(at / 1000) - 1}}:${file}`;
+  const { stderr, stdout } = runGit(repo, ['rev-parse', '--verify', before], [0, 128]);
+  const now = revisionOf(repo, trunk, file);
+  if (stderr || stdout.trim() !== now) {
+    const when = new Date(at).toISOString();
+    refuse('revision-changed', `${trunk} did not have this version of ${file} at ${when}, when it was named, or git cannot tell`);
+  }
+  const done = tx.get(`SELECT gate.id, gate.repo, target AS name FROM gate JOIN plan ON plan.id = plan WHERE type = 'go'
+    AND decision = 'go' AND gate.repo = ? AND target = ? AND decided_at = ? AND plan.state IN ('queued', 'running')`, repo, id, at);
+  if (done) refuse('gate-over', `G${done.id} is already decided: the go is given, jorch launch ${refOf(tx, done)} unless it runs`);
+  const why = 'this go was asked, answered or withdrawn since that message, or has a level of its own';
+  if (saidSince(tx, repo, id, at, actor.session, now)) refuse('not-last', `${why}: ask the question`);
+  // The text of an open announcement may not have been read: another row.
+  tx.run("UPDATE gate SET state = 'lapsed' WHERE type = 'go' AND asks = 0 AND state = 'asked' AND repo = ? AND target = ?", repo, id);
+  return record(tx, actor, 'go', `${label}:${file}`, { announce: true, rival });
+}
+
+// The yes that the human has written, to a go announced, by its number, or for a plan that they name. The model says what the
+// words mean; jorch checks who typed them, when, and what could be read then. A refusal leaves everything as it was.
+export async function yes(registry, actor, name, words, rival) {
+  if (!actor.session) refuse('no-session', 'a yes is given by the orchestrator, in whose window the human wrote it');
+  const { hasWords, typedSince } = await loadAdapters();
+  return registry.write(actor, 'gate-answer', (tx, event) => {
+    checkOrchestrator(tx, actor);
+    const numbered = /^G[1-9]\d*$/.test(name);
+    const announced = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND asks = 0 AND session = ?";
+    let gate = numbered && tx.get(announced, Number(name.slice(1)), actor.session);
+    if (numbered && !gate) refuse('unknown-gate', `${name} is not a go that this session has announced`);
+    if (numbered && gate.state !== 'asked') refuse('gate-over', `${name} is already ${gate.state}`);
+    if (!numbered && !hasWords(words, name)) refuse('not-named', `these words do not hold ${name}: quote those that do`);
+    const held = numbered ? mustHold(tx, gate) : [];
+    const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at);
+    if (!message) refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
+    const { text, at, shown: read } = message;
+    if (!read) refuse('not-shown', `typed before your text with ${listed(held)}, so without having read it: ask the question`);
+    screened(text, 'your message'); // kept whole, so read whole
+    const why = numbered && obstacle(tx, gate);
+    if (why) refuse(...why);
+    gate ||= byName(tx, actor, name, at, rival);
+    const sql = `UPDATE gate SET state = 'decided', decision = 'go', source = 'free', entry = ?, answer = ?, decided_at = ?,
+      question = ? WHERE id = ?`;
+    tx.run(sql, text, words, at, numbered ? gate.question : '', gate.id); // by name, none was read
+    Object.assign(event, { object: `G${gate.id}`, detail: { words } });
+    const next = conclude(tx, { ...gate, answer: words, decided_at: at }, 'go');
+    const [, ...level] = gate.question.split('\n'); // and the need
+    const given = gate.plan ? `plan ${planOf(tx, gate.plan).ref}` : 'this need';
+    return [`G${gate.id}: go given to ${given}.`, ...level, `Next: ${next}`].join('\n');
+  });
+}
+
+// A go answered and not judged yet, or announced, must not give afterwards what is taken back now: its gate lapses, for those
+// answered or announced up to `until`, the time of what takes it back. Returns how many there were.
 function drop(tx, column, value, why, until = Number.MAX_SAFE_INTEGER) {
-  const sql = `SELECT * FROM gate WHERE type = 'go' AND state = 'asked' AND tool_use IS NOT NULL AND decided_at <= ? AND ${column} = ?`;
+  const sql = `SELECT * FROM gate WHERE type = 'go' AND state = 'asked'
+    AND (tool_use IS NOT NULL AND decided_at <= ?1 OR asks = 0 AND asked_at <= ?1) AND ${column} = ?2`;
   return tx.all(sql, until, value).map((gate) => lapse(tx, gate, why)).length;
 }
 
@@ -311,7 +407,7 @@ export function withdrawGo(tx, plan, why = `the human has withdrawn the go of pl
   tx.run("UPDATE gate SET state = 'lapsed' WHERE type = 'acceptance' AND state = 'asked' AND plan = ?", id);
   const answers = "SELECT 'G' || id FROM gate WHERE type = 'acceptance' AND plan = ?"; // a yes ends with the go
   tx.run(`UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object IN (${answers})`, id);
-  const wait = 'nothing starts before a new go (jorch gate ask go <plan file>); only the human abandons its live run';
+  const wait = 'nothing starts before a new go (jorch gate ask go <plan file> --announce); only the human abandons its live run';
   const [run, object] = [liveRun(tx, id), `${name} in ${repo}`]; // two repositories may have a plan of this name
   // Landed or not: the call that was to say it may have been killed.
   const merged = "SELECT max(id), \"merge\" AS it FROM integration WHERE run = ? AND state IN ('prepared', 'integrated')";
@@ -400,9 +496,7 @@ export function judge(tx, found, said) {
   // Without a row nothing tells it, and the answer is counted as it is.
   const alone = !said || !noted && tx.get('SELECT count(*) AS n FROM gate WHERE tool_use = ?', gate.tool_use).n === questions;
   set("state = 'decided', decision = ?, tool_use = ?", decision, alone ? gate.tool_use : null);
-  // Of an acceptance, the run is told: its merge may have been refused until now, and its turn be over.
-  const reader = gate.type === 'acceptance' ? gate.session : 'S0';
-  notify(tx, reader, 'gate-decided', id, `${id} (${gate.type}, ${gate.session}): "${gate.answer}"`, apply(tx, gate, decision));
+  conclude(tx, gate, decision);
   if (source === 'user_temporary') return;
   const doubt = `${given} is counted, but nothing proves that you gave it (source: ${source ?? 'not read'})`;
   const taken = decision === 'ahead' ? `; jorch gate withdraw ${id} takes it back` : '';
@@ -457,22 +551,42 @@ export function answer(registry, actor, payload) {
   return outcomes;
 }
 
+// Takes back the go of a plan, and with it what the human wrote before for any plan of this name that has none, asked about or not.
+// The registry comes first: a search of the trunks that fails holds nothing back. Returns the refusal, if any.
+function withdrawPlan(tx, event, name) {
+  const plan = findPlan(tx, name, () => findPlan(tx, name, (unknown) => ({ unknown }), 'COLLATE NOCASE')); // or in other capitals
+  let [found, lost] = [[], ''];
+  const row = ({ path, id }) => tx.get('SELECT * FROM plan WHERE repo = ? AND name = ?', path, id) ?? { repo: path, name: id };
+  try {
+    found = plansNamed(tx, plan.path && name.endsWith(plan.path) ? refOf(tx, plan) : name).map(row);
+  } catch (error) {
+    lost = `: ${error.message}`;
+  }
+  const withdrawn = plan.id && withdrawGo(tx, plan);
+  const free = [plan, ...found.filter((one) => one.repo !== plan.repo || one.name !== plan.name)]
+    .filter((one) => one.name && (one.state ?? 'no go') === 'no go');
+  for (const one of free) {
+    const what = `the human has withdrawn the go of plan ${refOf(tx, one)}, not given yet`;
+    drop(tx, 'plan', one.id ?? null, what);
+    notify(tx, 'S0', 'go-withdrawn', `${one.name} in ${one.repo}`, what, 'give it no go on what they wrote before');
+  }
+  if (withdrawn) return void (event.object = refOf(tx, plan));
+  if (lost || !free.length) lost = `. ${free.length ? 'No other plan of this name was looked for' : 'Nothing is recorded'}${lost}`;
+  if (!plan.id) return { refused: ['unknown-plan', `no go was ever asked for ${name}${plan.unknown}${lost}`] };
+  return { refused: ['no-go', `plan ${refOf(tx, plan)} has no go: it is ${plan.state}${lost}`] };
+}
+
 // The act of the human outside any gate: takes back the go of a plan, by its name, or by the number of its gate the go of a need
 // or the yes given ahead to close, whose question may still be open. `as`, `plan` or `gate`: which of the two, for a plan
 // that is named like the number of a gate.
 export function withdraw(registry, actor, name, as) {
-  return registry.write(actor, 'withdraw', (tx, event) => {
+  const done = registry.write(actor, 'withdraw', (tx, event) => {
     const isGate = /^G[1-9]\d*$/.test(name) && as !== 'plan';
     if (isGate && !as && tx.get('SELECT 1 FROM plan WHERE ?1 IN (name, path)', name)) {
       const act = `jorch gate withdraw ${name}`;
       refuse('ambiguous-name', `${name} is a plan too: ${act} --plan for the go of that plan, ${act} --gate for the question`);
     }
-    if (!isGate) {
-      const plan = findPlan(tx, name);
-      if (!withdrawGo(tx, plan)) refuse('no-go', `plan ${refOf(tx, plan)} has no go: it is ${plan.state}`);
-      event.object = refOf(tx, plan);
-      return undefined;
-    }
+    if (!isGate) return withdrawPlan(tx, event, name);
     const sql = "SELECT * FROM gate WHERE id = ? AND (type = 'go' AND plan IS NULL OR type = 'closure' AND target = 'S0')";
     const gate = tx.get(sql, Number(name.slice(1))) ?? refuse('unknown-gate', `${name} is not the go of a need: jorch gate list`);
     const { id: last } = gate.type === 'closure' ? lastAhead(tx) : gate;
@@ -488,4 +602,6 @@ export function withdraw(registry, actor, name, as) {
     const running = started.map(({ address }) => `. ${address} runs on it and is not stopped: jorch abandon ${address}`);
     return `${name} is withdrawn${running.join('')}`;
   });
+  if (done?.refused) refuse(...done.refused); // once what it records is written
+  return done;
 }

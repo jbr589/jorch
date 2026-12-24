@@ -18,7 +18,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session; both keep the name of the first one |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on, whatever its repository: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed. `target` is a plan by its name alone, whose repository is `repo`: the one of its plan, for the go of a need the one where its session will work, else the one of the session that asks. `tier` and `effort` are the level that the human chose at this go, for a plan or for the session of a need; empty, each is the one of the plan, or none is asked. For a plan, the last go given on its revision counts |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on, whatever its repository: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed. `target` is a plan by its name alone, whose repository is `repo`: the one of its plan, for the go of a need the one where its session will work, else the one of the session that asks. `tier` and `effort` are the level that the human chose at this go, for a plan or for the session of a need; empty, each is the one of the plan, or none is asked. For a plan, the last go given on its revision counts. `asks` counts the times that its question was shown: 0 on a `go` announced, or given without any question. A `go` given in writing has `source` `free`, `entry` the whole message of the human, `answer` the words quoted, `decided_at` the time of the message and no `tool_use`; named by the human without an announcement, its `question` is empty |
 | `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
@@ -76,7 +76,7 @@ refused.
 | `PermissionRequest` | the agent shows the human a permission or a question |
 | `PostToolUse` | the question tool has been used |
 | `gate-ask` | a gate is asked, or asked again |
-| `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it |
+| `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it. Also a go given in writing by `jorch gate yes`, whose `detail.words` are the words quoted |
 | `decide` | a session records a decision that the human wrote freely |
 | `task-start` | a try of the task begins |
 | `task-check` | a check is asked on a commit |
@@ -230,6 +230,7 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
+| `announced` | the gos announced and still open, which wait for nobody: `{ gate, plan, session }`, the number of the gate, the name of the plan, `null` for a need, and who announced it |
 | `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason |
 
 The sessions are in the order of their addresses, the relieved ones last. A relieved session also has `relievedBy`, the session that

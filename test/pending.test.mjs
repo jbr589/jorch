@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { seen } from '../src/hold.mjs';
+import { observedState } from '../src/launch.mjs';
 import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
 import { identity, isAlive, take as reserve } from '../src/hold.mjs';
 import { due, evaluate, take } from '../src/pending.mjs';
@@ -687,4 +689,16 @@ test('a prerequisite done, its run still open, names the dependent plan, whose g
   made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S2'");
   made.look(at + D);
   assert.deepEqual(told(), [], 'closed, its run names it no second time');
+});
+
+test('a go announced holds nothing back: no reminder at the end of a turn, no wait for the human, no notice later', async (t) => {
+  const made = setUp(t);
+  const asked = Date.now();
+  made.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, asks, asked_at)
+    VALUES ('S1', 'go', 1, 'r', 'p', 'q', '[]', 0, ?)`, asked);
+  await made.hook('S1', 'Stop', { background_tasks: [] });
+  made.look(asked + S);
+  const items = "SELECT 1 FROM notice WHERE kind IN ('gate-unanswered', 'gate-waiting')";
+  assert.deepEqual(made.registry.all(items), []);
+  assert.equal(observedState(made.registry, seen(made.one("SELECT * FROM session WHERE address = 'S1'"))), null);
 });

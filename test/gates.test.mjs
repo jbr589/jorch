@@ -1,12 +1,12 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
-import { aheadOf, ask, pendingArbitration, withdraw, withdrawGo } from '../src/gates.mjs';
+import { aheadOf, answer as receive, ask, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
@@ -1591,4 +1591,605 @@ test('an effort set by a variable in the settings of the trunk or of the human i
   const need = ['--type', 'talk', '--need', 'Talk.'];
   assert.equal(await asked(...need), 'Talk.');
   assert.match(await asked(...need, '--effort', 'high'), new RegExp(`^The session: usual model, effort high\\.\n${name}, in .*"medium"\\.\nTalk\\.$`));
+});
+
+// ---- A go in writing ----
+
+// The times that git has written for the moves of the trunk, an hour earlier: what is typed now comes well after them.
+const logOf = (repo) => join(repo, '.git/logs/refs/heads/dev');
+const backdate = (repo) =>
+  writeFileSync(logOf(repo), readFileSync(logOf(repo), 'utf8').replace(/> (\d+) /g, (_, seconds) => `> ${seconds - 3600} `));
+
+// The window of S1, its conversation written as the harness does: the texts of the session and the messages of the human.
+function talking(made, files) {
+  if (files) made.commit(files);
+  backdate(made.repo);
+  const path = join(made.root, 'S1.jsonl');
+  writeFileSync(path, '');
+  made.fixture("INSERT INTO transcript VALUES ('S1', 'window', ?)", path);
+  let clock = 0;
+  const row = (fields) => {
+    clock = Math.max(clock + 1, Date.now());
+    appendFileSync(path, `${JSON.stringify({ timestamp: new Date(clock).toISOString(), ...fields })}\n`);
+    return clock;
+  };
+  const type = (content, rest) => row({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content }, ...rest });
+  return {
+    ...made,
+    type,
+    say: (text) => row({ type: 'assistant', message: { content: [{ type: 'text', text }] } }),
+    announce: (file = 'p.md', more) => ask(made.registry, MAIN, 'go', file, { announce: true, ...more }),
+    yes: (name, words, actor = MAIN) => yes(made.registry, actor, name, words),
+    // The words are typed, then quoted for this name.
+    async go(name, words = `go for ${name}`) {
+      await pause(5); // after what was just done, whose time is that of the clock
+      type(words);
+      return yes(made.registry, MAIN, name, words);
+    },
+    gates: () => made.registry.all('SELECT id, state, asks, decision FROM gate ORDER BY id')
+      .map((gate) => Object.values(gate).join(' ')),
+    // What a refusal must leave as it was.
+    rows: () => ['gate', 'plan', 'notice'].map((table) => made.registry.all(`SELECT * FROM ${table} ORDER BY id`)),
+  };
+}
+const written = (t, files) => talking(setUp(t), files);
+const TWO_PLANS = { 'q.md': plan('Say more.', 'more') };
+const LEVEL = `\n${ROLE}`;
+
+test('announced plans are a text to say, and one "yes to both" gives their gos, without any question', async (t) => {
+  const made = written(t, TWO_PLANS);
+  const { announce, say, type, gate, gates, notices, registry, revision } = made;
+  assert.equal(announce(), `G1 is announced: no question shows, and nothing starts by itself.
+Give the go to plan hello (p.md, revision ${revision().slice(0, 12)})?${LEVEL}
+Say it to the human as text, which holds "G1", "hello". Once they say yes:
+jorch gate yes G1 --words "<their exact words>"`);
+  announce('q.md');
+  assert.deepEqual(gates(), ['1 asked 0 ', '2 asked 0 ']);
+  say('Ready: G1 hello and G2 more. "Yes" starts both.');
+  const at = type('Yes to both');
+  assert.equal(await made.yes('G1', 'Yes to both'), `G1: go given to plan hello.${LEVEL}\nNext: run jorch launch hello`);
+  assert.match(await made.yes('G2', 'Yes to both'), /^G2: go given to plan more\.\n/);
+  assert.partialDeepStrictEqual(gate(), { state: 'decided', decision: 'go', source: 'free', asks: 0, tool_use: null,
+    answer: 'Yes to both', entry: 'Yes to both', decided_at: at });
+  assert.deepEqual(registry.all('SELECT state FROM plan').map(({ state }) => state), ['queued', 'queued']);
+  const told = notices().map(({ recipient, kind, object, text }) => [recipient, kind, object, text.split('\n').join(' ')]);
+  assert.deepEqual(told[0], ['S0', 'gate-decided', 'G1', 'G1 (go, S1): "Yes to both" Next: run jorch launch hello']);
+  assert.equal(told.length, 2);
+  const event = registry.get("SELECT object, detail FROM event WHERE act = 'gate-answer' ORDER BY rowid DESC");
+  assert.deepEqual([event.object, JSON.parse(event.detail)], ['G2', { words: 'Yes to both' }]);
+  await assert.rejects(made.yes('G1', 'Yes to both'), says('gate-over',
+    'G1 is already decided'));
+});
+
+test('the commands of an announcement and of a yes, and their usage', async (t) => {
+  const made = written(t);
+  const env = { ...APPROVED, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const gate = (...args) => made.jorch(['gate', ...args], { env });
+  assert.match((await gate('ask', 'go', 'p.md', '--announce')).stdout, /^G1 is announced: /);
+  made.say('G1 hello');
+  made.type('yes');
+  assert.match((await gate('yes', 'G1', '--words', ' yes ')).stdout, /^G1: go given to plan hello\.\n/);
+  assert.match((await gate('ask', 'go', '--type', 'talk', '--need', 'x', '--announce')).stdout, /holds "G2", "x"\./);
+  assert.match((await made.jorch(['gate', 'yes', 'G1', '--words', 'yes'])).stderr, /^refused: no-session: /);
+  for (const args of [['yes', 'G1'], ['yes', '--words', 'yes'], ['yes', 'G1', '--words', ' '], ['yes', 'G1', 'G2', '--words', 'y'],
+    ['yes', 'G1', '--words', 'y', '--tier', 'deep'], ['ask', 'closure', '--announce'], ['ask', 'arbitration', '--announce']]) {
+    assert.equal((await gate(...args)).code, 2, args.join(' '));
+  }
+});
+
+test('a yes is refused unless the human typed it, after a text that gave the number, the plan and the level asked', async (t) => {
+  const made = written(t, TWO_PLANS);
+  const { announce, say, type, rows } = made;
+  announce('p.md', { tier: 'deep' });
+  const no = async (code, words = 'yes', name = 'G1') => {
+    const before = rows();
+    await assert.rejects(made.yes(name, words), refused(code));
+    assert.deepEqual(rows(), before);
+  };
+  await no('not-said');
+  type('yes', { origin: { kind: 'task-notification' } });
+  await no('not-said');
+  type('yes');
+  say('G1 hello, deep');
+  await no('not-shown'); // typed before the text
+  await no('not-said', 'yes please');
+});
+
+test('the text of the announcement holds the level asked, or the yes is refused', async (t) => {
+  const made = written(t);
+  const { announce, say, type } = made;
+  announce('p.md', { tier: 'deep', effort: 'high' });
+  say('G1 hello, deep. "Yes" starts it.');
+  type('yes');
+  await assert.rejects(made.yes('G1', 'yes'), says('not-shown', 'typed before your text with "G1", "hello", \
+"deep", "high", so without having read it: ask the question'));
+  say('G1 hello, deep, effort high.');
+  type('yes');
+  assert.match(await made.yes('G1', 'yes'), /tier deep \(.*\), effort high, instead of /);
+});
+
+test('only an announced go of this session is given by its number, and only once', async (t) => {
+  const made = written(t);
+  const { announce, say, type, fixture, registry, repo } = made;
+  ask(registry, MAIN, 'go', 'p.md'); // G1, a question
+  need(registry, MAIN); // G2
+  say('G1 G2 G9 hello Tidy the docs.');
+  type('yes');
+  await assert.rejects(made.yes('G1', 'yes'), refused('unknown-gate'));
+  await assert.rejects(made.yes('G9', 'yes'), says('unknown-gate', 'G9 is not a go that this session has announced'));
+  announce(); // G3
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S9', 'X', ?, 'run', 'active', 1)", repo);
+  fixture("UPDATE gate SET session = 'S9' WHERE id = 3");
+  await assert.rejects(made.yes('G3', 'yes'), refused('unknown-gate'));
+  await assert.rejects(made.yes('G3', 'yes', as('S9')), refused('not-orchestrator'));
+});
+
+test('a message that holds a secret gives nothing', async (t) => {
+  const made = written(t);
+  made.announce();
+  made.say('G1 hello');
+  made.type(`yes\nghp_${'a'.repeat(36)}`);
+  await assert.rejects(made.yes('G1', 'yes'), refused('secret'));
+  await assert.rejects(made.yes('hello', 'yes'), refused('not-named'));
+  made.type(`go for hello\nghp_${'a'.repeat(36)}`);
+  await assert.rejects(made.yes('hello', 'go for hello'), refused('secret'));
+  assert.deepEqual(made.gates(), ['1 asked 0 ']);
+});
+
+test('an announcement and a question never share a number, nor two levels; said again unchanged, it is the same', async (t) => {
+  const made = written(t);
+  const { announce, gates, gate, registry, commit, fixture } = made;
+  const question = () => ask(registry, MAIN, 'go', 'p.md').questions[0].header;
+  const header = (more) => announce('p.md', more).split(' ')[0];
+  assert.deepEqual([header(), header()], ['G1', 'G1']);
+  assert.equal(gate(1).asks, 0, 'announced again, it is still not a question');
+  assert.deepEqual([question(), header(), header({ tier: 'deep' }), header({ tier: 'deep' }), header({ effort: 'high' })],
+    ['G2', 'G3', 'G4', 'G4', 'G5']);
+  assert.deepEqual(gates().map((row) => row.split(' ')[1]), ['lapsed', 'lapsed', 'lapsed', 'lapsed', 'asked']);
+  assert.equal(made.notices().length, 0, 'lapsed without a notice');
+  commit({ 'p.md': plan('Say goodbye.') });
+  assert.equal(header({ effort: 'high' }), 'G6');
+  // A question answered and not judged yet keeps its gate.
+  const asked = ask(registry, MAIN, 'go', 'p.md');
+  receive(registry, MAIN, reply(asked, 0));
+  assert.throws(() => announce(), refused('answered'));
+  assert.equal(gate(7).state, 'asked');
+});
+
+test('a plan that has changed since its announcement is refused, and the other one of the same yes is given', async (t) => {
+  const made = written(t, TWO_PLANS);
+  made.announce();
+  made.announce('q.md');
+  made.say('G1 hello, G2 more');
+  made.type('yes to both');
+  made.commit({ 'p.md': plan('Say goodbye.') });
+  await assert.rejects(made.yes('G1', 'yes to both'), refused('revision-changed'));
+  assert.match(await made.yes('G2', 'yes to both'), /^G2: go given to plan more\./);
+  assert.deepEqual(made.gates(), ['1 asked 0 ', '2 decided 0 go']);
+});
+
+test('two plans of one name are announced under two numbers, each said by its full name; a need, word for word', async (t) => {
+  const two = several(t);
+  const made = talking(two);
+  made.announce('repo:p.md');
+  made.announce('web:p.md');
+  made.say('G1 hello and G2 hello');
+  made.type('yes');
+  await assert.rejects(made.yes('G1', 'yes'), refused('not-shown'));
+  made.say('G1 repo:hello and G2 web:hello');
+  made.type('yes to both');
+  await made.yes('G1', 'yes to both');
+  await made.yes('G2', 'yes to both');
+  assert.deepEqual(two.states(), { repo: 'queued', web: 'queued' });
+  const asked = { need: 'Tidy the docs.', kind: 'talk', announce: true, effort: 'high', repo: 'web' };
+  const need3 = () => ask(made.registry, MAIN, 'go', undefined, asked);
+  assert.match(need3(), /^G3 is announced: .*\n.* a talk in web for this need\?/);
+  assert.match(need3(), /^G3 /);
+  made.say('G3, a talk with effort high: tidy the guide.');
+  made.type('yes');
+  await assert.rejects(made.yes('G3', 'yes'), says('not-shown', 'typed before your text with "G3", \
+"Tidy the docs.", "high", so without having read it: ask the question'));
+  made.say('G3, a talk with effort high:\nTidy the\ndocs.');
+  made.type('yes');
+  assert.match(await made.yes('G3', 'yes'),
+    /^G3: go given to this need\.\nThe session: .*effort high\.\nTidy the docs\.\nNext: run jorch launch --gate 3$/);
+});
+
+test('a withdrawal, a plan done and a new orchestrator leave an announcement nothing to give; a ceiling leaves it', async (t) => {
+  const made = written(t, TWO_PLANS);
+  const { announce, say, type, registry, gates, gate, fixture } = made;
+  const over = async (id) => assert.rejects(made.yes(`G${id}`, 'yes'), refused('gate-over'));
+  announce();
+  registry.write(HUMAN, 'observed', (tx) => void withdrawGo(tx, { ...tx.get('SELECT * FROM plan') }, 'the ceiling', 0));
+  assert.equal(gate(1).state, 'asked', 'a ceiling of attempts takes nothing back');
+  say('G1 hello');
+  type('yes');
+  withdraw(registry, HUMAN, 'hello');
+  await over(1);
+  assert.match(made.notices(" WHERE kind = 'gate-lapsed'")[0].text, /G1 \(go\) has lapsed: the human has withdrawn/);
+  ask(registry, MAIN, 'go', undefined, { need: 'Tidy.', kind: 'talk', announce: true });
+  withdraw(registry, HUMAN, 'G2');
+  await over(2);
+  announce('q.md');
+  fixture("UPDATE plan SET state = 'done' WHERE name = 'more'");
+  await over(3);
+  announce();
+  fixture("UPDATE lease SET state = 'relieved'");
+  await assert.rejects(made.yes('G4', 'yes'), refused('not-orchestrator'));
+  relieve(made);
+  await assert.rejects(made.yes('G4', 'yes', MAIN2), refused('unknown-gate'), 'announced by the one before');
+});
+
+test('a yes under an instruction that blocks launches gives the go, and says what holds it', async (t) => {
+  const made = written(t);
+  made.announce();
+  made.say('G1 hello');
+  made.type('A summary of what was said.', { isCompactSummary: true }); // a compaction takes nothing from the file
+  made.type('yes');
+  made.fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session, state, at)
+    VALUES ('nothing starts', 'all', '[]', 'launch', 1, 'S1', 'active', 1)`);
+  const held = /\nNext: nothing to launch yet: instruction I1 .*"nothing starts".*acknowledge this notice$/;
+  assert.match(await made.yes('G1', 'yes'), held);
+  assert.equal(made.plan().state, 'queued');
+});
+
+// ---- A go by name ----
+
+test('a plan that the human names has its go, never announced: a row without a question, at the level of the plan', async (t) => {
+  const made = written(t, TWO_PLANS);
+  const { gate, gates, plan: row, registry, revision, type, announce } = made;
+  announce(); // G1, which lapses
+  const words = 'I give you the go for Hello and more.';
+  const at = type(words);
+  assert.equal(await made.yes('hello', words), `G2: go given to plan hello.${LEVEL}\nNext: run jorch launch hello`);
+  assert.match(await made.yes('more', words), /^G3: go given to plan more\.\nWrites the work: implement, /);
+  assert.deepEqual(gates(), ['1 lapsed 0 ', '2 decided 0 go', '3 decided 0 go']);
+  assert.partialDeepStrictEqual(gate(2), { question: '', source: 'free', entry: words, answer: words,
+    decided_at: at, tool_use: null, revision: revision(), target: 'hello', session: 'S1' });
+  assert.equal(row().state, 'queued');
+  const list = (await made.jorch(['gate', 'list'])).stdout;
+  assert.match(list, /^G2 go decided, source free, S1, about "hello" at .*\n {2}answer: "I give you/m);
+  // The same message gives no second go of one plan; a later one does.
+  await assert.rejects(made.yes('hello', words), refused('gate-over'));
+  assert.match(await made.go('hello'), /^G4: go given/);
+});
+
+test('with two repositories, the name says which one, or the orchestrator asks', async (t) => {
+  const two = several(t);
+  backdate(two.web.repo);
+  const made = talking(two);
+  made.type('go for hello, then web:hello');
+  await assert.rejects(made.yes('hello', 'go for hello'), says('ambiguous-plan',
+    'hello is the id of several plans: repo:p.md, web:p.md'));
+  assert.match(await made.yes('web:hello', 'web:hello'), /^G1: go given to plan web:hello\./);
+  assert.deepEqual(two.states(), { web: 'queued' });
+  // One that cannot be read may have the name too.
+  two.web.git('branch', '-m', 'dev', 'gone');
+  await assert.rejects(made.go('hello'), refused('no-trunk'));
+  assert.match(await made.go('repo:hello'), /^G2: go given to plan repo:hello\./);
+});
+
+test('a go by name is refused, and leaves nothing, unless the words hold the name of one plan', async (t) => {
+  const quoted = `An example:\n\n\`\`\`\n${plan('Say hello.', 'quoted')}\`\`\`\n`;
+  const draft = plan().replace('status: ready', 'status: draft').replace('id: hello', 'id: twice');
+  const made = written(t, { 'docs/format.md': quoted, 'a.md': draft, 'b.md': plan('Again.', 'twice') });
+  made.type('go for hello-2, quoted, twice and nothing');
+  const before = made.rows();
+  const no = async (name, code, words = 'go for hello-2, quoted, twice and nothing') => {
+    await assert.rejects(made.yes(name, words), refused(code), name);
+    assert.deepEqual(made.rows(), before);
+  };
+  await no('hello', 'not-named'); // inside another name
+  await no('more', 'not-named');
+  await no('quoted', 'no-plan');
+  await no('nothing', 'no-plan');
+  await no('.*', 'not-named');
+  await no('twice', 'ambiguous-plan');
+  await no('hello-2', 'no-plan');
+  await assert.rejects(made.yes('hello', 'go hello'), refused('not-said'));
+  assert.deepEqual(made.rows(), before);
+});
+
+test('a go by name needs the version that the trunk had when it was typed, by a log that goes that far', async (t) => {
+  const made = written(t);
+  const { commit, type, repo, gates } = made;
+  const no = (words, name = 'hello') => assert.rejects(made.yes(name, words), refused('revision-changed'));
+  type('go for hello and new');
+  commit({ 'p.md': plan('Say goodbye.'), 'n.md': plan('New.', 'new') });
+  await no('go for hello and new');
+  await no('go for hello and new', 'new'); // not on the trunk yet
+  // A log that begins after the message, its first entry having the file already; then none at all.
+  commit({ 'other.md': 'x' });
+  await pause(1100);
+  made.type('go now for hello');
+  commit({ 'other.md': 'y' });
+  const last = readFileSync(logOf(repo), 'utf8').trim().split('\n').at(-1);
+  writeFileSync(logOf(repo), `${last.replace(/> \d+ /, `> ${Math.floor(Date.now() / 1000) + 60} `)}\n`);
+  await no('go now for hello');
+  rmSync(logOf(repo));
+  await no('go now for hello');
+  assert.deepEqual(gates(), []);
+});
+
+test('a go by name is refused after a later answer, question, withdrawal or lapse; a new message counts', async (t) => {
+  const made = written(t);
+  const { registry, type, fixture, commit, gates } = made;
+  let count = 0;
+  const later = async (act) => {
+    const words = `go for hello, message ${++count}`;
+    await pause(5);
+    type(words);
+    await pause(5);
+    await act();
+    fixture('UPDATE notice SET since = NULL'); // as while a turn runs: its delays start at its end
+    const before = made.rows();
+    await assert.rejects(made.yes('hello', words), refused('not-last'), `${count}`);
+    assert.deepEqual(made.rows(), before);
+  };
+  const asked = () => ask(registry, MAIN, 'go', 'p.md');
+  await later(() => asked()); // a question
+  assert.match(await made.go('hello'), /: go given to plan hello\./);
+  await later(() => answer(registry, MAIN, reply(asked(), 1))); // "Not now"
+  await made.go('hello');
+  await later(() => withdraw(registry, HUMAN, 'hello'));
+  await later(() => assert.throws(() => withdraw(registry, HUMAN, 'hello'), refused('no-go'))); // nothing to withdraw
+  await later(() => {
+    const question = asked();
+    commit({ 'p.md': plan('Say hi.') });
+    assert.throws(() => answer(registry, MAIN, reply(question, 0)), refused('revision-changed'));
+    fixture("UPDATE gate SET asked_at = 1 WHERE state = 'lapsed'"); // only its lapse is told since
+    commit({ 'p.md': plan() });
+    backdate(made.repo);
+  });
+  await made.go('hello');
+  assert.equal(gates().at(-1).split(' ')[1], 'decided');
+});
+
+test('an answer given after the message is the last word, and one message gives one go', async (t) => {
+  const made = written(t);
+  const { registry, fixture, type } = made;
+  const question = ask(registry, MAIN, 'go', 'p.md');
+  await pause(5);
+  type('go for hello');
+  await pause(5);
+  answer(registry, MAIN, reply(question, 1)); // "Not now", to a question older than the message
+  await assert.rejects(made.yes('hello', 'go for hello'), refused('not-last'));
+  await made.go('hello', 'once more, hello');
+  fixture("UPDATE plan SET state = 'no go'"); // a go that is over, and that no notice tells
+  await assert.rejects(made.yes('hello', 'once more, hello'), refused('not-last'));
+});
+
+test('a question of this go asked twice, or answered with free words, holds back every message while it is open', async (t) => {
+  for (const what of ['twice', 'note']) {
+    const made = written(t);
+    const { registry, fixture, gates } = made;
+    const question = ask(registry, MAIN, 'go', 'p.md');
+    if (what === 'twice') ask(registry, MAIN, 'go', 'p.md');
+    else answer(registry, MAIN, reply(question, 'not before tomorrow'));
+    fixture('UPDATE gate SET asked_at = 1');
+    await assert.rejects(made.go('hello'), refused('not-last'), what);
+    fixture('UPDATE gate SET asks = 1, note = NULL');
+    // Answered before the message and not judged yet: that answer is read first.
+    const again = ask(registry, MAIN, 'go', 'p.md');
+    receive(registry, MAIN, reply(again, 0));
+    fixture('UPDATE gate SET decided_at = 1, asked_at = 1, asks = 1');
+    await assert.rejects(made.go('hello'), refused('answered'), what);
+    fixture('UPDATE gate SET answer = NULL, tool_use = NULL, decided_at = NULL');
+    await made.go('hello'); // asked once, long ago: the message is the last word, and the question lapses
+    assert.deepEqual(gates(), ['1 lapsed 1 ', '2 decided 0 go']);
+  }
+});
+
+test('a go by name is refused when a go of the plan, open or in force, has a level of its own', async (t) => {
+  const made = written(t);
+  const { registry, announce } = made;
+  announce('p.md', { tier: 'deep' });
+  await assert.rejects(made.go('hello'), refused('not-last'));
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md', { effort: 'high' }), 0));
+  await pause(5);
+  await assert.rejects(made.go('hello'), says('not-last', 'this go was asked, answered or withdrawn since that message, or has \
+a level of its own: ask the question'));
+  withdraw(registry, HUMAN, 'hello');
+  await pause(5);
+  assert.match(await made.go('hello'), /: go given to plan hello\./);
+  made.fixture("UPDATE plan SET state = 'done'");
+  await assert.rejects(made.go('hello'), refused('plan-over'));
+});
+
+test('a go taken back before it was given is recorded, though there is nothing to withdraw', async (t) => {
+  const made = written(t, { 'a.md': plan('A.', 'twice'), 'b.md': plan('B.', 'twice') });
+  const { registry, notices, repo } = made;
+  const words = 'go for hello and twice';
+  made.type(words);
+  await pause(5);
+  assert.throws(() => withdraw(registry, HUMAN, 'hello'), says('unknown-plan', 'no go was ever asked for hello'));
+  assert.partialDeepStrictEqual(notices(), [{ recipient: 'S0', kind: 'go-withdrawn', object: `hello in ${repo}` }]);
+  assert.match(notices()[0].text, /withdrawn the go of plan hello, not given yet\nNext: give it no go on what they wrote/);
+  await assert.rejects(made.yes('hello', words), refused('not-last'));
+  assert.throws(() => withdraw(registry, HUMAN, 'Twice'), says('unknown-plan', 'no go was ever asked for Twice'));
+  assert.deepEqual(notices().map(({ object }) => object), [`hello in ${repo}`, `twice in ${repo}`, `twice in ${repo}`]);
+  assert.throws(() => withdraw(registry, HUMAN, 'fig'), says('unknown-plan', 'no go was ever asked for fig. Nothing is recorded'));
+  assert.equal(notices().length, 3);
+});
+
+test('a name alone takes back the go that was given, and what was written for a plan of this name elsewhere', async (t) => {
+  for (const given of [true, false]) {
+    const two = several(t);
+    backdate(two.web.repo);
+    const made = talking(two);
+    if (given) await made.go('repo:hello');
+    else made.asked('repo:p.md');
+    made.type('Je donne le go pour web:hello.');
+    await pause(5);
+    if (given) withdraw(made.registry, HUMAN, 'hello');
+    else assert.throws(() => withdraw(made.registry, HUMAN, 'hello'), refused('no-go'));
+    assert.deepEqual(two.states(), { repo: 'no go' });
+    await assert.rejects(made.yes('web:hello', 'web:hello'), refused('not-last'), `${given}`);
+  }
+});
+
+test('a withdrawal takes back the go of the very name that is typed, whatever the trunks hold since', async (t) => {
+  const made = written(t, { 'q.md': plan('Say more.', 'hello2') });
+  const { registry, commit, plan: row } = made;
+  await made.go('hello');
+  // Its id has other capitals now, another file has the same one, and the search finds both.
+  commit({ 'p.md': plan('Say hello.', 'Hello'), 'archive/p.md': plan('Say hello.', 'hello') });
+  assert.equal(row().state, 'queued');
+  withdraw(registry, HUMAN, 'hello');
+  assert.equal(row().state, 'no go');
+  // Two plans whose names differ by a capital: the go of one is taken back, and the yes to the announcement of the other with it.
+  const near = written(t);
+  await near.go('hello');
+  near.commit({ 'a.md': plan('Say hello again.', 'Hello') });
+  const [id] = near.announce('a.md').split(' ');
+  near.say(`${id} Hello`);
+  await pause(5);
+  near.type('yes');
+  await pause(5);
+  withdraw(near.registry, HUMAN, 'hello');
+  assert.deepEqual(near.gates(), ['1 decided 0 go', '2 lapsed 0 ']);
+  assert.deepEqual(near.registry.all('SELECT state FROM plan').map(({ state }) => state), ['no go', 'no go']);
+  // A third way to write it is neither of the two.
+  answer(near.registry, MAIN, reply(ask(near.registry, MAIN, 'go', 'a.md'), 0));
+  const rows = near.rows();
+  assert.throws(() => withdraw(near.registry, HUMAN, 'HELLO'), refused('ambiguous-plan'));
+  assert.deepEqual(near.rows(), rows);
+  // Gone from the trunk, while another repository has the name.
+  const two = several(t);
+  backdate(two.web.repo);
+  const other = talking(two);
+  await other.go('repo:hello');
+  two.git('checkout', '-q', 'dev');
+  two.git('rm', '-q', 'p.md');
+  two.git('commit', '-qm', 'gone');
+  two.git('checkout', '-q', 'main');
+  other.type('go for hello');
+  await pause(5);
+  withdraw(other.registry, HUMAN, 'hello');
+  assert.deepEqual(two.states(), { repo: 'no go' });
+  await assert.rejects(other.yes('hello', 'go for hello'), refused('not-last'));
+});
+
+test('a plan that jorch knows is taken back by its path, in other capitals, and when a trunk cannot be read', async (t) => {
+  const made = written(t);
+  const { registry, announce, plan: row } = made;
+  const refusedYes = async (name = 'hello', words = 'go for hello') => {
+    await assert.rejects(made.yes(name, words), refused('not-last'));
+  };
+  const before = async (words = 'go for hello') => {
+    await pause(5);
+    made.type(words);
+    await pause(5);
+  };
+  await made.go('hello');
+  withdraw(registry, HUMAN, 'Hello');
+  assert.equal(row().state, 'no go');
+  await before();
+  assert.throws(() => withdraw(registry, HUMAN, 'p.md'), says('no-go', 'plan hello has no go: it is no go'));
+  await refusedYes();
+  const [id] = announce().split(' ');
+  made.say(`${id} hello`);
+  await before('yes');
+  withdraw(registry, HUMAN, 'Hello');
+  await assert.rejects(made.yes(id, 'yes'), refused('gate-over'));
+  const two = several(t);
+  const other = talking(two);
+  other.asked('repo:p.md');
+  other.type('go for repo:hello');
+  await pause(5);
+  two.web.git('branch', '-m', 'dev', 'gone');
+  assert.throws(() => withdraw(other.registry, HUMAN, 'HELLO'), refused('no-go')); // known, though no trunk was read
+  assert.throws(() => withdraw(other.registry, HUMAN, 'hello'), (error) => error.code === 'no-go'
+    && /: it is no go\. No other plan of this name was looked for: there is no branch dev in /.test(error.message));
+  await assert.rejects(other.yes('repo:hello', 'go for repo:hello'), refused('not-last'));
+});
+
+test('a question asked twice or with free words still counts once an announcement has lapsed it, for this version', async (t) => {
+  for (const what of ['twice', 'note']) {
+    const made = written(t);
+    const { registry, fixture, commit, announce } = made;
+    const question = ask(registry, MAIN, 'go', 'p.md');
+    if (what === 'twice') ask(registry, MAIN, 'go', 'p.md');
+    else answer(registry, MAIN, reply(question, 'pas avant demain'));
+    fixture('UPDATE gate SET asked_at = 1');
+    announce();
+    await assert.rejects(made.go('hello'), refused('not-last'), what);
+    commit({ 'p.md': plan('Say goodbye.') });
+    backdate(made.repo);
+    assert.match(await made.go('hello'), /: go given to plan hello\./, what);
+  }
+});
+
+test('once a go was decided after it, a question asked twice holds back no new message', async (t) => {
+  const made = written(t);
+  ask(made.registry, MAIN, 'go', 'p.md');
+  ask(made.registry, MAIN, 'go', 'p.md');
+  made.announce();
+  made.say('G2 hello');
+  await pause(5);
+  made.type('yes');
+  await made.yes('G2', 'yes');
+  await pause(5);
+  withdraw(made.registry, HUMAN, 'hello');
+  assert.match(await made.go('hello'), /^G3: go given to plan hello\./);
+});
+
+test('a name in other capitals gives the go, also where git colours what it finds', async (t) => {
+  const made = written(t, { 'q.md': plan('Say more.', 'schema-6') });
+  made.git('config', 'color.ui', 'always');
+  assert.match(await made.go('Schema-6', 'Je te donne le go pour Schema-6.'), /^G1: go given to plan schema-6\./);
+  assert.equal(made.plan().state, 'queued');
+  assert.equal(withdraw(made.registry, HUMAN, 'schema-6'), undefined);
+  assert.equal(made.plan().state, 'no go');
+});
+
+test('the curly quotes and unbreakable characters of a tablet are found by the plain ones, and the reverse', async (t) => {
+  const made = written(t, { 'q.md': plan('Say more.', 'schema-6') });
+  const typed = 'C’est d’accord, go pour « schema‑6 » et “cache”';
+  const plain = 'C\'est d\'accord, go pour " schema-6 " et "cache"';
+  made.type(typed);
+  assert.match(await made.yes('schema-6', plain), /^G1: go given/);
+  assert.equal(made.gate().entry, typed);
+  await pause(5);
+  made.type(plain);
+  assert.match(await made.yes('schema-6', typed), /^G2: go given/);
+});
+
+test('the same yes by name run twice says that the go is given, as long as it is in force', async (t) => {
+  const made = written(t);
+  const words = 'OK pour `hello`';
+  await made.go('hello', words);
+  await assert.rejects(made.yes('hello', words), says('gate-over',
+    'G1 is already decided: the go is given, jorch launch hello unless it runs'));
+  withdraw(made.registry, HUMAN, 'hello');
+  await assert.rejects(made.yes('hello', words), refused('not-last'));
+});
+
+test('a withdrawal of a plan that is over records nothing', (t) => {
+  const made = written(t);
+  made.announce();
+  for (const state of ['done', 'abandoned']) {
+    made.fixture('UPDATE plan SET state = ?', state);
+    made.fixture("UPDATE gate SET state = 'lapsed'");
+    assert.throws(() => withdraw(made.registry, HUMAN, 'hello'), refused('no-go'), state);
+    assert.deepEqual(made.notices(), [], state);
+  }
+});
+
+test('a search of the trunks that fails is told, and holds back no withdrawal of a go already given', (t) => {
+  const made = written(t);
+  made.git('config', 'grep.threads', '-1');
+  assert.throws(() => withdraw(made.registry, HUMAN, 'hello'),
+    (error) => error.code === 'unknown-plan' && /Nothing is recorded: git grep .* failed/.test(error.message));
+  answer(made.registry, MAIN, reply(ask(made.registry, MAIN, 'go', 'p.md'), 0));
+  assert.equal(made.plan().state, 'queued');
+  withdraw(made.registry, HUMAN, 'hello');
+  assert.equal(made.plan().state, 'no go');
+});
+
+test('a withdrawn go is to be announced again, not asked', (t) => {
+  const made = written(t);
+  made.launch();
+  withdraw(made.registry, HUMAN, 'hello');
+  assert.match(made.notices(" WHERE kind = 'go-withdrawn'")[0].text, /\(jorch gate ask go <plan file> --announce\)/);
 });

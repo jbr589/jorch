@@ -130,11 +130,35 @@ export function locate(tx, word) {
   return found[0] ?? refuse('no-plan', `no trunk that can be read has ${word}, among those of ${all}${unknown}`);
 }
 
+// The plans of this id, in capitals or not, on the trunks known, or on the one that the word names: the row of the repository, with
+// the `file` and the `id`. A header is read apart from `parse`: a plan of any status counts, and a block that quotes one does not.
+export function plansNamed(tx, word) {
+  const { repo: named, name, unknown } = split(tx, word);
+  if (!ID.test(name)) refuse('no-plan', `${word} is not the id of a plan${unknown}`);
+  const id = `^id: *${name}[[:space:]]*$`;
+  return (named ? [named] : tx.all('SELECT * FROM repo ORDER BY label')).flatMap((row) => {
+    checkTrunk(row); // one that cannot be read may have it too
+    const ref = `refs/heads/${row.trunk}`;
+    const hits = runGit(row.path, ['grep', '--no-color', '-zliE', id, ref, '--'], [0, 1]).stdout.split('\0').filter(Boolean);
+    const header = (hit) => /^---\r?\n([^]*?)\n---\r?\n/.exec(git(row.path, ['cat-file', 'blob', hit]))?.[1] ?? '';
+    return hits.map((hit) => ({ ...row, id: /^id: *(\S+?)\s*$/m.exec(header(hit))?.[1], file: hit.slice(ref.length + 1) }))
+      .filter((it) => it.id?.toLowerCase() === name.toLowerCase());
+  });
+}
+
+export function namedPlan(tx, word) {
+  const found = plansNamed(tx, word);
+  if (found.length < 2) return found[0] ?? refuse('no-plan', `no trunk has a plan ${word}`);
+  const files = found.map(({ label, file }) => `${label}:${file}`).join(', ');
+  return refuse('ambiguous-plan', `${word} is the id of several plans: ${files}`);
+}
+
 // The row of a plan that has already been submitted to a go, by its id or by the path of its file, with or without its repository.
-// When several repositories have one, none is guessed. `none`: what to do without any.
-export function findPlan(tx, word, none = (unknown) => refuse('unknown-plan', `no go was ever asked for ${word}${unknown}`)) {
+// When several repositories have one, none is guessed. `none`: what to do without any. `as`: how to compare the names.
+export function findPlan(tx, word, none = (unknown) => refuse('unknown-plan', `no go was ever asked for ${word}${unknown}`), as = '') {
   const { repo, name, unknown } = split(tx, word);
-  const found = tx.all('SELECT * FROM plan WHERE (name = ?1 OR path = ?1) AND repo = ifnull(?2, repo)', name, repo?.path ?? null);
+  const sql = `SELECT * FROM plan WHERE (name = ?1 ${as} OR path = ?1) AND repo = ifnull(?2, repo)`;
+  const found = tx.all(sql, name, repo?.path ?? null);
   const full = found.map((plan) => refOf(tx, plan)).join(', ');
   if (found.length > 1) refuse('ambiguous-plan', `${word} is the name of several plans: give one of ${full}`);
   return found[0] ?? none(unknown);

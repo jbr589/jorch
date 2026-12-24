@@ -267,7 +267,8 @@ function question(tx, gate) {
   const options = JSON.parse(gate.options).map(([label, , text]) => `  option: ${JSON.stringify(label)}: ${JSON.stringify(text)}`);
   const words = '  the human writes these words again in this window, before jorch instruct: it looks for them here';
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
-  return [described(tx, gate), ...options, ...(how ? [how] : [])].join('\n');
+  const again = gate.type === 'go' && '  announce it again at once: jorch gate ask go, as before, with --announce';
+  return [described(tx, gate), ...options, ...(how || again ? [how || again] : [])].join('\n');
 }
 
 // Where the task of a run stands, and what its worktree holds.

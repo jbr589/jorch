@@ -363,6 +363,7 @@ test('open questions lapse, are shown with their options, and are asked again, h
   const { stdout, stderr } = ok(await N.jorch('takeover'));
   inOrder(stdout, /^lapsed at .*asked again.* once the human writes in this window:$/m,
     /^G1 go lapsed.*"hello"/m, /^ {2}option: "Give the go/m,
+    /^ {2}announce it again at once: jorch gate ask go, as before, with --announce$/m,
     /^G4 arbitration lapsed.*"port"/m, /^ {2}question: "Which port\?"$/m, /^ {2}option: "Two": "The second\."$/m,
     /^G5 .*"name"/m, /^files/m);
   assert.doesNotMatch(stdout, /^G2 /m);

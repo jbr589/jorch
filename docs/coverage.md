@@ -88,6 +88,23 @@ None of these merges work twice. Two of them can lose work: they say so.
 
 **Gates**
 
+A go given in writing is judged by facts, not by meaning.
+
+- jorch cannot tell what words mean: "yes, but not this one" passes its checks. The orchestrator says which plans the words are about, the
+  whole message is kept with the gate, and the orchestrator says in one line what it launches.
+- Only a message that Claude Code signs as typed by you counts. One that it does not sign brings the question back.
+- A level is looked for in the announcement only when the plan or the go asks one. One said wrongly for a plan that asks none, or two levels
+  swapped between two plans of one message, are not seen.
+- For a go given by the name of a plan, git says what the trunk had when you wrote, from the date of each of its moves. A move made with a
+  forced date (`GIT_COMMITTER_DATE`) makes this wrong.
+- By number, an announcement that takes back a level chosen at a former go shows the standard level in the text of jorch, which does not
+  check that the orchestrator said so.
+- A repository name given to another repository after your message counts for the new one.
+
+That a real model then gives a go on the words that say yes, at once and without a question, gives none on a "yes, but" about the
+first plan, and that words typed while it announces give nothing, is checked on a workstation only, by `npm run check:host`
+(`test/host/written-go.test.mjs`).
+
 An answer to a gate is judged on the source that the conversation gives it, in the row written after the answer. Only a source
 `hook` refuses it, in the terminal as by Remote Control: this was a choice of the human, so that no go is lost for want of a
 proof.

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **A go in writing.** The orchestrator announces the ready plans as text, and your `yes` in its window is the go: it
+  launches in the same turn, and says what starts. `I give you the go for` and the name of a plan works too, without an
+  announcement. The question still shows when your words are not enough. Every other question is unchanged. New: `jorch
+  gate ask go ... --announce` and `jorch gate yes`.
 - **Several repositories, one window.** `jorch repo add` gives a repository a name, once; `jorch repo move` follows it when its
   folder moves. The orchestrator asks the go of a plan or of a need of any of them, and every text writes a plan
   `<repository>:<plan>` once there are two.
@@ -44,7 +48,7 @@
   several repositories, it says which one the session or the question is of, and its command names the plan, as they are named now.
 - **Fixed: a talk left open woke the orchestrator every two hours.** For a session without a run, it only tells you.
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 6,144 lines, comments included, for a mark of 5,822 that only warns.
+- The core, `src/`, has 6,329 lines, comments included, and its mark is at that size: it only warns.
 
 When you upgrade:
 

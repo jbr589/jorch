@@ -108,7 +108,7 @@ const lineOf = (tx, plan) => `plan ${refOf(tx, plan)} (${plan.repo}) `;
 // The text of `slot-free`, from [{ token, plan, line }] in the order of the queue.
 function news(tx, entries) {
   const can = entries.filter(({ token }) => !token.includes(':')).map(({ plan }) => `jorch launch ${refOf(tx, plan)}`);
-  const human = 'tell the human what waits for them; a changed plan needs a new go: jorch gate ask go <plan file>';
+  const human = 'tell the human what waits for them; a changed plan needs a new go: jorch gate ask go <plan file> --announce';
   const launch = can.length > 1 ? `${can.join(', then ')}, until no-slot` : can[0];
   const next = [launch, can.length < entries.length && human].filter(Boolean).join('; ');
   return [['the queue, in order:', ...entries.map(({ line }) => line)].join('\n'), next];

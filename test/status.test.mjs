@@ -628,3 +628,26 @@ test('status: the level asked for a plan, of its last go else of its text, while
   assert.deepEqual((await status()).sessions[1].run,
     { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, tier: 'deep', effort: 'high' });
 });
+
+test('a go announced has a line of its own, and nothing waits for the human nor the session', async (t) => {
+  const made = setUp(t);
+  made.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, asks, asked_at)
+    VALUES ('S1', 'go', 1, 'r', 'p', 'q', '[]', 0, 1)`);
+  made.fixture(`INSERT INTO gate (session, type, target, subject, question, options, asks, asked_at)
+    VALUES ('S1', 'go', 'Tidy.', 'talk', 'q', '[]', 0, 1)`);
+  made.set('dialog', JSON.stringify({ tool: 'AskUserQuestion', since: 5 }), 'S1');
+  const json = JSON.parse(await made.status('--json'));
+  assert.deepEqual(json.announced, [{ gate: 1, plan: 'p', session: 'S1' }, { gate: 2, plan: null, session: 'S1' }]);
+  assert.deepEqual(json.human.filter(({ kind }) => kind === 'gate'), []);
+  assert.equal(json.sessions.find(({ address }) => address === 'S1').since, 5, 'the time of the dialog, not of an announcement');
+  made.set('dialog', null, 'S1');
+  made.fixture(`INSERT INTO gate (session, type, target, question, options, asked_at)
+    VALUES ('S1', 'arbitration', 'p', 'q', '[]', 50)`);
+  const { sessions } = JSON.parse(await made.status('--json'));
+  assert.equal(sessions.find(({ address }) => address === 'S1').since, 50, 'since the question, not since an announcement');
+  made.fixture('DELETE FROM gate WHERE id = 3');
+  const text = await made.status();
+  assert.match(text, /^announced, still open: G1 p\nannounced, still open: G2 \(a need\)$/m);
+  assert.doesNotMatch(text, /waits for you|waiting/);
+  assert.match((await made.jorch(['gate', 'list'])).stdout, /^G1 go announced, source question, S1, about "p"/);
+});

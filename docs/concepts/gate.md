@@ -42,7 +42,8 @@ The kind says what sort of decision is asked of you.
 
 ### `go`
 
-May this piece of work start, in this project and with an agent of this strength? Your yes, given with the expected
+May this piece of work start, in this project and with an agent of this strength? Your yes, picked or written in your own
+words once the [orchestrator](orchestrator.md) has named the work or with the name of a [plan](plan.md), with the expected
 [cost](cost.md) in view, is what people mean by "giving the go", and a later "not now" takes it back: work already under
 way is kept, but does not join the shared code.
 

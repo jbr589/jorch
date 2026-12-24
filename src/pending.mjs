@@ -189,8 +189,8 @@ function late(tx, now) {
 
 // A gate that nobody answers is shown to the human, once.
 function waiting(tx, now) {
-  const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND tool_use IS NULL AND asked_at <= ?
-    AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
+  const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND asks > 0 AND tool_use IS NULL
+    AND asked_at <= ? AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
   return tx.all(sql, now - SILENCE_DELAY).map(({ id, type, session }) => (own) => {
     const what = `G${id} (${type}) waits for your answer in ${session}`;
     notify(own, 'H', 'gate-waiting', `G${id}`, what, `answer it in the window of ${session}`);

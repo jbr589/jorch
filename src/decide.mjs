@@ -34,6 +34,10 @@ export function consult(tx, { target, subject, plan, revision }, open, again) {
   return free.length ? `\n\nRecorded from what you have written, to confirm or correct:\n${free.map(recorded).join('\n')}` : '';
 }
 
+// What tells what the human wrote in a session: the files of its conversation, and the prompts that jorch sent there.
+export const heard = (tx, session) => [['path', 'transcript'], ['fingerprint', 'sent_prompt']].map(([column, table]) =>
+  tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, session).map(({ it }) => it));
+
 // A decision written freely: the words must be in an entry of the human in this very session, which is kept whole. It allows
 // no act: its decision stays null.
 export async function decide(registry, actor, { about, subject, words }) {
@@ -41,9 +45,7 @@ export async function decide(registry, actor, { about, subject, words }) {
   const { humanSaid } = await loadAdapters();
   return registry.write(actor, 'decide', (tx, event) => {
     const { target, plan, revision, repo = null } = targetOf(tx, about);
-    const all = (column, table) =>
-      tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
-    const found = humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), words);
+    const found = humanSaid(...heard(tx, actor.session), words);
     if (!found) refuse('not-said', 'no entry of the human in this session holds these words: ask the gate instead');
     screened(found.text, 'your entry'); // kept whole, so read whole
     const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, source, entry, question, options, state,
@@ -66,8 +68,9 @@ export function described(tx, { id, type, state, source, session, target, subjec
   const place = type === 'go' && plan === null && labelOf(tx, gate.repo);
   const named = `${JSON.stringify(found ? refOf(tx, found) : target)}${place ? ` in ${place}` : ''}`;
   const on = `${named}${keyed}${revision ? ` at ${revision.slice(0, 12)}` : ''}`;
+  const announced = state === 'asked' && gate.asks === 0;
   return [
-    `G${id} ${type} ${state}, source ${source}, ${session}, about ${on}${use ? `: ${use}` : ''}`,
+    `G${id} ${type} ${announced ? 'announced' : state}, source ${source}, ${session}, about ${on}${use ? `: ${use}` : ''}`,
     question && `  question: ${JSON.stringify(question)}`,
     answer && `  answer: ${JSON.stringify(answer)}, ${when(at)}${state === 'asked' ? ', not counted yet' : ''}`,
     note && `  written in the place of an answer: ${JSON.stringify(note)}`,

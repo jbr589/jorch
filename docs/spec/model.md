@@ -436,6 +436,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - `asked → lapsed`: **T**, on closure, handover, abandonment or change of target. T refuses a late answer. A negative answer
     never authorizes the act, and the one to a `go` withdraws a go already given (see Plan). Every answer stays bound to the
     target and its revision.
+  - **A go in writing.** O may announce a plan or a need, as text, instead of showing its question. The gate is `asked`, bound to the
+    revision and the level, and holds nothing back: no dialog, no reminder, and it makes no session `waiting`. H answers in free words. O
+    says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words, when it
+    comes after a text of O that gives the gate, the plan and the level asked, or the need, and when all that the question would check still
+    holds. T cannot tell what words mean: it keeps the whole message with the gate, and O says in one line what it launches. Words that the
+    harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a
+    message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
+    same revision of it when H wrote, and that no question, answer or withdrawal of this go came since. Unclear words, another level, or a
+    refusal of T: the question shows, as another gate. No other type of gate is given in writing.
   - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
     tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
@@ -459,13 +468,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     The status shows it while it is in force.
   - Unanswered (tool closed without a choice): asked again **once** by **S** on the next turn, then it stays the turn's output.
   - **T** keeps the list of undecided gates and signals it to **H** (beyond N hours, at the top of the orchestrator's view).
-- **Invariants.** A gate is decided only by **H**, in the session that asked it. A message (even from `S0`) is never an answer
-  and never changes a session's scope: a scope change is an `arbitration` gate asked in the session. A confirmed instruction may
-  only restrict it. A decision the human writes freely in a session is **recorded by S** as a decided gate, quoting the human and
-  naming its target, otherwise it does not exist for the system; when the target is not clear, S asks the gate. T cannot tell what
-  the words were about: such a decision is shown with the next question on its subject, and never replaces that question. Only an
-  answer to a question refuses the same question again. **O** reads the gate log before asking or relaying a question. Publication:
-  the final act is executed by **H**.
+- **Invariants.** A gate is decided only by **H**, in the session that asked it: in its dialog or, for a `go`, announced or by the name of
+  its plan, by the words that T finds there. A message (even from `S0`) is never an answer and never changes a session's scope: a scope
+  change is an `arbitration` gate asked in the session. A confirmed instruction may only restrict it. A decision the human writes freely in
+  a session is **recorded by S** as a decided gate, quoting the human and naming its target, otherwise it does not exist for the system;
+  when the target is not clear, S asks the gate. T cannot tell what the words were about: such a decision is shown with the next question on
+  its subject, and never replaces that question, a `go` given in writing apart. Only an answer to a question refuses the same question
+  again. **O** reads the gate log before asking or relaying a question. Publication: the final act is executed by **H**.
 
 ## Message
 
@@ -602,8 +611,8 @@ in its scope, acknowledged or not.
   first writes in its window. Something runs when a run is live, when a framing is in a turn or has an agent in the background, or when a go
   waits only for its launch or for the end of an instruction; a talk does not count. The status says it too as long as the former one is
   open, for a holder that comes later, and always leaves the question for the words of H. A question already open is named, not asked again.
-  The gates that lapsed always wait for the words of H. Once H has answered "Keep it open", T says that it is their choice, and O does not
-  ask again.
+  The gates that lapsed always wait for the words of H, but for a `go`, which O announces again at once. Once H has answered "Keep it
+  open", T says that it is their choice, and O does not ask again.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
   a go withdrawn once the stop has begun reaches the new session, which commits and reports `blocked`. Files that are not committed
@@ -790,6 +799,10 @@ request, tag), carried by the increment that publishes.
 - **L3** A plan may only ask a tier to which the policy gives a model: today `fast`, `standard` and `deep` (rejected: `apex` opened now).
 - N1 and L1 to L3 are decisions of H. The other rules on names, on a repository that is absent or has moved and on what a level covers
   were proposed by the plan of several repositories, and accepted with it.
+- **Y1** A `go` that was announced may be given in writing: O says what the words mean, T checks who wrote them, when, and that nothing has
+  changed. So may the `go` of a plan that H names, without an announcement (rejected: the dialog for each go, which takes two turns of H; a
+  question that shows without a word of H, which holds the reports back). Decided by H on 24 December 2026. The other rules of "A go in
+  writing" were proposed by its plan, and accepted with it.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).

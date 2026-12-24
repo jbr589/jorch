@@ -46,7 +46,8 @@ the command runs from it.
 
 1. You write a **plan**: a short file that says what to do, which files may change, and which command proves that it is done. An agent can
    write it with you.
-2. You open the **orchestrator**, a Claude Code session that looks after the others. You name the plan, and it asks for your **go**.
+2. You open the **orchestrator**, a Claude Code session that looks after the others. It says which plans are ready, and you give your
+   **go**: `yes`, or `I give you the go for` and the name of a plan.
 3. It launches a **run**: another session, with its own git worktree and branch, in its own tmux window. There, one agent writes the change
    and a fresh one reviews it.
 4. jorch runs the command of the plan itself, on a clean checkout, then the tests of the change on the merged result. Only if they are green
@@ -61,9 +62,10 @@ Several plans go at once, three unless you set another number, and a plan can wa
 [level](docs/getting-started.md#the-level-of-a-plan) for the agent that writes it. Beside them, you can open a **talk**, to ask
 and explore, or a **framing**, to turn a need into a plan.
 
-The questions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an agent relays.
-Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except by Claude Code
-itself.
+The decisions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an
+agent relays. A go you may also write in the window of the orchestrator: jorch then checks that you typed it there.
+Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
+by Claude Code itself.
 
 ## What it refuses
 
