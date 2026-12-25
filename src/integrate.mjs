@@ -2,15 +2,16 @@
 // transaction that checks the rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
 import { readFileSync, realpathSync } from 'node:fs';
 import { matchesGlob, normalize, relative, resolve } from 'node:path';
-import { INTEGRATION_DELAY, Refusal, git, loadAdapters, readProject, refuse, tryOr } from './config.mjs';
+import { INTEGRATION_DELAY, Refusal, git, heldOf, loadAdapters, oneLine, pushOf, readProject, refuse, shellQuote, tryOr } from './config.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
-import { checkAccepted } from './gates.mjs';
+import { checkAccepted, freedIn } from './gates.mjs';
 import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
+import { scan } from './scan.mjs';
 import { screened } from './secrets.mjs';
 
 const { isRules } = await loadAdapters();
@@ -191,6 +192,28 @@ async function runTests(registry, repo, { expected, merge, head }, now, landed) 
   });
 }
 
+// No secret in the commits of a branch, where jorch pushes the trunk: only its session has them, and can still rewrite them. A setting
+// that cannot be read is one. What cannot be scanned holds nothing back here: the push will.
+async function checkSecrets(registry, repo, expected, head) {
+  const { label } = registry.get('SELECT label FROM repo WHERE path = ?', repo);
+  if (!tryOr(() => pushOf(registry.dir, label), true)) return;
+  const warn = (text) => process.stderr.write(`warning: ${text}\n`);
+  const { commit } = heldOf(registry.dir, label);
+  const known = /^[0-9a-f]{40,64}$/.test(commit) && commitOf(repo, commit);
+  if (!known) return warn(`not scanned for secrets: no commit is known here that the remote of ${label} holds, before its first push`);
+  const lost = (error) => warn(`not scanned for secrets: ${error.message}. The merge goes on, a push will not`);
+  const { findings = [], said } = await scan(repo, expected, head, known, freedIn(registry, repo)).catch(lost) ?? {};
+  if (said) warn(said);
+  if (!findings.length) return;
+  const names = findings.map(oneLine);
+  // A question on another name would free nothing.
+  const none = names.every((one, index) => one === findings[index])
+    ? `If it is none: jorch gate ask secret ${names.map(shellQuote).join(' ')}`
+    : 'Nobody can let these through, since a control character in the name of a file is not shown: the branch must be rewritten';
+  const way = 'rewrite the branch until no commit of it holds one, then have it checked and reviewed again';
+  refuse('secret', `the scanner finds, as <commit>:<file>:<rule>:<line>, ${names.join(', ')}: ${way}. ${none}`);
+}
+
 // One request under its reservation, from the observation to the landing. True once it has landed the merge itself; false when
 // the merge was already there: the branch may have moved on since.
 async function work(registry, actor, row, now, review) {
@@ -220,6 +243,7 @@ async function work(registry, actor, row, now, review) {
   if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
   const evidence = { review: readReview(review, head), accepted: type ? undefined : checkAccepted(registry, now) };
   const expected = commitOf(repo, `refs/heads/${trunk}`);
+  await checkSecrets(registry, repo, expected, head);
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
   const kept = row.expected === expected && commitOf(repo, row.merge);
   const merge = kept || prepareMerge({ repo, expected, head, run, session: actor.session, attempt: actor.attempt });

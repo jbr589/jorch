@@ -9,6 +9,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate ask go --type <talk|framing> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>] [--announce]
   | gate yes <G<n>|plan id> --words <their exact words>
   | gate ask acceptance --file <what to try>
+  | gate ask secret <finding>... [--repo <name>]
   | gate ask closure [--all [--keep <addresses>] | --session <addresses> | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
@@ -31,13 +32,14 @@ export function valid([act, what, ...rest], values) {
     const known = only('type', 'need', 'repo', 'tier', 'effort', 'announce') && ['talk', 'framing'].includes(type);
     return !rest.length && known && Boolean(need?.trim());
   }
+  if (what === 'secret') return rest.length > 0 && only('repo');
   if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
   if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
   if (what === 'go') return only('tier', 'effort', 'announce') && rest.length === 1;
   return !given.length && !rest.length;
 }
-export async function run([act, what, plan], values) {
+export async function run([act, what, ...rest], values) {
   const { type, need, repo, file, again, about, session, ahead, until, tier, effort, announce, words, all, keep, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
@@ -47,7 +49,9 @@ export async function run([act, what, plan], values) {
   const end = ahead ? until?.trim() ?? '' : undefined;
   const asked = { kind: type, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
   const given = { ...asked, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
-  const gate = ask(openRegistry(), caller(), what, plan ?? file, given);
+  // Whether a finding is a secret is an arbitration, which jorch words.
+  const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what];
+  const gate = ask(openRegistry(), caller(), kind, findings ? undefined : rest[0] ?? file, { ...given, findings });
   if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);
 }

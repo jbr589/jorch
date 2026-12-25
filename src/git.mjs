@@ -70,6 +70,18 @@ export const list = (target, args, end = '\0', input = '') => git(target, args, 
 const DIFF = ['diff-tree', '-r', '--no-renames', '--ignore-submodules=none']; // a setting could hide one
 export const changedFiles = (repo, from, to) => list(repo, [...DIFF, '--name-only', '-z', from, to]);
 
+// The files that any commit of a range changes, one that a later commit takes out again included. Of a merge, only what it brings itself:
+// of three parents or more, which `--remerge-diff` cannot read, the files that are those of none of them. A file in the way of a folder
+// has a name in the trial merge of git, `<file>~<commit> (<subject>)`, that no commit holds: its own one is given.
+export const touchedFiles = (repo, from, to) => {
+  const plain = ['--format=', '--no-show-signature', '--no-color', '--root', '--no-renames', '--ignore-submodules=none'];
+  const read = (...which) => list(repo, ['log', ...plain, ...which, '--name-only', '-z', `${from}..${to}`]);
+  const held = new Set(read('--diff-merges=separate'));
+  const own = (name) => (held.has(name) ? name : name.replace(/~[0-9a-f]+ \([^]*$/, ''));
+  const names = [...read('--remerge-diff', '--max-parents=2').map(own), ...read('-c', '--min-parents=3')];
+  return [...new Set(names)].filter((name) => held.has(name));
+};
+
 // The lines that hold a letter or a digit, among those that a change adds (`+`), takes out (`-`) or leaves (a space) in `file`; in
 // every file without one, but for the binary ones. Without what an indent, or one more line after them, changes. Throws above 32 MB.
 export function linesOf(repo, from, to, signs, file) {
@@ -204,10 +216,10 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
 // Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
 // killed: a server would keep the output open for ever. So is the whole group after `limit` ms: a command without an end then
 // gives its answer while the reservation of its caller holds. What left the group is not waited for, and ends with its session.
-const execute = ([command, ...args], cwd, env, limit, started) =>
+export const execute = ([command, ...args], cwd, env, limit, started, input = 'ignore') =>
   new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: true });
     // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it.
     const isLong = (text) => text.length > 2 ** 26;
     const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));

@@ -1,9 +1,9 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { loadAdapters, orRefuse, refuse, runGit } from './config.mjs';
+import { loadAdapters, orRefuse, quoted, refuse, runGit } from './config.mjs';
 import { addresses, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
-import { headOf, inFlight } from './git.mjs';
+import { commitOf, headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
 import { findPlan, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
@@ -53,6 +53,31 @@ const LIFT = [
   ['Lift it (Recommended)', 'lift', 'Its refusals go; nothing else comes back.'],
   ['Keep it', null, 'It stays in force.'],
 ];
+// Whether what the scanner has found is a secret: its target is the findings, one for each line, its subject `secret`. A session may
+// give that subject to a choice of its own: only this one has the act `free`.
+const SECRET = [
+  ({ target, label }) => `Is this a secret${label ? `, in ${label}` : ''}? The scanner names it by its commit, file, rule and line:\n${quoted(target)}`,
+  ['It is a secret (Recommended)', null, 'Nothing is freed: it has to be taken out of the commits before they go further.'],
+  ['It is none', 'free', 'These findings, and no other, are let through in this repository from now on.'],
+];
+const isSecret = ({ type, subject, options }) =>
+  type === 'arbitration' && subject === 'secret' && JSON.parse(options).some(([, act]) => act === 'free');
+// The findings that the human has said to be none in a repository. The last answer about each counts.
+export function freedIn(tx, repo) {
+  const sql = `SELECT * FROM gate WHERE type = 'arbitration' AND subject = 'secret' AND state = 'decided' AND repo = ?
+    ORDER BY decided_at, id`;
+  const last = new Map(tx.all(sql, repo).filter(isSecret).flatMap((gate) => gate.target.split('\n').map((one) => [one, gate.decision])));
+  return [...last.keys()].filter((one) => last.get(one) === 'free');
+}
+// What the question about `findings` is about, whoever asks it: no plan, or the end of one would lapse it.
+function secretOf(tx, actor, findings, named) {
+  const { path: repo } = repoFor(tx, actor, named);
+  const isFinding = (one) => /^[0-9a-f]{40,64}:[^\p{Cc}]+:[^\p{Cc}:]+:\d+$/u.test(one) && commitOf(repo, one.split(':')[0]);
+  const wrong = findings.find((one) => !isFinding(one));
+  if (wrong !== undefined) refuse('bad-finding', `${wrong} is not <commit>:<file>:<rule>:<line>, of a commit of ${repo}`);
+  return { target: [...new Set(findings)].sort().join('\n'), subject: 'secret', repo };
+}
+
 // The closure of a session without a run.
 const END = [
   ({ session }) => `Close session ${session}?`,
@@ -206,13 +231,14 @@ function several(tx, actor, { all, of, keep, left = [], closable, ownYes }) {
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-function about(tx, actor, type, { file, need, kind, repo: named, own, proposal, of, until, all, keep, left, closable, ownYes }) {
+function about(tx, actor, type, { file, need, kind, repo: named, own, findings, proposal, of, until, all, keep, left, closable, ownYes }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
   }
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
   if (type === 'acceptance') return trialOf(tx, actor);
+  if (findings) return secretOf(tx, actor, findings, named);
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
@@ -357,7 +383,7 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
   const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
   const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
-  const fixed = need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
+  const fixed = more.findings ? SECRET : need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
   const worded = what.worded && [() => what.worded, ...SEVERAL];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
@@ -374,8 +400,8 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
 // Applies a decision, and tells who has to carry it out. Returns what is left to do.
 function conclude(tx, gate, decision) {
   const { id, type, session, answer: chosen } = gate;
-  // Of an acceptance, the run is told: its merge may have been refused until now, and its turn be over.
-  const [reader, next] = [type === 'acceptance' ? session : 'S0', apply(tx, gate, decision)];
+  // Of an acceptance or a secret, the session is told: its merge may have been refused until now, and its turn be over.
+  const [reader, next] = [type === 'acceptance' || isSecret(gate) ? session : 'S0', apply(tx, gate, decision)];
   notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, next);
   return next;
 }
@@ -492,6 +518,12 @@ function apply(tx, gate, decision) {
   const { id, type, session, repo, plan, revision, target, decided_at: at, executed } = gate;
   if (type === 'instruction') return decided(tx, gate, decision);
   if (executed) return 'nothing to do: a go given since has taken it back'; // judged after that go
+  if (isSecret(gate)) {
+    // Nothing is left to carry out: it is no decision on a run that failed twice.
+    tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
+    return decision ? 'these findings are let through: run again what they stopped (jorch integrate)'
+      : 'nothing is let through: rewrite the branch until no commit of it holds one, then have it checked and reviewed again';
+  }
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
     // Whatever the answer, it replaces the ones given before on the same need, there.

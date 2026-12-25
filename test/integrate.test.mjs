@@ -1,7 +1,7 @@
 import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -13,6 +13,8 @@ import { commitOf, createWorktree } from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
 import { notify } from '../src/registry.mjs';
+import { BLINDS } from './helpers/scan-cases.mjs';
+import { OWN, RULE, excusing, falseScanner, planted, without } from './helpers/scanner.mjs';
 
 const planText = (criterion = ['true']) => `---
 id: hello
@@ -47,7 +49,8 @@ async function until(what, check) {
 
 // The run S1 of the plan `hello`, active, its worktree on `S1`; `ready` commits there, and has the commit checked and reviewed.
 function setUp(t, files = {}, criterion) {
-  const made = makeRepo(t, { 'p.md': planText(criterion), 'code.js': '1\n', 'test/old.test.mjs': GREEN, ...files });
+  const own = { 'p.md': planText(criterion), 'code.js': '1\n', 'test/old.test.mjs': GREEN, '.gitleaks.toml': OWN };
+  const made = makeRepo(t, { ...own, ...files });
   const { git, repo, state, root } = made;
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
@@ -1332,4 +1335,321 @@ test('with several repositories, what a merge refuses names the plan and the pro
   other.ready(WORK);
   await notAccepted(other, /: plan repo:hello needs the yes of the human to this very commit, /);
   assert.match(question(other).questions[0].question, /^Accept the work of plan repo:hello, commit /);
+});
+
+// ---- No secret in the commits of a branch ----
+
+const SETTING = { remote: 'origin', address: 'git@forge.example:acme/widget.git', forge: 'none' };
+// The repository has the setting, and `commit` is what its remote was seen to hold; null: no push yet. The scanner is the false one.
+function pushing(t, made, commit = made.base, lines = '') {
+  mkdirSync(join(made.state, 'push'), { recursive: true });
+  writeFileSync(join(made.state, 'config.json'), JSON.stringify({ push: { repo: SETTING } }));
+  const seen = { folder: made.repo, trunk: 'dev', address: SETTING.address, commit };
+  if (commit) writeFileSync(join(made.state, 'push/repo.json'), JSON.stringify(seen));
+  const scanner = falseScanner(t, lines);
+  return { ...made, scanner, integrate: (env = {}) => made.integrate({ ...scanner.env, ...env }) };
+}
+const CODE = { 'code.js': '2\n', 'test/new.test.mjs': GREEN };
+// Every file under the state folder that holds this text, but in the worktrees, where the session writes what it wants.
+const holding = ({ state }, text) => readdirSync(state, { recursive: true })
+  .filter((name) => !name.startsWith('worktrees/') && statSync(join(state, name)).isFile())
+  .filter((name) => readFileSync(join(state, name), 'latin1').includes(text));
+// Refused with the findings, and nothing else has happened. `findings`: each `<commit>:<file>:<line>`.
+async function secret(made, result, text, findings) {
+  const { code, stdout, stderr } = await result;
+  assert.equal(code, 3, stdout + stderr);
+  const names = findings.map((one) => one.replace(/:(\d+)$/, `:${RULE}:$1`));
+  const told = stderr.match(/^refused: secret: .*, as <commit>:<file>:<rule>:<line>, (.*): rewrite the branch [^\n]*: jorch gate ask secret (.*)$/m);
+  assert.ok(told, stderr);
+  assert.deepEqual(told[1].split(', ').sort(), names.sort());
+  assert.deepEqual(told[2], told[1].split(', ').map((one) => `'${one}'`).join(' '));
+  assert.ok(!`${stdout}${stderr}`.includes(text));
+  assert.deepEqual(holding(made, text), []);
+  assert.deepEqual([made.dev(), made.merges()], [made.trunk ?? made.base, 0]);
+  assert.partialDeepStrictEqual(last(made), { state: 'refused', merge: null, evidence: { code: 'secret' } });
+}
+
+test('E1, C5: a secret in a commit, in one corrected by the next, in a merge only, in a message: refused; rewritten, it lands', async (t) => {
+  const made = pushing(t, setUp(t));
+  const text = planted();
+  const inTree = (...args) => gitIn(made.path, args);
+  const drop = () => inTree('reset', '-q', '--hard', made.base);
+
+  const one = made.ready({ ...CODE, 'token.txt': `key ${text}\n` });
+  await secret(made, made.integrate(), text, [`${one}:token.txt:1`]);
+  made.ready({ 'token.txt': null });
+  await secret(made, made.integrate(), text, [`${one}:token.txt:1`]);
+
+  drop();
+  inTree('commit', '-q', '--allow-empty', '-m', `tried with ${text}`);
+  const message = commitOf(made.path, 'HEAD');
+  made.ready(CODE);
+  await secret(made, made.integrate(), text, [`${message}:(message):1`]);
+
+  drop();
+  made.work({ 'other.txt': 'mine\n' });
+  inTree('checkout', '-q', '-b', 'side', made.base);
+  made.work({ 'side.txt': 'side\n' });
+  inTree('checkout', '-q', 'S1');
+  inTree('merge', '-q', '--no-commit', '--no-ff', 'side');
+  const merge = made.ready({ ...CODE, 'token.txt': `${text}\n` });
+  assert.equal(inTree('rev-list', '--merges', '--count', `${made.base}..${merge}`), '1');
+  await secret(made, made.integrate(), text, [`${merge}:token.txt:1`]);
+
+  drop();
+  const clean = made.ready(CODE);
+  const landed = ok(await made.integrate());
+  assert.deepEqual([landed.stderr, last(made).head, made.merges()], ['', clean, 1]);
+});
+
+test('E1: a run begun before the human has cleaned the trunk would bring the secret back: refused; another one lands', async (t) => {
+  const text = planted();
+  const made = setUp(t, { 'token.txt': `${text}\n` });
+  const dirty = made.base;
+  // The human makes the history again, without the secret: the remote holds that one.
+  made.git('checkout', '-q', '--detach', 'dev');
+  made.git('rm', '-q', 'token.txt');
+  made.git('commit', '-q', '--amend', '-m', 'project, cleaned');
+  made.git('branch', '-f', 'dev', 'HEAD');
+  made.git('checkout', '-q', 'main');
+  const cleaned = pushing(t, { ...made, trunk: made.dev() }, made.dev());
+  cleaned.ready(CODE);
+  await secret(cleaned, cleaned.integrate(), text, [`${dirty}:token.txt:1`]);
+  gitIn(made.path, ['reset', '-q', '--hard', made.dev()]);
+  cleaned.ready(CODE);
+  ok(await cleaned.integrate());
+  assert.equal(made.git('log', '--format=%H', '-S', text, 'dev'), '');
+});
+
+test('a framing is refused in the same way', async (t) => {
+  const made = pushing(t, framing(t));
+  const text = planted();
+  const head = made.ready({ 'docs/a.md': `x\n${text}\n` });
+  await secret(made, made.integrate(), text, [`${head}:docs/a.md:2`]);
+  gitIn(made.path, ['reset', '-q', '--hard', made.base]);
+  made.ready({ 'docs/a.md': 'x\n' });
+  assert.equal(ok(await made.integrate()).stderr, '');
+});
+
+test('without the setting, no scanner and the same calls of git; with it, one line as long as no commit of the remote is known', async (t) => {
+  const log = (made) => join(made.root, 'git-calls');
+  // The calls of one merge, without what changes from one to the next: identifiers and folders.
+  const calls = async (made) => {
+    const git = fakeGit({ root: made.root }, '', `echo "$*" >> '${log(made)}'; GIT; exit`);
+    const result = ok(await made.integrate({ PATH: `${git.PATH.split(':')[0]}:${made.scanner.env.PATH}` }));
+    const lines = readFileSync(log(made), 'utf8').replaceAll(made.root, '').replace(/[0-9a-f]{40}|checkouts\/\w+/g, '#');
+    assert.deepEqual(made.scanner.calls(), []);
+    assert.deepEqual([made.merges(), last(made).state], [1, 'integrated']);
+    return { lines: lines.trim().split('\n'), said: result.stderr };
+  };
+  const merged = (commit, config) => {
+    const made = pushing(t, setUp(t), commit);
+    if (config === null) rmSync(join(made.state, 'config.json'));
+    else if (config) writeFileSync(join(made.state, 'config.json'), JSON.stringify(config));
+    made.ready({ ...CODE, 'token.txt': `${planted()}\n` });
+    return calls(made);
+  };
+  const { lines, said } = await merged(undefined, null);
+  assert.equal(said, '');
+  assert.ok(lines.length > 10);
+  assert.ok(!lines.some((line) => /init|numstat|remerge-diff/.test(line)));
+  for (const config of [{}, { slots: 1 }, { push: { other: SETTING } }]) assert.deepEqual(await merged(undefined, config), { lines, said });
+
+  const line = /^warning: not scanned for secrets: no commit is known here that the remote of repo holds, before its first push\n$/;
+  const never = await merged(null);
+  assert.deepEqual(never.lines, lines);
+  assert.match(never.said, line);
+  assert.match((await merged('f'.repeat(40))).said, line);
+  assert.match((await merged('dev')).said, line, 'a name is no commit');
+  assert.match((await merged(null, { push: 'origin' })).said, line, 'a setting that cannot be read is one');
+});
+
+test('the scan goes on when the folder or the address has changed, and when the setting cannot be read', async (t) => {
+  for (const [name, change] of [['moved', { folder: '/elsewhere', address: 'other' }], ['bad setting', {}]]) {
+    const made = pushing(t, setUp(t));
+    const file = join(made.state, 'push/repo.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...change }));
+    if (name === 'bad setting') writeFileSync(join(made.state, 'config.json'), '{ "push": ');
+    const text = planted();
+    const head = made.ready({ ...CODE, 'token.txt': `${text}\n` });
+    await secret(made, made.integrate(), text, [`${head}:token.txt:1`]);
+  }
+});
+
+test('C3: an excuse that comes with the branch, that stays in a checkout, or that is on the trunk alone, frees nothing; one that the remote holds does', async (t) => {
+  const text = planted();
+  const allow = ['gitleaks', 'allow'].join(':');
+  const own = { '.gitleaks.toml': excusing('token.txt') };
+  for (const [name, changes] of [['rules', own], ['mark', {}], ['both', own]]) {
+    await t.test(`with the branch: ${name}`, async (t) => {
+      const made = pushing(t, setUp(t));
+      const head = made.ready({ ...CODE, ...changes, 'token.txt': `${text}${name === 'rules' ? '' : ` # ${allow}`}\n` });
+      await secret(made, made.integrate(), text, [`${head}:token.txt:1`]);
+    });
+  }
+  for (const [name, excuse] of [['.gitleaksignore', (head) => `${head}:token.txt:${RULE}:1\n`], ['.gitleaks.toml', () => own['.gitleaks.toml']]]) {
+    await t.test(`left in the main checkout, in no commit: ${name}`, async (t) => {
+      const made = pushing(t, setUp(t));
+      const head = made.ready({ ...CODE, 'token.txt': `${text}\n` });
+      writeFileSync(join(made.repo, name), excuse(head));
+      await secret(made, made.integrate(), text, [`${head}:token.txt:1`]);
+    });
+  }
+  await t.test('on the trunk, then on the remote, for a branch older than it', async (t) => {
+    const made = setUp(t);
+    const trunk = made.commit(own);
+    const before = pushing(t, { ...made, trunk });
+    const head = before.ready({ ...CODE, 'token.txt': `${text}\n` });
+    await secret(before, before.integrate(), text, [`${head}:token.txt:1`]);
+    const after = pushing(t, made, trunk);
+    assert.equal(ok(await after.integrate()).stderr, '');
+    assert.equal(last(made).state, 'integrated');
+  });
+  await t.test('no rules on the remote: those of the scanner, and it is said; its list of findings counts', async (t) => {
+    const made = setUp(t);
+    const head = made.ready({ ...CODE, 'token.txt': `${text}\n` });
+    const trunk = made.commit({ '.gitleaks.toml': null, '.gitleaksignore': `${head}:token.txt:${RULE}:1\n` });
+    const { stderr } = ok(await pushing(t, made, trunk).integrate());
+    assert.equal(stderr, `warning: no rules in .gitleaks.toml of ${trunk}: those of the scanner itself are used\n`);
+    assert.equal(last(made).state, 'integrated');
+  });
+  await t.test('rules of the remote that cannot be used: those of the scanner, and it is said', async (t) => {
+    const made = setUp(t);
+    const trunk = made.commit({ '.gitleaks.toml': '[extend]\npath = "rules.toml"\n', 'rules.toml': excusing('token.txt') });
+    const unusable = pushing(t, { ...made, trunk }, trunk);
+    const head = unusable.ready({ ...CODE, 'token.txt': `${text}\n` });
+    const result = await unusable.integrate();
+    await secret(unusable, result, text, [`${head}:token.txt:1`]);
+    assert.match(result.stderr, /^warning: \.gitleaks\.toml of \w+ cannot be used, they name another file: the rules of the scanner itself are, /);
+  });
+});
+
+test('C5: no exception on a path that the remote holds excuses a message, nor does what it begins with', async (t) => {
+  const made = setUp(t, { '.gitleaks.toml': without('.*') });
+  const refusing = pushing(t, made);
+  const text = planted();
+  gitIn(made.path, ['commit', '-q', '--allow-empty', '-m', `MZ-12: tried with ${text}`]);
+  const message = commitOf(made.path, 'HEAD');
+  refusing.ready(CODE);
+  await secret(refusing, refusing.integrate(), text, [`${message}:(message):1`]);
+});
+
+test('an exception that the remote holds on a file counts for a merge of the branch that had a conflict there', async (t) => {
+  const made = setUp(t, { 'token.txt': 'one\n', '.gitleaks.toml': excusing('token.txt') });
+  const merging = pushing(t, { ...made, trunk: made.commit({ 'token.txt': 'theirs\n' }) });
+  made.work({ 'token.txt': 'mine\n' });
+  assert.throws(() => gitIn(made.path, ['merge', '-q', 'dev']));
+  const merge = merging.ready({ ...CODE, 'token.txt': `${planted()}\n` });
+  assert.equal(gitIn(made.path, ['rev-list', '--merges', '--count', `${made.base}..${merge}`]), '1');
+  assert.equal(ok(await merging.integrate()).stderr, '');
+  assert.equal(last(made).state, 'integrated');
+});
+
+test('no question is given for a file whose name cannot be shown: nothing but a rewriting frees it', async (t) => {
+  const made = pushing(t, setUp(t));
+  const text = planted();
+  const head = made.ready({ ...CODE, 'a\tb.txt': `${text}\n`, 'token.txt': `${text}\n` });
+  const { code, stderr } = await made.integrate();
+  assert.equal(code, 3, stderr);
+  assert.match(stderr, new RegExp(`^refused: secret: .*, ${head}:a b\\.txt:${RULE}:1, .*: rewrite the branch .*: the branch must be rewritten$`, 'm'));
+  assert.doesNotMatch(stderr, /jorch gate ask/);
+  assert.ok(!stderr.includes(text));
+});
+
+test('C4: no setting, attribute or replacement of git hides a secret from the scan; without the secret, the work lands', async (t) => {
+  for (const [name, blind] of Object.entries(BLINDS)) {
+    await t.test(name, async (t) => {
+      const made = pushing(t, setUp(t));
+      const home = join(made.root, 'home');
+      mkdirSync(home);
+      const text = planted();
+      const head = made.ready({ ...CODE, 'token.txt': `${text}\n` });
+      blind({ ...made, home }, head);
+      await secret(made, made.integrate({ HOME: home }), text, [`${head}:token.txt:1`]);
+      gitIn(made.path, ['reset', '-q', '--hard', made.base]);
+      made.ready({ ...CODE, 'token.txt': 'nothing\n' });
+      assert.equal(ok(await made.integrate({ HOME: home })).stderr, '');
+    });
+  }
+});
+
+test('E2: an image, a rename, a deletion or a changed right, and nothing else, lands without a word', async (t) => {
+  const cases = {
+    image: ({ ready }) => ready({ 'docs/i.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0, 1]) }),
+    'empty file': ({ ready }) => ready({ 'docs/empty': '' }),
+    rename: ({ ready }) => ready({ 'docs/a.md': null, 'docs/b.md': 'a\n' }),
+    deletion: ({ ready }) => ready({ 'docs/a.md': null }),
+    right: ({ ready, path }) => {
+      gitIn(path, ['update-index', '--chmod=+x', 'docs/a.md']);
+      gitIn(path, ['commit', '-q', '-m', 'right']);
+      gitIn(path, ['checkout', '-q', '.']);
+      return ready({});
+    },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const made = pushing(t, setUp(t, { 'docs/a.md': 'a\n' }));
+      change(made);
+      assert.equal(ok(await made.integrate()).stderr, '');
+      assert.deepEqual([made.merges(), made.scanner.calls().filter((call) => call.startsWith('git ')).length], [1, 1]);
+    });
+  }
+});
+
+test('no scanner, a scan that fails, or one that has no end: one line of warning, and the merge goes on', async (t) => {
+  const lands = async (made, why, env = {}) => {
+    made.ready({ ...CODE, 'token.txt': `${planted()}\n` });
+    const { stderr } = ok(await ends(made.integrate(env), 'the end of the merge', 90));
+    assert.match(stderr, /^warning: not scanned for secrets: [^\n]+\. The merge goes on, a push will not\n$/);
+    assert.match(stderr, why);
+    assert.equal(made.merges(), 1);
+  };
+  await t.test('missing', async (t) => {
+    const made = setUp(t);
+    const bin = join(made.root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'true'), '#!/bin/sh\n', { mode: 0o700 });
+    symlinkSync(process.execPath, join(bin, 'node'));
+    for (const name of ['git', 'sh', 'find', 'chmod']) {
+      symlinkSync(execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim(), join(bin, name));
+    }
+    await lands(pushing(t, made), /gitleaks is not on this machine: install it/, { PATH: bin });
+  });
+  await t.test('failed', (t) =>
+    lands(pushing(t, setUp(t), undefined, "echo '1:00PM ERR boom' >&2; echo '[]'; exit 0"), /gitleaks failed: 1:00PM ERR boom\./));
+  await t.test('endless', async (t) => {
+    const made = pushing(t, setUp(t), undefined, 'exec sleep 600');
+    const delays = join(made.root, 'delays');
+    const hurry = new URL('./helpers/hurry.mjs', import.meta.url).href;
+    await lands(made, /out of time/, { NODE_OPTIONS: `--import=${hurry}`, DELAYS: delays, TIMES: '30' });
+    // Every step of the scan takes from the same 2 minutes.
+    const [first, second] = readFileSync(delays, 'utf8').trim().split('\n').map(Number);
+    assert.ok(first <= 120_000 && first > 110_000 && second <= first, `${first}, then ${second}`);
+  });
+});
+
+test('what the human says to be none lands, in this repository only, and nothing beside it; a second secret is told too', async (t) => {
+  const made = pushing(t, setUp(t));
+  const text = planted();
+  const { registry } = made;
+  const S1 = { session: 'S1', attempt: 1 };
+  const say = (rank, ...findings) => {
+    const asked = ask(registry, S1, 'arbitration', undefined, { findings });
+    answer(registry, S1, { ...reply(asked, rank), tool_use_id: undefined });
+  };
+  const head = made.ready({ ...CODE, 'token.txt': `${text}\n${text}\n` });
+  const [one, two] = [1, 2].map((line) => `${head}:token.txt:${line}`);
+  const finding = (short) => short.replace(/:(\d+)$/, `:${RULE}:$1`);
+  await secret(made, made.integrate(), text, [one, two]);
+  say(0, finding(one), finding(two));
+  await secret(made, made.integrate(), text, [one, two]);
+  say(1, finding(one));
+  await secret(made, made.integrate(), text, [two]);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  made.fixture("UPDATE gate SET repo = '/web' WHERE decision = 'free'"); // said of another repository
+  await secret(made, made.integrate(), text, [one, two]);
+  made.fixture("UPDATE gate SET repo = ? WHERE decision = 'free'", made.repo);
+  say(1, finding(two));
+  assert.equal(ok(await made.integrate()).stderr, '');
+  assert.deepEqual([made.merges(), last(made).state], [1, 'integrated']);
 });

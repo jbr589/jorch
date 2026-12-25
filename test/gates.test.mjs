@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
-import { aheadOf, answer as receive, ask, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
+import { aheadOf, answer as receive, ask, freedIn, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
@@ -2192,4 +2192,116 @@ test('a withdrawn go is to be announced again, not asked', (t) => {
   made.launch();
   withdraw(made.registry, HUMAN, 'hello');
   assert.match(made.notices(" WHERE kind = 'go-withdrawn'")[0].text, /\(jorch gate ask go <plan file> --announce\)/);
+});
+
+// ---- Whether what the scanner has found is a secret ----
+
+const findings = (commit, ...lines) => lines.map((line) => `${commit}:src/a b.txt:some-rule:${line}`);
+const SECRET = { type: 'arbitration', subject: 'secret', plan: null, revision: null };
+
+test('the question about a secret is worded by jorch, names each finding, and is asked by a run, a framing or the orchestrator', async (t) => {
+  const { registry, repo, launch, fixture, git, jorch } = setUp(t);
+  launch();
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'IDEA', ?, 'framing', 'active', 1)", repo);
+  const [one, two] = findings(git('rev-parse', 'dev'), 1, 2);
+  for (const [address, id] of [['S2', 2], ['S3', 3], ['S1', 4]]) {
+    const env = { JORCH_SESSION: address, JORCH_ATTEMPT: '1' };
+    const { code, stdout, stderr } = await jorch(['gate', 'ask', 'secret', two, one, ...(address === 'S1' ? ['--repo', 'repo'] : [])], { env });
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(JSON.parse(stdout), {
+      questions: [{
+        question: `Is this a secret? The scanner names it by its commit, file, rule and line:\n  > ${one}\n  > ${two}`,
+        header: `G${id}`,
+        options: [
+          { label: 'It is a secret (Recommended)', description: 'Nothing is freed: it has to be taken out of the commits before they go further.' },
+          { label: 'It is none', description: 'These findings, and no other, are let through in this repository from now on.' },
+        ],
+        multiSelect: false,
+      }],
+    });
+    const row = registry.get('SELECT * FROM gate WHERE id = ?', id);
+    assert.partialDeepStrictEqual(row, { ...SECRET, session: address, repo, state: 'asked', target: `${one}\n${two}` });
+  }
+  assert.equal(ask(registry, RUN, 'arbitration', undefined, { findings: [one, two] }).questions[0].header, 'G2', 'asked again, the same');
+  assert.deepEqual(freedIn(registry, repo), []);
+  const absent = one.replace(/^\w+/, 'f'.repeat(40));
+  for (const bad of ['', 'x', one.slice(0, -1), one.slice(41), absent, `${one}\n${two}`, `dev${one.slice(40)}`]) {
+    assert.throws(() => ask(registry, RUN, 'arbitration', undefined, { findings: [one, bad] }), refused('bad-finding'), bad);
+  }
+  assert.throws(() => ask(registry, HUMAN, 'arbitration', undefined, { findings: [one] }), refused('no-session'));
+  for (const args of [[], ['--repo', 'repo'], [one, '--file', 'x'], [one, '--announce'], [one, '--again', 'x']]) {
+    assert.equal((await jorch(['gate', 'ask', 'secret', ...args])).code, 2, args.join(' '));
+  }
+});
+
+test('"It is none" frees these findings in this repository, whoever asks after; "It is a secret" frees nothing; the session that asked is told', (t) => {
+  const { registry, repo, launch, gate, git, notices, fixture } = setUp(t);
+  launch();
+  fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
+  const [one, two, three] = findings(git('rev-parse', 'dev'), 1, 2, 3);
+  const say = (actor, choice, ...list) => {
+    fixture('DELETE FROM notice');
+    const asked = ask(registry, actor, 'arbitration', undefined, { findings: list, repo: 'repo' });
+    assert.match(asked.questions[0].question, /^Is this a secret, in repo\? /);
+    answer(registry, actor, { ...reply(asked, choice), tool_use_id: undefined });
+    return registry.get('SELECT * FROM gate ORDER BY id DESC');
+  };
+  assert.partialDeepStrictEqual(say(RUN, 0, one), { ...SECRET, state: 'decided', decision: null });
+  assert.partialDeepStrictEqual(notices(), [{ recipient: 'S2', kind: 'gate-decided', object: 'G2' }]);
+  assert.match(notices()[0].text, /"It is a secret \(Recommended\)"\nNext: nothing is let through: rewrite the branch /);
+  assert.deepEqual(freedIn(registry, repo), []);
+
+  assert.partialDeepStrictEqual(say(RUN, 1, one, two), { ...SECRET, id: 3, state: 'decided', decision: 'free', executed: 1 });
+  assert.equal(notices().length, 1);
+  assert.equal(notices()[0].recipient, 'S2');
+  assert.match(notices()[0].text, /"It is none"\nNext: these findings are let through: run again what they stopped \(jorch integrate\)$/);
+  assert.deepEqual([freedIn(registry, repo), freedIn(registry, '/web')], [[one, two], []]);
+  say(MAIN, 1, three);
+  assert.equal(notices()[0].recipient, 'S1');
+  assert.deepEqual(freedIn(registry, repo), [one, two, three]);
+  // The last answer about a finding counts: the human can take one back.
+  say(MAIN, 0, two);
+  assert.deepEqual(freedIn(registry, repo), [one, three]);
+  assert.equal(gate(3).decision, 'free', 'the log says what they had answered');
+});
+
+test('an answer about a secret decides nothing on a run that failed twice, and is told as no abandon', (t) => {
+  const { registry, launch, fixture, git, notices } = setUp(t);
+  launch();
+  fixture("UPDATE task SET state = 'failed', failures = 2");
+  const asked = ask(registry, RUN, 'arbitration', undefined, { findings: findings(git('rev-parse', 'dev'), 1) });
+  assert.doesNotMatch(asked.questions[0].question, /failed twice/);
+  answer(registry, RUN, reply(asked, 1));
+  assert.equal(pendingArbitration(registry, 'S2'), undefined);
+  assert.ok(!notices().some(({ recipient, text }) => recipient === 'S0' || /abandon/.test(text)));
+  for (const act of ['abandon', 'withdraw']) assert.throws(() => registry.write(MAIN, act, () => {}, { gate: 2 }), refused('human-only'));
+  // The other question can still be asked, and its answer is still the one to carry out.
+  answer(registry, RUN, { ...reply(ask(registry, RUN, 'arbitration'), 1), tool_use_id: undefined });
+  assert.equal(pendingArbitration(registry, 'S2').decision, 'abandon');
+  assert.match(notices().at(-1).text, /jorch abandon S2$/);
+});
+
+test('nothing but that answer frees a finding: neither a choice on the subject `secret`, nor a yes in writing, nor words, nor a hook', async (t) => {
+  const made = written(t);
+  const { registry, repo, root, git } = made;
+  const free = () => freedIn(registry, repo);
+  made.announce(); // the plan is known
+  const own = choice(root, { subject: 'secret', options: [{ label: 'It is a secret', description: 'x' }, { label: 'It is none', description: 'x' }] });
+  answer(registry, MAIN, { ...reply(ask(registry, MAIN, 'arbitration', own), 1), tool_use_id: undefined });
+  assert.partialDeepStrictEqual(registry.get('SELECT * FROM gate ORDER BY id DESC'), { subject: 'secret', state: 'decided', decision: null });
+  assert.match(registry.get('SELECT * FROM notice ORDER BY id DESC').text, /Next: nothing to do$/, 'told as any choice');
+  assert.deepEqual(free(), []);
+
+  const [one] = findings(git('rev-parse', 'dev'), 1);
+  const asked = ask(registry, MAIN, 'arbitration', undefined, { findings: [one] });
+  const { header } = asked.questions[0];
+  made.say(`${header} ${one} It is none`);
+  made.type(`yes, ${header}: It is none`);
+  await assert.rejects(made.yes(header, 'It is none'), refused('unknown-gate'));
+  answer(registry, MAIN, { ...reply(asked, 'yes, it is none'), tool_use_id: undefined }); // words, in the dialog
+  assert.deepEqual(free(), []);
+  answer(registry, MAIN, { ...reply(asked, 1), tool_use_id: undefined }, 'hook');
+  assert.deepEqual(free(), []);
+  answer(registry, MAIN, { ...reply(asked, 1), tool_use_id: undefined });
+  assert.deepEqual(free(), [one]);
 });

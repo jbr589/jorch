@@ -1,0 +1,289 @@
+// What a scan finds, and what it does not: the same cases with the false scanner in CI and with the real one in `test/host`.
+import { makeRepo } from './repo.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs, { mkdirSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { cleanEnv } from '../../src/config.mjs';
+import { scan } from '../../src/scan.mjs';
+import { BINARY, OWN, RULE, excusing, planted, without } from './scanner.mjs';
+
+const refs = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim();
+// The branch `dev`, whose first commit `base` is what the remote holds: `files`, and the rules of the scanner itself.
+function setUp(t, files = {}) {
+  const made = makeRepo(t, { 'a.txt': 'one\n', '.gitleaks.toml': OWN, ...files });
+  const base = made.git('rev-parse', 'dev');
+  const of = (to, rules = base, freed = [], from = base) => scan(made.repo, from, to, rules, freed);
+  // A merge of `parents` whose content is the one of the first, with these files changed. Moves no branch.
+  const merge = (parents, files) => {
+    const [first] = parents;
+    made.git('checkout', '-q', '--detach', first);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(made.repo, name), text);
+    made.git('add', '-A');
+    const tree = made.git('write-tree');
+    made.git('reset', '-q', '--hard');
+    made.git('checkout', '-q', 'main');
+    return made.git('commit-tree', tree, ...parents.flatMap((one) => ['-p', one]), '-m', 'merge');
+  };
+  // A commit beside `dev`, on top of `base`.
+  const beside = (changes) => {
+    const tip = made.git('rev-parse', 'dev');
+    made.git('branch', '-f', 'dev', base);
+    const commit = made.commit(changes, `beside with ${Object.keys(changes)}`);
+    made.git('branch', '-f', 'dev', tip);
+    return commit;
+  };
+  // A commit on `dev` that changes nothing, whose message is this one to the letter.
+  const say = (text) => {
+    const args = ['commit-tree', 'dev^{tree}', '-p', 'dev'];
+    const commit = execFileSync('git', ['-C', made.repo, ...args], { env: cleanEnv(), input: text, encoding: 'utf8' }).trim();
+    made.git('branch', '-f', 'dev', commit);
+    return commit;
+  };
+  return { ...made, base, of, merge, beside, say };
+}
+const found = async (scanning, ...findings) => assert.deepEqual((await scanning).findings.sort(), findings.sort());
+
+// Each way to hide a text from a git that reads the repository itself, by name: `git` acts there, `home` is the home folder of whoever scans.
+const DRIVER = ['config', 'diff.hidden.textconv', 'true'];
+export const BLINDS = {
+  'the attributes of the repository': ({ git, repo }) => {
+    mkdirSync(join(repo, '.git/info'), { recursive: true });
+    writeFileSync(join(repo, '.git/info/attributes'), '*.txt diff=hidden\n');
+    git(...DRIVER);
+  },
+  'the attributes of the human': ({ home }) => {
+    mkdirSync(join(home, '.config/git'), { recursive: true });
+    writeFileSync(join(home, '.config/git/attributes'), '*.txt diff=hidden\n');
+    writeFileSync(join(home, '.gitconfig'), '[diff "hidden"]\n\ttextconv = true\n');
+  },
+  'git replace': ({ git, repo }, commit) => {
+    if (!commit) return;
+    const clean = execFileSync('git', ['-C', repo, 'hash-object', '-w', '--stdin'], { env: cleanEnv(), input: 'clean\n', encoding: 'utf8' });
+    git('replace', git('rev-parse', `${commit}:token.txt`), clean.trim());
+  },
+  'color.ui': ({ git }) => git('config', 'color.ui', 'always'),
+  'format.pretty': ({ git }) => git('config', 'format.pretty', 'oneline'),
+};
+
+export function playCases(test) {
+  test('a secret is found in each commit, corrected by a later one or not, and in a message, by its place and never by its text', async (t) => {
+    const { of, commit } = setUp(t);
+    const [first, second] = [planted(), planted()];
+    const one = commit({ 'src/a b.txt': `x\nkey ${first}\n` }, 'add');
+    const two = commit({ 'src/a b.txt': 'x\n' }, `correct\n\nit was ${second}`);
+    const result = await of(two);
+    assert.deepEqual(result, { findings: [`${one}:src/a b.txt:${RULE}:2`, `${two}:(message):${RULE}:3`], said: undefined });
+    await found(of(two, undefined, [], one), `${two}:(message):${RULE}:3`);
+  });
+
+  test('of a merge, what it brings itself is read, whatever the number of its parents; what a branch brought before is not found again', async (t) => {
+    const { of, commit, merge, beside } = setUp(t);
+    const before = { 'b.txt': `${planted()}\n` };
+    const theirs = beside(before);
+    const mine = commit({ 'c.txt': 'c\n' });
+    const own = { 'd.txt': `d\n${planted()}\n` };
+    const two = merge([mine, theirs], { ...own, ...before });
+    await found(of(two), `${theirs}:b.txt:${RULE}:1`, `${two}:d.txt:${RULE}:2`);
+    await found(of(two, undefined, [], theirs), `${two}:d.txt:${RULE}:2`);
+    const other = beside({ 'e.txt': 'e\n' });
+    const three = merge([mine, beside({ 'f.txt': 'f\n' }), other], own);
+    await found(of(three), `${three}:d.txt:${RULE}:2`);
+    // Both kinds in one range: what the merge of two parents only takes in is still found once, and stays free once it is.
+    const both = merge([three, theirs], { ...before, 'g.txt': `${planted()}\n` });
+    const [taken, ...brought] = [`${theirs}:b.txt:${RULE}:1`, `${three}:d.txt:${RULE}:2`, `${both}:g.txt:${RULE}:1`];
+    await found(of(both), taken, ...brought);
+    await found(of(both, undefined, [taken]), ...brought);
+  });
+
+  test('of a merge resolved after a conflict, the file has its own name, a real folder `b` too, and an exception on it holds', async (t) => {
+    const names = ['a.txt', 'b/a.txt', 'src/\u00e9 b.txt', 'b/other.txt', 'gone.txt'];
+    const all = (text) => Object.fromEntries(names.map((name) => [name, text]));
+    const { of, commit, merge, beside } = setUp(t, { ...all('one\n'), 'src/a.txt': 'x\n' });
+    // A conflict in each, but in the fourth, and by a removal in the last.
+    const theirs = beside({ ...all('theirs\n'), 'b/other.txt': 'one\n' });
+    const mine = commit({ ...all('mine\n'), 'b/other.txt': 'one\n', 'gone.txt': null });
+    const head = merge([mine, theirs], all(`x\n${planted()}\n`));
+    const findings = Object.fromEntries(names.map((name) => [name, `${head}:${name}:${RULE}:2`]));
+    await found(of(head), ...Object.values(findings));
+    for (const name of names) {
+      const rules = commit({ '.gitleaks.toml': excusing(name) }, `excuse ${name}`);
+      await found(of(head, rules), ...names.filter((one) => one !== name).map((one) => findings[one]));
+    }
+  });
+
+  test('a temporary folder that runs no script: a secret of a merge after a conflict is still found, and it is said', async (t) => {
+    const { of, commit, merge, beside } = setUp(t);
+    const theirs = beside({ 'a.txt': 'theirs\n' });
+    const head = merge([commit({ 'a.txt': 'mine\n' }), theirs], { 'a.txt': `${planted()}\n` });
+    const write = fs.writeFileSync;
+    t.after(() => {
+      fs.writeFileSync = write;
+      syncBuiltinESMExports();
+    });
+    fs.writeFileSync = (file, text) => write(file, text, { mode: 0o600 }); // as if the folder were mounted so
+    syncBuiltinESMExports();
+    const { findings, said } = await of(head);
+    assert.deepEqual(findings, [`${head}:b/a.txt:${RULE}:1`]);
+    assert.match(said, /^the temporary folder runs no script: /);
+  });
+
+  test('no exception on a path excuses a message, whatever the path', async (t) => {
+    const { of, commit } = setUp(t);
+    const head = commit({ 'token.txt': `${planted()}\n` }, `tried with ${planted()}`);
+    const inMessage = `${head}:(message):${RULE}:1`;
+    for (const path of ['.*', '^$', '^[^/]*$', '(^|/)messages?/', '(^|/)tmp/', 'jorch', '^[(]message[)]$', '[0-9a-f]{40}', '^-$|stdin']) {
+      const rules = commit({ '.gitleaks.toml': without(path) }, `except ${path}`);
+      const excused = new RegExp(path).test('token.txt');
+      await found(of(head, rules), inMessage, ...(excused ? [] : [`${head}:token.txt:${RULE}:1`]));
+    }
+  });
+
+  test('a message is read whatever it begins with, as a binary file too, from its first line and whatever its length', async (t) => {
+    const { of, say } = setUp(t);
+    const findings = BINARY.map(([at, magic]) => {
+      const text = `${'-'.repeat(at)}${magic}-12: tried`;
+      return `${say(`${text} with ${planted()}\n`)}:(message):${RULE}:1`;
+    });
+    findings.push(`${say(`\n\nlate ${planted()}`)}:(message):${RULE}:3`);
+    findings.push(`${say(`${'a line of text\n\n'.repeat(20_000)}${planted()}\n`)}:(message):${RULE}:40001`);
+    await found(of(say('nothing\n')), ...findings);
+  });
+
+  test('a held rule on blank lines finds none that jorch adds to a message, and counts from its first line', async (t) => {
+    const { of, commit, say } = setUp(t);
+    const rule = (id, form) => `\n[[rules]]\nid = "${id}"\nregex = '''${form}'''\n`;
+    const forms = { blank: '\\n{3,}', before: '\\s*needle[0-9]', after: 'needle[0-9]\\s{3,}' };
+    const rules = commit({ '.gitleaks.toml': `${OWN}${Object.entries(forms).map((one) => rule(...one)).join('')}` });
+    const [first, second] = [say('needle1 here\n'), say('here is needle2\n')];
+    await found(of(say('nothing'), rules), `${first}:(message):before:1`, `${second}:(message):before:1`);
+  });
+
+  test('without rules at the named commit, those of the scanner, and it is said; its list of findings still counts', async (t) => {
+    const { of, commit } = setUp(t);
+    const head = commit({ 'token.txt': `${planted()}\n${planted()}\n` });
+    const [one, two] = [1, 2].map((line) => `${head}:token.txt:${RULE}:${line}`);
+    for (const [name, text] of [['absent', null], ['empty', '']]) {
+      const rules = commit({ '.gitleaks.toml': text, '.gitleaksignore': `${one}\n` }, name);
+      const said = `no rules in .gitleaks.toml of ${rules}: those of the scanner itself are used`;
+      assert.deepEqual(await of(head, rules), { findings: [two], said }, name);
+    }
+  });
+
+  test('an excuse counts once the named commit holds it, and never when it comes with the branch', async (t) => {
+    const { of, commit, git } = setUp(t);
+    const secret = commit({ 'token.txt': `${planted()} # ${['gitleaks', 'allow'].join(':')}\n` }, 'add');
+    const finding = `${secret}:token.txt:${RULE}:1`;
+    await found(of(secret), finding);
+    const rules = commit({ '.gitleaks.toml': excusing('token.txt') });
+    await found(of(rules), finding);
+    await found(of(secret, rules));
+    git('branch', '-f', 'dev', secret);
+    const message = commit({ 'other.txt': `${planted()}\n` }, `add ${planted()}`);
+    const list = commit({ '.gitleaksignore': `# false ones\n${finding}\n${message}:(message):${RULE}:1\n` });
+    const beside = `${message}:other.txt:${RULE}:1`;
+    await found(of(list), finding, `${message}:(message):${RULE}:1`, beside);
+    await found(of(list, list), beside);
+  });
+
+  test('what the human has freed passes, and nothing beside it', async (t) => {
+    const { of, commit } = setUp(t);
+    const head = commit({ 'token.txt': `${planted()}\n${planted()}\n` });
+    const [one, two] = [1, 2].map((line) => `${head}:token.txt:${RULE}:${line}`);
+    await found(of(head), one, two);
+    await found(of(head, undefined, [one]), two);
+    await found(of(head, undefined, [one, two]));
+  });
+
+  test('rules that name another file, or that the scanner cannot read: its own rules, without any exception, and it is said', async (t) => {
+    const { of, commit, root, base, git } = setUp(t);
+    const secret = commit({ 'token.txt': `${planted()}\n` });
+    const finding = `${secret}:token.txt:${RULE}:1`;
+    const elsewhere = join(root, 'rules.toml');
+    writeFileSync(elsewhere, excusing('token.txt'));
+    const wrong = {
+      'another file, by its whole path': [`[extend]\npath = "${elsewhere}"\n`, /name another file/],
+      'another file, after a list': [`[extend]\ndisabledRules = ["x"]\npath = "${elsewhere}"\n`, /name another file/],
+      'another file of the checkout': ['[extend]\npath = "rules.toml"\n', /name another file/],
+      'no TOML': ['[extend\n', /gitleaks failed: .*toml/],
+    };
+    for (const [name, [text, why]] of Object.entries(wrong)) {
+      git('branch', '-f', 'dev', base);
+      const rules = commit({ '.gitleaks.toml': text, '.gitleaksignore': `${finding}\n` }, name);
+      const { findings, said } = await of(secret, rules);
+      assert.deepEqual(findings, [finding], name);
+      assert.match(said, new RegExp(`^\\.gitleaks\\.toml of ${rules} cannot be used, `), name);
+      assert.match(said, why, name);
+    }
+    git('branch', '-f', 'dev', base);
+    // The key `path` of a rule is not the one of `extend`.
+    const rules = commit({ '.gitleaks.toml': `${excusing('token.txt')}\n[[rules]]\nid = "x"\npath = '''[.]x$'''\n` });
+    assert.deepEqual(await of(secret, rules), { findings: [], said: undefined });
+  });
+
+  for (const [name, blind] of Object.entries(BLINDS)) {
+    test(`a text is still found where git would hide it: ${name}`, async (t) => {
+      const { HOME } = process.env;
+      t.after(() => (process.env.HOME = HOME));
+      const made = setUp(t);
+      const home = (process.env.HOME = join(made.root, 'home'));
+      mkdirSync(home);
+      const clean = made.commit({ 'token.txt': 'nothing\n' });
+      blind({ ...made, home });
+      await found(made.of(clean));
+      const head = made.commit({ 'token.txt': `${planted()}\n` });
+      blind({ ...made, home }, head);
+      await found(made.of(head), `${head}:token.txt:${RULE}:1`);
+    });
+  }
+
+  test('nothing to read is no failure: an image, an empty file, a rename, a deletion, a changed right, a submodule, no commit at all', async (t) => {
+    const { of, commit, git, repo, base } = setUp(t);
+    let from = base;
+    const step = async (what, to) => {
+      assert.deepEqual(await of(to, undefined, [], from), { findings: [], said: undefined }, what);
+      from = to;
+    };
+    await step('no commit', base);
+    await step('image', commit({ 'i.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 0x0a, 0xff]) }));
+    await step('empty file', commit({ empty: '' }));
+    await step('rename', commit({ 'a.txt': null, 'b.txt': 'one\n' }));
+    await step('deletion', commit({ 'b.txt': null }));
+    git('checkout', '-q', '--detach', 'dev');
+    git('update-index', '--chmod=+x', 'empty');
+    git('commit', '-q', '-m', 'right');
+    await step('right', git('rev-parse', 'HEAD'));
+    git('update-index', '--add', '--cacheinfo', `160000,${base},lib`);
+    git('commit', '-q', '-m', 'submodule');
+    await step('submodule', git('rev-parse', 'HEAD'));
+    git('checkout', '-q', '-f', 'main');
+    assert.equal(refs(repo, 'status', '--porcelain'), '');
+  });
+
+  test('a range that git cannot read is a failed scan: a name, a commit that is not here, a shallow copy', async (t) => {
+    const { of, commit, root, repo, base } = setUp(t);
+    const head = commit({ 'token.txt': `${planted()}\n` });
+    await assert.rejects(of(head, undefined, [], 'dev'), /^Error: git failed: /, 'the empty repository knows no name');
+    await assert.rejects(of(head, undefined, [], 'f'.repeat(40)), /^Error: git failed: /);
+    const tip = commit({ 'a.txt': 'two\n' });
+    const copy = join(root, 'copy');
+    execFileSync('git', ['clone', '-q', '--depth=1', '--branch=dev', `file://${repo}`, copy], { env: cleanEnv(), stdio: 'pipe' });
+    await assert.rejects(scan(copy, base, tip, tip), /^Error: git failed: /);
+  });
+
+  test('a repository whose identifiers are longer is read as well', async (t) => {
+    const { root } = makeRepo(t);
+    const repo = join(root, 'long');
+    mkdirSync(repo);
+    refs(repo, 'init', '-q', '--object-format=sha256');
+    const commit = (text) => {
+      writeFileSync(join(repo, 'token.txt'), text);
+      refs(repo, 'add', 'token.txt');
+      refs(repo, '-c', 'user.name=test', '-c', 'user.email=test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'work');
+      return refs(repo, 'rev-parse', 'HEAD');
+    };
+    const [base, head] = [commit('one\n'), commit(`${planted()}\n`)];
+    await found(scan(repo, base, head, base), `${head}:token.txt:${RULE}:1`);
+  });
+}

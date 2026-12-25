@@ -174,7 +174,43 @@ placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
 
 This guards against a mistake, not against malice: a secret of another form, or a disguised one, passes. Not read: what a hook of
 the harness gives, which cannot be refused there (a free answer in the dialog of a gate, the command of a background task), the
-output of a criterion or of tests, and the files of the repository.
+output of a criterion or of tests, and the files of the repository: where jorch pushes the trunk, the scanner reads these at the
+merge, as below.
+
+## The settings and the secrets of a branch
+
+The human writes `config.json` in the state folder. It is read at each use, and may give:
+
+| Key | Content |
+| --- | --- |
+| `slots` | how many runs may live at once: a whole number above 0, 3 without it |
+| `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. This version pushes nothing yet: with this setting, it looks for secrets at the merge. A wrong one holds back no launch |
+
+`push/<name>.json`, beside it, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
+and the `address` that it is about. One that cannot be read counts as missing. Nothing writes it before the first push.
+
+With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their messages, to `gitleaks`.
+What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text; `(message)` stands for the
+file when it is in the message of the commit, which no exception on a path excuses. The rules are `.gitleaks.toml` and `.gitleaksignore` of
+`commit`: those that the branch brings, or that only the trunk has, count for nothing, nor does a `gitleaks:allow` mark. When they name
+another file, or cannot be read, the rules of the scanner itself are used, without any exception. Without a `.gitleaks.toml`, they are used
+too, and `.gitleaksignore` still counts. A line that begins with `warning:`, on the error stream, says so in these cases, and also says
+`not scanned` when `commit` is not known, when `gitleaks` is missing or fails, when it does not say that it has read the whole of a message,
+or after 2 minutes: the merge then goes on.
+
+Two limits. The scanner reads a long message in pieces: each ends at the first blank line after 100,000 bytes, or after 125,000 bytes when
+there is none before. A secret that such an end without a blank line cuts in two is not found, and nothing says so. Where the temporary
+folder (`TMPDIR`) runs no script, as when it is mounted `noexec`, a `warning:` line says it: secrets are still found, but a file of a merge
+that had a conflict may be named `b/<file>`, and an exception on its path may then not count.
+
+`jorch gate ask secret <finding>... [--repo <name>]` asks the human whether these findings are secrets. It is a gate of type
+`arbitration`, of no plan, whose `subject` is `secret` and whose `target` is the findings, one for each line. "It is none" has the
+decision `free`, is `executed` at once, and lets these findings through in this repository, whoever asks for the merge; any other answer
+frees nothing. The last answer about a finding counts. What is no finding of a commit of the repository is refused with `bad-finding`.
+One in a file whose name holds a control character, a tab for instance, cannot be asked about: only a rewriting of the branch ends the refusal.
+
+`jorch task check` and the report name the files that any commit of the branch changes outside the scope of the plan, even if a later
+commit takes them out again, and those that change what the scanner excuses.
 
 ## Kinds of notice (`notice.kind`)
 
@@ -184,7 +220,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | --- | --- | --- |
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
-| `gate-decided` | orchestrator; the run that asked, for an `acceptance` | the human has decided a gate. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
+| `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |

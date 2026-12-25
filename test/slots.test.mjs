@@ -36,6 +36,16 @@ test('the number of slots is 3 unless the setting gives a whole number above 0',
   }
 });
 
+test('a wrong `push` holds no launch, and a wrong number of slots is not one of `push`', (t) => {
+  const { state, registry, add, plan } = seeded(t, { 'free.md': planText('free') });
+  add('free');
+  for (const push of [null, 3, 'origin', [], {}, { repo: null }, { repo: { remote: 'origin' } }]) {
+    setting(state, JSON.stringify({ slots: 2, push }));
+    assert.equal(slotsOf(state), 2);
+    assert.equal(waits(registry, plan('free'), state), null, JSON.stringify(push));
+  }
+});
+
 const scoped = (id, scope, header = {}) => planText(id, header).replace('["src/**", "test/**"]', JSON.stringify(scope));
 
 // Plans in the registry, each with the revision of its file on the trunk, and the orchestrator S1.

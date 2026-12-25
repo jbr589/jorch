@@ -26,7 +26,7 @@ publication: no
 ## Task
 
 - role: implement
-- scope: ["src/**"]
+- scope: ["src/**", "hello", "bin", "jorch.json"]
 - criterion: ${JSON.stringify(criterion)}
 
 Say hello.
@@ -120,6 +120,42 @@ test('green: done on this commit; a review fix moves it only when it is green, a
   assert.equal(row().checked, first);
   assert.equal(judged(), 5);
   assert.equal(Object.keys(results()).length, 5);
+});
+
+test('E5: a file outside the scope is named, though a later commit removes it, and so is one that changes what the scanner excuses', async (t) => {
+  const { task, commit, commitWork, work } = setUp(t);
+  await task(1, 'start');
+  commitWork({ hello: 'good', 'private.txt': 'mine\n' });
+  work('rm', '-q', 'private.txt');
+  const removed = commitWork({});
+  const next = 'The task is done\\. Next: a fresh review';
+  const named = (what) => new RegExp(`^green: \\w+\nwarning, in the commits of the branch: ${what}\n${next}`);
+  says(await task(1, 'check'), named('outside the scope: private\\.txt'));
+  says(await task(1, 'check'), new RegExp(`^green: ${removed}\nwarning, `)); // a known answer says it again
+  commitWork({ '.gitleaksignore': '# none\n' });
+  says(await task(1, 'check'), named('outside the scope: \\.gitleaksignore, private\\.txt; what the scanner excuses: \\.gitleaksignore'));
+  // What the branch takes from the trunk is not its own, and a branch rewritten has nothing to say.
+  commit({ 'theirs.txt': 'x\n' });
+  work('reset', '-q', '--hard', 'dev');
+  commitWork({ hello: 'good' });
+  says(await task(1, 'check'), new RegExp(`^green: \\w+\n${next}`));
+});
+
+test('E5: of a merge, of two parents or of three, the files that it brings itself are named, and no file of a parent', async (t) => {
+  const { task, commit, commitWork, work, base } = setUp(t);
+  await task(1, 'start');
+  commit({ 'theirs.txt': 'x\n' });
+  work('checkout', '-q', '-b', 'side', base);
+  commitWork({ bin: 'side\n' });
+  work('checkout', '-q', 'S1');
+  const mine = commitWork({ hello: 'good' });
+  for (const [others, parents] of [[['dev'], 2], [['dev', 'side'], 3]]) {
+    work('reset', '-q', '--hard', mine);
+    work('merge', '-q', '--no-commit', '--no-ff', ...others);
+    const merge = commitWork({ 'private.txt': 'mine\n' });
+    assert.equal(work('show', '-s', '--format=%P', merge).split(' ').length, parents);
+    says(await task(1, 'check'), /^green: \w+\nwarning, in the commits of the branch: outside the scope: private\.txt\nThe task is done/);
+  }
 });
 
 test('red then green: one retry, and a commit judged once, after a resume too', async (t) => {

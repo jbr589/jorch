@@ -1,8 +1,7 @@
 // The slots of the live runs, the queue of the plans that have their go, and why one of them cannot start. All of it is read in
 // what is there: no list is kept.
-import { readFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
-import { HOLDS_LEASE, Refusal, orRefuse, refuse, tryOr } from './config.mjs';
+import { HOLDS_LEASE, Refusal, refuse, settingsOf, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './instruction.mjs';
 import { levelOf, planAt, revisionOf } from './plan.mjs';
@@ -10,21 +9,11 @@ import { modelOf } from './policy.mjs';
 import { notify } from './registry.mjs';
 import { checkReady, refOf } from './repo.mjs';
 
-// The setting of the human, in the state folder `dir`: read at each call, so that it holds at once.
+// How many runs may live at once, by the setting of the human in the state folder `dir`.
 export function slotsOf(dir) {
-  const file = join(dir, 'config.json');
-  const config = orRefuse('bad-config', `${file} cannot be read`, () => {
-    try {
-      return JSON.parse(readFileSync(file, 'utf8'));
-    } catch (error) {
-      if (error.code === 'ENOENT') return {};
-      throw error;
-    }
-  });
-  if (Object.prototype.toString.call(config) !== '[object Object]') refuse('bad-config', `${file} must hold a JSON object`);
-  const { slots = 3 } = config;
+  const { slots = 3 } = settingsOf(dir);
   if (Number.isInteger(slots) && slots > 0) return slots;
-  return refuse('bad-config', `slots in ${file} must be a whole number above 0, not ${JSON.stringify(slots)}`);
+  return refuse('bad-config', `slots in ${join(dir, 'config.json')} must be a whole number above 0, not ${JSON.stringify(slots)}`);
 }
 
 // Each holds a slot, whatever the state of its session.

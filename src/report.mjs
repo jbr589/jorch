@@ -1,13 +1,13 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { matchesGlob } from 'node:path';
 import { refuse, tryOr } from './config.mjs';
-import { changedFiles, headOf, inFlight } from './git.mjs';
+import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
 import { isBusy, wrote } from './lifecycle.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { refOf, split } from './repo.mjs';
 import { openQuestions, pendingFor } from './request.mjs';
+import { strays } from './scan.mjs';
 import { screened } from './secrets.mjs';
 
 const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
@@ -92,10 +92,11 @@ export function report(registry, actor, file) {
     if (same && !(finished && wrote(tx, row(), former.at) !== 'machine-only')) return former;
     const held = done ? [...pendingFor(tx, session), ...openQuestions(tx, session)] : [];
     if (held.length) refuse('pending', `before a done report: ${held.join('; ')}`);
-    const others = type ? [] : [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
+    // Those of each commit too: what a later one takes out again leaves with the merge all the same.
+    const touched = [...changed, ...merges.flatMap(({ expected, merge }) => touchedFiles(run.repo, expected, merge))];
     const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
-    const [outside, review] = [others.join(', ') || 'none', doubts.join('; ') || 'none'];
+    const review = doubts.join('; ') || 'none';
     const undone = [...new Set(merges.flatMap((row) => JSON.parse(row.evidence)?.undone ?? []))].join(', ') || 'none';
     // What this session owes its rights to, or has asked, it or one that it has relieved: an answer counted without proof of who
     // gave it is read with the report.
@@ -104,7 +105,8 @@ export function report(registry, actor, file) {
       OR gate.id = (SELECT id FROM gate WHERE type = 'go' AND state = 'decided' -- the last go of its plan, not the former ones
         AND plan = (SELECT plan FROM run WHERE session = ?1 AND live = 1) ORDER BY decided_at DESC, id DESC))`;
     const unproven = tx.all(doubted, session).map(({ object }) => object).join(', ') || 'none';
-    const found = { review, 'outside the scope': outside, 'work of others taken out': undone, 'answers without proof': unproven };
+    const seen = strays(touched, type ? undefined : scope);
+    const found = { review, ...seen, 'work of others taken out': undone, 'answers without proof': unproven };
     const anomalies = said({ verdict: done ? 'none' : verdict, ...found });
     const precheck = anomalies.length ? 'ANOMALY' : 'OK'; // the tool acknowledges what is OK
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);

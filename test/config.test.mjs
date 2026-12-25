@@ -1,11 +1,11 @@
 import { makeRepo, PROJECT, run, tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
-import { cleanEnv, loadAdapters, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
+import { cleanEnv, heldOf, loadAdapters, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
 import { openRegistry } from '../src/registry.mjs';
 
 const refused = (code) => (error) => error.name === 'Error' && error.code === code;
@@ -172,4 +172,41 @@ test('the suites give the same result, and write nothing outside, inside a sessi
   const { stdout: rows } = await run(process.execPath, [join(import.meta.dirname, '../src/cli.mjs'), 'export'], { env });
   assert.deepEqual(rows.trim().split('\n').map((line) => JSON.parse(line).table), ['meta'], 'nothing was written there');
   assert.deepEqual(readdirSync(elsewhere), before);
+});
+
+test('where the trunk of a repository is pushed: read at each call, whole or refused, and nothing without the setting', (t) => {
+  const { state } = makeRepo(t);
+  const setting = (value) => writeFileSync(join(state, 'config.json'), JSON.stringify(value));
+  const good = { remote: 'origin', address: 'git@forge.example:acme/widget.git', forge: 'gitlab' };
+  assert.equal(pushOf(state, 'repo'), undefined, 'no state folder yet');
+  mkdirSync(state);
+  for (const value of [{}, { slots: 0 }, { push: {} }, { push: { other: good } }, { push: { other: 'wrong' } }]) {
+    setting(value);
+    assert.equal(pushOf(state, 'repo'), undefined, JSON.stringify(value));
+  }
+  for (const forge of ['gitlab', 'github', 'none']) {
+    setting({ slots: 'wrong', push: { repo: { ...good, forge } } });
+    assert.deepEqual(pushOf(state, 'repo'), { ...good, forge });
+  }
+  const wrong = [null, 'origin', { ...good, remote: 1 }, { ...good, address: ' ' }, { ...good, forge: 'other' }, { remote: 'origin' }];
+  const named = (error) => error.code === 'bad-config' && error.message.startsWith(`push in ${join(state, 'config.json')} must give { "repo": `);
+  for (const push of [null, 3, 'origin', [good], ...wrong.map((repo) => ({ repo }))]) {
+    setting({ push });
+    assert.throws(() => pushOf(state, 'repo'), named, JSON.stringify(push));
+  }
+  writeFileSync(join(state, 'config.json'), '{ "push": ');
+  assert.throws(() => pushOf(state, 'repo'), refused('bad-config'));
+});
+
+test('what the remote holds is read in the file of its repository; one that cannot be read counts as missing', (t) => {
+  const { state } = makeRepo(t);
+  assert.deepEqual(heldOf(state, 'repo'), {});
+  mkdirSync(join(state, 'push'), { recursive: true });
+  const seen = { folder: '/r', trunk: 'dev', address: 'a', commit: 'f'.repeat(40) };
+  writeFileSync(join(state, 'push/repo.json'), JSON.stringify(seen));
+  assert.deepEqual([heldOf(state, 'repo'), heldOf(state, 'web')], [seen, {}]);
+  for (const text of ['', '{"commit": ', 'null']) {
+    writeFileSync(join(state, 'push/repo.json'), text);
+    assert.deepEqual(heldOf(state, 'repo'), {}, text);
+  }
 });

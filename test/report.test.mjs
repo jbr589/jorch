@@ -312,6 +312,52 @@ test('each cause of an anomaly is recorded, and the orchestrator is given the re
   assert.equal(made.current().acknowledged, 1);
 });
 
+test('E5: a file outside the scope that a later commit removes is named by the report, and lands; so is a change of what the scanner excuses', async (t) => {
+  const made = setUp(t);
+  made.commit({ 'theirs.txt': 'x\n' });
+  made.work({ ...WORK, 'private.txt': 'mine\n' });
+  made.work({ 'private.txt': null });
+  gitIn(made.path, ['merge', '-q', '-m', 'trunk', 'dev']); // what it takes from the trunk is not its own
+  await made.merge({ 'src/a.js': 'hello again\n' });
+  assert.deepEqual(changedFiles(made.repo, 'dev^1', 'dev').filter((file) => file.endsWith('.txt')), [], 'nothing of it in the net difference');
+  ok(await made.S('report', made.write()));
+  assert.deepEqual(JSON.parse(made.current().anomalies), ['outside the scope: private.txt']);
+  assert.match(made.notices().at(-1).text, /^S2 reports done \(report 1, ANOMALY\)\noutside the scope: private\.txt\nNext: read it, /);
+});
+
+test('E5: a file that only a merge brings, of two parents or of three, and that only another one removes, is named by the report', async (t) => {
+  for (const [first, second] of [[['dev'], ['side1']], [['dev', 'side1'], ['side2', 'side3']]]) {
+    await t.test(`${first.length + 1} parents`, async (t) => {
+      const made = setUp(t);
+      const inTree = (...args) => gitIn(made.path, args);
+      const merging = (others) => inTree('merge', '-q', '--no-commit', '--no-ff', ...others);
+      for (const name of ['side1', 'side2', 'side3']) {
+        inTree('checkout', '-q', '-b', name, 'dev');
+        made.work({ [`src/${name}.js`]: 'side\n' });
+      }
+      inTree('checkout', '-q', 'S2');
+      made.commit({ 'theirs.txt': 'x\n' }); // what it takes from the trunk is not its own
+      made.work(WORK);
+      merging(first);
+      made.work({ 'private.txt': 'mine\n' });
+      merging(second);
+      const head = await made.merge({ 'private.txt': null });
+      const parents = (commit) => inTree('show', '-s', '--format=%P', commit).trim().split(' ').length;
+      assert.deepEqual([parents(head), parents(`${head}^1`)], [first.length + 1, first.length + 1]);
+      ok(await made.S('report', made.write()));
+      assert.deepEqual(JSON.parse(made.current().anomalies), ['outside the scope: private.txt']);
+    });
+  }
+});
+
+test('a merge that changes what the scanner excuses is an anomaly of the report, inside the scope or not', async (t) => {
+  const made = setUp(t);
+  await made.merge({ ...WORK, '.gitleaksignore': '# none\n' });
+  ok(await made.S('report', made.write()));
+  const anomalies = ['outside the scope: .gitleaksignore', 'what the scanner excuses: .gitleaksignore'];
+  assert.deepEqual(JSON.parse(made.current().anomalies), anomalies);
+});
+
 test('a merge that takes out what others have landed is an anomaly of the report, which names the files', async (t) => {
   const made = setUp(t);
   made.commit({ 'src/shop.js': 'the stock\n' });

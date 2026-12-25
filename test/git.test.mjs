@@ -645,6 +645,21 @@ test('the new commit of a submodule is a changed file, whatever a setting says t
   assert.deepEqual(jorch.changedFiles(repo, from, to), ['lib']);
 });
 
+test('of a merge where a file was in the way of a folder, the files touched have the names of the commits, not those of its trial', (t) => {
+  // The file `p` of the trunk is one that the merge takes out.
+  for (const [mine, theirs, touched] of [['p', 'p/q.txt', ['p', 'private.txt']], ['p/q.txt', 'p', ['p', 'p/q.txt', 'private.txt']]]) {
+    const { repo, row, work, commit, dev } = setUp(t);
+    mkdirSync(dirname(join(row.path, mine)), { recursive: true });
+    work({ [mine]: 'mine\n' }, 'a/b ~1 (x)');
+    commit({ [theirs]: 'theirs\n' }, 'a/b ~1 (x)');
+    assert.throws(() => gitIn(row.path, ['merge', '-q', 'dev']));
+    for (const name of readdirSync(row.path)) if (name.startsWith('p~')) rmSync(join(row.path, name));
+    const head = work({ 'private.txt': 'x\n' }, 'merge');
+    assert.equal(gitIn(row.path, ['ls-tree', '-r', '--name-only', head]), 'jorch.json\np/q.txt\nprivate.txt');
+    assert.deepEqual(jorch.touchedFiles(repo, dev(), head).sort(), touched);
+  }
+});
+
 test('a merge is prepared without moving anything, then landed once', async (t) => {
   const { git, commit, row, work, dev, prepare, land, seen } = setUp(t);
   const head = work({ 'a.txt': 'a' });

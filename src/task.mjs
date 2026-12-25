@@ -1,11 +1,12 @@
 // The one task of a run: judged on a commit by the criterion of the authorized plan, tried twice at most. Without a go no try
 // starts, but a commit can still be judged and a try given up: these are facts, they give no right.
-import { CHECK_DELAY, git, readProject, refuse } from './config.mjs';
+import { CHECK_DELAY, git, readProject, refuse, tryOr } from './config.mjs';
 import { ask, pendingArbitration } from './gates.mjs';
-import { atCommit, headOf, inFlight } from './git.mjs';
+import { atCommit, headOf, inFlight, touchedFiles } from './git.mjs';
 import { finish, inTurn, take } from './hold.mjs';
 import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
+import { strays } from './scan.mjs';
 
 const taskOf = (tx, run) => tx.get('SELECT * FROM task WHERE run = ?', run.id);
 const fail = (tx, run) => tx.run("UPDATE task SET state = 'failed', failures = failures + 1 WHERE run = ?", run.id);
@@ -82,7 +83,15 @@ export async function check(registry, actor) {
     });
     if (result.error) throw result.error;
   }
-  return `${result.green ? `green: ${head}` : `red: ${head}: ${result.why}`}\n${next(registry, actor, run, head)}`;
+  return `${result.green ? `green: ${head}` : `red: ${head}: ${result.why}`}\n${warning(run, head)}${next(registry, actor, run, head)}`;
+}
+
+// A line on the files that would leave with the merge, even those that a later commit takes out, while the branch can be rewritten.
+function warning(run, head) {
+  const { scope } = planAt(run.repo, run.revision);
+  const seen = tryOr(() => strays(touchedFiles(run.repo, `refs/heads/${run.trunk}`, head), scope), { 'files of its commits': 'unknown' });
+  const found = Object.entries(seen).filter(([, files]) => files !== 'none').map(([what, files]) => `${what}: ${files}`);
+  return found.length ? `warning, in the commits of the branch: ${found.join('; ')}\n` : '';
 }
 
 // A try that ends without a commit.

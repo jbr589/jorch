@@ -24,6 +24,9 @@ export function orRefuse(code, what, act) {
   }
 }
 
+// On one line, for a text of another program that goes in one of jorch.
+export const oneLine = (text) => text.trim().replace(/\s*\p{Cc}+\s*/gu, ' ');
+
 // What an agent or the human wrote is data: marked as quoted, so that no line of it passes for one of jorch.
 export const quoted = (text) => text.split(/\r\n|\r|\n/).map((line) => `  > ${line}`).join('\n');
 
@@ -85,6 +88,37 @@ export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
   return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
 }
+
+// The settings of the human, `slots` and `push`, in the state folder `dir`: read at each call, so that they hold at once. Each key is
+// judged by whoever needs it: a wrong one holds back nothing of the other.
+export function settingsOf(dir) {
+  const file = join(dir, 'config.json');
+  const settings = orRefuse('bad-config', `${file} cannot be read`, () => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return {};
+      throw error;
+    }
+  });
+  return isObject(settings) ? settings : refuse('bad-config', `${file} must hold a JSON object`);
+}
+const isObject = (value) => Object.prototype.toString.call(value) === '[object Object]';
+
+// Where jorch pushes the trunk of the repository `name`: { remote, address, forge }, or undefined without the setting.
+export function pushOf(dir, name) {
+  const { push = {} } = settingsOf(dir);
+  const { remote, address, forge } = Object(Object(push)[name]);
+  const given = [remote, address].every((text) => typeof text === 'string' && text.trim());
+  if (isObject(push) && !Object.hasOwn(push, name)) return undefined;
+  if (given && ['gitlab', 'github', 'none'].includes(forge)) return { remote, address, forge };
+  const form = `{ "${name}": { "remote", "address", "forge" } }, the forge being "gitlab", "github" or "none"`;
+  return refuse('bad-config', `push in ${join(dir, 'config.json')} must give ${form}`);
+}
+
+// What the remote of the repository `name` was last seen to hold: `commit`, with the `folder`, the `trunk` and the `address` that it is
+// about. One that cannot be read counts as missing.
+export const heldOf = (dir, name) => tryOr(() => Object(JSON.parse(readFileSync(join(dir, 'push', `${name}.json`), 'utf8'))), {});
 
 const KEPT = new Set(['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'XDG_RUNTIME_DIR']);
 
