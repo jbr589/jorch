@@ -461,7 +461,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a
     message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
     same revision of it when H wrote, and that no question, answer or withdrawal of this go came since. Unclear words, another level, or a
-    refusal of T: the question shows, as another gate. No other type of gate is given in writing.
+    refusal of T: the question shows, as another gate. No other type of gate is given in writing, nor is the go of a **brief**: H has not
+    read its text, which only its question holds, so T refuses to announce it or to take its name for a go.
   - The `closure` of finished talks and framings is one gate, whose target is their addresses: each is named with its name, type
     and repository, and the question says what goes. Asked again with another list, or once one of them has a new report, it is a
     new question, and the former one, without an answer, lapses; it lapses too once no session of its list is open. One that can
@@ -634,7 +635,7 @@ in its scope, acknowledged or not.
   first writes in its window. Something runs when a run is live, when a framing is in a turn or has an agent in the background, or when a go
   waits only for its launch or for the end of an instruction; a talk does not count. The status says it too as long as the former one is
   open, for a holder that comes later, and always leaves the question for the words of H. A question already open is named, not asked again.
-  The gates that lapsed always wait for the words of H, but for a `go`, which O announces again at once. Once H has answered "Keep it
+  The gates that lapsed always wait for the words of H, but for a `go`, which O announces again at once unless it is the one of a brief. Once H has answered "Keep it
   open", T says that it is their choice, and O does not ask again.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
@@ -744,7 +745,7 @@ in its scope, acknowledged or not.
 - **Real.** Per session, so per task: one run each. The amount is the one that the harness itself gives, agents included, at its list
   prices, whoever pays; jorch has no price list. **T** reads it in what the harness has recorded, once the session is closed and its
   processes are gone: a session that lives has none. A part that the harness could not record, since it was killed outright, is
-  said (`at least`), with the tokens. The duration goes from the launch to the last `done` report, waits included.
+  said (`at least`), with the tokens; so is a conversation begun elsewhere and opened in its window, which is not counted. The duration goes from the launch to the last `done` report, waits included.
 - **Compared.** T shows both at the closure, and for the sessions closed last. Resumed, a run is one session and one amount; handed over,
   the amounts of its sessions are added; a plan that took several runs also shows their total. The orchestrator is a session like the
   others, whose figure comes when it ends.
@@ -825,7 +826,7 @@ request, tag), carried by the increment that publishes.
 - **Y1** A `go` that was announced may be given in writing: O says what the words mean, T checks who wrote them, when, and that nothing has
   changed. So may the `go` of a plan that H names, without an announcement (rejected: the dialog for each go, which takes two turns of H; a
   question that shows without a word of H, which holds the reports back). Decided by H on 24 December 2026. The other rules of "A go in
-  writing" were proposed by its plan, and accepted with it.
+  writing" were proposed by its plan, and accepted with it, the exception of a brief included.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).
