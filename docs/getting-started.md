@@ -449,7 +449,8 @@ The file is on `dev`, not in your folder, and that is where jorch reads every pl
 or write `I give you the go for <id>` in its window, with the `id` of the plan, as [for the first one](#5-give-the-go).
 
 The orchestrator can also start a talk or a framing for you: say in its window what you need. It announces or asks a go of that need, which
-starts one session. An announced need has no name: answer with its number, or `yes`.
+starts one session. It gives that session a short name, such as `READ-CI`, that the question or the announcement says. A `yes` to an
+announced need still goes by its number, or `yes` alone, not by this name.
 
 ## Your own project
 

@@ -1778,7 +1778,7 @@ test('a talk or a framing has its own level, at its start, at a resume and at a 
   ok(await H('talk', 'CHAT', '--tier', 'deep', '--effort', 'high'));
   ok(await H('frame', 'IDEA', 'Tidy the docs.', '--effort', 'low'));
   const need = async (...level) => {
-    const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--need', 'Why.', ...level)).stdout);
+    const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'Why.', ...level)).stdout);
     await O.answer(asked, GO);
     ok(await H('gate', 'list'));
     return ok(await O.jorch('launch', '--gate', asked.questions[0].header.slice(1)));

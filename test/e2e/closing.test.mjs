@@ -173,7 +173,7 @@ test('a go that waits for its launch or for the end of an instruction holds the 
   ok(await H('gate', 'withdraw', 'hello'));
   assert.deepEqual(await again('S2'), [NOW('S1')]);
 
-  await gate(N, GO, 'go', '--type', 'framing', '--need', 'Tidy the docs.');
+  await gate(N, GO, 'go', '--type', 'framing', '--name', 'READ-CI', '--need', 'Tidy the docs.');
   assert.deepEqual(await again('S2'), [THEN('S1')], 'the go of a need not used');
   ok(await H('gate', 'withdraw', `G${(await project.rows('gate')).at(-1).id}`));
   assert.deepEqual(await again('S2'), [NOW('S1')]);
@@ -208,7 +208,7 @@ test('nor does the go of a need whose repository is gone, not used yet', async (
   const project = await setUp(t);
   const { O, root, relieve, again } = project;
   const web = await addWeb(t, project);
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'which port?', '--repo', 'web');
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'which port?', '--repo', 'web');
   assert.deepEqual(await relieve('S1', 'S2'), [THEN('S1')], 'it can start');
   web.moveTo(join(root, 'elsewhere'));
   assert.deepEqual(await again('S2'), [NOW('S1')]);

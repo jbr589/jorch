@@ -119,7 +119,7 @@ test('refused in every kind of text, from a file or an option, and nothing of it
     [() => K('report', text()), /line 4/],
     [() => O('ack', 'S4', '--send-back', TOKEN), /--send-back/],
     [() => K('task', 'failed', 'it wants', TOKEN), /an argument/],
-    [() => O('gate', 'ask', 'go', '--type', 'talk', '--need', `use ${TOKEN}`), /--need/],
+    [() => O('gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', `use ${TOKEN}`), /--need/],
     [() => O('gate', 'ask', 'arbitration', '--file', question({ question: TOKEN })), /line 1/],
     [() => O('gate', 'ask', 'arbitration', '--file', file(`{"about": ${TOKEN}`)), /line 1/],
     [() => O('gate', 'ask', 'arbitration', '--file', question({}), '--again', TOKEN), /--again/],

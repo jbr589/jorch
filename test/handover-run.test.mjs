@@ -198,7 +198,7 @@ test('a merge that MAIN has to settle, and has not read, is given to it under th
 test('a third session after a first failure: its red result is told, and one more failure asks the human, in its window', async (t) => {
   const project = await setUp(t, { 'p.md': planText('hello', { criterion: ['test', '-e', 'src/right.mjs'] }) });
   const { O, S } = project;
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'hear them'); // for MAIN alone
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'hear them'); // for MAIN alone
   ok(await S.jorch('task', 'start'));
   const head = project.commit(WORK);
   assert.match(ok(await S.jorch('task', 'check')).stdout, /^red: /);

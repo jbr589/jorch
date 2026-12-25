@@ -447,11 +447,11 @@ test('a folder that is lost: its work is ended as the refusal says, then what st
   const { H, O, root } = project;
   const web = await addWeb(t, project, files);
   for (const name of ['kiwi', 'plum']) await project.go(`web:${name}.md`);
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'which port?', '--repo', 'web');
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'which port?', '--repo', 'web');
   ok(await O.jorch('launch', 'web:kiwi'));
   await project.ready();
   const GO = 'Give the go (Recommended)';
-  const open = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--need', 'which host?', '--repo', 'web')).stdout);
+  const open = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'which host?', '--repo', 'web')).stdout);
   const former = web.repo;
   web.moveTo(join(root, 'lost'));
   const other = makeRepo(t, files); // the same texts, another history
@@ -488,7 +488,7 @@ test('another repository put in the folder of one that is gone: it is given noth
   const old = copy(web.repo, join(root, 'old'));
   const GO = 'Give the go (Recommended)';
   for (const name of ['kiwi', 'plum']) await project.go(`web:${name}.md`);
-  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'which port?', '--repo', 'web');
+  await project.gate(O, GO, 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'which port?', '--repo', 'web');
   const need = String((await rows('gate')).at(-1).id);
   ok(await O.jorch('launch', 'web:kiwi'));
   await project.ready();
@@ -584,7 +584,7 @@ test('whatever is started in a repository that is gone is refused with the comma
   const { H, O, S, root, text } = project;
   const web = await addWeb(t, project, { 'kiwi.md': planText('kiwi'), 'plum.md': planText('plum') });
   for (const name of ['kiwi', 'plum']) await project.go(`web:${name}.md`);
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'which port?', '--repo', 'web');
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'which port?', '--repo', 'web');
   const { id } = (await project.rows('gate')).at(-1);
   ok(await O.jorch('launch', 'web:kiwi'));
   ok(await H('talk', 'CHAT', '--repo', 'web'));

@@ -1011,14 +1011,15 @@ plan, and Y1 in the [Decisions](model.md#decisions) holds what outlives it; the 
 
 ### Scope of the written go
 
-- **The announcement**: `jorch gate ask go <plan file> --announce`, or `--type <talk|framing> --need "<need>"`, with the level and the
-  repository as for the question. T makes every check of the question and binds the gate to the revision and to the level. Nothing shows by
-  itself: O says it as text, with the number of the gate and the full name of the plan, and what a bare "yes" starts.
+- **The announcement**: `jorch gate ask go <plan file> --announce`, or `--type <talk|framing> --name <NAME> --need "<need>"`, with the
+  level and the repository as for the question. T makes every check of the question and binds the gate to the revision and to the level.
+  Nothing shows by itself: O says it as text, with the number of the gate and the full name of the plan, or the need and its name, and
+  what a bare "yes" starts.
 - **The yes**: H writes it as they like. O says which gates it is about, `jorch gate yes G<n> --words "<exact words>"` for each, then launches,
   in the same turn, and says in one line what starts.
 - **O says what the words mean, T checks the facts**: an open go of this session, announced and not asked; a message that H typed there, signed
-  by the harness, that holds the words; written after a text of O that gives the number, the plan and the level asked, or the need; a plan
-  that has not changed and can still run.
+  by the harness, that holds the words; written after a text of O that gives the number, the plan and the level asked, or the need and its name;
+  a plan that has not changed and can still run.
 - **The go by name**: H writes by themselves "I give you the go for schema-6". `jorch gate yes schema-6 --words "<exact words>"`: no
   announcement is needed. T checks the message as above, that its words hold the name, that this name stands for one plan only, that the
   trunk had the same version of it when H typed, and that nothing was asked, answered or withdrawn on this go since. The level is the one
@@ -1072,7 +1073,7 @@ Criteria 1 to 6, and 10, are tests in CI with the fake harness.
 1. **Nominal path**: two plans announced, one "yes to both", two gos, two launches; no question was shown, and H has written once. The same
    from a notice and after a closure.
 2. **Who and when**: signed by H ⇒ given; before the text, during the turn that announces ⇒ `not-shown`; unsigned, of another session, of a task,
-   chosen in a dialog, nowhere ⇒ `not-said`; the text without the number, the plan, the level asked or the need ⇒ `not-shown`; a gate of
+   chosen in a dialog, nowhere ⇒ `not-said`; the text without the number, the plan, the level asked, the need or its name ⇒ `not-shown`; a gate of
    another type, or asked by its question ⇒ `unknown-gate`.
 3. **What was read is what runs**: plan changed ⇒ refused, the other one given; another level or revision, or the question after the
    announcement ⇒ another number, the former one lapsed; the same announcement again ⇒ the same number.

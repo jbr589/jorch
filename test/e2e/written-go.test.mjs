@@ -153,13 +153,13 @@ test('every go: two plans of one name, a need and a level, each on its own numbe
   const web = await addWeb(t, project, { 'p.md': planText('hello') });
   await announce('repo:p.md');
   await announce('web:p.md', '--tier', 'deep');
-  await announce('--type', 'talk', '--need', NEED, '--repo', 'web', '--effort', 'high');
+  await announce('--type', 'talk', '--name', 'READ-CI', '--need', NEED, '--repo', 'web', '--effort', 'high');
   // By its bare name, neither.
   await project.say('G1 hello, G2 hello, deep, and G3, a talk with effort high.');
   await O.type('yes to all, go hello');
   for (const gate of ['G1', 'G2', 'G3']) await kept(project, async () => refused(await yes(gate, 'yes to all'), 'not-shown'));
   await kept(project, async () => refused(await yes('hello', 'go hello'), 'ambiguous-plan', /repo:p\.md, web:p\.md/));
-  await project.say(`G1 repo:hello, G2 web:hello, deep, and G3, a talk in web with effort high: ${NEED}`);
+  await project.say(`G1 repo:hello, G2 web:hello, deep, and G3, a talk READ-CI in web with effort high: ${NEED}`);
   await O.type('yes to all three');
   ok(await yes('G1', 'yes to all three'));
   assert.match(ok(await yes('G2', 'yes to all three')).stdout, /^G2: go given to plan web:hello\.\nWrites the work: .*tier deep/);

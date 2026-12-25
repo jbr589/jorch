@@ -59,7 +59,7 @@ test('every type of session takes the payer of the orchestrator, however it is s
   const O = project.harness('S2');
   ok(await H('talk', 'CHAT'));
   ok(await H('frame', 'DOCS', 'say what it does'));
-  await project.gate(O, YES, 'go', '--type', 'talk', '--need', 'hear them');
+  await project.gate(O, YES, 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'hear them');
   ok(await O.jorch('launch', '--gate', '1'));
   await project.gate(O, YES, 'go', 'p.md');
   ok(await O.jorch('launch', 'hello'));

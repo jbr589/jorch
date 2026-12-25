@@ -726,18 +726,24 @@ test('the item of an open gate is closed once the gate is answered', async (t) =
 test('the gate commands and their shapes', async (t) => {
   const { jorch } = setUp(t);
   const wrong = [
-    ['ask', 'go', '--type', 'run', '--need', 'x'], ['ask', 'go', '--type', 'talk'], ['ask', 'go', 'p.md', '--need', 'x'],
+    ['ask', 'go', '--type', 'run', '--name', 'READ-CI', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', 'READ-CI'], ['ask', 'go', 'p.md', '--need', 'x'],
     ['ask', 'arbitration', '--again', 'x'], ['ask', 'closure', '--file', 'x'], ['list', 'G1'], ['withdraw', 'G1', '--about', 'x'],
     ['ask', 'closure', '--tier', 'deep'], ['ask', 'go', '--tier', 'deep'], ['ask', 'go', 'p.md', '--tier', 'deep', '--repo', 'repo'],
     ['ask', 'acceptance'], ['ask', 'acceptance', 'hello', '--file', 'x'], ['ask', 'acceptance', '--file', 'x', '--session', 'S2'],
+    // The name of a need follows the rule of that of `jorch frame`; the go of a plan takes none.
+    ['ask', 'go', '--type', 'talk', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', 'read-ci', '--need', 'x'],
+    ['ask', 'go', '--type', 'talk', '--name', 'READ CI', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', '', '--need', 'x'],
+    ['ask', 'go', 'p.md', '--name', 'READ-CI'],
   ];
   for (const args of wrong) {
-    assert.equal((await jorch(['gate', ...args])).code, 2, args.join(' '));
+    const { code, stderr } = await jorch(['gate', ...args]);
+    assert.equal(code, 2, args.join(' '));
+    assert.match(stderr, /--name <NAME>/);
   }
   const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
-  const { code, stdout } = await jorch(['gate', 'ask', 'go', '--type', 'talk', '--need', ' Talk. '], { env });
+  const { code, stdout } = await jorch(['gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', ' Talk. '], { env });
   assert.equal(code, 0);
-  assert.equal(JSON.parse(stdout).questions[0].question, 'Give the go to start a talk for this need?\nTalk.');
+  assert.equal(JSON.parse(stdout).questions[0].question, 'Give the go to start a talk named READ-CI for this need?\nTalk.');
 });
 
 // The rows of the three answers of the real harness, with none of its text. The dialog of the terminal adds `annotations`, the one
@@ -945,6 +951,7 @@ test('answers are judged in the order they were given, and one that cannot be ju
   const made = setUp(t);
   const talk = conversation(made, 'S1', made.registry);
   const [first, second] = [need(made.registry, MAIN, 'Tidy.', 'talk'), need(made.registry, MAIN, 'Tidy.', 'framing')];
+  made.fixture("UPDATE gate SET state = 'asked' WHERE id = 1"); // the second has ended it: two answers on one need all the same
   const broken = need(made.registry, MAIN, 'Sweep.');
   const rows = [await talk.hook(broken, 0, {}, 'toolu_0')];
   await pause(5);
@@ -1444,10 +1451,55 @@ test('the go of a need names its repository, never guessed; the same need for tw
   assert.match(stdout, /^G4 go decided, .*"Tidy the docs\." in web on "talk": not used$/m);
 
   // By the command, from the folder of a repository: the orchestrator says which one all the same.
-  const command = (...more) => jorch(['gate', 'ask', 'go', '--type', 'talk', '--need', 'x', ...more],
+  const command = (...more) => jorch(['gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'x', ...more],
     { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
   assert.match((await command()).stderr, /^refused: which-repository: /);
-  assert.match(JSON.parse((await command('--repo', 'web')).stdout).questions[0].question, /^Give the go to start a talk in web /);
+  assert.match(JSON.parse((await command('--repo', 'web')).stdout).questions[0].question, /^Give the go to start a talk named READ-CI in web /);
+});
+
+test('the same need under another name or type ends what was open about it, in its repository', async (t) => {
+  const made = several(t);
+  const { registry, web, repo, gate } = made;
+  const asks = (kind, { actor = MAIN, ...more } = {}) =>
+    ask(registry, actor, 'go', undefined, { need: 'Tidy.', kind, repo: 'repo', ...more });
+  const states = () => registry.all('SELECT id, subject, state FROM gate ORDER BY id').map((row) => Object.values(row).join(' '));
+
+  // A question: under the same name it keeps its number.
+  asks('framing ONE');
+  asks('framing ONE');
+  assert.partialDeepStrictEqual(gate(1), { asks: 2, state: 'asked' });
+  asks('framing ONE', { repo: 'web' });
+  assert.equal(asks('framing TWO').questions[0].question, 'Give the go to start a framing named TWO in repo for this need?\nTidy.');
+  asks('talk TWO');
+  assert.deepEqual(states(), ['1 framing ONE lapsed', '2 framing ONE asked', '3 framing TWO lapsed', '4 talk TWO asked']);
+  assert.deepEqual([gate(1).repo, gate(2).repo], [repo, web.repo]);
+
+  // An announcement.
+  asks('talk THREE', { announce: true });
+  const announced = asks('talk FOUR', { announce: true });
+  assert.match(announced, /\nGive the go to start a talk named FOUR in repo for this need\?\n/);
+  assert.match(announced, /holds "G6", "Tidy\.", "FOUR"\./);
+  assert.deepEqual(states().slice(3), ['4 talk TWO lapsed', '5 talk THREE lapsed', '6 talk FOUR asked']);
+
+  // An answer not judged yet: of this session it is in the way, of a former one it is left alone, for good.
+  const talk = conversation(made, 'S1', registry);
+  await talk.hook(asks('talk FIVE'), 0, {});
+  const unjudged = says('answered', 'G7 has an answer not judged yet: end your turn, jorch tells what it gives');
+  assert.throws(() => asks('framing FIVE'), unjudged);
+  assert.throws(() => asks('talk SIX', { announce: true }), unjudged);
+  assert.equal(gate(7).state, 'asked');
+  asks('talk ONCE', { need: 'Sweep.' });
+  // Relieved, not closed: a closed session has no open gate left.
+  made.fixture("UPDATE lease SET state = 'relieved'");
+  made.fixture("UPDATE session SET state = 'relieved' WHERE address = 'S1'");
+  const next = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'M', ?, 'orchestrator', 'active', 2)";
+  made.fixture(next, repo);
+  made.fixture("INSERT INTO lease (session) VALUES ('S3')");
+  asks('framing SIX', { actor: MAIN2 });
+  asks('framing ONCE', { actor: MAIN2, need: 'Sweep.' });
+  assert.deepEqual(states().slice(6),
+    ['7 talk FIVE asked', '8 talk ONCE lapsed', '9 framing SIX asked', '10 framing ONCE asked']);
+  assert.equal(gate(2).state, 'asked', 'the same need in another repository is left alone');
 });
 
 test('every question about a run names its plan in full', async (t) => {
@@ -1554,7 +1606,7 @@ test('the question for a need gives the level asked for its session, and only th
   }
   asked({});
   assert.partialDeepStrictEqual(gate(), { tier: null, effort: null, asks: 5 });
-  const args = ['gate', 'ask', 'go', '--type', 'framing', '--need', 'x', '--tier', 'deep', '--effort', 'high'];
+  const args = ['gate', 'ask', 'go', '--type', 'framing', '--name', 'READ-CI', '--need', 'x', '--tier', 'deep', '--effort', 'high'];
   const { stdout } = await jorch(args, { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
   assert.equal(under(JSON.parse(stdout)), `The session: ${tier('deep', 'effort high')}.\nx`);
 });
@@ -1588,7 +1640,7 @@ test('an effort set by a variable in the settings of the trunk or of the human i
   commit({ '.claude/settings.json': settings('medium') });
   assert.equal(await asked('p.md'), wins('.claude/settings.json on dev', 'medium'));
   // For a need, beside its level only.
-  const need = ['--type', 'talk', '--need', 'Talk.'];
+  const need = ['--type', 'talk', '--name', 'READ-CI', '--need', 'Talk.'];
   assert.equal(await asked(...need), 'Talk.');
   assert.match(await asked(...need, '--effort', 'high'), new RegExp(`^The session: usual model, effort high\\.\n${name}, in .*"medium"\\.\nTalk\\.$`));
 });
@@ -1669,12 +1721,25 @@ test('the commands of an announcement and of a yes, and their usage', async (t) 
   made.say('G1 hello');
   made.type('yes');
   assert.match((await gate('yes', 'G1', '--words', ' yes ')).stdout, /^G1: go given to plan hello\.\n/);
-  assert.match((await gate('ask', 'go', '--type', 'talk', '--need', 'x', '--announce')).stdout, /holds "G2", "x"\./);
+  assert.match((await gate('ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'x', '--announce')).stdout, /holds "G2", "x", "READ-CI"\./);
   assert.match((await made.jorch(['gate', 'yes', 'G1', '--words', 'yes'])).stderr, /^refused: no-session: /);
   for (const args of [['yes', 'G1'], ['yes', '--words', 'yes'], ['yes', 'G1', '--words', ' '], ['yes', 'G1', 'G2', '--words', 'y'],
     ['yes', 'G1', '--words', 'y', '--tier', 'deep'], ['ask', 'closure', '--announce'], ['ask', 'arbitration', '--announce']]) {
     assert.equal((await gate(...args)).code, 2, args.join(' '));
   }
+});
+
+test('the yes to an announced need counts only after a text that gave its name', async (t) => {
+  const made = written(t);
+  ask(made.registry, MAIN, 'go', undefined, { need: 'Tidy.', kind: 'framing READ-CI', announce: true });
+  made.say('G1, a framing: Tidy.');
+  made.type('yes');
+  await assert.rejects(made.yes('G1', 'yes'), says('not-shown',
+    'typed before your text with "G1", "Tidy.", "READ-CI", so without having read it: ask the question'));
+  made.say('G1, the framing READ-CI: Tidy.');
+  await pause(5);
+  made.type('yes to it');
+  assert.match(await made.yes('G1', 'yes to it'), /^G1: go given to this need\.\n/);
 });
 
 test('a yes is refused unless the human typed it, after a text that gave the number, the plan and the level asked', async (t) => {

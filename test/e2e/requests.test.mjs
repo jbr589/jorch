@@ -263,7 +263,7 @@ test('an instruction given, enforced and lifted, through the commands alone', as
 // The gos of needs of the orchestrator, by their notices still open.
 const advices = async (project) => (await items(project, 'S0', 'gate-decided')).filter((row) => !row.handled && /\(go, /.test(row.text))
   .map(({ object, text }) => `${object} ${text.split('\nNext: ')[1]}`);
-const askNeed = (project) => project.gate(project.O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--need', 'Tidy the docs.');
+const askNeed = (project) => project.gate(project.O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'Tidy the docs.');
 const HELD = 'instruction I1 blocks every start and resume of a session: "nothing starts tonight"';
 const WAITS = `nothing to launch yet: ${HELD}. jorch tells when that changes: acknowledge this notice`;
 

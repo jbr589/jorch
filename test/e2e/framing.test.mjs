@@ -32,7 +32,7 @@ test('a need is framed, its plan landed, run and closed, while a talk lives besi
   await atWork(project, 'S2');
 
   // The go of the need. A first start fails: nothing of it is left, and the go serves again, at a new address.
-  await project.gate(O, YES, 'go', '--type', 'framing', '--need', NEED);
+  await project.gate(O, YES, 'go', '--type', 'framing', '--name', 'READ-CI', '--need', NEED);
   fake.set({ start: 'die' });
   refused(await O.jorch('launch', '--gate', '1'), 'start-failed');
   fake.set({});

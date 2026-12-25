@@ -322,10 +322,11 @@ const noGo = (id) => refuse('no-go', `G${id} is no unused go of a need: jorch ga
 // The go of a need, used once: what it allows to start.
 function useGo(tx, id) {
   const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0";
-  const { target: need, subject: type, tier, effort } = tx.get(sql, id) ?? noGo(id);
+  const { target: need, subject, tier, effort } = tx.get(sql, id) ?? noGo(id);
+  const [type, name = `${type.toUpperCase()}-G${id}`] = subject.split(' '); // a go given before names had none
   tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${id}`);
-  return { type, need, tier, effort, gate: id, name: `${type.toUpperCase()}-G${id}` };
+  return { type, need, tier, effort, gate: id, name };
 }
 
 // The mode of a new session, its start in `repo` checked: gone from there, nobody has to approve it. A start that failed is

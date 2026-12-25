@@ -312,7 +312,7 @@ test('what the human decided there is shown, marked when it came after the note,
   await O.type('Keep the old parser.');
   ok(await O.jorch('decide', '--about', 'hello', '--subject', 'parser', '--words', 'Keep the old parser.'));
   // The go of a need, whose item is closed and which is not used.
-  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'hear them');
+  await project.gate(O, GO, 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'hear them');
   const [{ id }] = (await project.rows('notice')).filter(({ object }) => object === 'G4');
   ok(await O.jorch('ack', String(id)));
   const open = await ask(O, 'arbitration', '--file', choice('name'));
@@ -407,6 +407,44 @@ test('the go of a plan asked again answers the question about its own repository
   const { stdout } = ok(await N.jorch('takeover'));
   assert.match(stdout, /^G1 go lapsed.*"repo:hello"/m);
   assert.doesNotMatch(stdout, /^G2 /m);
+});
+
+test('the go of a need counts as asked again whatever the name and type, and is not that of the plan of its text', async (t) => {
+  const project = await setUp(t);
+  const { O, ask, gate } = project;
+  const announce = (who, type, name, need) =>
+    who.jorch('gate', 'ask', 'go', '--type', type, '--name', name, '--need', need, '--announce').then(ok);
+  await announce(O, 'talk', 'FIRST', 'tidy');
+  await announce(O, 'framing', 'SECOND', 'sweep');
+  await ask(O, 'go', 'p.md');
+  await announce(O, 'talk', 'THIRD', 'hello'); // the whole need is the id of the plan
+  seed(project.registry(), (tx) => void tx.run("UPDATE gate SET subject = 'framing' WHERE id = 2")); // given without a name
+  await O.endTurn();
+  ok(await project.hand('S1'));
+  await O.endTurn();
+  const N = project.harness('S2');
+  const left = async () => ok(await N.jorch('takeover')).stdout.match(/^G\d+(?= go lapsed)/gm) ?? [];
+  assert.deepEqual(await left(), ['G1', 'G2', 'G3', 'G4']);
+  await announce(N, 'framing', 'OTHER', 'tidy');
+  await announce(N, 'framing', 'FOURTH', 'sweep');
+  assert.deepEqual(await left(), ['G3', 'G4']);
+  await gate(N, GO, 'go', 'p.md');
+  assert.deepEqual(await left(), ['G4']);
+  await announce(N, 'talk', 'THIRD', 'hello');
+  assert.deepEqual(await left(), []);
+});
+
+test('the go of a need whose text is the id of a plan does not answer the go of that plan', async (t) => {
+  const project = await setUp(t);
+  const { O, ask } = project;
+  await ask(O, 'go', 'p.md');
+  await O.endTurn();
+  ok(await project.hand('S1'));
+  await O.endTurn();
+  const N = project.harness('S2');
+  ok(await N.jorch('takeover'));
+  ok(await N.jorch('gate', 'ask', 'go', '--type', 'talk', '--name', 'THIRD', '--need', 'hello', '--announce'));
+  assert.match(ok(await N.jorch('takeover')).stdout, /^G1 go lapsed.*"hello"/m);
 });
 
 // ---- Items, requests, instructions ----

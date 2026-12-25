@@ -254,13 +254,13 @@ export async function takeover(registry, actor) {
   return ready(registry, session);
 }
 
-// Whether the question `?2` was asked again, about the same repository. About the session that asked it, it is then about the next
-// one that has the job. The one that closes ahead is, whatever its new end or repository: asked once more, the former one would end
-// the yes in force.
+// Whether the question `?2` was asked again, about the same repository; a go of a need whatever its name or type. About the session
+// that asked it, it is then about the next one that has the job. The one that closes ahead is, whatever its new end or repository:
+// asked once more, the former one would end the yes in force.
 const later = () => `SELECT 1 FROM gate JOIN gate AS former ON former.id = ?2 WHERE gate.id > ?2 AND gate.type = former.type
-  AND (gate.subject = former.subject AND ifnull(gate.repo, former.repo) IS former.repo
-  OR gate.type = 'closure' AND gate.target = 'S0') AND (gate.target = former.target
-  OR gate.target = gate.session AND former.target = former.session AND gate.session IN (${LINE}))`;
+  AND ((gate.subject = former.subject OR gate.type = 'go' AND (gate.plan IS NULL) = (former.plan IS NULL))
+    AND ifnull(gate.repo, former.repo) IS former.repo OR gate.type = 'closure' AND gate.target = 'S0')
+  AND (gate.target = former.target OR gate.target = gate.session AND former.target = former.session AND gate.session IN (${LINE}))`;
 
 // A question to ask again, with what the human could choose.
 function question(tx, gate) {

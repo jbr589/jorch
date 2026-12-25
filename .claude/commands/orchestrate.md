@@ -112,10 +112,13 @@ A run that asks the human to try its work (`acceptance: yes`) is not stuck. `jor
 
 A talk is an exchange with the human. A framing turns a need into a plan. The human starts one from a terminal with
 `jorch talk <NAME> [need]` or `jorch frame <NAME> "<need>"`, the name in capitals. To start one yourself, get the go of the need:
-`jorch gate ask go --type <talk|framing> --need "<the need, in one sentence>"`, with `--announce` to say it as text, the need word
-for word, or without it for the question if they have just written. Once given, `jorch launch --gate <n>`. A need has no name: a
-yes goes by its number. That go starts one session. With several repositories, add `--repo <name>`; from a terminal the human does
-too, outside the folder of one. `--tier` and `--effort` set the level of the session, as for a plan.
+`jorch gate ask go --type <talk|framing> --name <NAME> --need "<the need, in one sentence>"`, with `--announce` to say it as text,
+the need word for word and the name, or without it for the question if they have just written. Once given, `jorch launch --gate <n>`.
+
+Choose the name each time: in capitals, two or three words that say what the session does, 16 signs at most since a tab cuts longer
+ones, address included, such as `READ-CI` or `ARCHIVE-SESSIONS`, never a number of gate. It is the name of the session; a yes still
+goes by the number. That go starts one session. With several repositories, add `--repo <name>`; from a terminal the human does too,
+outside the folder of one. `--tier` and `--effort` set the level of the session, as for a plan.
 
 ## Notices
 

@@ -1,5 +1,5 @@
 // Talks and framings: a session with a worktree and no run, started by the human or on the go of a need.
-import { PROJECT } from './helpers/repo.mjs';
+import { PROJECT, seed } from './helpers/repo.mjs';
 import { KEPT, NOTHING, addWeb, begun, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { fingerprint } from '../src/harness/claude-code.mjs';
 const NEED = 'say "goodbye" too';
 const YES = 'Give the go (Recommended)';
 const ask = (project, need = NEED, option = YES, orchestrator = project.O) =>
-  project.gate(orchestrator, option, 'go', '--type', 'framing', '--need', need);
+  project.gate(orchestrator, option, 'go', '--type', 'framing', '--name', 'READ-CI', '--need', need);
 const gate = async (project, id = 1) => (await project.rows('gate')).find((row) => row.id === id);
 const interrupted = async (project) => (await project.rows('notice')).filter((row) => row.kind === 'interrupted');
 const heard = (project, address = 'S2') => until(`the start of ${address}`, async () => (await project.session(address)).turn === 1);
@@ -73,7 +73,7 @@ test('the go of a need starts one session, even after its orchestrator was repla
   assert.equal((await project.rows('notice')).find((row) => row.kind === 'gate-decided').handled, 0);
   const main = project.harness('S2');
   assert.match(ok(await main.jorch('launch', '--gate', '1')).stdout, /^S3 is a framing/);
-  const started = { type: 'framing', name: 'FRAMING-G1', need: NEED, started_by: 'S2', permission_mode: 'auto' };
+  const started = { type: 'framing', name: 'READ-CI', need: NEED, started_by: 'S2', permission_mode: 'auto' };
   assert.partialDeepStrictEqual(await project.session('S3'), started);
   assert.partialDeepStrictEqual(await gate(project), { executed: 1, decision: 'go' });
   assert.equal((await project.rows('notice')).find((row) => row.kind === 'gate-decided').handled, 1);
@@ -83,11 +83,19 @@ test('the go of a need starts one session, even after its orchestrator was repla
   assert.match(ok(await H('gate', 'withdraw', 'G1')).stdout, /S3 runs on it/);
 });
 
+test('a go of a need given before it had a name starts its session, named after its gate', async (t) => {
+  const project = await startProject(t, LANDS);
+  await ask(project);
+  seed(project.registry(), (tx) => void tx.run("UPDATE gate SET subject = 'framing'"));
+  assert.match(ok(await project.O.jorch('launch', '--gate', '1')).stdout, /^S2 is a framing/);
+  assert.partialDeepStrictEqual(await project.session('S2'), { type: 'framing', name: 'FRAMING-G1', need: NEED });
+});
+
 test('a framing whose go was given in one repository works there, though the orchestrator that launches it runs in another', async (t) => {
   const project = await startProject(t, LANDS);
   const { H, git, repo } = project;
   const web = await addWeb(t, project, LANDS); // documents in both: only the repository tells them apart
-  await project.gate(project.O, YES, 'go', '--type', 'framing', '--need', NEED, '--repo', 'repo');
+  await project.gate(project.O, YES, 'go', '--type', 'framing', '--name', 'READ-CI', '--need', NEED, '--repo', 'repo');
   ok(await H('start', web.repo, '--permission-mode', 'auto', '--replace'));
   assert.match(ok(await project.harness('S2').jorch('launch', '--gate', '1')).stdout, /^S3 is a framing/);
   assert.equal((await project.session('S3')).repo, repo);

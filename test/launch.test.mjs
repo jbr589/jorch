@@ -892,7 +892,7 @@ test('what the orchestrator starts has its own permission mode, whichever reposi
   const O = project.harness('S3');
   await project.gate(O, GO, 'go', 'web:p.md');
   assert.match(ok(await O.jorch('launch', 'web:hello')).stdout, /^S4 runs web:hello/);
-  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'x', '--repo', 'web');
+  await project.gate(O, GO, 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'x', '--repo', 'web');
   ok(await O.jorch('launch', '--gate', '2'));
   ok(await H('talk', 'CHAT', '--repo', 'web'));
   const modes = (await rows('session')).slice(3).map(({ address, repo: at, permission_mode: mode }) => [address, at, mode]);
@@ -912,7 +912,7 @@ test('a repository where no orchestrator was ever started: its plans, its talks 
   ok(await from(web.repo, 'talk', 'CHAT'));
   ok(await from(root, 'frame', 'IDEA', 'a need', '--repo', 'web'));
   ok(await from(root, 'talk', 'HERE', '--repo', 'repo'));
-  await project.gate(O, GO, 'go', '--type', 'talk', '--need', 'speak', '--repo', 'web');
+  await project.gate(O, GO, 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'speak', '--repo', 'web');
   ok(await O.jorch('launch', '--gate', '1'));
   const sessions = (await project.rows('session')).slice(1).map(({ address, repo: at }) => [address, at]);
   assert.deepEqual(sessions, [['S2', web.repo], ['S3', web.repo], ['S4', repo], ['S5', web.repo]]);

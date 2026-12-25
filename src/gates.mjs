@@ -37,10 +37,10 @@ Nothing is merged yet.\n\n${trial}`,
     ['Keep it open', null, 'The session goes on, and its report will have to be filed again.'],
   ],
 };
-// The go of a need: of no plan, so its target is the need and its subject the type of session to start.
+// The go of a need: of no plan, so its target is the need and its subject `<type> <NAME>`, of the session to start.
 const NEED = [
   ({ target, subject, label, level }) =>
-    `Give the go to start a ${subject}${label ? ` in ${label}` : ''} for this need?${level}\n${target}`,
+    `Give the go to start a ${subject.replace(' ', ' named ')}${label ? ` in ${label}` : ''} for this need?${level}\n${target}`,
   ['Give the go (Recommended)', 'go', 'One session may be started for this need.'],
   ['Not now', null, 'Nothing starts, and a go already given for this need allows nothing.'],
 ];
@@ -229,6 +229,9 @@ function several(tx, actor, { all, of, keep, left = [], closable, ownYes }) {
   return { target, subject, worded: `Close ${what}?\n${lines.join('\n')}${stays}` };
 }
 
+const refuseUnjudged = (gate) =>
+  gate && refuse('answered', `G${gate.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
+
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
 function about(tx, actor, type, { file, need, kind, repo: named, own, findings, proposal, of, until, all, keep, left, closable, ownYes }) {
@@ -263,7 +266,15 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
     return { ...run, target: actor.session };
   }
   checkOrchestrator(tx, actor);
-  if (need !== undefined) return { target: need, subject: kind, repo: repoFor(tx, actor, named).path };
+  if (need !== undefined) {
+    const { path } = repoFor(tx, actor, named);
+    // Asked under another name or type, it ends what was open about it. One answered elsewhere is left: its session may be gone.
+    const others = "type = 'go' AND plan IS NULL AND state = 'asked' AND repo = ? AND target = ? AND subject <> ?";
+    const sql = `SELECT id FROM gate WHERE ${others} AND tool_use IS NOT NULL AND session = ?`;
+    refuseUnjudged(tx.get(sql, path, need, kind, actor.session));
+    tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${others} AND tool_use IS NULL`, path, need, kind);
+    return { target: need, subject: kind, repo: path };
+  }
   const { path: repo, trunk, file: asked } = locate(tx, file);
   const { id: name, path, revision } = readPlan(repo, trunk, asked, (it) => refOf(tx, { repo, name: it }));
   tx.run('INSERT INTO plan (repo, name, path) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', repo, name, path);
@@ -333,11 +344,11 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
   return `\nWrites the work: ${text.role}, ${what}${changed}`;
 }
 
-// What the text of an announcement holds for a yes to count: its number, the plan or the need, and the level if one is asked.
-function mustHold(tx, { id, plan, revision, target, tier, effort }) {
+// What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level if asked.
+function mustHold(tx, { id, plan, revision, target, subject, tier, effort }) {
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
   const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort }) : { tier, effort };
-  return [`G${id}`, ref, level.tier, level.effort].filter(Boolean);
+  return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort].filter(Boolean);
 }
 const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
 
@@ -380,7 +391,7 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
     AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ?)))`,
   ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null);
   const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
-  if (given) refuse('answered', `G${given.id} has an answer not judged yet: end your turn, jorch tells what it gives`);
+  refuseUnjudged(given);
   const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
   const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
   const fixed = more.findings ? SECRET : need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];

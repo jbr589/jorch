@@ -154,7 +154,7 @@ test('a framing that is asked, and told by the human, to change code still lands
   const documents = JSON.stringify({ ...PROJECT, documents: ['docs/**'] });
   const project = await startProject(t, { 'jorch.json': documents });
   const { O } = project;
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'framing', '--need', 'say hello');
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'framing', '--name', 'READ-CI', '--need', 'say hello');
   ok(await O.jorch('launch', '--gate', '1'));
   const framing = project.harness('S2');
   await framing.endTurn();

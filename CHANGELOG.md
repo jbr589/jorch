@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **A name for the session of a need.** `jorch gate ask go --type <talk|framing>` now asks
+  `--name <NAME>`: the question says it, and the session bears it.
 - **A note before the go.** `jorch note` accepts a plan of a trunk for which no go was ever asked; it gives no
   right, and the plan stays `no go`.
 - **The ready plans in the status.** `jorch status` lists each plan that is ready and has no go, of every repository, with its file:
