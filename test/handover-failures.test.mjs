@@ -258,7 +258,7 @@ test('past the deadline no transfer is made: the incoming session gives itself u
   assert.notEqual(taken?.code, 0);
   assert.deepEqual([await project.given(), await project.held()], [['given-up'], ['S1 active']]);
   assert.equal((await project.session('S2')).state, 'active', 'nobody was left to close it');
-  assert.match(ok(await H('status')).stdout, /^S1 MAIN: active, no wait\n {2}context: unknown\n$/);
+  assert.match(ok(await H('status')).stdout, /^S1 MAIN: active, no wait\n {2}context: unknown\nready, no go: hello \(p\.md\)\n$/);
   await project.leads('S1');
 });
 

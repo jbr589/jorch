@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { caller } from '../src/registry.mjs';
 import { ask } from '../src/gates.mjs';
+import { TESTED } from '../src/harness/claude-code.mjs';
 import { findPlan, locate, planAt, readPlan, revisionOf } from '../src/plan.mjs';
 import { refOf, repoFor, split } from '../src/repo.mjs';
 
@@ -277,4 +278,10 @@ test('without a name, the repository is the one of the session at work, else the
   assert.throws(() => from(one.repo, main), which, 'neither its folder nor its own repository');
   assert.throws(() => from(one.repo, human, 'web'),
     says('unknown-repository', 'no repository is named web: one, two. The human adds one: jorch repo add <path>'));
+});
+
+test('the documents give the last version of Claude Code tested as jorch has it', () => {
+  const given = (file, pattern) => pattern.exec(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))?.[1];
+  assert.equal(given('README.md', /Last tested with version\s+(\d+\.\d+\.\d+)/), TESTED);
+  assert.equal(given('docs/getting-started.md', /Claude Code newer than\s+(\d+\.\d+\.\d+)\*\*,\s+the last version tested/), TESTED);
 });

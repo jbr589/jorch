@@ -25,11 +25,11 @@ export {
   whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
-export function preflight(repo, permissionMode, keyFile, warn = () => {}) {
+export function preflight(repo, permissionMode, keyFile, warn) {
   // The one point of a launch before its reservation: a test stops two of them here, then lets them race.
   if (process.env.POINT === 'preflight:SIGSTOP') process.kill(process.pid, 'SIGSTOP');
   checkMode(permissionMode);
-  if (keyFile) [checkKey(keyFile), ...keyRivals(repo)].filter(Boolean).forEach((text) => warn(text));
+  if (keyFile) [checkKey(keyFile), ...keyRivals(repo)].filter(Boolean).forEach((text) => warn?.(text));
   const { preflight: code } = options(stateDir());
   if (code) refuse(code, 'the test said so');
   // As the real one: a folder that is gone is not one that somebody has approved.

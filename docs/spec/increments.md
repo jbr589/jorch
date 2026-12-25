@@ -773,8 +773,8 @@ orchestrator, and nothing in jorch.
   abandoned, a plan to rewrite. O names it apart, says no more than that, and does not recommend it unless its text has changed since: H
   takes it up again, or not.
 - **Limit**: a plan delivered without jorch is unknown to the registry. It would be proposed if it has an `id`, and a plan that requires it
-  never is. Any other word than `ready` in its file is enough to take it out. A list of the ready plans in the status would need code: it is
-  left for later.
+  never is. Any other word than `ready` in its file is enough to take it out. `jorch status` has the list of the ready plans that have no
+  go, those that are `no go` included.
 
 ### Full path
 

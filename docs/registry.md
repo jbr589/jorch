@@ -241,6 +241,7 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
 | `announced` | the gos announced and still open, which wait for nobody: `{ gate, plan, session }`, the number of the gate, the name of the plan, `null` for a need, and who announced it |
+| `ready` | the plans that are ready and have no go, of every repository, empty when there is none: `{ name, file }`, the name of the plan and its file on the trunk. Such a file has a header with an `id` and `status: ready`, its prerequisites are `done`, and its own plan is unknown here or `no go`. A repository whose trunk cannot be read adds none: `repos` says what it lacks |
 | `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason |
 
 The sessions are in the order of their addresses, the relieved ones last. A relieved session also has `relievedBy`, the session that

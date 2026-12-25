@@ -44,7 +44,8 @@ own; a run in which you type may then wait for your answer to close. A session t
   `nvm install 24`. If nvm already has another default, run `nvm alias default 24` too: the command `jorch` belongs to the Node that installs
   it.
 - **Claude Code newer than 2.1.357**, the last version tested: go on, and [say so](https://github.com/jbr589/jorch/issues) if something
-  breaks.
+  breaks. `jorch start` says it too, on the error stream, then goes on: `warning: Claude Code <installed> is newer than <tested>, the last
+  version tested`.
 - **No systemd answer in WSL2**: [turn it on](https://learn.microsoft.com/en-us/windows/wsl/systemd). In a shell opened by `su` or
   `docker exec`, it does not answer either: log in as that user instead.
 
@@ -732,6 +733,10 @@ S4 GROUPS: reported
 
 A go that was announced and not answered waits for nobody. It has a line of its own, further down, such as
 `announced, still open: G4 farewells:bye-by-name`.
+
+A plan that is ready and has no go has a line too, after these: `ready, no go: farewells:bye-by-name (plans/bye-by-name.md)`, with its
+name and its file on the trunk, for every repository. It is ready when its file on the trunk says `status: ready`, its prerequisites are
+done, and jorch has it neither `queued`, `running`, `done` nor `abandoned`. A repository whose trunk cannot be read adds no such line.
 
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
 `jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.

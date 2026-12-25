@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **The ready plans in the status.** `jorch status` lists each plan that is ready and has no go, of every repository, with its file:
+  `ready, no go: <name> (<file>)`. `jorch takeover` has these lines too, and `--json` the new key `ready`.
+- **An untested Claude Code is said.** `jorch start` warns when the version installed is newer than the last one tested, then goes on.
 - **Finished talks and framings close without a new turn.** A `done` report now means that the session can be closed: it asks
   nothing. The orchestrator asks you one question about all of them, and your yes closes each one without waking it. `jorch close
   <address>` in a terminal does it too. New: `jorch gate ask closure --all [--keep <addresses>]`, and `--session` takes a list.

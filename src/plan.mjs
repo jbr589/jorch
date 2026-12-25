@@ -130,6 +130,25 @@ export function locate(tx, word) {
   return found[0] ?? refuse('no-plan', `no trunk that can be read has ${word}, among those of ${all}${unknown}`);
 }
 
+// The files of a trunk that have a line of this pattern, each with what its header says: a block that quotes a header is not one.
+function headed(row, pattern) {
+  const ref = `refs/heads/${row.trunk}`;
+  const hits = runGit(row.path, ['grep', '--no-color', '-zliE', pattern, ref, '--'], [0, 1]).stdout.split('\0').filter(Boolean);
+  return hits.map((hit) => {
+    const header = /^---\r?\n([^]*?)\n---\r?\n/.exec(git(row.path, ['cat-file', 'blob', hit]))?.[1] ?? '';
+    const said = (key) => new RegExp(`^${key}: *(.*?)\\s*$`, 'm').exec(header)?.[1];
+    return { id: said('id'), status: said('status'), requires: said('requires'), file: hit.slice(ref.length + 1) };
+  });
+}
+
+// The plans of a trunk that are ready and have no go, as docs/spec/increments.md says. One that cannot be read gives none.
+export function readyPlans(tx, row) {
+  const state = (id) => tx.get('SELECT state FROM plan WHERE repo = ? AND name = ?', row.path, id)?.state;
+  const done = (ids) => ids.split(',').every((id) => !id.trim() || state(id.trim()) === 'done');
+  const found = tryOr(() => (checkTrunk(row), headed(row, '^status: *ready[[:space:]]*$')), []);
+  return found.filter(({ id, status, requires = '' }) => id && status === 'ready' && (state(id) ?? 'no go') === 'no go' && done(requires));
+}
+
 // The plans of this id, in capitals or not, on the trunks known, or on the one that the word names: the row of the repository, with
 // the `file` and the `id`. A header is read apart from `parse`: a plan of any status counts, and a block that quotes one does not.
 export function plansNamed(tx, word) {
@@ -138,11 +157,7 @@ export function plansNamed(tx, word) {
   const id = `^id: *${name}[[:space:]]*$`;
   return (named ? [named] : tx.all('SELECT * FROM repo ORDER BY label')).flatMap((row) => {
     checkTrunk(row); // one that cannot be read may have it too
-    const ref = `refs/heads/${row.trunk}`;
-    const hits = runGit(row.path, ['grep', '--no-color', '-zliE', id, ref, '--'], [0, 1]).stdout.split('\0').filter(Boolean);
-    const header = (hit) => /^---\r?\n([^]*?)\n---\r?\n/.exec(git(row.path, ['cat-file', 'blob', hit]))?.[1] ?? '';
-    return hits.map((hit) => ({ ...row, id: /^id: *(\S+?)\s*$/m.exec(header(hit))?.[1], file: hit.slice(ref.length + 1) }))
-      .filter((it) => it.id?.toLowerCase() === name.toLowerCase());
+    return headed(row, id).filter((it) => it.id?.toLowerCase() === name.toLowerCase()).map((it) => ({ ...row, ...it }));
   });
 }
 

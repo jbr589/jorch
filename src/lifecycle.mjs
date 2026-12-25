@@ -13,7 +13,7 @@ import {
   RESUMED, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
 } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
-import { levelOf, planAt } from './plan.mjs';
+import { levelOf, planAt, readyPlans } from './plan.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { checkFolder, isOpen, labelOf, lacks, refOf } from './repo.mjs';
 import { currentReport, declared } from './report.mjs';
@@ -581,7 +581,9 @@ export async function status(words, { json, orders = true } = {}) {
   // Proposed, and left to the human: it waits for nobody, so it has a line of its own.
   const announced = registry.all("SELECT * FROM gate WHERE state = 'asked' AND asks = 0 ORDER BY id")
     .map(({ id, plan, session }) => ({ gate: id, plan: plan ? planOf(registry, plan).ref : null, session }));
-  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead, announced });
+  const ready = registry.all('SELECT * FROM repo ORDER BY label').flatMap((row) =>
+    readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
+  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead, announced, ready });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
@@ -590,6 +592,7 @@ export async function status(words, { json, orders = true } = {}) {
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
     ...instructions.map((one) => instructionLine(registry, one)),
     ...requests.map(requestLine), ...count, ...plans.map(planLine),
-    ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`), ...problems,
+    ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`),
+    ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...problems,
   ].join('\n') || 'no session is open';
 }

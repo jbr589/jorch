@@ -117,7 +117,9 @@ test('one run asks the run of the same plan of another repository, which answers
   refused(await O.jorch('resume', 'S3'), 'ceiling', /plan web:kiwi has used the 5 attempts of its go$/m);
 
   const texts = [ok(await H('status')).stdout, ok(await H('request', '--list')).stdout, ...(await rows('notice')).map((row) => row.text)];
-  assert.deepEqual(texts.flatMap((one) => one.split('\n')).filter((line) => /(?<!:)kiwi(?!\.md, revision )/.test(line)), []);
+  // The status gives the file of a ready plan after its name.
+  const lines = texts.flatMap((one) => one.replaceAll('web:kiwi (kiwi.md)', 'web:kiwi').split('\n'));
+  assert.deepEqual(lines.filter((line) => /(?<!:)kiwi(?!\.md, revision )/.test(line)), []);
 });
 
 test('two gos given in one dialog, the repository of one gone since: its question stays open, the other go counts', async (t) => {

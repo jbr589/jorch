@@ -651,3 +651,56 @@ test('a go announced has a line of its own, and nothing waits for the human nor 
   assert.doesNotMatch(text, /waits for you|waiting/);
   assert.match((await made.jorch(['gate', 'list'])).stdout, /^G1 go announced, source question, S1, about "p"/);
 });
+
+test('status lists the ready plans that have no go, of every repository, as its trunk and the registry have them', async (t) => {
+  const made = setUp(t);
+  const plan = (id, header = {}) => planText(id, header);
+  const states = { nogo: 'no go', queued: 'queued', running: 'running', done: 'done', abandoned: 'abandoned' };
+  for (const [name, state] of Object.entries(states)) {
+    made.fixture('INSERT INTO plan (repo, name, path, state) VALUES (?, ?, ?, ?)', made.repo, name, `${name}.md`, state);
+  }
+  const block = '```\n---\nid: quoted\nstatus: ready\n---\n```\n';
+  const own = Object.fromEntries(['free', ...Object.keys(states)].map((id) => [`${id}.md`, plan(id)]));
+  const needs = Object.fromEntries(['nogo', 'queued', 'running', 'done', 'abandoned', 'absent'].map((id) =>
+    [`after/${id}.md`, plan(`after-${id}`, { requires: id })]));
+  made.commit({
+    ...own, ...needs, 'after/both.md': plan('after-both', { requires: 'done, absent' }),
+    'draft.md': plan('draft', { status: 'draft' }), 'doc.md': `---\nid: doc\nstatus: draft\n---\n${block}`, 'bare.md': block,
+    'nameless.md': '---\nstatus: ready\n---\n',
+  });
+  const listed = [
+    { name: 'after-done', file: 'after/done.md' }, { name: 'free', file: 'free.md' }, { name: 'nogo', file: 'nogo.md' },
+  ];
+  assert.deepEqual(JSON.parse(await made.status('--json')).ready, listed);
+  const lines = listed.map(({ name, file }) => `ready, no go: ${name} (${file})`);
+  assert.deepEqual((await made.status()).match(/^ready, no go: .*$/gm), lines);
+
+  // A second repository, whose prerequisites are its own, and a third one that is gone: it adds no line and stops nothing.
+  const web = makeRepo(t, { 'plans/free.md': plan('free'), 'other.md': plan('other', { requires: 'done' }) });
+  const add = 'INSERT INTO repo (path, trunk, label) VALUES (?, ?, ?)';
+  made.fixture(add, web.repo, 'dev', 'web');
+  made.fixture(add, join(made.root, 'nowhere'), 'dev', 'gone');
+  made.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, asks, asked_at)
+    VALUES ('S1', 'go', 1, 'r', 'p', 'q', '[]', 0, 1)`);
+  const { ready, repos } = JSON.parse(await made.status('--json'));
+  assert.deepEqual(ready, [
+    { name: 'repo:after-done', file: 'after/done.md' }, { name: 'repo:free', file: 'free.md' },
+    { name: 'repo:nogo', file: 'nogo.md' }, { name: 'web:free', file: 'plans/free.md' },
+  ]);
+  assert.ok(repos.find(({ name }) => name === 'gone').lacks.length);
+  const text = await made.status();
+  assert.match(text, /^announced, still open: G1 repo:p\nready, no go: repo:after-done \(after\/done\.md\)$/m);
+  assert.match(text, /^ready, no go: web:free \(plans\/free\.md\)$/m);
+  assert.doesNotMatch(text, /gone|nowhere/);
+});
+
+test('with nothing but a ready plan, the status is its line, and no session is not said', async (t) => {
+  const made = makeRepo(t, { 'p.md': planText() });
+  const fake = useFake(t, made.state);
+  const registry = made.registry();
+  const status = async (...words) => ok(await made.jorch(['status', ...words], { env: fake.env })).stdout;
+  assert.equal(await status(), 'no session is open\n');
+  assert.deepEqual(JSON.parse(await status('--json')).ready, []);
+  seed(registry, (tx) => void tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo));
+  assert.equal(await status(), 'ready, no go: hello (p.md)\n');
+});

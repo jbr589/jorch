@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import * as real from '../src/adapters.mjs';
 import { CHECK_DELAY, VERSION } from '../src/config.mjs';
 import { execFileSync } from 'node:child_process';
-import { checkKey, keyRivals, launchArgs } from '../src/harness/claude-code.mjs';
+import { TESTED, checkKey, keyRivals, launchArgs } from '../src/harness/claude-code.mjs';
 import { isAlive, take, takeRights } from '../src/hold.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
 import * as scope from '../src/runner/scope.mjs';
@@ -288,6 +288,66 @@ test('preflight says what is missing', (t) => {
     return error.code === 'not-trusted';
   });
   assert.throws(() => real.preflight(repo, 'manual'), { message: `run claude once in ${repo} and accept its trust question` });
+});
+
+test('preflight says a Claude Code newer than the one tested, after its refusals, and only to somebody who listens', (t) => {
+  const { HOME, PATH } = process.env;
+  t.after(() => Object.assign(process.env, { HOME, PATH }));
+  const home = tempDir(t);
+  const bin = join(home, 'bin');
+  const repo = join(home, 'repo');
+  [bin, repo, join(repo, '.claude')].forEach((folder) => mkdirSync(folder));
+  Object.assign(process.env, { HOME: home, PATH: bin });
+  const tool = (name, script) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  const trust = (value) =>
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: value } } }));
+  ['systemctl', 'tmux'].forEach((name) => tool(name, 'exit 0'));
+  trust(true);
+  const said = (...key) => {
+    const heard = [];
+    real.preflight(repo, 'manual', key[0], (text) => heard.push(text));
+    return heard;
+  };
+  const answers = (output, code = 0) => tool('claude', `echo '${output}'\nexit ${code}`);
+  const newer = (version) => `Claude Code ${version} is newer than ${TESTED}, the last version tested`;
+
+  assert.equal(TESTED, '2.1.357');
+  assert.deepEqual(said(), [], 'no claude at all');
+  for (const version of ['2.1.358', '2.1.1000', '2.2.0', '3.0.0']) {
+    answers(`${version} (Claude Code)`);
+    assert.deepEqual(said(), [newer(version)], version);
+  }
+  for (const version of ['2.1.357', '2.1.356', '2.1.99', '2.0.999', '1.9.999']) {
+    answers(`${version} (Claude Code)`);
+    assert.deepEqual(said(), [], version);
+  }
+  for (const output of ['', '2.1.999', 'Claude Code 2.1.999', 'error: 2.1.999 (Claude Code)']) {
+    answers(output);
+    assert.deepEqual(said(), [], output);
+  }
+  answers('2.1.999 (Claude Code)', 1);
+  assert.deepEqual(said(), [], 'it fails');
+  tool('claude', "trap '' TERM\necho '2.1.999 (Claude Code)'\nexec /bin/sleep 60");
+  const before = Date.now();
+  assert.deepEqual(said(), [], 'it does not answer');
+  assert.ok(Date.now() - before < 30_000);
+
+  // After what is said of a key.
+  tool('claude', `echo >> "${join(home, 'asked')}"\necho '2.1.358 (Claude Code)'`);
+  const key = join(home, 'key');
+  writeFileSync(key, KEY, { mode: 0o600 });
+  writeFileSync(join(repo, '.claude', 'settings.json'), '{"env":{"ANTHROPIC_API_KEY":"x"}}');
+  const [rival, last, ...more] = said(key);
+  assert.deepEqual([last, more], [newer('2.1.358'), []]);
+  assert.match(rival, / sets ANTHROPIC_API_KEY /);
+  rmSync(join(home, 'asked'));
+  // Nobody to tell: the version is not asked. Refused: it is not said.
+  real.preflight(repo, 'manual');
+  real.preflight(repo, 'manual', key);
+  trust(false);
+  const heard = [];
+  assert.throws(() => real.preflight(repo, 'manual', undefined, (text) => heard.push(text)), refused('not-trusted'));
+  assert.deepEqual([heard, existsSync(join(home, 'asked'))], [[], false]);
 });
 
 // `systemctl` replaced by a script: a unit is a file of `units`, and nothing answers while `silent` is there.

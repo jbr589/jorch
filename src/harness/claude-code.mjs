@@ -13,6 +13,7 @@ const MODES = ['acceptEdits', 'auto', 'manual', 'plan'];
 const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
 const WAIT_TIMEOUT = 86_400; // seconds: the harness then ends the hook in silence, so `wait` ends before
+export const TESTED = '2.1.357'; // the last version of Claude Code tested, which README.md and docs/getting-started.md give too
 
 // The modes that decide in place of the human (bypassPermissions, dontAsk) are not in the list.
 export function checkMode(mode) {
@@ -55,6 +56,15 @@ export function keyRivals(repo) {
     const act = 'If you do not want that, take it out of env, then run jorch start again with --replace';
     return names ? [`${file} sets ${names} under env: ${risk}. ${act}`] : [];
   });
+}
+
+// A sentence when the Claude Code installed is newer than the one tested; nothing when it is not, or cannot be told.
+export function newerVersion() {
+  const read = { env: cleanEnv(), encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' };
+  const { status, stdout } = spawnSync('claude', ['--version'], read);
+  const [, found = ''] = (status === 0 && /^(\d+\.\d+\.\d+) \(Claude Code\)/.exec(stdout)) || [];
+  const newer = `Claude Code ${found} is newer than ${TESTED}, the last version tested`;
+  if (found.localeCompare(TESTED, 'en', { numeric: true }) > 0) return newer;
 }
 
 // The setting that wins over the effort of a definition and of an option, in what a session of this repository reads: a sentence.
