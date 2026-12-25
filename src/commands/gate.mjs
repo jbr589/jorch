@@ -2,18 +2,19 @@
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
 import { ask, withdraw, yes } from '../gates.mjs';
+import { closable, ownYes } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
 export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
   | gate ask go --type <talk|framing> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>] [--announce]
   | gate yes <G<n>|plan id> --words <their exact words>
   | gate ask acceptance --file <what to try>
-  | gate ask closure [--session <relieved orchestrator> | --ahead [--until <date>]]
+  | gate ask closure [--all [--keep <addresses>] | --session <addresses> | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
-const TEXTS = ['type', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words'];
+const TEXTS = ['type', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
-  ...['ahead', 'announce', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
+  ...['ahead', 'all', 'announce', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
   const given = Object.keys(values);
   const only = (...names) => given.every((name) => names.includes(name));
@@ -22,8 +23,9 @@ export function valid([act, what, ...rest], values) {
   const either = /^G[1-9]\d*$/.test(what) ? ['plan', 'gate'] : [];
   if (act === 'withdraw') return Boolean(what) && !rest.length && given.length < 2 && only(...either);
   if (!what || act !== 'ask') return false;
-  const { type, need, file, again, session, ahead, until } = values;
+  const { type, need, file, again, session, ahead, all, keep, until } = values;
   if (what === 'closure' && ahead) return !rest.length && only('ahead', 'until') && until?.trim() !== '';
+  if (what === 'closure' && all) return !rest.length && only('all', 'keep') && keep?.trim() !== '';
   if (what === 'closure' && session !== undefined) return !rest.length && only('session') && Boolean(session.trim());
   if (what === 'go' && (type ?? need) !== undefined) {
     const known = only('type', 'need', 'repo', 'tier', 'effort', 'announce') && ['talk', 'framing'].includes(type);
@@ -36,7 +38,7 @@ export function valid([act, what, ...rest], values) {
   return !given.length && !rest.length;
 }
 export async function run([act, what, plan], values) {
-  const { type, need, repo, file, again, about, session, ahead, until, tier, effort, announce, words, ...either } = values;
+  const { type, need, repo, file, again, about, session, ahead, until, tier, effort, announce, words, all, keep, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival } = await loadAdapters();
@@ -44,7 +46,8 @@ export async function run([act, what, plan], values) {
   // The end of a yes given ahead: empty when it has none, undefined for any other question.
   const end = ahead ? until?.trim() ?? '' : undefined;
   const asked = { kind: type, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
-  const given = { ...asked, of: session?.trim(), until: end };
+  const given = { ...asked, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
   const gate = ask(openRegistry(), caller(), what, plan ?? file, given);
+  if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);
 }

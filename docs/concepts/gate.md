@@ -63,8 +63,9 @@ May something be shown to the outside world, such as a new release of your softw
 
 ### `closure`
 
-May a session be closed? Your yes is about the last report you read, and a new report asks again; for the former
-[orchestrators](orchestrator.md) alone, you may say yes ahead, up to a time that you choose.
+May a session be closed, or several finished talks and framings at once, asked by the [orchestrator](orchestrator.md)? Your yes is
+about the last report of each, and a new report asks again; for the former orchestrators alone, you may say yes ahead, up to a time
+that you choose.
 
 ### `instruction`
 

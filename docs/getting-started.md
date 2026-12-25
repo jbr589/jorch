@@ -405,9 +405,28 @@ It has its own working copy, and lives beside the runs. Talk with it in its wind
 answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a **gate**. A decision that you write in your own
 words is recorded with those words. `jorch gate list` shows them all.
 
-When you are done, say so. It reports, then asks **Close session S3?**. Answer **Close it**: the orchestrator closes it. Without an
-orchestrator, close it yourself with `jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
+When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then asks you, in its own window,
+[which finished sessions to close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
+`jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
 captures. What it wrote and did not merge, if anything, is kept in its working copy. If a decision changes the project, start a framing.
+
+## Close finished talks and framings
+
+A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing. The orchestrator asks
+you one question about all of them, as soon as nothing runs, else at your next message:
+
+```
+Close these finished sessions?
+S3 MAIN-IDEAS, talk
+S4 GROUPS, framing
+```
+
+- **Close them**: each one closes, without a word from it. What it did not merge is kept in its working copy.
+- **Keep them open**: nothing is closed, and you are not asked about them again before a new report. To keep only one, say so: you are
+  asked again about the others.
+
+Your yes does not close a session in which you have written since its report. Write there if you want it to go on: it answers, and
+reports again when you are done. You can also close one yourself, from a terminal, with `jorch close S3`.
 
 ## A first framing
 
@@ -417,9 +436,9 @@ A **framing** is a session that turns a need into a plan, with you:
 jorch frame GROUPS "greet takes a list of names"
 ```
 
-Work with it in its window. It writes one plan, has it reviewed by a fresh agent, merges it into `dev`, reports, then asks to be closed. It
+Work with it in its window. It writes one plan, has it reviewed by a fresh agent, merges it into `dev`, then reports. It
 merges without asking you, since a plan is only a text: nothing runs before your go. It can merge documents only, those that `documents` of
-`jorch.json` lists. Answer **Close it**, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
+`jorch.json` lists. Close it, as a talk, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
 
 ```sh
 git ls-tree -r --name-only dev plans
@@ -702,20 +721,20 @@ The run keeps its [slot](#slots) while it waits, since it corrects at once after
 `AskUserQuestion`, for its dialog:
 
 ```
-waits for you, S4: G5 (closure) waits for your answer since <time>
-S1 MAIN: active
+waits for you, S1: G5 (closure) waits for your answer since <time>
+S1 MAIN: active, waiting since <time>
   context: 58020
-S4 GROUPS: reported, waiting since <time>
+S4 GROUPS: reported
   context: 40115; interactive: no
-  in flight: turn running, background unknown, files 0, commits 0
-  closure: refused: gate-open: G5 waits for the human in S4
+  in flight: turn over since <time>, background 0, files 0, commits 0
+  closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all, or the human runs jorch close S4
 ```
 
 A go that was announced and not answered waits for nobody. It has a line of its own, further down, such as
 `announced, still open: G4 farewells:bye-by-name`.
 
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
-`jorch show S4` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
+`jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
 If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
 
 ## Requests between sessions

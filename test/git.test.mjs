@@ -106,6 +106,46 @@ test('a removal stopped inside git is finished, with or without the file .git; w
   assert.throws(() => remove('removing'), refused('not-owned'));
 });
 
+test('a removal stopped once a `.gitignore` is gone is finished: what it ignored is not taken for new files, in a submodule too', (t) => {
+  const files = { '.gitignore': 'built/\n', 'src/.gitignore': 'made\n', 'src/a.txt': 'a' };
+  const { repo, row, work, prepare, land, dev } = setUp(t, files);
+  gitIn(row.path, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', '-b', 'dev', repo, 'lib']);
+  land(prepare(work({})), dev());
+  const remove = (state) => jorch.removeWorktree(repo, { ...row, state }, 'dev');
+  const cut = () => ['.gitignore', 'src', 'lib/.gitignore'].forEach((name) => rmSync(join(row.path, name), { recursive: true }));
+  for (const name of ['built', 'src/made', 'lib/built']) {
+    mkdirSync(join(row.path, name));
+    writeFileSync(join(row.path, name, 'x'), 'x');
+  }
+  cut();
+  mkdirSync(join(row.path, 'src/made'), { recursive: true });
+  writeFileSync(join(row.path, 'src/made/x'), 'x');
+  assert.throws(() => remove('owned'), refused('in-flight'), 'its session has deleted them');
+  assert.ok(!existsSync(join(row.path, '.gitignore')), 'left as the session has it');
+  writeFileSync(join(row.path, 'new.txt'), 'x');
+  assert.throws(() => remove('removing'), (error) => error.code === 'in-flight' && error.message.endsWith(': new.txt'));
+  rmSync(join(row.path, 'new.txt'));
+  rmSync(join(row.path, '.gitignore'));
+  writeFileSync(join(row.path, '.gitignore'), 'built/\nmine\n');
+  assert.throws(() => remove('removing'), (error) => error.code === 'in-flight' && error.message.endsWith(': .gitignore'));
+  rmSync(join(row.path, '.gitignore'));
+  remove('removing');
+  assert.ok(!existsSync(row.path));
+});
+
+test('a `.gitignore` that cannot be put back, in a folder whose name is not UTF-8, does not hold a removal back', (t) => {
+  const { repo, row, work, prepare, land, dev } = setUp(t, { '.gitignore': 'built\n' });
+  const odd = Buffer.concat([Buffer.from(join(row.path, 'caf')), Buffer.from([0xe9])]);
+  mkdirSync(odd);
+  writeFileSync(Buffer.concat([odd, Buffer.from('/.gitignore')]), 'x\n');
+  land(prepare(work({})), dev());
+  writeFileSync(join(row.path, 'built'), 'x');
+  rmSync(join(row.path, '.gitignore'));
+  rmSync(odd, { recursive: true });
+  jorch.removeWorktree(repo, { ...row, state: 'removing' }, 'dev');
+  assert.ok(!existsSync(row.path));
+});
+
 test('a submodule that git cannot read stops a removal, not the work in a worktree that stays', (t) => {
   const { repo, git, row, work, prepare, land, dev } = setUp(t);
   const lib = join(row.path, 'lib');
@@ -467,6 +507,28 @@ test('in flight: the files and the commits of this branch only', (t) => {
   gitIn(row.path, ['checkout', '-q', '--detach']);
   gitIn(row.path, ['commit', '-q', '-a', '-m', 'detached']);
   assert.equal(jorch.inFlight(repo, row, 'dev').commits.length, 2);
+});
+
+// `git status` says nothing of it, whatever it holds. In a folder that is not tracked, it names that folder.
+test('a repository made in a tracked folder is in flight, in a submodule too, and is not removed', (t) => {
+  const { repo, git, row, work, prepare, land, dev } = setUp(t, { 'vendor/x/a.txt': 'a' });
+  gitIn(row.path, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', '-b', 'dev', repo, 'lib']);
+  land(prepare(work({})), dev());
+  jorch.nothingInFlight(repo, row, 'dev');
+  for (const folder of ['vendor/x', 'vendor', 'lib/vendor/x']) {
+    const dir = join(row.path, folder);
+    gitIn(row.path, ['init', '-q', dir]);
+    gitIn(dir, ['-c', 'user.name=test', '-c', 'user.email=test', 'commit', '-q', '--allow-empty', '-m', 'only here']);
+    assert.equal(gitIn(row.path, ['status', '--porcelain']), '');
+    for (const whole of [true, false]) assert.deepEqual(jorch.inFlight(repo, row, 'dev', whole).files, [`${folder}/.git`]);
+    for (const state of ['owned', 'removing']) {
+      assert.throws(() => jorch.removeWorktree(repo, { ...row, state }, 'dev'), refused('in-flight'));
+    }
+    assert.ok(existsSync(join(dir, '.git')));
+    rmSync(join(dir, '.git'), { recursive: true });
+  }
+  jorch.removeWorktree(repo, row, 'dev');
+  assert.ok(!existsSync(row.path));
 });
 
 // Each setting, of the repository or of a submodule, that has been seen to hide a file from `git status`, and what it hides.

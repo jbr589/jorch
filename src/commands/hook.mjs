@@ -24,10 +24,11 @@ function ended(tx, session, running = null) {
 // A turn that ended otherwise than by itself: the session does not go on alone. The orchestrator is told of a live run. Elsewhere
 // the human is there, and is told only of an error where a key pays, which may be why.
 function failed(tx, session, how, error = false) {
-  ended(tx, session);
   const open = "SELECT 1 FROM notice WHERE kind = 'turn-failed' AND object = ? AND handled = 0"; // told once
-  const row = tx.get(`SELECT key_file, EXISTS (SELECT 1 FROM run WHERE session = address AND live = 1) AS live FROM session
-    WHERE address = ?`, session);
+  const row = tx.get(`SELECT key_file, nullif(background, '[]') AS background, EXISTS (SELECT 1 FROM run
+    WHERE session = address AND live = 1) AS live FROM session WHERE address = ?`, session);
+  // The harness lists nothing here. What the last turn named works on when the human stops this one, which may have started more.
+  ended(tx, session, error ? null : row.background);
   const key = error && row.key_file;
   if (!(row.live || key) || tx.get(open, session)) return;
   const check = key ? `, paid by the key of ${key}: check that it is valid, under its limit, and has purchased credit. Only` : ': only';

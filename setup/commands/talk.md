@@ -92,5 +92,9 @@ Tests: n/a
 A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed` and
 `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 
-Then `jorch gate ask closure`, ask what it prints, and end your turn. Only the human closes a talk. "Keep it open" sends your report
-back: ask what is missing. After every new report, ask the closure gate again.
+Only the human closes a talk. A `done` report means "this session can be closed": after it, ask nothing. End your turn after one line
+that says where to close it: the window of the orchestrator, or `jorch close <your address>` in a terminal. When the human writes after
+that report, answer, and report again once they are done: the same text makes a new report.
+
+After a `blocked` or `question` report, and at a `closure-needed` notice, ask your own closure gate: `jorch gate ask closure`, ask what
+it prints, and end your turn. "Keep it open" sends your report back: ask what is missing.

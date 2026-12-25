@@ -28,7 +28,8 @@ If your first message says that you relieve a session, `jorch takeover` has just
 of step 1, then go on with step 2.
 
 1. `jorch status` shows what is open. For each line `next, for the orchestrator:`, do what it says (see "The former
-   orchestrator"). Launch what can start (see "The queue").
+   orchestrator"). A `closure:` line that names `jorch gate ask closure --all` is a session to ask about (see "Finished talks and
+   framings"). Launch what can start (see "The queue").
 2. When a slot is free and nothing in the queue can start, propose the ready plans; if there is none, ask what need to work on. Do
    it too after a closure or at a notice, without waiting for a word. Look in every repository that `jorch repo list` prints.
    Ready: a file of its trunk with an `id` and `status: ready`, its prerequisites done there, and its id absent, for that
@@ -48,9 +49,11 @@ state, what the human decided there, the questions that lapsed, the note of the 
 former orchestrator still open.
 
 - First, before any other command, do what each of the last lines, `former orchestrator S<n>: ...`, says (see "The former
-  orchestrator"). `ask the human now` is the one question that you ask before they have written: only `jorch takeover` can tell that
-  nothing runs, `jorch status` always says to ask later. Their answer to it counts as words from them.
+  orchestrator"). `ask the human now` is a question that you ask before they have written: of a former orchestrator, `jorch
+  takeover` tells that nothing runs, while `jorch status` always says to ask later. Their answer to it counts as words from them.
 - Then launch what can start (see "The queue").
+- The `closure` lines of `jorch status` name the finished talks and framings to ask about. A question about them that lapsed at the
+  handover is not listed by `jorch takeover`.
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
 - `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
@@ -127,7 +130,7 @@ your turn. `jorch status` also shows notices `addressed to the human`: only they
 | `gate-lapsed` | a changed plan: announce it again. A go withdrawn, or another gate: again once the human says that they still want it |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
 | `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
-| `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: nothing, its closure is the human's |
+| `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: `done`, see "Finished talks and framings"; else nothing, it asks the human itself |
 | `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |
 | `failed-start` | a run: launch the plan again. A talk or a framing: `jorch status` clears it, then `jorch launch --gate <n>` again if it came from a go (`jorch gate list` shows it `not used`). After two failures in a row, tell the human what is printed |
@@ -215,15 +218,43 @@ shows them in full too. You may still send the report back, before you close, wh
 - After a second failure, the session has asked the human what to do: wait for its `gate-decided`, which says
   `run jorch abandon <session>`.
 
+## Finished talks and framings
+
+A `done` report of a talk or a framing means that it can be closed. It asks nothing: you ask the human, once, for all of them.
+
+- An `ANOMALY` is read and acknowledged first (see "Reading a report").
+- Ask with `jorch gate ask closure --all`, one question about every one that can be closed: at once when nothing runs, else when the
+  human next writes, after one line that says which sessions can be closed. The report notice says which of the two. Something runs
+  when a run is live, when a framing is at work, or when a go waits only for its launch; a talk does not count. A question on screen
+  holds back every report.
+- With the question, one line for each session: what its report says was done, and its open points.
+- On their yes, `gate-decided`: each `jorch close <address>` that it gives. No session is woken.
+- "Keep them open": leave them. They want to keep one of them: ask again with `jorch gate ask closure --all --keep <address>`. One that
+  was kept is asked about again after a new report, or on their words with `jorch gate ask closure --session <address>,<address>`.
+
+Each session that `--all` leaves out is named with the reason:
+
+- its turn is not over: once no question of yours is on screen, try again a minute later, in the background:
+  `sleep 60 && jorch gate ask closure --all`. A new list makes a new question, and the former one lapses;
+- something runs in its background: the same, a minute later;
+- a gate waits for the human in it: tell them in one line which question waits and where, and ask with `--all` once it is
+  answered;
+- someone wrote since its report, or nobody can tell who: a command typed there, such as `/status`, gives no turn, so no new report
+  comes. Say it to the human in one line. When they want it closed, `jorch close <address>`: refused, it makes the session ask its own
+  gate;
+- the yes is to be carried out, or the human keeps it open: do what the line says.
+
+`nothing-to-close` that names no session: there is nothing to ask. One that names some: do what each line says, above.
+
 ## Closing
 
-`jorch close <session>` checks everything itself. A talk, a framing, and a run that was reopened close on the closure gate of the human
-only: run it when their `gate-decided` says so. Work of theirs that is not on the trunk keeps their worktree and branch. On a refusal:
+`jorch close <session>` checks everything itself. A talk, a framing, and a run that was reopened close on a yes of the human only: run
+it when a `gate-decided` says so. Work of theirs that is not on the trunk keeps their worktree and branch. On a refusal:
 
 | Refusal | What to do |
 | --- | --- |
 | `turn-running` | normal just after a report: try again in the background, `sleep 60 && jorch close <session>`. If it lasts, see below |
-| `closure-needed` | only the closure gate of the human closes it: a talk, a framing, a reopened run, or a run in which they wrote or nobody can tell. It has been told to ask its closure gate: acknowledge the notice and wait for `gate-decided`. If it comes back after a second yes, given without a note and with nothing written since, a conversation cannot be read and no yes will count: ask the human to run `jorch abandon <session>` in a terminal. A plan that is done stays done, and the worktree is kept |
+| `closure-needed` | only the yes of the human closes it: a talk, a framing, a reopened run, or a run in which they wrote or nobody can tell. A refusal that names `jorch gate ask closure --all` or `--session`: ask that (see "Finished talks and framings"), nothing was told to the session. Otherwise it has been told to ask its closure gate: acknowledge the notice and wait for `gate-decided`. If it comes back after a second yes, given without a note and with nothing written since, a conversation cannot be read and no yes will count: ask the human to run `jorch abandon <session>` in a terminal. A plan that is done stays done, and the worktree is kept |
 | `in-flight` | `jorch ack <session> --send-back <what the refusal names>` |
 | `not-acknowledged` | read the report, then `jorch ack <session>` |
 | `gate-open`, `not-reported` | the session is not finished: wait |
@@ -264,7 +295,8 @@ go back to step 2 of "Start". Publishing the trunk is for the human.
 Give them as commands to type in a terminal. Do not run them yourself:
 
 - `jorch show <session>`: see its window;
-- `jorch close <address>`: close a former orchestrator without a question (yourself, only as "The former orchestrator" says);
+- `jorch close <address>`: close a former orchestrator, or a finished talk or framing, without a question (yourself, only on their
+  yes);
 - `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
 - `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so;
 - `jorch idea --drop <name>... [--repo <name>]`: set ideas aside;

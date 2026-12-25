@@ -296,7 +296,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   | `launched → closed` | **T** | still `launched` in the transaction that releases, reservation no longer holds; no work, or a reopening that failed: only what it recreated is removed; T releases, nobody resumes |
   | `launched → active` | **T** | the harness reports its start: its start hook, or any later hook or act that presents the current attempt number |
   | `active → reported` | **S** (T validates format and evidence) | report filed |
-  | `reported → active` | **H** (answer, new words or refused closure) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`, and those that H wrote before answering its `closure` gate count no more); no new right on the plan: once its task is finished, only the report is corrected, a code fix is a new task or a new plan |
+  | `reported → active` | **H** (answer, new words or the refusal of a closure that S asked about itself) or **O** (reasoned send-back, block lifted) | T marks the report stale (for new words in a framing: at the next landing that S asks; words alone leave it `reported`, and those that H wrote before answering its `closure` gate count no more); no new right on the plan: once its task is finished, only the report is corrected, a code fix is a new task or a new plan |
   | `reported → closed` | see "Closure" | — |
   | resume (stored state unchanged) | **O**, or **H** for a talk or a framing (for O: the lease rule) | observed `interrupted`, go of a run not withdrawn; T follows "Starting a harness" with the same address and worktree, hands over the pending events |
   | `active → relieved` | **T** (Handover) | confirmed transfer |
@@ -355,9 +355,23 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   closes it then. T never types into a window: the harness would record it as the human. A session learns of a decision by a waiting command that T keeps running in the background.
 - **Closure** (decision A3). The report's **verdict** (`done | blocked | question`) is a reported **fact**, not a closure
   decision. Who closes:
-  - **H**, by a direct yes in the session, for any `talk`, `framing` or `interactive` session. After its report, **S** asks the
-    `closure` gate itself and stays `reported`; H may also ask for it spontaneously in the session. **O** executes. The `S0`
-    holder and outgoing sessions follow the lease and handover rules.
+  - **H**, by a direct yes, for any `talk`, `framing` or `interactive` session. **O** executes. The `S0` holder and outgoing
+    sessions follow the lease and handover rules. After a `blocked` or `question` report, a reopened or `interactive` run, or a
+    refusal of T that tells it to, **S** asks the `closure` gate itself and stays `reported`; H may also ask for it spontaneously in
+    the session.
+  - **A finished talk or framing** costs nothing more: its `done` report means that it can be closed, and it asks nothing. It can
+    be closed when that report is current, and acknowledged if it was an anomaly, its turn is over, nothing runs in its background,
+    no gate of it is open, and nobody but the machine has written there since that report. **O** asks H one question about every
+    such session, of every repository, or about those that it names; H may also give the yes by their own command, `jorch close`,
+    with or without an orchestrator. Without a yes, T refuses the closure of such a session and tells it nothing. That yes counts
+    for a session only if the question was asked after its current report and nobody but the machine has written there since the
+    **report**. About one session the last answer counts, by the time it was given, whichever window it was given in. Free
+    words to a question of O that names it are an answer: they hold back a yes given before them, not one given after, and
+    H's own command still closes on the yes given in the session. A question still open, closed without a choice or lapsed
+    without an answer is none: it changes nothing. A session that the question kept open (named apart by O, or any session
+    of a question answered by a no) is not proposed again before a new report, or the words of H. When the human writes
+    after the report, S answers, and reports again: the same text is then a new report. A session that can be closed and
+    whose harness is gone is not told as `interrupted`, unless H has kept it open: its closure needs no resume.
   - **O** otherwise (non-interactive `run`), only if **T** attests at closing time: current `done` report checked, task finished by
     this run (whatever the attempt that merged), no open gate, nothing pending for it (see Message), **nothing in flight**.
   - A `blocked` or `question` run is not closed on criteria: it goes back to `active` (send-back or answer) or H abandons it.
@@ -366,7 +380,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     still open for this output, without withdrawing the go of the new attempt.
   - Once a write of the human that is not a gate answer is received, `interactive` stays true and any earlier closure agreement
     expires; a write of `unknown` origin newer than the agreement ends it too. So does a **new report**, which H had not read
-    when they agreed: T then tells S to ask again. A closure question still open lapses with it. The same report filed again is no new one, unless it was sent back.
+    when they agreed: T then tells S to ask again. A closure question still open lapses with it. The same report filed again is
+    no new one, unless it was sent back, or it is the `done` of a talk or a framing and H, or nobody can tell who, has written since.
   - T attests, stops the process groups, and only then, when nobody can write any more, reads the origins and attests again in
     the transaction that writes `closed`. A write that arrived in between refuses the closure: the session keeps its stored
     state, is observed `interrupted` and is resumed. A turn that began is never taken as over because the harness is gone: T itself may have
@@ -375,10 +390,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     a turn had begun; if no resume settles it, H abandons the session, whose task stays finished. A session whose rights were taken
     away is one where H may have written: what its harness told since then was refused. The deletions come after `closed`: only resources T still owns, integrated and
     clean. A crash before `closed` leaves a session to close or resume; after it, the next closure only finishes the deletions,
-    with no new attestation: a file that is only missing was deleted by the removal that stopped, a changed or new one still
-    refuses, and so does a submodule that git can no longer read. A relieved former holder only regains read access, even if reopened.
+    with no new attestation: a file that is only missing was deleted by the removal that stopped, a tracked
+    `.gitignore` that is missing is put back first, a changed or new file still refuses, and so does a submodule that git can no longer read. A relieved former holder only regains read access, even if reopened.
 - **Nothing in flight** (computed by T): no agent, command or act running (its own `wait` excepted), no modified or untracked file in the worktree
-  (ignored files excluded, whatever the settings of git say of the others), no commit of the branch missing from the trunk, and no commit in a
+  (ignored files excluded, whatever the settings of git say of the others), no repository made in a tracked folder, no commit of the branch missing from the trunk, and no commit in a
   submodule of the worktree that no remote has: its repository goes with the worktree, while the trunk only holds the number of
   the commit. A commit there under a tag, or anywhere in a shallow copy, came from the remote if it is older than the worktree: it is
   not work of the session. When this cannot be told, nothing is removed. Never computed over all branches of the
@@ -427,7 +442,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   that H has chosen, if it is not the one of the plan.
 - **States.** `asked` → `decided` | `lapsed`.
   - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan,
-    orphans, epic acceptance, `closure` of the orchestrator it has relieved).
+    orphans, epic acceptance, `closure` of the orchestrator it has relieved, or of finished talks and framings, one question for
+    several).
   - `asked → decided`: **H**, in the session that asked it, by the dialog of the harness, shown in its terminal or by Remote
     Control. A hook of the user or of the repository can answer in the place of H: T decides nothing before the conversation
     says who answered, and when it was a hook the gate stays `asked`. When nothing there can be read about it, the answer is
@@ -445,6 +461,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
     same revision of it when H wrote, and that no question, answer or withdrawal of this go came since. Unclear words, another level, or a
     refusal of T: the question shows, as another gate. No other type of gate is given in writing.
+  - The `closure` of finished talks and framings is one gate, whose target is their addresses: each is named with its name, type
+    and repository, and the question says what goes. Asked again with another list, or once one of them has a new report, it is a
+    new question, and the former one, without an answer, lapses; it lapses too once no session of its list is open. One that can
+    no longer be closed holds back neither the yes nor the closure of the others.
   - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
     tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
@@ -600,7 +620,9 @@ in its scope, acknowledged or not.
 - **Transfer point.** S suspends writes and waits for its agents to stop, then ends its turn. The incoming session starts without the
   right to act: until the transfer, T accepts only its confirmation. T transfers in one act, once the outgoing session is **at rest**: its
   turn is over, and for a run nothing works in the background. A dead harness is at rest: the note is already in the registry, and the
-  transfer goes on. When a turn ends on an error, the harness says nothing of the background: the stop below settles it. A question shown
+  transfer goes on. When a turn ends on an error, the harness says nothing of the background: the stop below settles it. Nor does it when
+  the human stops a turn: what the last turn that ended by itself had left there still counts,
+  even if it is over since, until a turn ends by itself. A question shown
   to the human is a turn that runs: their answer is recorded first, under the outgoing session. T keeps `interactive`, hands over
   everything pending, whatever the outgoing session was already given, shows what the human decided there, tells whether they have written
   there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any answer. What was

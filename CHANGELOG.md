@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Finished talks and framings close without a new turn.** A `done` report now means that the session can be closed: it asks
+  nothing. The orchestrator asks you one question about all of them, and your yes closes each one without waking it. `jorch close
+  <address>` in a terminal does it too. New: `jorch gate ask closure --all [--keep <addresses>]`, and `--session` takes a list.
 - **A go in writing.** The orchestrator announces the ready plans as text, and your `yes` in its window is the go: it
   launches in the same turn, and says what starts. `I give you the go for` and the name of a plan works too, without an
   announcement. The question still shows when your words are not enough. Every other question is unchanged. New: `jorch
@@ -49,6 +52,13 @@
   orchestrator is now given it every two hours, and the daily wake-up no longer says that nothing is pending when something is. With
   several repositories, it says which one the session or the question is of, and its command names the plan, as they are named now.
 - **Fixed: a talk left open woke the orchestrator every two hours.** For a session without a run, it only tells you.
+- **Fixed: a repository deleted at a closure.** One made with `git init` in a tracked folder went with the worktree, and its commits too. It
+  now holds back the check, the merge and the closure, and is named.
+- **Fixed: an agent killed by a handover after `Esc`.** When you stop a turn of a run that hands over, the agents that it had left in the
+  background still count: the new session waits for their end.
+- **Fixed: a launch that a withdrawn go did not stop.** `jorch gate withdraw <plan>`, while the worktree is being made, now stops the start.
+- **Fixed: a closure cut in the middle that no longer ended.** Once a tracked `.gitignore` was gone, what it ignored passed for files not
+  committed, and a reopened session had files missing. The next closure or reopening now ends the removal.
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
 - The core, `src/`, has 6,329 lines, comments included, and its mark is at that size: it only warns.
 

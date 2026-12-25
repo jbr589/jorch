@@ -2,11 +2,13 @@
 import {
   CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr,
 } from './config.mjs';
+import { keptOpen } from './decide.mjs';
 import { judge, planOf } from './gates.mjs';
 import { kept } from './handover.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
 import { looked, observedState, transcriptOf } from './launch.mjs';
+import { closable } from './lifecycle.mjs';
 import { giveNotes, newNotes } from './note.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 import { labelOf, refOf } from './repo.mjs';
@@ -128,7 +130,8 @@ const SETTLED = `(state = 'reported' AND turn = 0
 
 // What nobody else can write: the harness of a session is gone, or its start was lost. Once per attempt, and once for a
 // start, whose release changes the number. A run without a go cannot be acted on: the next go says to resume. A settled session
-// has no reservation: its `deadline` is the one of its closure, set when its end is first seen, and it is told after that only.
+// has no reservation: its `deadline` is the one of its closure, set when its end is first seen, and it is told after that only. A
+// talk or a framing that can be closed is closed as it is: nobody resumes it, unless the human keeps it open.
 function unseen(tx, now) {
   const sql = `SELECT session.*, plan.name AS plan, plan.state = 'done' AS over FROM (SELECT *, ${SETTLED} FROM session) AS session
     LEFT JOIN run ON session = address AND live = 1 LEFT JOIN plan ON plan.id = run.plan
@@ -137,6 +140,7 @@ function unseen(tx, now) {
     const { address, attempt, plan, over } = session;
     const kind = observedState(tx, session);
     if (!['interrupted', 'failed-start'].includes(kind) || relieving(tx, address, now)) return [];
+    if (kind === 'interrupted' && !closable(tx, address) && !keptOpen(tx, address)) return [];
     const wait = (own) => own.run('UPDATE session SET deadline = ? WHERE address = ?', now + DELIVERY_DELAY, address);
     if (session.settled && !(now >= (session.deadline ?? Infinity))) return session.deadline ? [] : [wait];
     const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
@@ -265,7 +269,13 @@ function over(tx) {
     OR kind = 'interrupted' AND NOT EXISTS (${same} AND attempt = signal.attempt)
     OR kind = 'turn-failed' AND EXISTS (${same} AND turn = 1)
     OR kind IN ('gate-unanswered', 'gate-waiting') AND NOT EXISTS (${open}))`;
-  return tx.all(sql).map(({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id));
+  const ended = tx.all(sql).map(({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id));
+  // A session that can now be closed, its anomaly read for instance, is not resumed for that. Without its attempt, the item no
+  // longer counts as told: kept open by the human, the session is told again.
+  const gone = tx.all("SELECT id, object FROM notice WHERE handled = 0 AND kind = 'interrupted'")
+    .filter(({ object }) => !closable(tx, object) && !keptOpen(tx, object));
+  const moot = 'UPDATE notice SET handled = 1, attempt = NULL WHERE id = ?';
+  return [...ended, ...gone.map(({ id }) => (own) => own.run(moot, id))];
 }
 
 // Judges what has been answered: before a command acts, at a hook and at each look of a `wait`. An answer whose row cannot be

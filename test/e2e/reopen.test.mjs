@@ -248,6 +248,19 @@ test('a closure killed while it removes holds nothing: the next reopening ends t
   assert.deepEqual([project.left().folder, (await project.session()).holder], [true, null]);
 });
 
+test('a closure killed once its git has deleted the `.gitignore`: closed again it ends, reopened the files are all there', async (t) => {
+  for (const act of ['close', 'reopen']) {
+    const project = await startProject(t, { 'p.md': planText(), '.gitignore': 'built/\n' });
+    await closable(project);
+    project.write({ 'built/x.js': '' });
+    await project.as(O_ENV)('close', 'S2', deadlyGit(project, 'worktree remove', 'before'));
+    for (const name of ['.gitignore', 'p.md']) rmSync(join(project.path(), name));
+    const { stdout } = ok(await project.H(act, 'S2'));
+    if (act === 'close') assert.deepEqual([stdout, project.left()], ['S2 is closed\n', NOTHING]);
+    else assert.deepEqual([project.inTree('S2', 'status', '--porcelain'), existsSync(join(project.path(), 'built'))], ['', false]);
+  }
+});
+
 test('a closure killed alone while its git removes: that git does nothing to the reopened session', async (t) => {
   const project = await startProject(t);
   await closable(project);

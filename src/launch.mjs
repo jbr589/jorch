@@ -56,7 +56,7 @@ export function observedState(tx, session) {
 const ENDLESS = 10 ** 14;
 
 // The folder where the harness runs. The worktree of a launch is created here, which may be long: the window then gets the whole
-// delay of a start, unless somebody has taken the session meanwhile.
+// delay of a start, unless somebody has taken the session, or the human has withdrawn its go, meanwhile.
 function ownFolder(registry, session) {
   // Before its transfer, the incoming session of a run is in the worktree of the outgoing one, which owns it.
   const relieved = "SELECT outgoing AS address FROM handover WHERE incoming = ? AND state = 'open'";
@@ -67,6 +67,8 @@ function ownFolder(registry, session) {
     registry.write(TOOL, 'opening', (tx, event) => {
       event.object = session.address;
       checkMine(tx, 'session', session);
+      const lost = "SELECT 1 FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1 AND plan.state = 'no go'";
+      if (created && tx.get(lost, session.address)) refuse('no-go', `its go is withdrawn: ${session.address} has not started`);
       if (created) tx.run("UPDATE worktree SET state = 'owned' WHERE session = ?", session.address);
       tx.run('UPDATE session SET deadline = ? WHERE address = ?', Date.now() + START_DELAY, session.address);
     });
@@ -165,13 +167,17 @@ export function endSession(tx, address, attempt) {
   voidRequests(tx, address); // before the closure closes what was sent to it
   tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
   // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role. A
-  // closure goes with its target, whoever asked it. The other gates of a relieved session are the role's too, maybe not read yet.
+  // closure goes with its target, whoever asked it, and one about several with the last of them. The other gates of a relieved
+  // session are the role's too, maybe not read yet.
   const over = `'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked',
     'handover-failed'`;
+  const last = (nth) => `instr(' ' || target || ' ', ' ' || ?${nth} || ' ') AND NOT EXISTS (SELECT 1 FROM session AS other
+    WHERE other.state <> 'closed' AND instr(' ' || target || ' ', ' ' || other.address || ' '))`;
+  tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND state = 'asked' AND ${last(1)}`, address);
   const gates = `kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE type <> 'go'
-    AND iif(type = 'closure', target, iif(?, NULL, session)) = ?)`;
+    AND iif(type = 'closure', ${last(3)}, iif(?2, NULL, session) = ?3))`;
   const relieved = Number(session.state === 'relieved');
-  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ? OR ${gates}`, address, relieved, address);
+  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ?1 OR ${gates}`, address, relieved, address);
   if (!plan) return true;
   if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
   else withdrawGo(tx, plan, `plan ${refOf(tx, plan)} has used its ${plan.ceiling} attempts`, 0); // no act of the human

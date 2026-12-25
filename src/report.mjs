@@ -1,8 +1,9 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { matchesGlob } from 'node:path';
-import { refuse } from './config.mjs';
+import { refuse, tryOr } from './config.mjs';
 import { changedFiles, headOf, inFlight } from './git.mjs';
+import { isBusy, wrote } from './lifecycle.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { refOf, split } from './repo.mjs';
@@ -32,9 +33,10 @@ export const declared = (row, { Deviations: deviations = 'none', 'Open points': 
 // The one that counts: undefined when there is none, or once it is sent back.
 export const currentReport = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
 
-// Returns the row of the report. The same one filed again changes nothing.
+// Returns the row of the report. The same one filed again changes nothing, unless it is the done of a talk or a framing and the
+// human, or nobody can tell who, has written since: it is a new one, about which they are asked.
 export function report(registry, actor, file) {
-  const { session, type, worktree, ...run } = ownWork(registry, actor); // `type`: of a talk or a framing only
+  const { session, type, worktree, ...run } = ownWork(registry, actor); // `type`: of a session without a live run only
   const misplaced = !existsSync(file) || realpathSync(file).startsWith(`${worktree.path}/`);
   if (misplaced) bad(`${file} must be a file of the folder JORCH_OUT`);
   const text = screened(readFileSync(file, 'utf8'), file).trim();
@@ -51,6 +53,10 @@ export function report(registry, actor, file) {
   for (const [id, it] of Object.entries(evidence)) if (isNone(it)) bad(`give the evidence of ${id}`);
   const head = proven && headOf(worktree);
   const { files, commits } = done && (!type || type === 'framing') ? inFlight(run.repo, worktree, run.trunk, false) : {};
+  // A talk or a framing that is finished, which can then be closed. A run that was reopened is neither: its `type` is `run`.
+  const finished = done && ['talk', 'framing'].includes(type);
+  // What cannot be read makes the orchestrator wait for the words of the human.
+  const busy = finished && tryOr(() => isBusy(registry, session), true);
 
   return registry.write(actor, 'report', (tx, event) => {
     // Of the session, whatever the attempt: an earlier one may have merged before a crash.
@@ -81,7 +87,9 @@ export function report(registry, actor, file) {
       tx.run("UPDATE plan SET state = 'done' WHERE id = ?", run.plan);
     }
     const former = currentReport(tx, session);
-    if (former?.fields === JSON.stringify(fields) && former.detail === detail) return former;
+    const same = former?.fields === JSON.stringify(fields) && former.detail === detail;
+    const row = () => tx.get('SELECT * FROM session WHERE address = ?', session);
+    if (same && !(finished && wrote(tx, row(), former.at) !== 'machine-only')) return former;
     const held = done ? [...pendingFor(tx, session), ...openQuestions(tx, session)] : [];
     if (held.length) refuse('pending', `before a done report: ${held.join('; ')}`);
     const others = type ? [] : [...new Set(changed)].filter((path) => !scope.some((glob) => matchesGlob(path, glob)));
@@ -104,6 +112,8 @@ export function report(registry, actor, file) {
     // The human agrees to close on what they have read: neither a former answer nor a question still open counts now.
     const over = "executed = (state = 'decided'), state = iif(state = 'asked', 'lapsed', state)";
     tx.run(`UPDATE gate SET ${over} WHERE type = 'closure' AND session = ?`, session);
+    // Nor has a finished talk or framing anything left to ask: it is not woken for what was told before.
+    if (finished) tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", session);
     const { version } = tx.get('SELECT count(*) + 1 AS version FROM report WHERE session = ?', session);
     const texts = [verdict, JSON.stringify(fields), detail, precheck, JSON.stringify(anomalies)];
     const columns = 'session, version, verdict, fields, detail, precheck, anomalies, acknowledged';
@@ -112,8 +122,12 @@ export function report(registry, actor, file) {
     tx.run("UPDATE session SET state = 'reported' WHERE address = ?", session);
     Object.assign(event, { object: session, detail: { version, verdict, precheck } });
     const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
-    const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>\n\n${text}`;
-    const ok = type ? 'nothing: the session asks the human for its closure' : `jorch close ${session}`;
+    const when = busy ? 'when the human next writes, since something runs' : 'now, since nothing runs';
+    const ask = `jorch gate ask closure --all, ${when}`;
+    const then = finished ? `. Once acknowledged: ${ask}` : '';
+    const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>${then}\n\n${text}`;
+    const own = finished ? ask : 'nothing: the session asks the human for its closure';
+    const ok = type ? own : `jorch close ${session}`;
     const filed = currentReport(tx, session);
     notify(tx, 'S0', 'report', session, [title, ...anomalies, ...declared(filed)].join('\n'), anomalies.length ? read : ok);
     return filed;

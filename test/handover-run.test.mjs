@@ -337,6 +337,28 @@ test('a check that waits behind the merge of another run is work in the backgrou
   assert.match(ok(await taking).stdout, /^task: done, /m);
 });
 
+test('a turn that the human stops leaves what works in the background: no transfer before its end, and an empty list proves nothing', async (t) => {
+  const project = await setUp(t);
+  const { S } = project;
+  const background = async () => (await project.session('S2')).background;
+  await S.endTurn();
+  await S.type('Have the server started.');
+  await S.interrupt();
+  assert.equal(await background(), null, 'this turn may have started something');
+  ok(await project.hand());
+  await S.endTurn([TASK]);
+  const taking = project.as(ID('S3', 2))('takeover');
+  await S.type('How far are you?');
+  await S.interrupt();
+  await pause(1500);
+  assert.deepEqual([taking.child.exitCode, await project.handovers(), JSON.parse(await background())], [null, ['S2 S3 open'], [TASK]]);
+  assert.ok(project.fake.groups().includes('S2-1'), 'not stopped');
+  await S.type('The server is stopped.', { origin: 'task-notification' });
+  await S.endTurn();
+  ok(await taking);
+  assert.deepEqual(await project.carrier(), ['S3 1']);
+});
+
 test('a turn that ends on an error, and a dead harness, tell nothing of the background: the transfer goes on', async (t) => {
   const project = await setUp(t);
   const { S, N, harness } = project;

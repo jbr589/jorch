@@ -146,7 +146,11 @@ export function inFlight(repo, { path, branch, state }, trunk, whole = true) {
   const trees = existsSync(path) ? checkouts(path, whole) : [];
   // What a removal that was stopped has already deleted is in a commit.
   const lines = (tree) => changesIn(tree).filter((line) => state !== 'removing' || !line.startsWith(' D '));
-  const files = trees.flatMap((tree) => lines(tree).map((line) => join(relative(path, tree), line.slice(3))));
+  // `git status` says nothing of a repository made in a tracked folder, which would go with its commits.
+  const above = (name) => [...name.matchAll(/\//g)].map(({ index }) => `${name.slice(0, index)}/.git`);
+  const made = (tree) => [...new Set(list(tree, ['ls-files', '-z']).flatMap(above))].filter((name) => existsSync(join(tree, name)));
+  const names = (tree) => [...lines(tree).map((line) => line.slice(3)), ...made(tree)];
+  const files = trees.flatMap((tree) => names(tree).map((name) => join(relative(path, tree), name)));
   const entry = worktrees(repo).find((one) => one.path === path);
   const tips = [`refs/heads/${branch}`, entry?.head].map((name) => name && commitOf(repo, name)).filter(Boolean);
   const commits = list(repo, ['rev-list', `^refs/heads/${trunk}`, ...tips], '\n');
@@ -187,6 +191,11 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
   const [link, [kept]] = [join(path, '.git'), keptFolders(repo, path)];
   if (state === 'removing' && kept && existsSync(path) && !existsSync(link)) writeFileSync(link, `gitdir: ${kept}\n`);
   if (existsSync(path)) assertOwned({ path, branch, state: 'owned' });
+  // Without a `.gitignore` that git had already deleted, what it hides would pass for new files. One that fails leaves that refusal.
+  for (const tree of state === 'removing' && existsSync(path) ? checkouts(path) : []) {
+    const gone = git(tree, ['ls-files', '--deleted', '-z', '--', ':(glob)**/.gitignore']);
+    tryOr(() => git(tree, ['checkout-index', '-z', '--stdin'], gone), null);
+  }
   nothingInFlight(repo, { path, branch, state }, trunk, keepBranch);
   if (worktrees(repo).some((one) => one.path === path)) git(repo, ['worktree', 'remove', '--force', path]);
   if (!keepBranch && commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);

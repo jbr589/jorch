@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import {
   HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
 } from './config.mjs';
+import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { settle } from './handover.mjs';
@@ -79,10 +80,52 @@ export function wrote(tx, { address, interactive }, since = 0) {
   return who;
 }
 
+// What makes a talk or a framing closable, on a yes of the human alone, without a word from it: null, else [code, reason].
+export function closable(tx, address) {
+  const session = tx.get('SELECT * FROM session WHERE address = ?', address);
+  if (!session) return ['unknown-session', `there is no session ${address}`];
+  if (!['talk', 'framing'].includes(session.type)) return ['not-a-talk', `${address} is not a talk or a framing`];
+  if (session.state === 'closed') return ['session-closed', `${address} is closed`];
+  const report = reportOf(tx, address);
+  if (session.state !== 'reported' || !report) return ['not-reported', `${address} has no current report`];
+  if (report.verdict !== 'done') return ['not-done', `${address} reports ${report.verdict}`];
+  if (!report.acknowledged) return ['not-acknowledged', `read the anomalies of ${address}, then jorch ack ${address}`];
+  const gone = !isAlive(session.process) && !holds(session);
+  if (session.turn ?? !gone) return ['turn-running', `${address} has not ended its turn`];
+  const running = session.background ?? 'unknown';
+  if (!gone && running !== '[]') return ['in-flight', `background of ${address}: ${running}`];
+  const open = tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
+  if (open) return ['gate-open', `G${open.id} waits for the human in ${address}`];
+  const who = wrote(tx, session, report.at);
+  return who === 'machine-only' ? null : ['closure-needed', `wrote in ${address} since its report: ${who}`];
+}
+
+// Their yes to the own question of a session, as long as it stands against `said`, an answer about it: its row, or undefined.
+function ownAgainst(tx, address, said) {
+  const session = tx.get('SELECT * FROM session WHERE address = ?', address);
+  const last = tx.get("SELECT * FROM gate WHERE session = ? AND type = 'closure' ORDER BY id DESC", address);
+  if (said && said.session !== address) return undefined; // given about several, in another window: it is the last word
+  const stands = last?.decision === 'close' && !last.executed && wrote(tx, session, last.decided_at) === 'machine-only';
+  return stands ? last : undefined;
+}
+
+export const ownYes = (tx, address) => ownAgainst(tx, address, closureSaid(tx, address));
+
+// The yes that only words of the human, given since to another question, hold back: its row and theirs, or undefined. `ready`:
+// the session can be closed, as a yes about several needs it.
+function heldBack(tx, address, ready) {
+  const [said, chosen] = [closureSaid(tx, address), closureChosen(tx, address)];
+  if (said?.id === chosen?.id) return undefined;
+  const several = ready && chosen?.session !== address && yesOf(chosen, address, reportOf(tx, address));
+  const yes = ownAgainst(tx, address, chosen) ?? (several ? chosen : undefined);
+  return yes && { yes, words: said };
+}
+
 // Throws what forbids the closure. Else: `closed`, only the removal is left; `gate`, the agreement of the human when there is one;
 // `early`, they close a run whose plan is not done: like an abandon, it keeps the worktree and withdraws the go. `keep`, for a
-// session without a live run, which only the gate closes: work that is not landed stays in its worktree.
-function checkClosure(tx, address) {
+// session without a live run, which only the yes of the human closes: work that is not landed stays in its worktree. That yes may
+// be about several sessions, or, for one that can be closed, their command itself: `human` says that the call is theirs.
+function checkClosure(tx, address, human = false) {
   const { session, trunk, plan, worktree } = rowsOf(tx, address);
   if (session.state === 'closed') return { closed: true };
   const decided = pendingArbitration(tx, address);
@@ -90,8 +133,13 @@ function checkClosure(tx, address) {
   const report = currentReport(tx, address);
   if (session.state !== 'reported' || !report) refuse('not-reported', `${address} has no current report`);
   const who = wrote(tx, session);
-  const last = tx.get("SELECT * FROM gate WHERE session = ? AND type = 'closure' ORDER BY id DESC", address);
-  const gate = last?.decision === 'close' && !last.executed && wrote(tx, session, last.decided_at) === 'machine-only' && last;
+  const said = closureSaid(tx, address);
+  const why = plan ? undefined : closable(tx, address);
+  const ready = why === null;
+  const yes = ready && (human || said && said.session !== address && yesOf(said, address, report));
+  // `listed`: no mark of its gate is this session's alone. Their command also has their own yes that only words hold back.
+  const theirs = human ? ownAgainst(tx, address, closureChosen(tx, address)) : undefined;
+  const gate = ownYes(tx, address) ?? (yes ? { listed: true } : theirs);
   const early = plan && gate && plan.state !== 'done';
   if (early) checkNewerGo(tx, plan, gate);
   const done = !plan || early || (plan.state === 'done' && (gate || report.verdict === 'done'));
@@ -111,10 +159,27 @@ function checkClosure(tx, address) {
   if (plan) orRefuse('in-flight', back, landed);
   // Last: when only this forbids the closure, the session is told to ask for it.
   const needs = !gate && (!plan || who !== 'machine-only');
+  const held = needs ? heldBack(tx, address, ready) : undefined;
+  // Such a session has nothing to ask: `quiet`, it is told nothing.
+  if (needs && (ready || held)) throw Object.assign(new Refusal('closure-needed', asking(tx, address, held, ready)), { quiet: true });
+  // Anomalies still to read are no reason to wake the session, which can do nothing about them.
+  if (needs && why?.[0] === 'not-acknowledged' && wrote(tx, session, report.at) === 'machine-only') refuse(...why);
   if (needs) refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}`);
-  const held = gate ? [] : pendingFor(tx, address); // a closure on criteria only: the human is never held back
-  if (held.length) refuse('pending', `${back}: ${held.join('; ')}`);
+  const due = gate ? [] : pendingFor(tx, address); // a closure on criteria only: the human is never held back
+  if (due.length) refuse('pending', `${back}: ${due.join('; ')}`);
   return { gate, keep: !plan && !tryOr(() => (landed(), true), false) }; // what cannot be told is kept
+}
+
+// The way to close a session that can be closed, or whose yes is held back: nothing is asked of it.
+function asking(tx, address, held, ready) {
+  if (held) {
+    const why = `the yes of G${held.yes.id} is held back: the human has answered G${held.words.id} in words since`;
+    const again = ready ? `ask again: jorch gate ask closure --session ${address}, or ` : '';
+    return `${why}. To close: ${again}the human runs jorch close ${address}`;
+  }
+  const kept = keptOpen(tx, address);
+  if (kept) return `the human keeps ${address} open (G${kept.id}): on their words, jorch gate ask closure --session ${address}`;
+  return `${address} waits for the yes of the human: jorch gate ask closure --all, or the human runs jorch close ${address}`;
 }
 
 // The last transaction of a closure and of an abandon.
@@ -122,7 +187,7 @@ function end(tx, address, attempt, gate) {
   // A start never reported has used no go of a need.
   tx.run("UPDATE gate SET executed = 0 WHERE id = (SELECT gate FROM session WHERE address = ? AND state = 'launched')", address);
   if (!endSession(tx, address, attempt)) refuse('session-taken', `another call has resumed or ended ${address} meanwhile`);
-  tx.run('UPDATE gate SET executed = 1 WHERE id = ?', gate?.id ?? null);
+  tx.run('UPDATE gate SET executed = 1 WHERE id = ?', (!gate?.listed && gate?.id) || null);
 }
 
 // What is left of a closed session: removed if its closure has decided so, else kept and named.
@@ -208,9 +273,10 @@ function orderFor(tx, address, now) {
   }
 }
 
-// Whether a question on the screen of the orchestrator would hold back a report or a launch. A talk reports nothing to carry out.
-function isBusy(tx) {
-  const framings = tx.all("SELECT * FROM session WHERE type = 'framing' AND state <> 'closed'").map(seen);
+// Whether a question on the screen of the orchestrator would hold back a report or a launch. A talk reports nothing to carry out,
+// and `apart`, the session that is reporting, has no work left.
+export function isBusy(tx, apart = null) {
+  const framings = tx.all("SELECT * FROM session WHERE type = 'framing' AND state <> 'closed' AND address IS NOT ?", apart).map(seen);
   const works = (row) => turnRuns(row, Date.now()) || (row.alive && JSON.parse(row.background ?? '[]').length > 0);
   const needs = tx.all(`SELECT repo.* FROM gate JOIN repo ON path = gate.repo
     WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0`);
@@ -239,10 +305,10 @@ export async function close([address]) {
   if (former) return closeFormer(registry, actor, session);
   rowsOf(registry, address); // the orchestrator that holds the job, or is to take it, has nothing to close
   try {
-    checkClosure(registry, address);
+    checkClosure(registry, address, !actor.session);
     await stop(registry, session);
     registry.write(actor, 'close', (tx, event) => {
-      const { closed, gate, early, keep } = checkClosure(tx, (event.object = address));
+      const { closed, gate, early, keep } = checkClosure(tx, (event.object = address), !actor.session);
       if (closed) return;
       if (early) withdrawGo(tx, rowsOf(tx, address).plan, `the human has closed ${address} before its plan was done`);
       else if (!keep) tx.run("UPDATE worktree SET state = 'removing' WHERE session = ?", address);
@@ -252,7 +318,7 @@ export async function close([address]) {
     const told = "SELECT 1 FROM notice WHERE kind = 'closure-needed' AND object = ? AND handled = 0";
     const next = 'jorch gate ask closure, then ask the human what it prints, unchanged, with the question tool';
     const tell = (tx) => void (tx.get(told, address) ?? notify(tx, address, 'closure-needed', address, error.message, next));
-    if (error.code === 'closure-needed') registry.write(TOOL, 'closure-needed', tell);
+    if (error.code === 'closure-needed' && !error.quiet) registry.write(TOOL, 'closure-needed', tell);
     throw error;
   }
   // The closure ends the notice of the report, which may have been filed since anybody read the former one.

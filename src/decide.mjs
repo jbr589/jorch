@@ -1,5 +1,5 @@
 // What the human has decided already: the log of the gates, what stops a question from being asked twice, and the decisions that
-// they wrote freely in a session, which the session records and T can only show.
+// they wrote freely in a session, which the session records and T can only show. And what they have said of the closure of a session.
 import { loadAdapters, refuse } from './config.mjs';
 import { findPlan, revisionOf } from './plan.mjs';
 import { labelOf, refOf } from './repo.mjs';
@@ -16,6 +16,35 @@ export function targetOf(tx, name) {
 
 const when = (at) => new Date(at).toISOString();
 const recorded = ({ answer, entry, decided_at: at }) => `[${when(at)}] "${entry}" (quoted: "${answer}")`;
+
+// The addresses that the target of a closure holds, or its subject: those that its question keeps open.
+export const addresses = (text) => text.split(' ').filter(Boolean);
+
+const lastAbout = (counted) => (tx, address) => tx.get(`SELECT * FROM gate WHERE type = 'closure' AND target <> 'S0' AND ${counted}
+  AND decided_at IS NOT NULL AND instr(' ' || target || ' ' || subject || ' ', ' ' || ? || ' ') ORDER BY decided_at DESC, id DESC`, address);
+
+// The last answer about the closure of a session, judged or not, whichever window it was given in: to its own question, or to one
+// about several sessions, a choice or words of the human. Words stay one once their question has lapsed.
+export const closureSaid = lastAbout("(state <> 'lapsed' OR note IS NOT NULL AND target <> session)");
+// The same among the choices: words neither give a yes nor keep a session open, nor end a former choice to keep it.
+export const closureChosen = lastAbout("state <> 'lapsed' AND answer IS NOT NULL");
+
+// Whether that answer is a yes for the session, whose current report this is. A yes to a question about several is one as long as
+// that question was asked after the report.
+export function yesOf(said, address, report) {
+  if (said?.state !== 'decided' || said.decision !== 'close') return false;
+  if (said.session === address) return !said.executed;
+  return addresses(said.target).includes(address) && said.asked_at >= report.at;
+}
+
+export const reportOf = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
+
+// The answer by which the human has chosen to keep the session open since its report, or undefined.
+export function keptOpen(tx, address) {
+  const [said, report] = [closureChosen(tx, address), reportOf(tx, address)];
+  if (said?.state !== 'decided' || said.session === address || !(said.decided_at >= report?.at)) return undefined;
+  return !said.decision || addresses(said.subject).includes(address) ? said : undefined;
+}
 
 // A question that the human has answered is not asked again without a reason. What a session has only recorded is shown with it:
 // T cannot tell what those words were about. Returns what to add to the question. `open`: the same gate, if it still waits.
@@ -63,7 +92,8 @@ export function described(tx, { id, type, state, source, session, target, subjec
   const { question, answer, note, decision, executed, entry, decided_at: at } = gate;
   const need = type === 'go' && plan === null && state === 'decided';
   const use = need && (decision ? ['not used', 'used'][executed] : 'allows nothing');
-  const keyed = subject && ` on ${JSON.stringify(subject)}`;
+  const keeps = type === 'closure' && target !== 'S0';
+  const keyed = subject && ` ${keeps ? 'keeping' : 'on'} ${JSON.stringify(subject)}`;
   const found = tx.get('SELECT name, repo FROM plan WHERE id = ? AND name = ?', plan, target);
   const place = type === 'go' && plan === null && labelOf(tx, gate.repo);
   const named = `${JSON.stringify(found ? refOf(tx, found) : target)}${place ? ` in ${place}` : ''}`;
@@ -81,6 +111,7 @@ export function described(tx, { id, type, state, source, session, target, subjec
 // `about`: a plan, or else the target as it is, a text that may hold a colon.
 export function list(tx, about = null) {
   const { id = null, name = about } = (about && findPlan(tx, about, () => null)) ?? {};
-  const rows = tx.all('SELECT * FROM gate WHERE ?1 IS NULL OR target = ?1 AND ifnull(plan = ?2, 1) ORDER BY id', name, id);
+  const rows = tx.all(`SELECT * FROM gate WHERE ?1 IS NULL OR (target = ?1 OR type = 'closure' AND target <> 'S0'
+    AND instr(' ' || target || ' ' || subject || ' ', ' ' || ?1 || ' ')) AND ifnull(plan = ?2, 1) ORDER BY id`, name, id);
   return rows.map((row) => described(tx, row)).join('\n') || 'no gate';
 }

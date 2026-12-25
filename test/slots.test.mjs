@@ -656,6 +656,8 @@ for (const [what, code, words, spoil, repair] of NOT_READY) {
     const { H, O, rows, state, session } = project;
     const web = await addWeb(t, project, { 'p.md': planText(), 'q.md': planText('q') });
     for (const file of ['web:p.md', 'web:q.md', 'repo:p.md']) await project.go(file);
+    // The queue follows the time of each go, and WSL2 sometimes sets the clock back by a second, maybe between two of them.
+    seed(project.registry(), (tx) => void tx.run('UPDATE gate SET decided_at = (SELECT min(decided_at) FROM gate) + id'));
     slots(state, 1);
     spoil(project, web);
     const queue = async () => (await rows('notice')).filter(({ kind }) => kind === 'slot-free');

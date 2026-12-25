@@ -359,6 +359,28 @@ test('a launcher that creates its worktree after its release removes it', async 
   assert.deepEqual(project.fake.runs().map(({ address }) => address), ['S3']);
 });
 
+test('a go withdrawn while the worktree is created: nothing starts and nothing is left; given again meanwhile, it starts', async (t) => {
+  const project = setUp(t);
+  const git = slowGit(project);
+  const first = project.launch(git.env);
+  await git.reached();
+  ok(await project.jorch(['gate', 'withdraw', 'hello']));
+  git.free();
+  refused(await first, 'no-go', /S2 has not started/);
+  project.gone('S2');
+  assert.deepEqual([project.plan().state, project.fake.runs()], ['no go', []]);
+
+  const other = setUp(t);
+  const slow = slowGit(other);
+  const second = other.launch(slow.env);
+  await slow.reached();
+  ok(await other.jorch(['gate', 'withdraw', 'hello']));
+  other.fixture("UPDATE plan SET state = 'running'"); // what a go does to a plan that has its run
+  slow.free();
+  ok(await second);
+  assert.equal(other.session().state, 'active');
+});
+
 test('a worktree longer to create than the delay of a start: the window still has the whole delay', async (t) => {
   const project = setUp(t);
   const git = slowGit(project);

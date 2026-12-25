@@ -174,9 +174,13 @@ A `done` report is refused with `pending` while something waits: first `jorch ac
 
 ## 5. The closure
 
-Run `jorch gate ask closure`, ask what it prints, and end your turn. Only the human closes a framing. "Keep it open" sends your report
-back: ask what is missing.
+Only the human closes a framing. A `done` report means "this session can be closed": after it, ask nothing. End your turn after one line
+that says where to close it: the window of the orchestrator, or `jorch close <your address>` in a terminal.
 
-New words of the human after your report: work on them. The next landing sends you back to work: report again. Words written before their
-answer to the closure gate do not: that answer settles them, and the landing is refused with `reported`. After every new report, ask the
-closure gate again, since the former agreement no longer counts.
+New words of the human after your report: answer them, work on them, and report again once they are done, even with the same text. A
+landing after those words sends you back to work.
+
+After a `blocked` or `question` report, and at a `closure-needed` notice, ask your own closure gate: `jorch gate ask closure`, ask what
+it prints, and end your turn. "Keep it open" sends your report back: ask what is missing. Words written before their answer to that gate
+do not send you back at a landing: that answer settles them, and the landing is refused with `reported`. After every new report, the
+former agreement no longer counts.
