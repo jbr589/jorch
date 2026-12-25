@@ -1,8 +1,11 @@
 // What the host checks share: an API key pays for their sessions, never the subscription of whoever runs them. The variable
 // gives the path of its file; the key itself is read by the harness alone. Without it, this import fails before any session.
+// The import also gives the test file a home of its own.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../../src/config.mjs';
 import { isTrusted } from '../../src/harness/claude-code.mjs';
@@ -17,6 +20,25 @@ try {
 }
 
 export const KEY_FILE = FILE; // for the check of `--api-key-file`, which gives the path to jorch and reads nothing
+
+// A home of its own for the test file, which `node --test` runs in a process of its own: every harness, started by jorch or by
+// hand, writes its conversations and its trust there, and nothing of the real home is in it. The two settings keep the harness from
+// installing itself and the catalogue of plugins there; `cleanEnv` would drop them from the environment, so they are in this file.
+const home = mkdtempSync(join(tmpdir(), 'jorch-home-'));
+mkdirSync(join(home, '.claude'));
+writeFileSync(join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
+const quiet = { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' };
+writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ env: quiet }));
+process.env.HOME = home;
+
+// Removed when every test of the file has passed, else kept and named. The listener is told 0 when only a file-level `after()` has
+// thrown, and is not called when the file throws at its top level after a first `test()`.
+process.on('exit', (code) => {
+  if (code) return console.log(`the home of this test file is kept: ${home}`);
+  try {
+    rmSync(home, { recursive: true, force: true });
+  } catch {} // a harness that ends may still write there, and a green file must stay green
+});
 
 // The settings of the temporary repository. A worktree has them only when they are committed. The variable of the harness for a
 // key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it. What whoever runs the checks
@@ -61,15 +83,15 @@ export async function acceptTrust(repo, ...options) {
   }
 }
 
-// The result of `act()`, a command of jorch or its preflight, in a repository that the human has trusted. Every Claude Code of the
-// machine writes the trust in one file, and one may erase what another has just written: when it is no longer there, and only then,
+// The result of `act()`, a command of jorch or its preflight, in a repository that the human has trusted. The sessions of one test
+// file write the trust in one file, and one may erase what another has just written: when it is no longer there, and only then,
 // the human accepts again and gives the same command again. A refusal while it is there is a defect, and is returned. An erasure
 // after that look, before the harness makes its own, is not seen here. `options`: of the harness, when it is asked.
 export async function trusting(repo, act, ...options) {
   for (let erased = 0; ; erased++) {
     const done = await act();
     if (erased === 5 || !/^refused: not-trusted: /.test(done.stderr) || isTrusted(repo)) return done;
-    console.log(`the trust of ${repo} was erased by another Claude Code: accepted again`);
+    console.log(`the trust of ${repo} was erased by another session: accepted again`);
     await acceptTrust(repo, ...options);
   }
 }

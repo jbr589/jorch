@@ -141,6 +141,10 @@ npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
 that holds an Anthropic API key. That key pays for its sessions, a few cents each time, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 
+Each file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
+`~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.
+When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system.
+
 The session sheets and the typed agents are written in `setup/`. `npx @jbr589/magcc build` compiles them to `.claude/`, which is never
 edited by hand.
 
