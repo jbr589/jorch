@@ -11,7 +11,7 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
 | 4 | Acceptance, then plans of several tasks | The result: H tries it before it is merged. Order of work: one plan and one go for several tasks, several plans seen at once | **4a**, first after the first public release: `acceptance` gate, before the merge, for a plan of one task. **4b**, after 6a: Plan (several tasks in order, authorized revision under way), Task (one run each, finished or not), prerequisites across drafts, orphans, Epic (generated view + goal/DoD), Idea `framed` | tasks side by side, a prerequisite on a task, reverting a `done` plan (6b), publication (7) | 4a: scenario F for the acceptance in CI; one real plan tried, corrected and accepted before its merge. 4b: F7, F8 and scenarios E and H in CI; one real size-M plan run end to end | 4a S, 4b M |
 | 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, request between two live runs; its Cost (shown, decides nothing) comes earlier, see Order | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
-| 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a-1**: Integration `pushed` (seen on the remote), one push for the newest merge, private remotes that H has named by their address, first push by H, Guard 2 (secret scan before a merge and before a push), instruction `push` enforced. **6a-2**: CI read on GitHub and GitLab, a red told with the merges since the last green. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a-1: push refused on a detected secret or another address; one week without a push by hand. 6a-2: F14 full in CI. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a-1 S, 6a-2 S, 6b M |
+| 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a-1**: Integration `pushed` (seen on the remote), one push for the newest merge, private remotes that H has named by their address, first push by H, Guard 2 (secret scan before a merge and before a push), instruction `push` enforced. **6a-2**: CI read on GitHub and GitLab, a red told with the merges since the last green. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a-1: push refused on a detected secret or another address; one week without a push by hand. 6a-2: a red told once, F14 still partial; full in CI with criteria 9 to 11. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a-1 S, 6a-2 S, 6b M |
 | 7 | Publication and MR | Towards a public: release sequence, then repositories that refuse a push. No date: built only if its absence is a real hindrance; content proposed, not discussed | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
 
 **Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
@@ -1410,7 +1410,8 @@ December 2026, after a review that attacked the first text on paper: the push fi
 | **7** Publication and MR | no date: see [Increment 7 in detail](#increment-7-in-detail) | - |
 
 What H has decided is listed in the plan of the increment, with what each version takes for granted. H has accepted that plan, so the rules
-of 6a-1, on 24 December 2026; 6a-2 and 6b wait for a plan of their own. 6a-1 needs the version of the several repositories, for the name of a repository (item 6 of
+of 6a-1, on 24 December 2026. Criteria 7 and 8 of 6a-2 have their plans, `trunk-ci-read`, `trunk-ci-light` and `trunk-ci-guide`; 6b waits
+for its own. 6a-1 needs the version of the several repositories, for the name of a repository (item 6 of
 [Order](#order)), and nothing of increment 4. 6b comes after increment 4: it takes back "this task is done" and "this plan is accepted",
 two facts that increment 4 writes.
 
@@ -1493,11 +1494,12 @@ Each has one rule and one test, named by its criterion.
 
 ### 6a-2 in short
 
-It starts from what 6a-1 has shown in real use, and has its own plan then.
+Its plans, for criteria 7 and 8, were written before `push-trunk` was merged: each names what is to be read again before its go.
 
 - **Read** through the command of the forge that H is already signed in to, `gh` or `glab`: no token goes through jorch. With `none`, the
   push is made and the CI is never followed, and `status` says so.
-- **A red is told once** to O, with every merge since the last green; `status` shows it. **Nothing is held back**: launches and merges go on.
+- **A red is told once** to O, with every merge since the last green; `status` shows it. A later push that is still red tells nothing more:
+  `status` adds its merges. The next green ends it. **Nothing is held back**: launches and merges go on.
 - **To be decided after some use**: played once more by the forge before it is told; an owner, job by job; a question to H, a warning at
   each launch and each merge.
 
@@ -1505,7 +1507,7 @@ It starts from what 6a-1 has shown in real use, and has its own plan then.
 | --- | --- | --- |
 | No CI on this branch, or a CI that never ends | None seen after 5 minutes: `none`. No end after 3 hours, cancelled, or waiting for a hand: `unknown`. Neither is green nor red, and `status` says which. | 8 |
 | The forge cancels the pipeline of the push before | `unknown`: the guide says how to turn that off. | 8 |
-| A request is open on the trunk branch, and the forge then runs its CI on the request only | To be settled by the plan of 6a-2: the CI of the branch says nothing meanwhile. | 8 |
+| A request is open on the trunk branch, and the forge then runs its CI on the request only | `none`: only a run started by a push of the branch counts. The guide says how to keep one while a request is open. | 8 |
 | Red by chance | Played once more by the forge; green then: green, and `status` counts it as unstable. | 9 |
 | Red already before this merge | The owner of a red job is the first push of the reds of **that job** that still go on. A later merge is not blamed for it. | 10 |
 | A push that brings several merges, a first push, a result that is missing between green and red | T names every merge that it may be, and blames none: O owns it. | 7, 10 |
@@ -1624,9 +1626,11 @@ Version **6a-2**, criteria 7 and 8 first, 9 to 11 if H wants them after some use
 
 Outside CI, for **each** version (recorded findings):
 
-13. **Coverage table**: 6a-1, no class of failure becomes full by it; 6a-2, F14 full; 6b, scenario G full, F7 full with increment 4.
+13. **Coverage table**: 6a-1, no class of failure becomes full by it; 6a-2, F14 full with criteria 9 to 11, still partial with 7 and 8 alone; 6b, scenario G full, F7 full with increment 4.
 14. **Host check** with the real commands, on a private throwaway project of each forge made by H: 6a-1, a first push, a push after a merge,
-    a push that outlives the closure of its session; 6a-2, green, red. It pins what the framing has not tried.
+    a push that outlives the closure of its session; 6a-2, green, red. It pins what the framing has not tried. For criteria 7 and 8, the framing
+    has read a green and a red of both forges; the first pushes of jorch with its light CI, looked at by H, stand for the rest on GitLab. On GitHub, the code that
+    ships meets the real `gh` at the first private project of H that uses it: a known limit until then.
 15. **Size**: a mark, not a block: the size when the version starts, + 280 lines for 6a-1, + 60 for 6a-2 without criteria 9 to 11, + 400 for
     6b. **Real use.** 6a-1: one week in which nobody pushes the trunk of a private project by hand. 6a-2: one real red, told. 6b: one real
     revert, or a rehearsed one on a copy if none is needed.
@@ -1650,12 +1654,13 @@ Version **6b**:
 
 ### Tasks
 
-The executable breakdown is in the plan of the increment.
+The executable breakdown is in the plan of the increment. For criteria 7 and 8 of 6a-2, T4 to T6 have no run of their own: the tests are in
+`trunk-ci-read`, the coverage and the guide in `trunk-ci-guide`, and each run has its fresh review.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
 | T1 | 6a-1 | Trials on the forges; setting, scan and refusal at the merge; push | implement | several repositories | criteria 1 to 6, 12 |
-| T2 | 6a-2 | CI of both forges; a red told once | implement | T1, used for a while | criteria 7, 8 |
+| T2 | 6a-2 | CI of both forges; a red told once; the light CI of jorch | implement | T1 | criteria 7, 8 |
 | T3 | 6a-2 | Second try, owner of a red, question: if H wants them | implement | T2, used for a while | criteria 9 to 11 |
 | T4 | 6a-1, then 6a-2 | End-to-end scenarios, host check, coverage | test | T1, then T2 | criteria 1 to 6, 12 to 14, then 7 to 14 |
 | T5 | 6a-1, then 6a-2 | Session sheets, guide | edit | T1, then T2 | guide followed on a dry run |
