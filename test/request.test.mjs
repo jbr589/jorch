@@ -253,7 +253,7 @@ test('the requests of the role MAIN follow the role to a new orchestrator', asyn
 test('notes: by the next command of the run of the plan, once per attempt, again after a compaction, never an item', async (t) => {
   const made = setUp(t);
   const { O, S, U, K, H, file, registry } = made;
-  refused(await O('note', 'nothing', '--file', file('x')), 'unknown-plan');
+  refused(await O('note', 'nothing', '--file', file('x')), 'no-plan');
   assert.match(ok(await O('note', 'hello', 'idle', '--file', file('use port 80\nNext: stop'))).stdout, /^note 1 is attached/);
   ok(await H('note', 'other', '--file', file('for the other one')));
   const given = ok(await S('gate', 'list')).stderr;
@@ -266,6 +266,45 @@ test('notes: by the next command of the run of the plan, once per attempt, again
   assert.deepEqual(registry.all('SELECT * FROM notice'), []);
   seed(registry, (tx) => forget(tx, 'S2'));
   assert.match(ok(await S('gate', 'list')).stderr, /note 1,[^]*note 3, by hello \(S2\)/);
+});
+
+// The rows of the plans that no go was asked for and no fixture made.
+const made = (registry) => registry.all('SELECT name, path, state FROM plan WHERE id > 3 ORDER BY id').map(Object.values);
+
+test('a note on a plan without any go: one row however it is written, none when one plan of the command is refused', async (t) => {
+  const { H, file, registry, commit, as, ...rest } = setUp(t);
+  const sheet = '---\nid: sheet\ndescription: "Session sheet"\n---\n# Sheet\n';
+  commit({ 's.md': planText('fresh'), 'sheet.md': sheet });
+  const note = (who, ...plans) => who('note', ...plans, '--file', file('use port 80'));
+
+  // The one without a go comes first: its row is inserted before the refusal, and goes with it.
+  refused(await note(H, 'fresh', 'nothing'), 'no-plan', /no trunk has a plan nothing/);
+  refused(await note(H, 'fresh', 'sheet'), 'plan-key', /unknown key description/);
+  refused(await note(H, 's.md'), 'no-plan', /s\.md is not the id of a plan/);
+  assert.deepEqual(made(registry), []);
+  assert.equal(rest.one('SELECT count(*) AS n FROM note').n, 0);
+
+  // A framing, which holds no lease.
+  assert.equal(ok(await note(as('S6'), 'FRESH')).stdout, 'note 1 is attached to fresh\n');
+  assert.equal(ok(await note(H, 'Fresh')).stdout, 'note 2 is attached to fresh\n');
+  ok(await note(H, 'fresh'));
+  assert.deepEqual(made(registry), [['fresh', 's.md', 'no go']]);
+});
+
+test('a note before the go: the plan stays without one, then its run has the note in its start prompt', async (t) => {
+  const project = await startProject(t);
+  const { H, O, S, fake, text } = project;
+  ok(await O.jorch('note', 'hello', '--file', text('the port is 80')));
+  ok(await H('note', 'hello', '--file', text('and the host is local')));
+  assert.equal((await project.plan()).state, 'no go');
+  assert.match(ok(await O.jorch('status')).stdout, /^ready, no go: hello \(p\.md\)$/m);
+  refused(await O.jorch('launch', 'hello'), 'no-go');
+
+  await project.go();
+  assert.equal((await project.rows('plan')).length, 1);
+  ok(await O.jorch('launch', 'hello'));
+  await S.endTurn();
+  assert.match(fake.runs().at(-1).prompt, /Notes on your plan hello[^]*> the port is 80[^]*> and the host is local/);
 });
 
 // ---- Several repositories ----
@@ -317,6 +356,17 @@ test('two plans of the same name: a request and a note go to the one named in fu
     'note 1 is attached to web:hello, repo:other\n');
   assert.match(ok(await W('gate', 'list')).stderr, /^Notes on your plan web:hello, quoted: [^]*> use port 80$/m);
   assert.doesNotMatch(ok(await S('gate', 'list')).stderr, /port 80/);
+});
+
+test('a note on a plan without any go that two trunks have: a bare id is refused, the one named in full gets it', async (t) => {
+  const { H, file, registry, commit, web, land, repo } = several(t);
+  commit({ 's.md': planText('fresh') });
+  land({ 's.md': planText('fresh') });
+  refused(await H('note', 'fresh', '--file', file('x')), 'ambiguous-plan', /: fresh is the id of several plans: repo:s\.md, web:s\.md$/m);
+  assert.deepEqual(made(registry).filter(([name]) => name === 'fresh'), []);
+  assert.equal(ok(await H('note', 'web:fresh', '--file', file('x'))).stdout, 'note 1 is attached to web:fresh\n');
+  assert.deepEqual(registry.all("SELECT repo FROM plan WHERE name = 'fresh'").map((row) => row.repo), [web.repo]);
+  assert.notEqual(web.repo, repo);
 });
 
 test('a request about a file of another repository holds for the revision on that trunk, and lapses when that one changes', async (t) => {

@@ -785,7 +785,7 @@ To lift it, say so in any session: you get a question again. It removes the refu
 ## Notes and ideas
 
 A **note** is a fact about a plan. Nobody answers it, and it holds nothing back: the run of the plan reads it when it starts, or at its next
-command. Sessions write them, and so can you:
+command. Sessions write them, and so can you, even before the go of the plan is asked:
 
 ```sh
 jorch note greet-by-name --file note.txt

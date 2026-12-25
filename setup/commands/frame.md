@@ -59,8 +59,9 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 
 - Before you ask, read what is already decided: `jorch gate list --about <plan|session>`.
 - A decision that the human writes freely: record it with their exact words,
-  `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. A plan that never had a go is not a target yet: use
-  your own address. When you cannot tell what the words are about, ask a choice instead. A recorded decision opens no right.
+  `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. A plan that never had a go nor a note is
+  not a target yet: use your own address. When you cannot tell what the words are about, ask a choice instead. A recorded decision
+  opens no right.
 - A choice to ask: write `{ "about": "<plan|session>", "subject": "<short key>", "question": "...", "options": [{ "label": "...",
   "description": "..." }] }` in a file of `$JORCH_OUT`, with two to four options, the one you recommend first. Then
   `jorch gate ask arbitration --file <file>`. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
@@ -123,8 +124,8 @@ Plans run side by side:
    once the trunk is merged into your branch, the diff shows what you take out of it.
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`. If that
    line is missing or names another commit, ask the reviewer for it: never write it yourself.
-3. Fix every critical and major finding, commit, and have the new head reviewed by a fresh reviewer. A minor one may stay: write it under
-   `Open points`.
+3. Fix every critical and major finding, commit, and have the new head reviewed by a fresh reviewer. A minor one may stay: leave it to the
+   run by a note, once the plan has landed (see "The landing").
 
 ## 3. The landing
 
@@ -145,6 +146,9 @@ Plans run side by side:
 | `trunk-checked-out`, `conflict`, `unknown`, `nothing-to-merge` | tell the human; if you cannot settle it, report `blocked` |
 
 Your first message names the trunk.
+
+Once it has landed, put the minor findings left, and any other fact for the run, in one note: `jorch note <id> --file <file>`, with
+`<repository>:<id>` when there are several repositories. `Open points` of your report then says that they are in that note.
 
 ## 4. The report
 

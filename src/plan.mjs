@@ -168,7 +168,7 @@ export function namedPlan(tx, word) {
   return refuse('ambiguous-plan', `${word} is the id of several plans: ${files}`);
 }
 
-// The row of a plan that has already been submitted to a go, by its id or by the path of its file, with or without its repository.
+// The row of a plan that had a go asked, or has a note, by its id or by the path of its file, with or without its repository.
 // When several repositories have one, none is guessed. `none`: what to do without any. `as`: how to compare the names.
 export function findPlan(tx, word, none = (unknown) => refuse('unknown-plan', `no go was ever asked for ${word}${unknown}`), as = '') {
   const { repo, name, unknown } = split(tx, word);

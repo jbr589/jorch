@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **A note before the go.** `jorch note` accepts a plan of a trunk for which no go was ever asked; it gives no
+  right, and the plan stays `no go`.
 - **The ready plans in the status.** `jorch status` lists each plan that is ready and has no go, of every repository, with its file:
   `ready, no go: <name> (<file>)`. `jorch takeover` has these lines too, and `--json` the new key `ready`.
 - **An untested Claude Code is said.** `jorch start` warns when the version installed is newer than the last one tested, then goes on.

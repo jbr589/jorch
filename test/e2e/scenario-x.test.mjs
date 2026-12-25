@@ -69,7 +69,7 @@ test('each command that names a plan: a bare name of two is refused with both, o
   refused(await O.jorch('launch', 'api:kiwi'), 'unknown-plan', UNKNOWN);
   refused(await O.jorch('gate', 'ask', 'go', 'api:kiwi.md'), 'no-plan', UNKNOWN);
   refused(await H('gate', 'withdraw', 'api:kiwi'), 'unknown-plan', UNKNOWN);
-  refused(await H('note', 'api:kiwi', '--file', text('x')), 'unknown-plan', UNKNOWN);
+  refused(await H('note', 'api:kiwi', '--file', text('x')), 'no-plan', UNKNOWN);
   refused(await O.jorch('request', 'api:kiwi', 'question', '--file', text('x')), 'unknown-addressee', UNKNOWN);
   refused(await decide('api:kiwi', 'port'), 'unknown-target', UNKNOWN);
   refused(await O.jorch('instruct', '--file', proposal(['api:kiwi'])), 'unknown-plan', UNKNOWN);

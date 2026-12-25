@@ -1,15 +1,24 @@
 // A fact attached to plans: no addressee, no state, no answer. It is never an item, wakes nobody and holds nothing: the run of a
 // plan reads it when it starts, and at its next command when it is added meanwhile.
 import { quoted } from './config.mjs';
-import { findPlan } from './plan.mjs';
+import { findPlan, namedPlan, readPlan } from './plan.mjs';
 import { refOf } from './repo.mjs';
 import { nameOf } from './request.mjs';
 import { textIn } from './secrets.mjs';
 
+// The row of a plan, made here when no go was ever asked for it: its state stays `no go`, and its go finds it. `namedPlan` takes
+// an id in any capitals, so it may be there already.
+const rowOf = (tx, word) => findPlan(tx, word, () => {
+  const { path: repo, trunk, file, id } = namedPlan(tx, word);
+  const row = () => tx.get('SELECT * FROM plan WHERE repo = ? AND name = ?', repo, id);
+  if (!row()) tx.run('INSERT INTO plan (repo, name, path) VALUES (?, ?, ?)', repo, id, readPlan(repo, trunk, file).path);
+  return row();
+});
+
 export function addNote(registry, actor, plans, file) {
   const text = textIn(file);
   return registry.write(actor, 'note', (tx, event) => {
-    const found = plans.map((plan) => findPlan(tx, plan));
+    const found = plans.map((plan) => rowOf(tx, plan));
     const id = Number(tx.run('INSERT INTO note (author, text) VALUES (?, ?)', actor.session ?? actor.name, text).lastInsertRowid);
     for (const plan of new Set(found.map((row) => row.id))) tx.run('INSERT INTO note_plan VALUES (?, ?)', id, plan);
     event.object = String(id);
