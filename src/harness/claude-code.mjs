@@ -273,17 +273,26 @@ export function humanSaid(transcripts, sentPrompts, words) {
 
 // Whole words, in capitals or not, spaces and line ends as one: `G1` is not in `G12`. A hyphen or a colon beside a letter or a
 // digit is part of a name: neither `web:schema` nor `schema-6` is in `web:schema-6`. A tablet's curly or unbreakable is plain.
-export function hasWords(text, words) {
-  const flat = (it) => it.normalize('NFC').replace(/[‘’]/g, "'").replace(/[“”«»]/g, '"').replace(/[‐‑]/g, '-')
-    .replace(/\s+/g, ' ').trim();
-  const wanted = flat(words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const beside = '[\\p{L}\\p{N}]';
-  return wanted !== '' && new RegExp(`(?<!${beside}[-:]?)${wanted}(?![-:]?${beside})`, 'iu').test(flat(text));
+const flat = (it) => it.normalize('NFC').replace(/[‘’]/g, "'").replace(/[“”«»]/g, '"').replace(/[‐‑]/g, '-')
+  .replace(/\s+/g, ' ').trim();
+const whole = (pattern) => `(?<![\\p{L}\\p{N}][-:]?)${pattern}(?![-:]?[\\p{L}\\p{N}])`;
+const exact = (words) => whole(flat(words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+export const hasWords = (text, words) => flat(words) !== '' && new RegExp(exact(words), 'iu').test(flat(text));
+
+// The text is cut at each number of a gate, those inside a plan or a need hidden. The first piece that holds the plan or the need
+// begins with the number of this gate, and holds all the rest.
+function announces(text, [number, ...texts]) {
+  const hidden = (it) => it.replace(/G(?=\d)/gi, '#');
+  const shown = texts.reduce((all, it) => all.replace(new RegExp(exact(it), 'giu'), hidden), flat(text));
+  const gate = whole('G\\d+');
+  const pieces = shown.split(new RegExp(`(?=${gate})`, 'iu')).filter((it) => new RegExp(`^${gate}`, 'iu').test(it));
+  const first = pieces.find((it) => hasWords(it, hidden(texts[0])));
+  return Boolean(first) && new RegExp(`^${exact(number)}`, 'iu').test(first) && texts.every((it) => hasWords(first, hidden(it)));
 }
 
 // The latest message typed by the human that holds `words`, as { text, at, shown }, or null; never what they chose in a dialog.
 // `at`: when it was typed, the earlier of its two times. `shown`: it came after a text of the session, itself since `since`, that
-// holds every string of `asked`: the human could have read what they say yes to.
+// announces `asked`, a number of a gate and its texts: the human could have read what they say yes to.
 export function typedSince(transcripts, sentPrompts, words, asked = [], since = 0) {
   let [sent, first, latest] = [[...sentPrompts], asked.length ? Infinity : 0, null];
   for (const line of transcripts.flatMap((path) => tryOr(() => readFileSync(path, 'utf8').split('\n'), []))) {
@@ -291,7 +300,7 @@ export function typedSince(transcripts, sentPrompts, words, asked = [], since = 
     const at = Math.min(row.sentAtMs ?? Infinity, Date.parse(row.timestamp));
     if (row.type === 'assistant' && !row.isSidechain && at >= since) {
       const said = tryOr(() => row.message.content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n'), '');
-      if (asked.every((it) => hasWords(said, it))) first = Math.min(first, at);
+      if (asked.length && announces(said, asked)) first = Math.min(first, at);
     }
     for (const text of tryOr(() => (row.toolUseResult ? [] : humanTexts(row, sent)), [])) {
       if (hasWords(text, words) && at >= (latest?.at ?? 0)) latest = { text, at };

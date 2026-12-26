@@ -231,3 +231,44 @@ test('a yes counts after a text that holds all that is asked: the first since th
   const queued = { type: 'attachment', timestamp: at(5), attachment };
   assert.equal(shown([assistant(3, 'G1 hello'), queued]), true);
 });
+
+test('an announcement says each number with its own text, in the first piece that holds the plan or the need', (t) => {
+  const shown = (text, ...asked) => typed(t, [assistant(2, text), user(3, 'yes')], asked).shown;
+  const said = (expected, text, ...asked) => assert.equal(shown(text, ...asked), expected, `${asked[0]} in ${text}`);
+  const hello = ['G1', 'hello'];
+  const more = ['G2', 'more'];
+  for (const text of ['G1 hello, G2 more.', '- G1: hello\n- G2: more', '| G1 | hello |\n| G2 | more |',
+    'G1 and G2 are ready: G1 hello, G2 more.',
+    'G1-G2 are ready: hello, then more. G1: hello. G2: more.']) {
+    said(true, text, ...hello);
+    said(true, text, ...more);
+  }
+  for (const text of ['G1 more, G2 hello.', '- G1: more\n- G2: hello', '| G1 | more |\n| G2 | hello |',
+    'G1 more, G2 hello. So G1: hello, and G2: more.']) {
+    said(false, text, ...hello);
+    said(false, text, ...more);
+  }
+  said(true, 'G1-G2 are ready: G1: hello, then more.', ...hello);
+  // Named again under another number; `G12` is not `G1`.
+  said(false, 'G1 hello, which more needs. G2 more.', ...more);
+  said(false, 'G12 hello.', ...hello);
+  said(true, 'G1 hello, G12 more.', 'G12', 'more');
+  said(false, 'G1 hello, standard. G2 more, deep.', ...hello, 'deep');
+  // The name and the level, before the need or after it; a number of a gate inside the need does not cut.
+  const need = 'Close what G7 left.';
+  const first = ['G1', need, 'READ-A', 'high'];
+  const second = ['G2', 'Sweep the code.', 'READ-B', 'deep'];
+  for (const text of [`G1 READ-A, high: ${need} G2 READ-B, deep: Sweep the code.`,
+    `G1: ${need} (READ-A, high) G2: Sweep the code. (READ-B, deep)`,
+    'G1, READ-A, high:\nClose what\nG7 left.\nG2, READ-B, deep:\nSweep the code.']) {
+    said(true, text, ...first);
+    said(true, text, ...second);
+  }
+  for (const text of [`G1 READ-A, high: Sweep the code. G2 READ-B, deep: ${need}`,
+    `G1: Sweep the code. (READ-A, high) G2: ${need} (READ-B, deep)`,
+    `G1 READ-B, high: ${need} G2 READ-A, deep: Sweep the code.`,
+    `G1: ${need} (READ-B, high) G2: Sweep the code. (READ-A, deep)`]) {
+    said(false, text, ...first);
+    said(false, text, ...second);
+  }
+});

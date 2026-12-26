@@ -159,6 +159,19 @@ test('every go: two plans of one name, a need and a level, each on its own numbe
   await O.type('yes to all, go hello');
   for (const gate of ['G1', 'G2', 'G3']) await kept(project, async () => refused(await yes(gate, 'yes to all'), 'not-shown'));
   await kept(project, async () => refused(await yes('hello', 'go hello'), 'ambiguous-plan', /repo:p\.md, web:p\.md/));
+  // Two needs, then their texts swapped, then their names; two plans swapped, with a sentence on the order after them.
+  const other = 'Sweep the code.';
+  await announce('--type', 'talk', '--name', 'NIGHT-2', '--need', other, '--repo', 'web', '--effort', 'high');
+  const swapped = [
+    [['G3', 'G4'], `G3, READ-CI, effort high: ${other} G4, NIGHT-2, effort high: ${NEED}`],
+    [['G3', 'G4'], `G3, NIGHT-2, effort high: ${NEED} G4, READ-CI, effort high: ${other}`],
+    [['G1', 'G2'], 'G1 web:hello. G2 repo:hello, deep. They share no file: repo:hello goes first, web:hello next.'],
+  ];
+  for (const [gates, text] of swapped) {
+    await project.say(text);
+    await O.type('yes to all');
+    for (const gate of gates) await kept(project, async () => refused(await yes(gate, 'yes to all'), 'not-shown'));
+  }
   await project.say(`G1 repo:hello, G2 web:hello, deep, and G3, a talk READ-CI in web with effort high: ${NEED}`);
   await O.type('yes to all three');
   ok(await yes('G1', 'yes to all three'));
@@ -166,7 +179,8 @@ test('every go: two plans of one name, a need and a level, each on its own numbe
   assert.match(ok(await yes('G3', 'yes to all three')).stdout, new RegExp(`effort high\\.\\n${NEED}\\n`));
   ok(await O.jorch('launch', 'web:hello'));
   ok(await O.jorch('launch', '--gate', '3'));
-  assert.deepEqual((await project.rows('gate')).map(({ repo }) => repo), [project.repo, web.repo, web.repo]);
+  assert.deepEqual((await project.rows('gate')).map(({ repo }) => repo), [project.repo, web.repo, web.repo, web.repo]);
+  assert.equal((await project.rows('session')).at(-1).name, 'READ-CI');
   assert.deepEqual((await project.rows('session')).slice(1).map(({ repo }) => repo), [web.repo, web.repo]);
 });
 

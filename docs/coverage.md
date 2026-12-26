@@ -93,8 +93,11 @@ A go given in writing is judged by facts, not by meaning.
 - jorch cannot tell what words mean: "yes, but not this one" passes its checks. The orchestrator says which plans the words are about, the
   whole message is kept with the gate, and the orchestrator says in one line what it launches.
 - Only a message that Claude Code signs as typed by you counts. One that it does not sign brings the question back.
-- A level is looked for in the announcement only when the plan or the go asks one. One said wrongly for a plan that asks none, or two levels
-  swapped between two plans of one message, are not seen.
+- A level is looked for in the announcement only when the plan or the go asks one. One said wrongly for a plan that asks none is not seen.
+- The announcement is cut at each number of a gate, and the first piece that holds the plan or the need is judged. A swap is not seen in a
+  message that writes each number after its text, "more (G1), hello (G2)", nor where the piece of the wrong number also holds the right
+  text: "G1 `cache`, which needs `schema`"; a need whose text is inside that of the other; a name or a level that is a word of the need,
+  or of a sentence after the last number, "the deep one goes first".
 - For a go given by the name of a plan, git says what the trunk had when you wrote, from the date of each of its moves. A move made with a
   forced date (`GIT_COMMITTER_DATE`) makes this wrong.
 - By number, an announcement that takes back a level chosen at a former go shows the standard level in the text of jorch, which does not

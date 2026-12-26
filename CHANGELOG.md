@@ -18,6 +18,8 @@
   launches in the same turn, and says what starts. `I give you the go for` and the name of a plan works too, without an
   announcement. The question still shows when your words are not enough. Every other question is unchanged. New: `jorch
   gate ask go ... --announce` and `jorch gate yes`.
+- **Each number with its text.** A yes to an announced go counts only when the message gave its number first, then its plan or
+  need, with the name and the level asked, before the number of another gate, and named that plan or need under no other number before.
 - **Several repositories, one window.** `jorch repo add` gives a repository a name, once; `jorch repo move` follows it when its
   folder moves. The orchestrator asks the go of a plan or of a need of any of them, and every text writes a plan
   `<repository>:<plan>` once there are two.

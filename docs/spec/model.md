@@ -456,7 +456,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - **A go in writing.** O may announce a plan or a need, as text, instead of showing its question. The gate is `asked`, bound to the
     revision and the level, and holds nothing back: no dialog, no reminder, and it makes no session `waiting`. H answers in free words. O
     says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words,
-    when it comes after a text of O that gives the gate, the plan and the level asked, or the need and the name of its session, and
+    when it comes after a text of O that says the number of the gate first, then the plan and the level asked, or the need and the name of
+    its session, before the number of another gate, the plan or the need being named under no other number before, and
     when all that the question would check still holds. T cannot tell what words mean: it keeps the whole message with the gate, and O
     says in one line what it launches. Words that the
     harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a

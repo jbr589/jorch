@@ -351,6 +351,7 @@ function mustHold(tx, { id, plan, revision, target, subject, tier, effort }) {
   return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort].filter(Boolean);
 }
 const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
+const ORDER = 'the number first, then the rest, before the number of another gate, and no plan or need named earlier under another number';
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go, returns a text to
 // say instead, and nothing is shown.
@@ -368,7 +369,7 @@ export function ask(registry, actor, type, file, { announce, ...more } = {}) {
     if (type === 'closure') tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", row.session);
     if (!announce) return { questions: [{ question: row.question, header: event.object, options: shown(row), multiSelect: false }] };
     return `${event.object} is announced: no question shows, and nothing starts by itself.\n${row.question}
-Say it to the human as text, which holds ${listed(mustHold(tx, row))}. Once they say yes:
+Say it to the human as text, which holds ${listed(mustHold(tx, row))}: ${ORDER}. Once they say yes:
 jorch gate yes ${event.object} --words "<their exact words>"`;
   });
 }
@@ -467,7 +468,7 @@ export async function yes(registry, actor, name, words, rival) {
     const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at);
     if (!message) refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
     const { text, at, shown: read } = message;
-    if (!read) refuse('not-shown', `typed before your text with ${listed(held)}, so without having read it: ask the question`);
+    if (!read) refuse('not-shown', `typed before your text with ${listed(held)} (${ORDER}), so without having read it: ask the question`);
     screened(text, 'your message'); // kept whole, so read whole
     const why = numbered && obstacle(tx, gate);
     if (why) refuse(...why);

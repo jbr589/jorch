@@ -1021,8 +1021,9 @@ plan, and Y1 in the [Decisions](model.md#decisions) holds what outlives it; the 
 - **The yes**: H writes it as they like. O says which gates it is about, `jorch gate yes G<n> --words "<exact words>"` for each, then launches,
   in the same turn, and says in one line what starts.
 - **O says what the words mean, T checks the facts**: an open go of this session, announced and not asked; a message that H typed there, signed
-  by the harness, that holds the words; written after a text of O that gives the number, the plan and the level asked, or the need and its name;
-  a plan that has not changed and can still run.
+  by the harness, that holds the words; written after a text of O that says it so: cut that text at each number of a gate and leave out what
+  comes before the first one, then the first piece that holds the plan or the need begins with the number of this gate, and holds the level
+  asked, or the name of the session; a plan that has not changed and can still run.
 - **The go by name**: H writes by themselves "I give you the go for schema-6". `jorch gate yes schema-6 --words "<exact words>"`: no
   announcement is needed. T checks the message as above, that its words hold the name, that this name stands for one plan only, that the
   trunk had the same version of it when H typed, and that nothing was asked, answered or withdrawn on this go since. The level is the one
@@ -1042,6 +1043,7 @@ plan, and Y1 in the [Decisions](model.md#decisions) holds what outlives it; the 
 | The same plan announced twice | Same version and level: same number, and a yes to either counts. Another version or level: another number, and the former one lapses. | T | 3 |
 | Announced, then asked by the question, or the reverse | Two numbers too: the former one lapses. The question is the one of today, reminders included; "yes" typed beside it decides nothing, and it is asked once more. | T | 3 |
 | O leaves out of its text the level that the plan or the option asks, or shortens the need | Refused (`not-shown`): H has not read what would run. | T | 3 |
+| O swaps two plans, two needs, two names or two levels in its text | Refused (`not-shown`) when each number stands before its text, unless the piece of the wrong number also holds the right text. A later sentence that says the number again, then the right plan or need, does not make it count. | T | 2 |
 | "Yes" written before the announcement, or typed while O works on it | Refused (`not-shown`): the time of the typing counts, against the one of the text, not of the command. The question shows, unless these words name the plan: then it is a go by name. | T | 2, 10 |
 | "Yes" to something else that O has asked | T cannot tell. O does not take it, unless its last message was the announcement. | sheet | 7 |
 | "Yes, but..." | About the order: followed. A condition that O can see for itself: O waits for it, then gives the yes on the same words. About the content of the plan: no go, the plan is to be corrected. Anything else: the question. | sheet | 7 |
@@ -1076,7 +1078,7 @@ Criteria 1 to 6, and 10, are tests in CI with the fake harness.
 1. **Nominal path**: two plans announced, one "yes to both", two gos, two launches; no question was shown, and H has written once. The same
    from a notice and after a closure.
 2. **Who and when**: signed by H ⇒ given; before the text, during the turn that announces ⇒ `not-shown`; unsigned, of another session, of a task,
-   chosen in a dialog, nowhere ⇒ `not-said`; the text without the number, the plan, the level asked, the need or its name ⇒ `not-shown`; a gate of
+   chosen in a dialog, nowhere ⇒ `not-said`; the text without the number, the plan, the level asked, the need or its name, or with one of them under the number of another gate ⇒ `not-shown`; a gate of
    another type, or asked by its question ⇒ `unknown-gate`.
 3. **What was read is what runs**: plan changed ⇒ refused, the other one given; another level or revision, or the question after the
    announcement ⇒ another number, the former one lapsed; the same announcement again ⇒ the same number.

@@ -37,7 +37,8 @@ of step 1, then go on with step 2.
    <plan>` shows nothing but `announced` or `lapsed`, or if its text has changed since.
    - First `jorch gate ask go <plan file> --announce` for each plan that you propose: nothing shows, nothing starts.
    - Then say them all in one message: each `G<n>`, full name and level, the order and why, and last what a bare "yes" starts.
-     Every word that `--announce` lists between quotes is in that message, as written, or their yes is refused.
+     Each `G<n>` comes first, then every word that `--announce` lists between quotes for it, as written, before the next number,
+     or their yes is refused. What is said of the order, or of another plan of the list, comes after the whole list.
      > Ready: G12 `web:schema-6` (implement, tier standard) and G13 `api:cache` (implement, tier deep). They share no file. "Yes"
      > starts both.
    - **Never ask them for a word, and never show a question of go by yourself.**

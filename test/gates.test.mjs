@@ -1392,6 +1392,7 @@ function several(t) {
   const yes = (question, id) => answer(made.registry, MAIN, reply(question, 0, id));
   return { ...made, web, states, asked, yes };
 }
+const ORDER = 'the number first, then the rest, before the number of another gate, and no plan or need named earlier under another number';
 const says = (code, message) => (error) => error.code === code && (assert.equal(error.message, message), true);
 
 test('two repositories with the same plan: two gates and two gos, each named in full, and what ends one leaves the other', (t) => {
@@ -1478,7 +1479,7 @@ test('the same need under another name or type ends what was open about it, in i
   asks('talk THREE', { announce: true });
   const announced = asks('talk FOUR', { announce: true });
   assert.match(announced, /\nGive the go to start a talk named FOUR in repo for this need\?\n/);
-  assert.match(announced, /holds "G6", "Tidy\.", "FOUR"\./);
+  assert.match(announced, /holds "G6", "Tidy\.", "FOUR": the number first, /);
   assert.deepEqual(states().slice(3), ['4 talk TWO lapsed', '5 talk THREE lapsed', '6 talk FOUR asked']);
 
   // An answer not judged yet: of this session it is in the way, of a former one it is left alone, for good.
@@ -1693,7 +1694,7 @@ test('announced plans are a text to say, and one "yes to both" gives their gos, 
   const { announce, say, type, gate, gates, notices, registry, revision } = made;
   assert.equal(announce(), `G1 is announced: no question shows, and nothing starts by itself.
 Give the go to plan hello (p.md, revision ${revision().slice(0, 12)})?${LEVEL}
-Say it to the human as text, which holds "G1", "hello". Once they say yes:
+Say it to the human as text, which holds "G1", "hello": the number first, then the rest, before the number of another gate, and no plan or need named earlier under another number. Once they say yes:
 jorch gate yes G1 --words "<their exact words>"`);
   announce('q.md');
   assert.deepEqual(gates(), ['1 asked 0 ', '2 asked 0 ']);
@@ -1721,7 +1722,7 @@ test('the commands of an announcement and of a yes, and their usage', async (t) 
   made.say('G1 hello');
   made.type('yes');
   assert.match((await gate('yes', 'G1', '--words', ' yes ')).stdout, /^G1: go given to plan hello\.\n/);
-  assert.match((await gate('ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'x', '--announce')).stdout, /holds "G2", "x", "READ-CI"\./);
+  assert.match((await gate('ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'x', '--announce')).stdout, /holds "G2", "x", "READ-CI": the number first, /);
   assert.match((await made.jorch(['gate', 'yes', 'G1', '--words', 'yes'])).stderr, /^refused: no-session: /);
   for (const args of [['yes', 'G1'], ['yes', '--words', 'yes'], ['yes', 'G1', '--words', ' '], ['yes', 'G1', 'G2', '--words', 'y'],
     ['yes', 'G1', '--words', 'y', '--tier', 'deep'], ['ask', 'closure', '--announce'], ['ask', 'arbitration', '--announce']]) {
@@ -1735,7 +1736,7 @@ test('the yes to an announced need counts only after a text that gave its name',
   made.say('G1, a framing: Tidy.');
   made.type('yes');
   await assert.rejects(made.yes('G1', 'yes'), says('not-shown',
-    'typed before your text with "G1", "Tidy.", "READ-CI", so without having read it: ask the question'));
+    'typed before your text with "G1", "Tidy.", "READ-CI" (' + ORDER + '), so without having read it: ask the question'));
   made.say('G1, the framing READ-CI: Tidy.');
   await pause(5);
   made.type('yes to it');
@@ -1767,7 +1768,7 @@ test('the text of the announcement holds the level asked, or the yes is refused'
   say('G1 hello, deep. "Yes" starts it.');
   type('yes');
   await assert.rejects(made.yes('G1', 'yes'), says('not-shown', 'typed before your text with "G1", "hello", \
-"deep", "high", so without having read it: ask the question'));
+"deep", "high" (' + ORDER + '), so without having read it: ask the question'));
   say('G1 hello, deep, effort high.');
   type('yes');
   assert.match(await made.yes('G1', 'yes'), /tier deep \(.*\), effort high, instead of /);
@@ -1853,7 +1854,7 @@ test('two plans of one name are announced under two numbers, each said by its fu
   made.say('G3, a talk with effort high: tidy the guide.');
   made.type('yes');
   await assert.rejects(made.yes('G3', 'yes'), says('not-shown', 'typed before your text with "G3", \
-"Tidy the docs.", "high", so without having read it: ask the question'));
+"Tidy the docs.", "high" (' + ORDER + '), so without having read it: ask the question'));
   made.say('G3, a talk with effort high:\nTidy the\ndocs.');
   made.type('yes');
   assert.match(await made.yes('G3', 'yes'),
