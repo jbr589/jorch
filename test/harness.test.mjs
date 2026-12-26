@@ -351,7 +351,7 @@ test('preflight says a Claude Code newer than the one tested, after its refusals
 });
 
 // `systemctl` replaced by a script: a unit is a file of `units`, and nothing answers while `silent` is there.
-test('the real stop waits for systemd to see the groups gone, and leaves the newer attempts alone', async (t) => {
+function unitsOf(t) {
   const { PATH } = process.env;
   t.after(() => Object.assign(process.env, { PATH }));
   const dir = tempDir(t);
@@ -366,6 +366,11 @@ for unit in $pattern; do [ ! -e "$unit" ] || echo "$unit loaded active running x
 `;
   writeFileSync(join(dir, 'systemctl'), script, { mode: 0o700 });
   process.env.PATH = `${dir}:${PATH}`;
+  return { units, silent };
+}
+
+test('the real stop waits for systemd to see the groups gone, and leaves the newer attempts alone', async (t) => {
+  const { units, silent } = unitsOf(t);
   const names = ['ab-S1-2', 'ab-S1-9', 'ab-S1-10', 'ab-S10-1', 'cd-S1-1'].map((name) => `jorch-${name}.scope`);
   for (const name of [...names, 'silent']) writeFileSync(name === 'silent' ? silent : join(units, name), '');
   let over = false;
@@ -375,6 +380,17 @@ for unit in $pattern; do [ ! -e "$unit" ] || echo "$unit loaded active running x
   rmSync(silent);
   await stopped;
   assert.deepEqual(readdirSync(units).sort(), names.slice(2).sort());
+});
+
+test('the sessions of this registry that still have a group are told by a look that stops nothing; without an answer, nobody knows', (t) => {
+  const { units, silent } = unitsOf(t);
+  assert.deepEqual(real.living({ id: 'ab' }), []);
+  const names = ['ab-S1-2', 'ab-S10-1', 'ab-push-S3-1', 'cd-S4-1'].map((name) => `jorch-${name}.scope`);
+  for (const name of names) writeFileSync(join(units, name), '');
+  assert.deepEqual(real.living({ id: 'ab' }), ['S1', 'S10']);
+  assert.deepEqual(readdirSync(units).sort(), names.sort());
+  writeFileSync(silent, '');
+  assert.equal(real.living({ id: 'ab' }), null);
 });
 
 test('the launch file is private and holds a clean environment, with the identity of the session', (t) => {

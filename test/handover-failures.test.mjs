@@ -456,7 +456,7 @@ const RIGHTS = [
   [`launch resume handover integrate integrated idea brief task-start opening release released close removing removed abandoned ceiling
     gate-ask gate-answer task-check task-checked task-failed prepared merge-found integration-refused report ack decide handled
     observed interactive closure-needed deliver request answer request-withdraw request-lapse note give-up given-up push pushed
-    push-failed`, '10 01'],
+    push-failed cost`, '10 01'],
 ];
 
 const taken = new Error('the act is accepted, and undone');

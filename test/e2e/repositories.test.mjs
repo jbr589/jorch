@@ -55,7 +55,7 @@ test('two repositories with the same plan: two gates, two gos, two merges, each 
     await S.endTurn();
     assert.match(ok(await O.jorch('wait')).stdout, new RegExp(`^notice \\d+: report ${address} \\(${address === 'S2' ? 'repo' : 'web'}\\)\n[^]*\nNext: jorch close ${address}\n`));
     ok(await H('status'));
-    assert.equal(ok(await O.jorch('close', address)).stdout, `${address} is closed\n`);
+    assert.match(ok(await O.jorch('close', address)).stdout, new RegExp(`^${address} is closed\\nused: [^\\n]+; no estimate\\n$`));
     assert.equal(git('branch', '--list', address), '');
   }
   assert.deepEqual(project.left(), NOTHING);

@@ -192,7 +192,7 @@ test('a run closed by the released version is kept by the upgrade, and reopened 
   const rows = async () => ok(await H('export')).stdout.trim().split('\n').map((line) => JSON.parse(line));
 
   assert.match(ok(await H('status')).stdout, /S1 MAIN: active, interrupted/);
-  assert.equal((await rows()).find(({ table }) => table === 'meta').schema, 6);
+  assert.equal((await rows()).find(({ table }) => table === 'meta').schema, 7);
   assert.equal((await rows()).filter(({ table }) => table === 'report').length, 1);
   ok(await H('start', repo, '--permission-mode', 'manual', '--replace'));
   ok(await H('reopen', 'S2'));
@@ -256,7 +256,7 @@ test('a closure killed once its git has deleted the `.gitignore`: closed again i
     await project.as(O_ENV)('close', 'S2', deadlyGit(project, 'worktree remove', 'before'));
     for (const name of ['.gitignore', 'p.md']) rmSync(join(project.path(), name));
     const { stdout } = ok(await project.H(act, 'S2'));
-    if (act === 'close') assert.deepEqual([stdout, project.left()], ['S2 is closed\n', NOTHING]);
+    if (act === 'close') assert.deepEqual([stdout.split('\n')[0], project.left()], ['S2 is closed', NOTHING]);
     else assert.deepEqual([project.inTree('S2', 'status', '--porcelain'), existsSync(join(project.path(), 'built'))], ['', false]);
   }
 });

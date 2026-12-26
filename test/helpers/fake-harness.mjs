@@ -21,8 +21,8 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 // ---- The interface of src/adapters.mjs ----
 
 export {
-  answeredBy, archive, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, typedSince,
-  whoWrote,
+  answeredBy, archive, callerConversation, contextSize, costOf, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules,
+  typedSince, whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode, keyFile, warn) {
@@ -63,6 +63,8 @@ export function stop(registry, { address, attempt }) {
   const prefix = `jorch-${registry.id}-${address}-`;
   return killAll((name) => name.startsWith(prefix) && !(parseInt(name.slice(prefix.length)) > attempt));
 }
+
+export const living = (registry) => members((name) => name.startsWith(`jorch-${registry.id}-`)).map(({ name }) => name.split('-')[2]);
 
 // ---- The process group: every process that inherited the variable, detached or not ----
 
@@ -218,13 +220,21 @@ const MARKS = { peer: 'agent-message', 'task-notification': 'task-notification' 
 const marked = (content, origin) => (MARKS[origin] ? `<${MARKS[origin]}>\n${content}\n</${MARKS[origin]}>` : content);
 const enqueue = (content) => write({ type: 'queue-operation', operation: 'enqueue', content });
 
+// What the present conversation has cost, which goes on from its last row, when a test has said so. The real one always has a row.
+function leaveCost() {
+  if (me.cost) write({ type: 'cost-state', timestamp: undefined, ...me.cost });
+  me.cost = undefined;
+}
+
 // Stopped while commands run in the background, it queues that they were killed, and nobody reads it.
 function stopped() {
   for (const { id } of me.tasks) enqueue(marked(`<task-id>${id}</task-id>\n<status>killed</status>`, 'task-notification'));
+  leaveCost();
   process.exit(143);
 }
 
 function converse(id) {
+  if (me.id) leaveCost();
   me.id = id;
   me.path = join(process.env.JORCH_STATE_DIR, 'fake', `${id}.jsonl`);
   appendFileSync(me.path, '');
@@ -292,6 +302,23 @@ const ACTS = {
   think: async (tokens) => {
     const usage = { input_tokens: 2, cache_read_input_tokens: tokens - 2, cache_creation_input_tokens: 0, output_tokens: 9 };
     write({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Working.' }], usage } });
+  },
+  // An answer of the model, or of an agent, that costs so many dollars and tokens: in the row that a polite stop, a `/clear` or a
+  // `/resume` leaves, and in none once the harness is killed. `answer` false: the harness only counts, as one stopped before its prompt.
+  async spend({ usd = 0, model = 'small', read = 1000, written = 100, agent = false, priced = true, answer = true } = {}) {
+    const last = readFileSync(me.path, 'utf8').split('\n').findLast((line) => line.includes('"cost-state"'));
+    me.cost ??= last ? JSON.parse(last) : { totalCostUSD: 0, modelUsage: {}, hasUnknownModelCost: false };
+    if (!answer) return;
+    const { costUSD = 0, outputTokens = 0 } = me.cost.modelUsage[model] ?? {};
+    me.cost.modelUsage[model] = { outputTokens: outputTokens + written, costUSD: costUSD + usd };
+    me.cost.totalCostUSD += usd;
+    me.cost.hasUnknownModelCost ||= !priced;
+    const usage = { input_tokens: 1, cache_read_input_tokens: read - 1, cache_creation_input_tokens: 0, output_tokens: written };
+    const row = { type: 'assistant', message: { id: `msg_${randomUUID()}`, model, role: 'assistant', content: [], usage } };
+    if (!agent) return void write(row);
+    const folder = join(dirname(me.path), me.id, 'subagents');
+    mkdirSync(folder, { recursive: true });
+    appendFileSync(join(folder, `agent-${randomUUID()}.jsonl`), `${JSON.stringify({ isSidechain: true, ...row })}\n`);
   },
   async compact() {
     write({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' });

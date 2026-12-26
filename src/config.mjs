@@ -83,7 +83,7 @@ export const HOLDS_LEASE = "lease.state IN ('active', 'handing-over')";
 
 // The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
 // session that was given an older one can no longer act.
-export const HOOKS = 6;
+export const HOOKS = 7;
 
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');

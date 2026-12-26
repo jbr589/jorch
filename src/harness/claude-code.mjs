@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  closeSync, cpSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync,
+  closeSync, cpSync, fstatSync, globSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -136,18 +136,24 @@ export function launchArgs(session, dir, prompt, level) {
 // How a prompt sent by jorch is recognized later: the harness records it as typed by the human.
 export const fingerprint = (prompt) => createHash('sha256').update(prompt.trim()).digest('hex');
 
+// The rows of a conversation, null for each that cannot be read; undefined when its file cannot.
+const rowsOf = (path) =>
+  tryOr(() => readFileSync(path, 'utf8').split('\n').map((line) => tryOr(() => JSON.parse(line), null)));
+const folderOf = (path) => path.replace(/\.jsonl$/, '');
+
+// The first prompt of a conversation, its first row of type `user`, when jorch sent it: not of one that the human opened with
+// `/resume`, or began with `/clear`, nor of one whose beginning cannot be read.
+function promptOfJorch(rows, sentPrompts) {
+  const first = rows?.find((row) => !row || row.type === 'user');
+  const text = tryOr(() => [first.message.content].flat().map((block) => block.text ?? block).join('\n'));
+  return text && sentPrompts.includes(fingerprint(text)) ? text : undefined;
+}
+
 // The mark that takes a conversation out of the lists of Claude Code, which takes it off itself at the next prompt; not
-// documented. Only a conversation whose first row of type `user` is a prompt that jorch sent: one that the human opened with
-// `/resume`, or began with `/clear`, is left alone, and so is one that cannot be read. `still` is asked just before the rename.
+// documented. Only a conversation that jorch began: any other one is left alone. `still` is asked just before the rename.
 export function archive(path, sentPrompts, still) {
-  const first = tryOr(() => {
-    for (const line of readFileSync(path, 'utf8').split('\n')) {
-      const { type, message } = JSON.parse(line);
-      if (type === 'user') return [message.content].flat().map((block) => block.text ?? block).join('\n');
-    }
-  }, null);
-  if (!first || !sentPrompts.includes(fingerprint(first))) return;
-  const folder = path.replace(/\.jsonl$/, '');
+  if (!promptOfJorch(rowsOf(path), sentPrompts)) return;
+  const folder = folderOf(path);
   mkdirSync(folder, { recursive: true });
   const [file, draft] = [join(folder, 'archived.json'), join(folder, `archived.${process.pid}`)];
   try {
@@ -156,6 +162,64 @@ export function archive(path, sentPrompts, still) {
   } finally {
     rmSync(draft, { force: true });
   }
+}
+
+const numberIn = (it, ...names) => names.reduce((sum, name) => sum + (Number(Object(it)[name]) || 0), 0);
+
+// Counts an answer in `answers`, [read, written] in tokens, once whatever its rows. Returns what it wrote that was not counted yet.
+function countAnswer({ uuid, message }, answers) {
+  const { id = uuid, usage } = Object(message);
+  const [read, written] = answers.get(id) ?? [0, 0];
+  const now = Math.max(written, numberIn(usage, 'output_tokens'));
+  const given = numberIn(usage, 'input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens');
+  answers.set(id, [Math.max(read, given), now]);
+  return now - written;
+}
+
+// The last amount of a conversation, a total that goes on after a resume, and whether nothing is missing in it. The harness writes one,
+// without a time, when its process ends, and none when it is killed: what no amount follows before the next start is lost.
+function lastAmount(rows, starts, answers) {
+  let [amount, whole, open, before, wrote, counted] = [null, true, false, -Infinity, 0, 0];
+  for (const row of rows.filter(Boolean)) {
+    const at = Date.parse(row.timestamp);
+    if (open && starts.some((start) => before < start && start <= at)) whole = false;
+    if (['user', 'assistant'].includes(row.type)) [open, before] = [true, at || before];
+    if (row.type === 'assistant') wrote += countAnswer(row, answers);
+    if (row.type !== 'cost-state' || !Number.isFinite(row.totalCostUSD)) continue;
+    const total = Object.values(Object(row.modelUsage)).reduce((sum, used) => sum + numberIn(used, 'outputTokens'), 0);
+    // A start that jorch does not know shows by its tokens: the conversation wrote more than was newly counted.
+    const fresh = total - counted;
+    if (wrote > (fresh && fresh + 50)) whole = false;
+    [amount, open, wrote, counted] = [row, false, 0, total];
+  }
+  return { amount, whole: whole && !open && !amount?.hasUnknownModelCost };
+}
+
+// What a session has cost, as the harness wrote it: { usd, models, whole }, `models` being the dollars of each. When a part is missing,
+// `whole` is false, with the tokens of its answers and of its agents, `read` and `written`; `usd` is null without any amount. Null:
+// nothing can be read. `conversations`: { path, cleared }, the last true for one that `/clear` began in its window. `starts`: when
+// jorch started it, in ms. Not documented either: what is not recognized is missing, never an error.
+export function costOf(conversations, sentPrompts, starts) {
+  const [cost, answers, begun] = [{ usd: null, models: {}, whole: true }, new Map(), new Map()];
+  for (const { path, cleared } of conversations) {
+    const rows = rowsOf(path);
+    const first = rows && (cleared ? path : promptOfJorch(rows, sentPrompts));
+    // One of elsewhere holds what others have spent; a branch, which begins as its origin, maybe what its origin has.
+    const own = first && !begun.has(first);
+    if (own) begun.set(first, folderOf(path));
+    const { amount, whole } = own ? lastAmount(rows, starts, answers) : { whole: false };
+    cost.whole &&= whole;
+    if (amount) cost.usd += amount.totalCostUSD;
+    for (const [model, used] of Object.entries(Object(amount?.modelUsage))) {
+      cost.models[model] = (cost.models[model] ?? 0) + numberIn(used, 'costUSD');
+    }
+  }
+  if (!begun.size) return null;
+  if (cost.whole && cost.usd !== null) return cost;
+  const agents = [...begun.values()].flatMap((cwd) => globSync('subagents/**/*.jsonl', { cwd }).map((file) => join(cwd, file)));
+  for (const row of agents.flatMap((path) => rowsOf(path) ?? [])) if (row?.type === 'assistant') countAnswer(row, answers);
+  const [read, written] = [0, 1].map((nth) => [...answers.values()].reduce((sum, tokens) => sum + tokens[nth], 0));
+  return { ...cost, whole: false, read, written };
 }
 
 const MACHINE = ['peer', 'task-notification', 'auto-continuation'];

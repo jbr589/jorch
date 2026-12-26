@@ -77,6 +77,8 @@ export async function run() {
     (await import('../pending.mjs')).prove(registry, turnOver(event, source) ? actor.session : null);
     registry.write(actor, event, (tx, trace) => {
       trace.object = actor.session;
+      // Which conversations `/clear` began in this window: nothing in them says it, and their cost is this session's.
+      if (event === 'SessionStart') trace.detail = { source, conversation: id };
       // The conversation to resume, and one more to read once the human has cleared the former. Every event gives it: were only its
       // start to do so, and be lost, nobody would see what the human writes there.
       tx.run('UPDATE session SET harness_id = ? WHERE address = ?', id, actor.session);

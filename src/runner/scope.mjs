@@ -22,14 +22,20 @@ export const wrap = (name, command, more = []) => [
 export const apart = (registry, name, limit, command) =>
   wrap(`jorch-${registry.id}-push-${name}-${Date.now()}`, command, [`--property=RuntimeMaxSec=${limit / 1000}`]);
 
-// The live groups of a session, but for those above this attempt (10 is above 9); null when systemd does not answer.
+// The live groups whose name begins so; null when systemd does not answer.
+function named(prefix) {
+  const { status, stdout } = systemctl('list-units', '--type=scope', '--all', '--plain', '--no-legend', `${prefix}*.scope`);
+  return status === 0 ? stdout.split('\n').filter(Boolean).map((line) => line.trim().split(/\s+/)[0]) : null;
+}
+
+// Those of a session, but for those above this attempt (10 is above 9).
 function groups(registry, { address, attempt }) {
   const prefix = `jorch-${registry.id}-${address}-`;
-  const { status, stdout } = systemctl('list-units', '--type=scope', '--all', '--plain', '--no-legend', `${prefix}*.scope`);
-  if (status !== 0) return null;
-  const names = stdout.split('\n').filter(Boolean).map((line) => line.trim().split(/\s+/)[0]);
-  return names.filter((name) => !(parseInt(name.slice(prefix.length)) > attempt));
+  return named(prefix)?.filter((name) => !(parseInt(name.slice(prefix.length)) > attempt)) ?? null;
 }
+
+// The addresses that still have one, by one look that stops nothing; null when it cannot be told.
+export const living = (registry) => named(`jorch-${registry.id}-S`)?.map((name) => name.split('-')[2]) ?? null;
 
 // Returns once every group of the session, up to the attempt of the caller, is seen gone: a newer one belongs to whoever has
 // taken the session since. One that ends by itself meanwhile is not an error.

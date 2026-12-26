@@ -2,23 +2,26 @@
 // harness that was started before can do nothing until it is started again.
 import { CLI, makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { HOOKS } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
+import { fingerprint } from '../src/harness/claude-code.mjs';
 import { isAlive, take } from '../src/hold.mjs';
 import { ok, refused, startProject, until } from './helpers/e2e.mjs';
 
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');
-const [OLD, SECOND, THIRD, FOURTH, FIFTH] = [1, 2, 3, 4, 5].map((version) => read(`registry-${version}`));
+const [OLD, SECOND, THIRD, FOURTH, FIFTH, SIXTH] = [1, 2, 3, 4, 5, 6].map((version) => read(`registry-${version}`));
 const MAIN = { session: 'S1', attempt: 1 };
-// What schema 6 adds to a row of a registry of one repository, whose folder is not there.
+// What schemas 6 and 7 add to a row of a registry of one repository, whose folder is not there.
 const sixth = (table) => ({
   ...(table === 'repo' && { label: 'repo', root: null }),
   ...(table === 'gate' && { repo: '/tmp/jorch-fixture/repo' }),
   ...(['gate', 'session'].includes(table) && { tier: null, effort: null }),
+  ...(table === 'session' && { cost: null }),
 });
 const NEW = ['acknowledgement', 'handover', 'instruction', 'note', 'note_plan', 'request']; // the tables of schemas 3 and 5
 
@@ -55,7 +58,7 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   for (const [table, rows] of Object.entries(before)) {
     const cut = (row, index) => Object.fromEntries(Object.keys(rows[index] ?? {}).map((key) => [key, row[key]]));
     const kept = after[table].map(cut);
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 6, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 7, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
     for (const row of after[table]) {
       for (const [key, value] of Object.entries(row)) {
@@ -73,10 +76,10 @@ test('an old registry is upgraded with the same rows, and no time is made up for
 });
 
 // Several runs added no table to schema 2: what a new registry has is the tables of schema 2, those of 2b and the handover.
-test('a new registry is at schema 6, with these tables and no other', (t) => {
+test('a new registry is at schema 7, with these tables and no other', (t) => {
   const made = makeRepo(t);
   made.registry();
-  assert.equal(schema(made.state), 6);
+  assert.equal(schema(made.state), 7);
   const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
   const second = [...tables, 'session', 'task', 'transcript', 'worktree'];
   assert.deepEqual(Object.keys(everyRow(made.state)), [...second, ...NEW].sort());
@@ -96,7 +99,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
     const one = () => run(process.execPath, ['--input-type=module', '-e', code], { env });
     const ends = await Promise.all(Array.from({ length: 5 }, one));
     assert.deepEqual(ends.map(({ code, stderr }) => code || stderr), Array(5).fill(''));
-    assert.equal(schema(state), 6);
+    assert.equal(schema(state), 7);
   }
 });
 
@@ -166,7 +169,7 @@ test('a registry of schema 2 keeps every row and id, and its gates can then be o
   assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
   for (const [table, rows] of Object.entries(before)) {
     const expected = rows.map((row) => ({
-      ...row, ...(table === 'meta' && { schema: 6, tool: after.meta[0].tool }),
+      ...row, ...(table === 'meta' && { schema: 7, tool: after.meta[0].tool }),
       ...(table === 'session' && { noted: null, key_file: null }), ...sixth(table),
     }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
@@ -201,7 +204,7 @@ test('a registry of schema 3 keeps every row, and every session of it is paid as
   assert.deepEqual(Object.keys(after), [...Object.keys(before), 'handover'].sort());
   for (const [table, rows] of Object.entries(before)) {
     const expected = rows.map((row) => ({
-      ...row, ...(table === 'meta' && { schema: 6, tool: after.meta[0].tool }), ...(table === 'session' && { key_file: null }),
+      ...row, ...(table === 'meta' && { schema: 7, tool: after.meta[0].tool }), ...(table === 'session' && { key_file: null }),
       ...sixth(table),
     }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
@@ -227,7 +230,7 @@ test('a registry of schema 4 keeps every row, and its lease can then be handed o
   const before = everyRow(made.state);
   const registry = made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual({ ...after.meta[0] }, { ...before.meta[0], schema: 6, tool: after.meta[0].tool });
+  assert.deepEqual({ ...after.meta[0] }, { ...before.meta[0], schema: 7, tool: after.meta[0].tool });
   for (const [table, rows] of Object.entries(before)) rows.forEach((row) => Object.assign(row, sixth(table)));
   assert.deepEqual({ ...after, meta: before.meta }, { ...before, handover: [] });
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
@@ -263,7 +266,7 @@ test('a registry of schema 5 with two repositories keeps every row: each has a n
   assert.deepEqual(after.gate.map(({ repo }) => repo), [...Array(5).fill(first), ...Array(3).fill(second)]);
   for (const [table, rows] of Object.entries(before)) {
     const kept = after[table].map((row, index) => Object.fromEntries(Object.keys(rows[index]).map((key) => [key, row[key]])));
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 6, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 7, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
   }
   assert.deepEqual([...after.gate, ...after.session].filter(({ tier, effort }) => tier !== null || effort !== null), []);
@@ -290,6 +293,60 @@ test('a live run holds the upgrade of a registry of schema 5 back', (t) => {
   const made = old(t, 'UPDATE run SET live = 1;', FIFTH);
   assert.throws(made.registry, (error) => error.code === 'live-run');
   assert.equal(schema(made.state), 5);
+});
+
+// Their conversations are made here: what the fixture names is gone.
+test('a registry of schema 6 keeps every row, and the sessions closed before get their cost, or are unknown, at the first jorch cost', async (t) => {
+  const made = old(t, '', SIXTH);
+  const before = everyRow(made.state);
+  const registry = made.registry();
+  const after = everyRow(made.state);
+  assert.deepEqual(Object.keys(after), Object.keys(before));
+  for (const [table, rows] of Object.entries(before)) {
+    const expected = rows.map((row) => ({
+      ...row, ...(table === 'meta' && { schema: 7, tool: after.meta[0].tool }), ...(table === 'session' && { cost: null }),
+    }));
+    assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
+  }
+  assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
+  // What the fixture holds for the upgrade to carry.
+  assert.deepEqual(after.session.map(({ address, type, state, closed_at: at }) => `${address} ${type} ${state} ${at !== null}`), [
+    'S1 orchestrator active false', 'S2 run closed true', 'S3 talk closed true', 'S4 run closed true', 'S5 run closed true',
+    'S6 run closed true', 'S7 talk closed true', 'S8 talk active false']);
+  assert.deepEqual(after.handover.map(({ outgoing, incoming, state }) => `${outgoing} ${incoming} ${state}`), ['S4 S5 transferred']);
+  // Its hooks are those of the former schema.
+  const act = () => registry.write({ session: 'S8', attempt: 1 }, 'note', () => assert.fail('it ran'));
+  assert.throws(act, { code: 'old-hooks', message: /close its window, then jorch resume S8$/ });
+
+  // S2 has its conversation; the one of S3 did not begin with a prompt of jorch; the others are gone.
+  const write = (name, first, usd) => {
+    const rows = [
+      { type: 'user', message: { content: first } }, { type: 'assistant', message: { id: 'a', usage: { output_tokens: 9 } } },
+      { type: 'cost-state', totalCostUSD: usd, modelUsage: { small: { outputTokens: 9, costUSD: usd } }, hasUnknownModelCost: false },
+    ];
+    writeFileSync(join(made.root, name), rows.map((row) => JSON.stringify(row)).join('\n'));
+    return join(made.root, name);
+  };
+  seed(registry, (tx) => {
+    tx.run("UPDATE transcript SET path = ? WHERE session = 'S2'", write('two', 'go', 4.1));
+    tx.run("UPDATE transcript SET path = ? WHERE session = 'S3'", write('three', 'my own words', 50));
+    tx.run("UPDATE sent_prompt SET fingerprint = ? WHERE session IN ('S2', 'S3')", fingerprint('go'));
+  });
+  const env = { JORCH_STATE_DIR: made.state, JORCH_ADAPTERS: fileURLToPath(new URL('./helpers/fake-harness.mjs', import.meta.url)) };
+  const { stdout, stderr } = ok(await run(process.execPath, [CLI, 'cost'], { env }));
+  assert.equal(stderr, '');
+  assert.deepEqual(stdout.split('\n'), [
+    'S6 OTHER: used: 0 min, amount unknown; estimate unknown; amount unknown with the 1 other run of this plan',
+    'S5 OTHER: used: 0 min, amount unknown; estimate unknown; amount unknown with the 1 other run of this plan',
+    'S3 CHAT: used: amount unknown; reopened', 'S2 HELLO: used: 0 min, 4.10 $; estimate unknown', '']);
+  assert.deepEqual(everyRow(made.state).session.map(({ cost }) => cost), [
+    null, '{"usd":4.1,"models":{"small":4.1},"whole":true}', '{}', '{}', '{}', '{}', null, null]);
+});
+
+test('a live run holds the upgrade of a registry of schema 6 back', (t) => {
+  const made = old(t, 'UPDATE run SET live = 1 WHERE id = 1;', SIXTH);
+  assert.throws(made.registry, (error) => error.code === 'live-run');
+  assert.equal(schema(made.state), 6);
 });
 
 // Read before the upgrade: a row without the column has no key.

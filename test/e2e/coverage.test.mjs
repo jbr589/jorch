@@ -1,4 +1,4 @@
-// The tables of docs/coverage.md name every failure class of the increments so far, and scenarios C, F, V, W, X, Y and Z,
+// The tables of docs/coverage.md name every failure class of the increments so far, and scenarios C, F, U, V, W, X, Y and Z,
 // and tests that exist, run and pass.
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
@@ -9,16 +9,16 @@ import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, increment 3, version 4a, the version of
-// several repositories and the small task.
+// several repositories, the small task and the cost.
 const CLASSES = {
   ...{ F1: 'full', F2: 'full', F3: 'full', F4: 'full', F5: 'full', F6: 'full', F7: 'partial' },
   ...{ F9: 'full', F11: 'full', F12: 'full', F13: 'partial' },
   ...{ F14: 'partial', F15: 'partial', F16: 'partial', F17: 'full', F18: 'full' },
-  ...{ C: 'full', F: 'partial', V: 'full', W: 'full', X: 'full', Y: 'full', Z: 'full' },
+  ...{ C: 'full', F: 'partial', U: 'full', V: 'full', W: 'full', X: 'full', Y: 'full', Z: 'full' },
 };
 
 const text = readFileSync(`${ROOT}docs/coverage.md`, 'utf8');
-const rows = [...text.matchAll(/^\| (F\d*|C|V|W|X|Y|Z) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
+const rows = [...text.matchAll(/^\| (F\d*|C|U|V|W|X|Y|Z) \| (.*) \|$/gm)].map(([, id, rest]) => [id, ...rest.split(' | ')]);
 const named = (cell) => [...cell.matchAll(/`(test\/[\w./-]+\.test\.mjs): ([^`]+)`/g)].map(([, file, name]) => ({ file, name }));
 
 test('one line per scenario followed and per failure class of the increment, with its tests and what a partial one lacks', () => {

@@ -192,9 +192,9 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   // An orchestrator that died between the two plays both again.
   ok(await O('ack', 'S2'));
   ok(await O('ack', 'S2'));
-  assert.equal(ok(await O('close', 'S2')).stdout, 'S2 is closed\n');
+  assert.match(ok(await O('close', 'S2')).stdout, /^S2 is closed\nused: \d+ min, at least 0 tokens read, 0 written; no estimate\n$/);
   project.closed();
-  assert.equal(ok(await O('close', 'S2')).stdout, 'S2 is closed\n');
+  assert.match(ok(await O('close', 'S2')).stdout, /^S2 is closed\nused: \d+ min, at least 0 tokens read, 0 written; no estimate\n$/);
   assert.deepEqual([project.plan().state, project.session().attempt, project.session().interactive], ['done', 1, 0]);
   assert.ok(!/S2/.test(ok(await O('status')).stdout));
   refused(await O('resume', 'S2'), 'not-interrupted', /closed/);
@@ -211,10 +211,10 @@ test('a run that declares a deviation and an open point is closed without an ack
   await project.finished();
   // Filed again since the orchestrator was told of the former one: nobody has been given this one.
   await project.report({ Detail: '\n- Deviations: a second file,\n  renamed\n- D1: src/a.js', 'Open points': 'the leaflet' });
-  const said = 'S2 is closed\ndeviations: a second file,\n  renamed\nopen points: the leaflet\n';
-  assert.equal(ok(await project.O('close', 'S2')).stdout, said);
+  const said = /^S2 is closed\ndeviations: a second file,\n  renamed\nopen points: the leaflet\nused: [^\n]+\n$/;
+  assert.match(ok(await project.O('close', 'S2')).stdout, said);
   project.closed();
-  assert.equal(ok(await project.O('close', 'S2')).stdout, said, 'said again, were the first call cut before it could');
+  assert.match(ok(await project.O('close', 'S2')).stdout, said, 'said again, were the first call cut before it could');
 });
 
 test('the orchestrator closes only what is over: each condition alone forbids it, and changes nothing', async (t) => {
@@ -850,7 +850,7 @@ test('a removal never loses a commit of a submodule, and a worktree that git wil
   git('-C', lib, 'push', '-q', 'origin', 'HEAD:refs/heads/kept');
   git('-C', lib, 'fetch', '-q');
   git('worktree', 'lock', path());
-  assert.match(ok(await O('close', 'S2')).stdout, new RegExp(`^S2 is closed, but ${path()} is kept: [^]*lock[^]*jorch close S2\n$`));
+  assert.match(ok(await O('close', 'S2')).stdout, new RegExp(`^S2 is closed, but ${path()} is kept: [^]*lock[^]*jorch close S2\nused: [^\n]+\n$`));
   assert.equal(project.session().state, 'closed');
   git('worktree', 'unlock', path());
   ok(await O('close', 'S2'));

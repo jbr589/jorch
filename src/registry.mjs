@@ -284,6 +284,8 @@ CREATE TRIGGER session_closed AFTER UPDATE OF state ON session WHEN NEW.state = 
 END;
 `,
   sixth,
+  // Schema 7. What a session has cost, read once it is closed: the JSON of `costOf`, `{}` when nothing could be read; null: not read yet.
+  'ALTER TABLE session ADD cost TEXT;',
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 
@@ -306,7 +308,7 @@ const CLASSES = {
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
-    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed`,
+    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));

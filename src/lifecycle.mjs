@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import {
   HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
 } from './config.mjs';
+import { costLine } from './cost.mjs';
 import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
@@ -253,7 +254,7 @@ async function closeFormer(registry, actor, { address, attempt }) {
     if (!closed) end(tx, address, attempt, gate);
   });
   await archiveClosed(registry, address);
-  return `${address} is closed: its conversation is kept`; // it owns no worktree
+  return [`${address} is closed: its conversation is kept`, ...await costLine(registry, address)].join('\n'); // it owns no worktree
 }
 
 // What the holder has to do of a former orchestrator. `now`, given at the end of a transfer only: whether a question may show at
@@ -326,7 +327,8 @@ export async function close([address]) {
   await archiveClosed(registry, address);
   // The closure ends the notice of the report, which may have been filed since anybody read the former one.
   const report = currentReport(registry, address); // none after a start that failed
-  return [removeRest(registry, address), ...(report ? declared(report) : [])].join('\n');
+  const said = [removeRest(registry, address), ...(report ? declared(report) : [])];
+  return [...said, ...await costLine(registry, address)].join('\n'); // last: whatever it meets, the closure is over
 }
 
 function alreadyClosed(tx, address) {
@@ -357,7 +359,7 @@ export async function abandon([address]) {
   registry.write(TOOL, 'abandoned', (tx, event) => end(tx, (event.object = address), attempt, gate));
   await archiveClosed(registry, address);
   await settle(registry); // its handover, if one was open: the session that was to relieve it goes too
-  return removeRest(registry, address);
+  return [removeRest(registry, address), ...await costLine(registry, address)].join('\n');
 }
 
 // Of an orchestrator, only the one that holds the role is resumed. The role goes on under a new attempt number.
@@ -439,7 +441,7 @@ export async function reopen([address]) {
     // Nothing said before counts: neither the report, nor a closure or an arbitration that was not carried out.
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', address);
     tx.run("UPDATE gate SET executed = 1 WHERE session = ? AND state = 'decided' AND decision IS NOT NULL", address);
-    tx.run("UPDATE session SET state = 'launched', gate = NULL, kept = ? WHERE address = ?", kept, address);
+    tx.run("UPDATE session SET state = 'launched', gate = NULL, cost = NULL, kept = ? WHERE address = ?", kept, address);
     return { address, prompt: ownPrompt(session, place, path, 'reopened') };
   }, { session: address });
   return `${address} is reopened. See it with: ${look}`;

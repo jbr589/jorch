@@ -50,7 +50,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   const told = ok(await waiting).stdout;
   await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'waits', command: 'jorch wait' }]);
   assert.match(told, /^notice 2: report S2\nS2 reports done \(report 1, OK\)\nNext: jorch close S2\n/);
-  assert.equal(ok(await O.jorch('close', 'S2')).stdout, 'S2 is closed\n');
+  assert.match(ok(await O.jorch('close', 'S2')).stdout, /^S2 is closed\nused: \d+ min, at least 0 tokens read, 0 written; no estimate\n$/);
 
   // Git: one merge of the reviewed head on the trunk, nothing left of the session, the checkout of the human untouched.
   assert.equal(git('rev-parse', 'dev'), merge);
@@ -83,7 +83,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 6, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 7, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
@@ -106,9 +106,10 @@ const expected = {
   plan: [{ id: 1, repo: 'REPO', name: 'hello', path: 'p.md', revision: 'PLAN', state: 'done', attempts: 1, ceiling: 5 }],
   session: [
     { ...session, address: 'S1', name: 'MAIN', type: 'orchestrator', state: 'active', started_by: 'H',
-      harness_id: 'TALK-S1', turn: 1, background: null, closed_at: null, listener: 'pid starttime boot_id' },
+      harness_id: 'TALK-S1', turn: 1, background: null, closed_at: null, cost: null, listener: 'pid starttime boot_id' },
     { ...session, address: 'S2', name: 'HELLO', type: 'run', state: 'closed', started_by: 'S1',
-      harness_id: 'TALK-S2', turn: 0, background: '[]', closed_at: 'TIME', listener: null },
+      harness_id: 'TALK-S2', turn: 0, background: '[]', closed_at: 'TIME', listener: null,
+      cost: '{"usd":null,"models":{},"whole":false,"read":0,"written":0}' },
   ],
   lease: [{ id: 1, session: 'S1', state: 'active' }],
   run: [{ id: 1, plan: 1, session: 'S2', revision: 'PLAN', version: VERSION, live: 0 }],
@@ -166,13 +167,14 @@ Estimate: none given.`,
 };
 // Who, under which attempt number, did what, to what.
 const EVENTS = [
-  ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1', 'S1 1 UserPromptSubmit S1'],
+  ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1 {"source":"startup","conversation":"TALK-S1"}', 'S1 1 UserPromptSubmit S1'],
   ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","answered":"Give the go (Recommended)"}]', 'S1 1 Stop S1'],
-  ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 UserPromptSubmit S1', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
+  ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 UserPromptSubmit S1', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2 {"source":"startup","conversation":"TALK-S2"}', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
   ...['S2 1 task-start BASE', 'S2 1 task-check FIRST', 'S2 1 task-checked FIRST {"green":true}'],
   ...['S2 1 task-check HEAD', 'S2 1 task-checked HEAD {"green":true}', 'S2 1 integrate S2'],
   // The merge is recorded, then its tests, then its landing.
   ...['S2 1 prepared S2 {"expected":"BASE","merge":"MERGE"}', 'S2 1 prepared S2 {"expected":"BASE","merge":"MERGE"}'],
   ...['S2 1 integrated S2 {"expected":"BASE","merge":"MERGE"}'],
   ...['S2 1 report S2 {"version":1,"verdict":"done","precheck":"OK"}', 'S1 1 deliver S1 [2]', 'S2 1 Stop S2', 'S1 1 close S2', 'T removing S2', 'T removed S2'],
+  'T cost S2 {"kept":true}',
 ];

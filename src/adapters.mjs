@@ -7,10 +7,10 @@ import * as scope from './runner/scope.mjs';
 import * as tmux from './runner/tmux.mjs';
 
 export {
-  answeredBy, archive, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, isTrusted,
-  typedSince, whoWrote,
+  answeredBy, archive, callerConversation, contextSize, costOf, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules,
+  isTrusted, typedSince, whoWrote,
 } from './harness/claude-code.mjs';
-export { apart, stop } from './runner/scope.mjs';
+export { apart, living, stop } from './runner/scope.mjs';
 export { show, takeFailure } from './runner/tmux.mjs';
 
 // To be called before any reservation: each refusal says what to do. What may be wrong with a key goes to `warn` at once.

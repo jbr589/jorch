@@ -142,7 +142,7 @@ test('the whole way by the commands: start, go, launch by the orchestrator', asy
     {
       ...{ address: 'S2', name: 'HELLO', repo, type: 'run', state: 'active', attempt: 1, holder: null, deadline: null },
       ...{ permission_mode: 'manual', interactive: 0, turn: 1, background: null, hooks: HOOKS },
-      ...{ need: null, kept: null, noted: null, key_file: null, tier: null, effort: null },
+      ...{ need: null, kept: null, noted: null, key_file: null, tier: null, effort: null, cost: null },
       ...{ gate: null, started_by: 'S1', listener: null, deaf_since: null, dialog: null, closed_at: null },
     },
   );

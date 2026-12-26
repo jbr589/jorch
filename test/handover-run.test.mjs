@@ -130,7 +130,7 @@ test('the whole way: merges of both, files as they were, one slot, one attempt, 
   await N.endTurn();
   assert.partialDeepStrictEqual(await project.plan(), { state: 'done', attempts: 1 });
   ok(await O.jorch('ack', 'S3'));
-  assert.equal(ok(await O.jorch('close', 'S3')).stdout, 'S3 is closed\n');
+  assert.match(ok(await O.jorch('close', 'S3')).stdout, /^S3 is closed\nused: \d+ min, at least 0 tokens read, 0 written; no estimate\n$/);
   assert.deepEqual(project.left('S2'), NOTHING);
   assert.equal((await project.rows()).filter(({ act }) => act === 'removed').length, 1);
   assert.deepEqual((await project.rows('worktree')).map(({ session, state }) => `${session} ${state}`), ['S3 removed']);
@@ -678,12 +678,12 @@ test('close, reopen, resume and abandon: the former session and one that is to r
   refused(await H('reopen', 'S3'), 'handing-over', /S3 is there to relieve S2/);
   refused(await H('resume', 'S3'), 'handing-over');
   refused(await O.jorch('abandon', 'S3'), 'human-only');
-  assert.equal(ok(await H('abandon', 'S3')).stdout, 'S3 is closed\n');
+  assert.match(ok(await H('abandon', 'S3')).stdout, /^S3 is closed\nused: \d+ min, at least 0 tokens read, 0 written\n$/);
   assert.deepEqual([await project.handovers(), await project.states(), fake.groups()],
     [['S2 S3 given-up'], ['S1 active', 'S2 active', 'S3 closed'], ['S1-1', 'S2-1']]);
   assert.equal((await project.plan()).state, 'running');
   for (const act of ['resume', 'reopen']) refused(await H(act, 'S3'), 'given-up', /S3 never took the job of S2 over/);
-  assert.equal(ok(await H('close', 'S3')).stdout, 'S3 is closed\n');
+  assert.match(ok(await H('close', 'S3')).stdout, /^S3 is closed\nused: \d+ min, at least 0 tokens read, 0 written\n$/);
   refused(await H('abandon', 'S3'), 'session-closed', /S3 is already closed: look at S2 for its run/);
   refused(await byHand('S3'), 'resumed-by-hand', /S3 does not hold the job: look at S2, and leave this one/);
   // After it, once and twice: each names who has the run now.

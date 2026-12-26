@@ -11,7 +11,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `meta` | the registry itself: its id, its schema and the version that wrote it |
 | `repo` | a repository: `path`, its folder; `trunk`; `label`, its name; `root`, the first commit of its trunk, by which it is known when its folder has moved, empty when it could not be read. When another repository was added in its former folder, `path` is that folder followed by `//` and its name between brackets, which is no folder, until `jorch repo move` |
 | `plan` | a plan, its state and the attempts its go allows |
-| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation; `key_file` is the path of the file of the API key that pays it, empty when Claude Code pays as it is set up, never the key. `tier` and `effort` are the level asked for a talk or a framing, empty when none was asked |
+| `session` | a session, from its start to its closure; `noted` is the last note given to its attempt and conversation; `key_file` is the path of the file of the API key that pays it, empty when Claude Code pays as it is set up, never the key. `tier` and `effort` are the level asked for a talk or a framing, empty when none was asked. `cost` is [what it has cost](#the-cost-of-a-closed-session-jorch-cost---json), read once it is closed; empty: not read yet |
 | `lease` | a holder of the role of orchestrator: `active`, or `handing-over` while its handover is open. One at most is in these two states |
 | `run` | a run of a plan by a session, the present one: a handover changes it, and so the `session` of `worktree` and of `integration` |
 | `transcript` | a conversation of a session, where what was written to it is read |
@@ -69,7 +69,7 @@ refused.
 | `removed` | its worktree and its branch are removed |
 | `abandoned` | the processes of an abandoned session are gone, and it is closed |
 | `ceiling` | a go is withdrawn: its attempts are used up |
-| `SessionStart` | the agent has started, or its conversation was cleared |
+| `SessionStart` | the agent has started, or its conversation was cleared; `detail.source` is what the agent says of it (`startup`, `resume`, `clear` or `compact`), `detail.conversation` the conversation that begins or goes on |
 | `UserPromptSubmit` | a turn begins |
 | `Stop` | a turn ends |
 | `StopFailure` | a turn ends on an error of the model |
@@ -107,6 +107,7 @@ refused.
 | `idea` | an idea is added to the trunk, under `docs/ideas/`, by one commit that adds one file; jorch writes its `source` as `human` or `session`, and the `friction` of the model has no command yet |
 | `idea-drop` | the human sets one or several ideas aside, by one commit that writes `state: abandoned` in the head of each file; `detail.ideas` lists them |
 | `brief` | the orchestrator, or the human, adds a [brief](plan-format.md#briefs) to the trunk, or writes it over, by one commit that touches this file alone. The object is its file; the same text again leaves no event |
+| `cost` | what a closed session has cost was read; `detail.kept` is false when nothing was written, since the session was reopened, or read by another command, meanwhile |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
 ### In a handover
@@ -184,6 +185,44 @@ on a closed session writes it again.
 conversation and writes `"archived":false` itself, and the list of `claude --resume` follows the mark only where Claude Code shows the
 key `Ctrl+E`, a switch that it reads from its servers. Claude Desktop reads and writes the same file: seen in its code, not tried. A
 later version that changes this leaves a closure as good as before: only the lists keep the conversation.
+
+## The cost of a closed session (`jorch cost --json`)
+
+At the end of `jorch close` and `jorch abandon`, and at `jorch cost`, jorch reads what each closed session that has no figure yet has cost, once
+its process group is seen gone, and keeps it in `session.cost`. A reopening empties the column. Nothing else reads a cost, nothing is
+decided on it, and what fails there is a warning: the closure has ended before, and the next of these commands tries again.
+
+The column holds JSON: `{}` when no conversation of the session could be read, which is never tried again, else
+
+| Key | What it is |
+| --- | --- |
+| `usd` | the dollars that Claude Code counted, its agents included, at its list prices; null when it wrote no amount |
+| `models` | the part of each model, by its name |
+| `whole` | false when a part is missing: the amount is then "at least" that |
+| `read`, `written` | the tokens of the conversations and of their agents; there only when `whole` is false |
+
+The amount of a conversation is its last row `cost-state`, a total that goes on after a resume. The amounts of the conversations are added.
+A part is missing when the harness was killed before it wrote that row, when it knows no price for a model, or when a conversation cannot
+be read. One that the session did not begin is not counted, and a part is then missing too: the first prompt of a conversation is one of
+`sent_prompt` for this session, or its `SessionStart` has the `source` `clear` in this session. Nor is a second one that begins with the same prompt, a
+branch: nobody can tell whether its amount holds the one of its origin. **None of these rows is documented**; they were seen with
+Claude Code 2.1.358.
+
+`jorch cost --json` prints a list, the session closed last first, ten at most. A session without any conversation is left out, and a run that was
+handed over is one entry, at its last session.
+
+| Key | What it is |
+| --- | --- |
+| `address`, `name`, `type`, `repo` | the session, and the name of its repository |
+| `sessions` | its address, after those that its run was handed over by |
+| `closedAt` | a time in milliseconds; null for one closed before the registry kept it |
+| `minutes` | from its start, or the launch of the run, to its last `done` report, or to its closure without any; null when it was reopened, or when a time is missing |
+| `resumed` | how many resumes ran |
+| `reopened` | whether it was reopened: neither its time nor its estimate then says anything of the amount |
+| `cost` | as in the column, the sessions of a run added: null when it is not read yet. `whole` is false as soon as it is false, unknown or not read for one of them. `read` and `written` are there only when each of them has them |
+| `plan` | for a run: its plan |
+| `estimate` | for a run: `{ minutes, usd }` of the text that ran, whatever the trunk says since; null without any, the text itself when it cannot be read as an estimate. Absent when the plan cannot be read |
+| `total` | for a run: `{ runs, cost }`, all the runs of the plan that began, this one included; null when it is the only one |
 
 ## No secret in a text
 
