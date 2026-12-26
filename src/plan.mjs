@@ -1,6 +1,6 @@
 // The size-S plan file, as docs/plan-format.md describes it: what this version runs, and a refusal for everything else.
 import { relative, resolve } from 'node:path';
-import { git, isList, orRefuse, refuse, runGit, tryOr } from './config.mjs';
+import { git, isList, oneLine, orRefuse, refuse, runGit, tryOr } from './config.mjs';
 import { modelOf } from './policy.mjs';
 import { checkTrunk, isOpen, refOf, split } from './repo.mjs';
 
@@ -14,6 +14,8 @@ const PROFILE = {
 const ROLES = ['implement', 'test', 'edit']; // those whose work ends with a commit
 const SECTIONS = ['Definition of done', 'Task'];
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+export const BRIEFS = 'docs/briefs/';
+export const isBrief = (path = '') => path.startsWith(BRIEFS);
 
 const bad = (reason) => refuse('bad-plan', reason);
 
@@ -26,8 +28,8 @@ function pairs(text, pattern, where) {
   }
   return found;
 }
-// `- key: value`, which may go on over indented lines.
-const items = (text, where) => pairs(text.replace(/\n {2,}(?=\S)/g, ' '), /^- ([a-zA-Z0-9]+):(?: (.*))?$/, where);
+// `- key: value`, which may go on over indented lines. An estimate may hold what `.` leaves out, as U+2028: it is never refused.
+const items = (text, where) => pairs(text.replace(/\n {2,}(?=\S)/g, ' '), /^- ([a-zA-Z0-9]+):(?: (.*|(?<=^- estimate: )[^]*))?$/, where);
 
 function exactly(found, keys, where, optional = []) {
   const known = [...keys, ...optional];
@@ -40,7 +42,15 @@ function list(text, name) {
   return isList(value) ? value : bad(`task: ${name} must be a JSON list of non-empty strings`);
 }
 
-function parse(text) {
+// `40 min, 3 $` as { minutes, usd }; null when there is none; what cannot be read, as it is. It is shown, and decides nothing.
+function estimateOf(text = null) {
+  const [, minutes, usd] = /^(\d{1,9}) min, (\d{1,9}(?:\.\d{1,6})?) \$$/.exec(text) ?? [];
+  return minutes ? { minutes: Number(minutes), usd: Number(usd) } : text;
+}
+export const estimateText = (it) =>
+  (it === null ? 'none given' : typeof it === 'string' ? `cannot be read ("${oneLine(it)}")` : `${it.minutes} min, ${it.usd} $`);
+
+export function parse(text) {
   const found = /^---\n([^]*?)\n---\n([^]*)$/.exec(text.replaceAll('\r\n', '\n'));
   const [, top, body] = found ?? bad('the file must start with a header between two --- lines');
   const header = pairs(top, /^([a-zA-Z0-9]+):(?: (.*))?$/, 'header');
@@ -73,12 +83,12 @@ function parse(text) {
   const [fields] = task.split(/\n\s*\n/, 1);
   const prompt = task.slice(fields.length).trim();
   const given = items(fields, 'task');
-  exactly(given, ['role', 'scope', 'criterion'], 'task', ['tier', 'effort']);
-  const { role, scope, criterion, ...level } = given;
+  exactly(given, ['role', 'scope', 'criterion'], 'task', ['tier', 'effort', 'estimate']);
+  const { role, scope, criterion, estimate, ...level } = given;
   if (!ROLES.includes(role)) bad(`task: role must be one of ${ROLES.join(', ')}`);
   modelOf({ effort: level.effort }); // whether its tier has a model is asked at the go and at each start: the policy changes
   if (!prompt) bad('task: the prompt is missing, after an empty line');
-  const texts = { role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt };
+  const texts = { role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt, estimate: estimateOf(estimate) };
   return { id: header.id, requires, acceptance: header.acceptance === 'yes', dod, ...texts, ...level };
 }
 
@@ -130,9 +140,8 @@ export function locate(tx, word) {
   return found[0] ?? refuse('no-plan', `no trunk that can be read has ${word}, among those of ${all}${unknown}`);
 }
 
-// The files of a trunk that have a line of this pattern, each with what its header says: a block that quotes a header is not one.
-function headed(row, pattern) {
-  const ref = `refs/heads/${row.trunk}`;
+// The files of a trunk, or of a commit, that have a line of this pattern, each with what its header says, not a block that quotes one.
+function headed(row, pattern, ref = `refs/heads/${row.trunk}`) {
   const hits = runGit(row.path, ['grep', '--no-color', '-zliE', pattern, ref, '--'], [0, 1]).stdout.split('\0').filter(Boolean);
   return hits.map((hit) => {
     const header = /^---\r?\n([^]*?)\n---\r?\n/.exec(git(row.path, ['cat-file', 'blob', hit]))?.[1] ?? '';
@@ -141,12 +150,25 @@ function headed(row, pattern) {
   });
 }
 
+// The same for those that have this id, in capitals or not, whatever their status.
+export const withId = (row, name, ref) =>
+  headed(row, `^id: *${name}[[:space:]]*$`, ref).filter(({ id }) => id?.toLowerCase() === name.toLowerCase());
+
+// The command of a new go, as a text of jorch gives it. A brief is never announced: only its question shows what it says.
+export const askGo = (tx, { repo, path }) =>
+  `jorch gate ask go ${isBrief(path) ? refOf(tx, { repo, name: path }) : '<plan file> --announce'}`;
+
 // The plans of a trunk that are ready and have no go, as docs/spec/increments.md says. One that cannot be read gives none.
 export function readyPlans(tx, row) {
   const state = (id) => tx.get('SELECT state FROM plan WHERE repo = ? AND name = ?', row.path, id)?.state;
   const done = (ids) => ids.split(',').every((id) => !id.trim() || state(id.trim()) === 'done');
   const found = tryOr(() => (checkTrunk(row), headed(row, '^status: *ready[[:space:]]*$')), []);
-  return found.filter(({ id, status, requires = '' }) => id && status === 'ready' && (state(id) ?? 'no go') === 'no go' && done(requires));
+  // A brief whose last question, about this very text, was answered "Not now".
+  const last = `SELECT gate.state = 'decided' AND decision IS NULL AS off FROM gate JOIN plan ON plan.id = plan WHERE type = 'go'
+    AND plan.repo = ? AND name = ? AND gate.revision = ? ORDER BY gate.id DESC`;
+  const isOff = (id, file) => isBrief(file) && tx.get(last, row.path, id, revisionOf(row.path, row.trunk, file))?.off;
+  return found.filter(({ id, status, requires = '', file }) =>
+    id && status === 'ready' && (state(id) ?? 'no go') === 'no go' && done(requires) && !isOff(id, file));
 }
 
 // The plans of this id, in capitals or not, on the trunks known, or on the one that the word names: the row of the repository, with
@@ -154,10 +176,9 @@ export function readyPlans(tx, row) {
 export function plansNamed(tx, word) {
   const { repo: named, name, unknown } = split(tx, word);
   if (!ID.test(name)) refuse('no-plan', `${word} is not the id of a plan${unknown}`);
-  const id = `^id: *${name}[[:space:]]*$`;
   return (named ? [named] : tx.all('SELECT * FROM repo ORDER BY label')).flatMap((row) => {
     checkTrunk(row); // one that cannot be read may have it too
-    return headed(row, id).filter((it) => it.id?.toLowerCase() === name.toLowerCase()).map((it) => ({ ...row, ...it }));
+    return withId(row, name).map((it) => ({ ...row, ...it }));
   });
 }
 

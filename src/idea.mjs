@@ -24,15 +24,19 @@ function tipOf(place) {
   return commitOf(place.path, `refs/heads/${place.trunk}`);
 }
 
-// Lands, under the act `act`, what `make` gives for the tip of the trunk: made again when it has moved. Returns the commit.
-function onTrunk(registry, actor, act, place, make) {
+// Lands, under the act `act`, what `make` gives for the tip of the trunk: made again when it has moved. Returns the commit, null when
+// it gives nothing. Its `check` is made in the transaction that moves the trunk.
+export function onTrunk(registry, actor, act, place, make) {
   const { path: repo, trunk } = place;
   for (let round = 1; ; round++) {
     const expected = tipOf(place);
-    const { object, detail, ...change } = make(expected);
+    const made = make(expected);
+    if (!made) return null;
+    const { object, detail, check, ...change } = made;
     const commit = addFile({ repo, expected, ...change });
     try {
       registry.write(actor, act, (tx, event) => {
+        check?.(tx);
         Object.assign(event, { object, detail: { commit, ...detail } });
         land({ repo, trunk, commit, expected });
       }, { target: { repo } });

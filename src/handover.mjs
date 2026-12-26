@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr } from './config.mjs';
 import { described } from './decide.mjs';
-import { pendingArbitration } from './gates.mjs';
+import { pendingArbitration, planOf } from './gates.mjs';
 import { inFlight } from './git.mjs';
 import { MINE, asks, forget, holds, isAlive, seen, takeRights } from './hold.mjs';
 import { archiveClosed, endSession, leads, looked, newSession, observedState, startOrRelease } from './launch.mjs';
 import { wrote } from './lifecycle.mjs';
 import { prove } from './pending.mjs';
+import { askGo, isBrief } from './plan.mjs';
 import { LINE, TOOL, checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, refOf } from './repo.mjs';
 import { textIn } from './secrets.mjs';
@@ -274,7 +275,10 @@ function question(tx, gate) {
   const options = JSON.parse(gate.options).map(([label, , text]) => `  option: ${JSON.stringify(label)}: ${JSON.stringify(text)}`);
   const words = '  the human writes these words again in this window, before jorch instruct: it looks for them here';
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
-  const again = gate.type === 'go' && '  announce it again at once: jorch gate ask go, as before, with --announce';
+  const plan = gate.type === 'go' && gate.plan && planOf(tx, gate.plan);
+  const level = ['tier', 'effort'].map((key) => (gate[key] ? ` --${key} ${gate[key]}` : '')).join('');
+  const again = isBrief(plan?.path) ? `  ask it only once the human has written in this window, since a question on screen holds back \
+the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && '  announce it again at once: jorch gate ask go, as before, with --announce';
   return [described(tx, gate), ...options, ...(how || again ? [how || again] : [])].join('\n');
 }
 

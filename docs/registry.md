@@ -37,7 +37,7 @@ address of a session. A refused act usually leaves none.
 
 An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
 never the resume, the claim and the handover of the orchestrator;
-`integration` refuses `integrate`, `integrated`, `idea` and `idea-drop`; `push` refuses `push`, also the
+`integration` refuses `integrate`, `integrated`, `idea`, `idea-drop` and `brief`; `push` refuses `push`, also the
 one that T starts, and one on some plans refuses it when a merge of theirs would leave; `all` refuses all of these and `task-start`;
 `none` refuses none. Until a session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
 merge the trunk already holds is not refused: nothing is left to land. An instruction on one repository refuses the orchestrator what it
@@ -106,6 +106,7 @@ refused.
 | `note` | a note is attached to plans |
 | `idea` | an idea is added to the trunk, under `docs/ideas/`, by one commit that adds one file; jorch writes its `source` as `human` or `session`, and the `friction` of the model has no command yet |
 | `idea-drop` | the human sets one or several ideas aside, by one commit that writes `state: abandoned` in the head of each file; `detail.ideas` lists them |
+| `brief` | the orchestrator, or the human, adds a [brief](plan-format.md#briefs) to the trunk, or writes it over, by one commit that touches this file alone. The object is its file; the same text again leaves no event |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
 ### In a handover
@@ -187,7 +188,7 @@ later version that changes this leaves a closure as good as before: only the lis
 ## No secret in a text
 
 Every text that a command records is read first: each argument (a reason, a need, a title, words), each file that it takes (a
-request, an answer, a note, the note of a handover, a report, a question, an instruction, an idea), the verdict line of a review, and the whole entry
+request, an answer, a note, the note of a handover, a report, a question, an instruction, an idea, a brief), the verdict line of a review, and the whole entry
 of the human that `decide` keeps with their words. One that looks like a secret is refused with `secret`, which names
 the form and the line and never repeats the text: nothing of it is recorded. One that holds a NUL character is refused too, with
 `no-text`: only its beginning would be kept. The forms are few: the block of a private key; a
@@ -343,13 +344,13 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be resumed, or started again), `repository` (one where work is open is gone, has no trunk or is not approved, as long as it is so: `about` is its name), `push` (what only the human can settle for the trunk of a repository to leave: `about` is its name) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or that name; `closes`, of a notice only, says to whom it is addressed and what closes it |
 | `repos` | every repository: `{ name, path, trunk, lacks }`; `lacks` is a list of texts, what a launch would miss there |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
-| `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, tier, effort, next, waits, shares }`. `tier` and `effort` are what its last go asks, else its text, `null` for what neither does. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
+| `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, tier, effort, estimate, next, waits, shares }`. `tier` and `effort` are what its last go asks, else its text, `null` for what neither does. `estimate` is the one of its text: `{ minutes, usd }`, `null` without one, or its own text when it cannot be read. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |
 | `instructions` | the instructions in force: `{ id, words, scope, targets, blocks, ends }` |
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
 | `announced` | the gos announced and still open, which wait for nobody: `{ gate, plan, session }`, the number of the gate, the name of the plan, `null` for a need, and who announced it |
-| `ready` | the plans that are ready and have no go, of every repository, empty when there is none: `{ name, file }`, the name of the plan and its file on the trunk. Such a file has a header with an `id` and `status: ready`, its prerequisites are `done`, and its own plan is unknown here or `no go`. A repository whose trunk cannot be read adds none: `repos` says what it lacks |
+| `ready` | the plans that are ready and have no go, of every repository, empty when there is none: `{ name, file }`, the name of the plan and its file on the trunk. Such a file has a header with an `id` and `status: ready`, its prerequisites are `done`, and its own plan is unknown here or `no go`. A [brief](plan-format.md#briefs) leaves the list when the last question of its go, about this very text, was answered "Not now"; a new text is listed again. A repository whose trunk cannot be read adds none: `repos` says what it lacks |
 | `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason |
 
 The sessions are in the order of their addresses, the relieved ones last. A relieved session also has `relievedBy`, the session that
@@ -363,7 +364,7 @@ API key pays it, else `claude`, which means as Claude Code is set up: jorch cann
 `payer` never holds the path of the key file, but the commands and notices written for the human do, here and in the text, as
 does `jorch export`: look at them before you show them. `context` is the size of its context in tokens, read at that moment in what
 the harness records and kept nowhere: `null`, `unknown` in the text, before its first answer and from a compaction to the next one.
-Every session but the orchestrator also has `run` (`{ plan, state, attempts, ceiling, tier, effort }` of its live run, or `null`; the level is the one of its next start, as in `plans`), `interactive` (`yes`, `no`,
+Every session but the orchestrator also has `run` (`{ plan, state, attempts, ceiling, since, tier, effort, estimate }` of its live run, or `null`; the level is the one of its next start, and the estimate that of its text, as in `plans`; `since` is the time of its launch, that of its first session when it was handed over, `null` when the log does not say it), `interactive` (`yes`, `no`,
 `unknown`), `turn` (`over`, `running`, or `failed` while a `turn-failed` is open), `lastSign` (the time of its last sign of
 life: a hook or a command of its own, or the send-back of its report), `background`, `files` and `commits` (how many are in
 flight), and `closure`: the command that closes it, or why it cannot be.

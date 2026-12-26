@@ -123,7 +123,8 @@ const expected = {
     {
       ...{ id: 1, session: 'S1', type: 'go', plan: 1, revision: 'PLAN', state: 'decided', decision: 'go', executed: 0, note: null },
       question: `Give the go to plan hello (p.md, revision SHORT)?
-Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.`,
+Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.
+Estimate: none given.`,
       answer: 'Give the go (Recommended)',
       options: JSON.stringify([
         ['Give the go (Recommended)', 'go', 'It may be launched, then merged into the trunk once green, at this revision only.'],

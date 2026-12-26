@@ -65,12 +65,15 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
 
 - **Definition of done**: a list of `D1`, `D2`… in this order. The report gives one piece of evidence for each. A long item goes
   on over lines indented by two spaces.
-- **Task**: three fields, two more if they are needed, an empty line, then the prompt.
+- **Task**: three fields, three more if they are needed, an empty line, then the prompt.
   - `role`: the typed agent that does the work, `implement`, `test` or `edit`. Never a model.
   - `tier`, optional: `fast`, `standard` or `deep`, when the tier of the role does not suit. The policy of jorch, its file
     `setup/model-policy.toml`, gives a model to each: a tier without one is refused at the go with `plan-tier`, and a plan whose
     tier has lost its model since then waits.
   - `effort`, optional: `low`, `medium`, `high`, `xhigh` or `max`; else `plan-effort`.
+  - `estimate`, optional: what the task should take, as `40 min, 3 $`: whole minutes, then dollars, with or without decimals. It
+    is only shown, in the question of the `go` and in `jorch status`. Nothing decides on it, and one that cannot be read is shown
+    as such, never refused.
   - `scope`: JSON list of the files that the task may change, as glob patterns from the root of the repository. A file outside
     it is reported as an anomaly.
   - `criterion`: JSON list, a command and its arguments, run without a shell on a clean checkout of the commit. The task is done
@@ -80,6 +83,31 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
 The question of the `go` says at which level the work will be written. The human may want another one: `jorch gate ask go <plan
 file> --tier <tier> --effort <effort>` asks the same `go` again, and the text of the plan does not change. An option left out is what
 the plan says, never what a former `go` said. That level ends with that `go`. A run at work has it from its next resume.
+
+The line under the level gives the estimate: `Estimate: 40 min, 3 $.`, or `Estimate: none given.`
+
+## Briefs
+
+A brief is the plan of a small task that needs no framing: the same format, about fifteen lines, in `docs/briefs/<id>.md`.
+`jorch brief --file <file> [--repo <name>]`, typed by the orchestrator or by the human, adds it to the trunk by one commit, without
+a checkout, and prints the command that asks its `go`. Above 40 lines, header included, a warning says that a framing may serve
+better, and the brief lands all the same.
+
+It is refused, and nothing is written:
+
+- with the code of the refusal, when this page refuses its text; with `bad-plan` when it holds a control character other than a tab
+  or a line feed, or one that reverses a line;
+- with `secret` when it looks like it holds one, with `not-orchestrator` to a run, a talk or a framing;
+- with `plan-id-taken` when another file of the trunk has its id in its header, in capitals or not, whatever its status, or when
+  `docs/briefs/<id>.md` is there with another id;
+- with `plan-held` when a plan with this id or this file has a `go` or a live run, or is `done` or `abandoned`.
+
+Before its `go`, the same command writes the brief over: an answer to the question about the former text starts nothing. The same
+text again changes nothing, at any time, and says where the plan is.
+
+Only the human reads a brief before it runs, so the question of its `go` ends with the whole file, and it has its `go` by that
+question only: `--announce` and `jorch gate yes <id>` are refused with `brief-question`. After "Not now", it leaves the plans
+that `jorch status` lists as ready, until its text changes. Once it has its `go`, nothing sets it apart from any other plan.
 
 ## Revision
 

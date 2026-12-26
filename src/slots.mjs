@@ -4,7 +4,7 @@ import { join, matchesGlob } from 'node:path';
 import { HOLDS_LEASE, Refusal, refuse, settingsOf, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './instruction.mjs';
-import { levelOf, planAt, revisionOf } from './plan.mjs';
+import { askGo, levelOf, planAt, revisionOf } from './plan.mjs';
 import { modelOf } from './policy.mjs';
 import { notify } from './registry.mjs';
 import { checkReady, refOf } from './repo.mjs';
@@ -97,9 +97,10 @@ const lineOf = (tx, plan) => `plan ${refOf(tx, plan)} (${plan.repo}) `;
 // The text of `slot-free`, from [{ token, plan, line }] in the order of the queue.
 function news(tx, entries) {
   const can = entries.filter(({ token }) => !token.includes(':')).map(({ plan }) => `jorch launch ${refOf(tx, plan)}`);
-  const human = 'tell the human what waits for them; a changed plan needs a new go: jorch gate ask go <plan file> --announce';
+  const asks = new Set(entries.filter(({ token }) => token.includes(':')).map(({ plan }) => askGo(tx, plan)));
+  const human = `tell the human what waits for them; a changed plan needs a new go: ${[...asks].join(', or ')}`;
   const launch = can.length > 1 ? `${can.join(', then ')}, until no-slot` : can[0];
-  const next = [launch, can.length < entries.length && human].filter(Boolean).join('; ');
+  const next = [launch, asks.size && human].filter(Boolean).join('; ');
   return [['the queue, in order:', ...entries.map(({ line }) => line)].join('\n'), next];
 }
 

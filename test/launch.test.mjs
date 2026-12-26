@@ -1072,7 +1072,7 @@ deep = "wrong"
 
   policy('deep = "model-b"\n');
   const asked = JSON.parse(ok(await main('gate', 'ask', 'go', 'p.md')).stdout);
-  assert.match(asked.questions[0].question, /\nWrites the work: implement, tier deep \(model-b today\), usual effort\.$/);
+  assert.match(asked.questions[0].question, /\nWrites the work: implement, tier deep \(model-b today\), usual effort\.\nEstimate: none given\.$/);
   await O.answer(asked, GO);
   policy('');
   assert.deepEqual((await plan()).waits, { code: 'plan-tier', reason });

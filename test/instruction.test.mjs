@@ -81,7 +81,7 @@ function setUp(t) {
 // Every act, by the values of `blocks` that refuse it. An act added to ACTS without its line here is red.
 const CELLS = {
   'talk frame reopen launch resume claim handover': ['launch', 'all'],
-  'integrate integrated idea idea-drop': ['integration', 'all'],
+  'integrate integrated idea idea-drop brief': ['integration', 'all'],
   push: ['push', 'all'],
   'task-start': ['all'],
   [`start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit Stop

@@ -22,8 +22,9 @@ const as = (session, attempt = 1) => caller({ JORCH_SESSION: session, JORCH_ATTE
 const MAIN = as('S1');
 const RUN = as('S2');
 const refused = (code) => (error) => error.code === code;
-// The levels as a question writes them: that of the role, and one that is asked.
-const ROLE = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.`;
+// The levels as a question writes them: that of the role, with the line of the estimate under it, and one that is asked.
+const NONE = 'Estimate: none given.';
+const ROLE = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.\n${NONE}`;
 const tier = (name, effort = 'usual effort') => `tier ${name} (${MODELS[name] ?? 'no model'} today), ${effort}`;
 const plan = (prompt = 'Say hello.', id = 'hello') => `---
 id: ${id}
@@ -1524,7 +1525,7 @@ test('the question of a go says at which level the work will be written, what th
   const asked = (level) => ask(registry, MAIN, 'go', 'p.md', level);
   const says = (level, line) => {
     const question = asked(level);
-    assert.equal(under(question), `Writes the work: implement, ${line}.`);
+    assert.equal(under(question), `Writes the work: implement, ${line}.\n${NONE}`);
     return question;
   };
   // What the text asks, or does not.
@@ -1582,7 +1583,7 @@ test('a level that cannot be is refused at the go, whoever asks it, and nothing 
   commit({ 'p.md': plan() });
   answer(registry, MAIN, reply(go({ tier: 'deep' }), 0));
   fixture("UPDATE gate SET tier = 'huge'");
-  assert.equal(under(go({})), `Writes the work: implement, ${tier('standard')}, instead of ${tier('huge')}.`);
+  assert.equal(under(go({})), `Writes the work: implement, ${tier('standard')}, instead of ${tier('huge')}.\n${NONE}`);
   commit({ 'p.md': leveled('- effort: huge') });
   assert.throws(() => go({ effort: 'low' }), effort);
 });
@@ -1592,7 +1593,7 @@ test('the go of a run at work, given at another level, says that the run has it 
   launch();
   const asked = (level) => under(ask(registry, MAIN, 'go', 'p.md', level));
   assert.equal(asked({ tier: 'deep' }),
-    `Writes the work: implement, ${tier('deep')}, instead of ${tier('standard')}. S2 has it from its next resume.`);
+    `Writes the work: implement, ${tier('deep')}, instead of ${tier('standard')}. S2 has it from its next resume.\n${NONE}`);
   assert.equal(asked({}), ROLE);
 });
 
@@ -1625,11 +1626,11 @@ test('an effort set by a variable in the settings of the trunk or of the human i
     return under(JSON.parse(stdout));
   };
   const line = `Writes the work: implement, ${tier('standard', 'effort high')}.`;
-  const wins = (where, value) => `${line}\n${name}, in ${where}, wins over this effort: "${value}".`;
-  assert.equal(await asked('p.md'), line);
+  const wins = (where, value) => `${line}\n${name}, in ${where}, wins over this effort: "${value}".\n${NONE}`;
+  assert.equal(await asked('p.md'), `${line}\n${NONE}`);
   for (const text of ['{', 'null', settings(), settings('')]) {
     writeFileSync(mine, text);
-    assert.equal(await asked('p.md'), line, text);
+    assert.equal(await asked('p.md'), `${line}\n${NONE}`, text);
   }
   writeFileSync(mine, settings('low'));
   assert.equal(await asked('p.md'), wins('~/.claude/settings.json', 'low'));
@@ -1712,6 +1713,25 @@ jorch gate yes G1 --words "<their exact words>"`);
   assert.deepEqual([event.object, JSON.parse(event.detail)], ['G2', { words: 'Yes to both' }]);
   await assert.rejects(made.yes('G1', 'Yes to both'), says('gate-over',
     'G1 is already decided'));
+});
+
+test('the go of a plan gives its estimate under the level, asked or announced, and nothing is decided on it', async (t) => {
+  const made = written(t);
+  const { registry, announce, say, type, gate } = made;
+  const estimated = (text) => made.commit({ 'p.md': leveled(`- estimate: ${text}`.trimEnd()) });
+  const last = () => under(ask(registry, MAIN, 'go', 'p.md')).split('\n');
+  for (const [text, line] of [['40 min, 3 $', '40 min, 3 $.'], ['5 min, 0.50 $', '5 min, 0.5 $.'], ['soon', 'cannot be read ("soon").'],
+    ['', 'cannot be read ("").']]) {
+    estimated(text);
+    assert.deepEqual(last(), [ROLE.split('\n')[0], `Estimate: ${line}`]);
+  }
+  // Announced: the line is there, the words that must be said are those of today, and a yes gives the go.
+  const said = announce();
+  assert.ok(said.includes(`\nEstimate: cannot be read ("").\nSay it to the human as text, which holds "G5", "hello": ${ORDER}. Once they say yes:\n`), said);
+  say('G5 hello');
+  type('yes');
+  assert.match(await made.yes('G5', 'yes'), /^G5: go given to plan hello\.\nWrites .*\nEstimate: cannot be read \(""\)\.\nNext: run jorch launch hello$/);
+  assert.equal(gate(5).decision, 'go');
 });
 
 test('the commands of an announcement and of a yes, and their usage', async (t) => {

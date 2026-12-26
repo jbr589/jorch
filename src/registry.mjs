@@ -300,7 +300,7 @@ const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', '
 // docs/registry.md: any other name is a defect.
 const CLASSES = {
   launch: 'talk frame reopen launch resume claim handover',
-  integration: 'integrate integrated idea idea-drop',
+  integration: 'integrate integrated idea idea-drop brief',
   push: 'push',
   all: 'task-start',
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit

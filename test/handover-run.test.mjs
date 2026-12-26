@@ -695,3 +695,14 @@ test('the session that relieves a run writes at the level of the last go, before
   ok(await project.O.jorch('handover', '--note', project.text(NOTE)));
   assert.deepEqual(project.level('S5'), ['none none', `${MODELS.standard} none`, false]);
 });
+
+test('the time of a run handed over, twice, counts from the launch of its first session', async (t) => {
+  const project = await setUp(t);
+  const first = Date.now() - 90 * 60_000;
+  project.move("UPDATE event SET at = ? WHERE act = 'launch' AND object = 'S2'", first);
+  await project.relieve();
+  await project.relieve('S3', 'S4');
+  const { sessions } = JSON.parse(ok(await project.H('status', '--json')).stdout);
+  assert.equal(sessions.find(({ address }) => address === 'S4').run.since, first);
+  assert.match(ok(await project.H('status')).stdout, /; plan hello: running, .* attempts, launched 90 min ago; /);
+});

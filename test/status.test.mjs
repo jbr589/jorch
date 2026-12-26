@@ -11,7 +11,7 @@ import { ask } from '../src/gates.mjs';
 import { identity } from '../src/hold.mjs';
 import { acknowledge, evaluate, take } from '../src/pending.mjs';
 import { ack } from '../src/report.mjs';
-import { addWeb, begun, ok, planText, startProject } from './helpers/e2e.mjs';
+import { addWeb, begun, ok, planText, startProject, until } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const MIN = 60_000;
@@ -280,7 +280,7 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S2', run: { plan: 'p', attempts: 0 }, noWait: false, background: null },
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
-  assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
+  assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, estimate: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
 test('a yes given ahead shows as long as it is in force, and not once its end has come', async (t) => {
@@ -541,7 +541,7 @@ test('status: the slots, each plan with its command or why it waits and what it 
   writeFileSync(join(project.state, 'config.json'), '{"slots": 1}');
   const full = JSON.parse(await status('--json'));
   assert.deepEqual(full.slots, { used: 1, total: 1 });
-  assert.deepEqual(full.plans, [{ name: 'other', tier: null, effort: null, next: null,
+  assert.deepEqual(full.plans, [{ name: 'other', tier: null, effort: null, estimate: null, next: null,
     waits: { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (hello)' },
     shares: [{ session: 'S2', plan: 'hello', files: ['src/**', 'test/**'], more: 0 }] }]);
   writeFileSync(join(project.state, 'config.json'), 'null');
@@ -572,7 +572,7 @@ test('status: each session and plan with its repository, and a line for one with
   const status = async () => ok(await H('status')).stdout;
   const shown = await status();
   assert.match(shown, /^S1 MAIN \(repo\): [^]*^S2 HELLO \(web\): /m);
-  assert.match(shown, /; plan web:hello: running, 1 of 5 attempts; /);
+  assert.match(shown, /; plan web:hello: running, 1 of 5 attempts, launched 0 min ago; /);
   assert.ok(shown.endsWith('slots: 1 of 3, held by S2 (web:hello)\nplan repo:hello has its go and waits: jorch launch repo:hello\n'));
   assert.doesNotMatch(shown, /waits for you/);
 
@@ -625,8 +625,35 @@ test('status: the level asked for a plan, of its last go else of its text, while
   await go('--tier', 'deep');
   assert.partialDeepStrictEqual((await status()).plans, [{ tier: 'deep', effort: 'high' }]);
   ok(await project.O.jorch('launch', 'hello'));
+  const [{ at: since }] = (await project.rows('event')).filter(({ act }) => act === 'launch');
   assert.deepEqual((await status()).sessions[1].run,
-    { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, tier: 'deep', effort: 'high' });
+    { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, since, tier: 'deep', effort: 'high', estimate: null });
+});
+
+test('status: the estimate of a plan that waits, and of a run with the time since its launch', async (t) => {
+  const project = await startProject(t, { 'p.md': planText('hello', { level: ['estimate: 40 min, 3 $'] }),
+    'odd.md': planText('odd', { level: ['estimate: soon'] }) });
+  const status = async () => ok(await project.H('status')).stdout;
+  const json = async () => JSON.parse(ok(await project.H('status', '--json')).stdout);
+  await project.go();
+  await project.go('odd.md');
+  assert.deepEqual((await json()).plans.map(({ estimate }) => estimate), [{ minutes: 40, usd: 3 }, 'soon']);
+  assert.match(await status(), /^plan hello \(estimate: 40 min, 3 \$\) has its go and waits: jorch launch hello$/m);
+  assert.match(await status(), /^plan odd \(estimate: cannot be read \("soon"\)\) has its go and waits: jorch launch odd$/m);
+
+  // A wrong one lets the run start. The launch was 12 minutes ago, and a resume does not change that.
+  ok(await project.O.jorch('launch', 'odd'));
+  ok(await project.O.jorch('launch', 'hello'));
+  const before = Date.now() - 12 * 60_000;
+  seed(project.registry(), (tx) => void tx.run("UPDATE event SET at = ? WHERE act = 'launch' AND object = 'S3'", before));
+  await until('the turn of S3', async () => (await project.session('S3')).turn === 1);
+  await project.dies('S3');
+  ok(await project.O.jorch('resume', 'S3'));
+  assert.partialDeepStrictEqual((await json()).sessions[2].run, { plan: 'hello', since: before, estimate: { minutes: 40, usd: 3 } });
+  const text = await status();
+  assert.match(text, /; plan hello: running, 2 of 5 attempts, launched 12 min ago \(estimate: 40 min, 3 \$\); /);
+  assert.match(text, /; plan odd: running, 1 of 5 attempts, launched 0 min ago \(estimate: cannot be read \("soon"\)\); /);
+  assert.equal((await json()).sessions[0].run, undefined, 'the orchestrator has none');
 });
 
 test('a go announced has a line of its own, and nothing waits for the human nor the session', async (t) => {

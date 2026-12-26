@@ -13,9 +13,9 @@ import {
   RESUMED, archiveClosed, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
 } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
-import { levelOf, planAt, readyPlans } from './plan.mjs';
+import { estimateText, levelOf, planAt, readyPlans } from './plan.mjs';
 import { standing } from './push.mjs';
-import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
+import { LINE, TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { checkFolder, isOpen, labelOf, lacks, refOf } from './repo.mjs';
 import { currentReport, declared } from './report.mjs';
 import { openRequests, pendingFor } from './request.mjs';
@@ -459,9 +459,15 @@ const closureOf = (registry, address) => Promise.try(checkClosure, registry, add
 const orchestratorGone = (row, command) =>
   ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${command(row)}`, since: null, closes: null });
 
-// What is asked for the work of a plan, which its next start gives; null as well when its text cannot be read.
-const levelNow = (tx, plan) =>
-  tryOr(() => levelOf(tx, plan, planAt(plan.repo, plan.revision)), { tier: null, effort: null });
+// What is asked for the work of a plan, which its next start gives, and its estimate; null as well when its text cannot be read.
+const askedOf = (tx, plan) => tryOr(() => {
+  const text = planAt(plan.repo, plan.revision);
+  const { tier, effort } = levelOf(tx, plan, text);
+  return { tier, effort, estimate: text.estimate };
+}, { tier: null, effort: null, estimate: null });
+// When the run of a session was launched, by the log since it is only shown: the first of its sessions, when it was handed over.
+const launchedAt = (tx, address) =>
+  tx.get(`SELECT min(at) AS at FROM event WHERE act = 'launch' AND object IN (${LINE})`, address).at;
 
 // One session of the status. What it has for the human is added to `human`.
 async function facts(registry, row, human) {
@@ -490,8 +496,8 @@ async function facts(registry, row, human) {
   }
   if (type === 'orchestrator') return found;
   const { trunk, plan, worktree } = rowsOf(registry, address);
-  const { tier, effort } = levelNow(registry, plan);
-  const run = plan ? { plan: plan.ref, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling, tier, effort } : null;
+  const said = plan && { plan: plan.ref, state: plan.state, attempts: plan.attempts, ceiling: plan.ceiling };
+  const run = plan ? { ...said, since: launchedAt(registry, address), ...askedOf(registry, plan) } : null;
   const interactive = { human: 'yes', 'machine-only': 'no' }[wrote(registry, row)] ?? 'unknown';
   const { files, commits } = tryOr(() => inFlight(repo, worktree, trunk), {}); // git may not know
   const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? null);
@@ -501,6 +507,7 @@ async function facts(registry, row, human) {
 }
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
+const estimated = ({ estimate }) => (estimate === null ? '' : ` (estimate: ${estimateText(estimate)})`);
 // `several`: there is more than one repository, so the one of the session is given.
 function shown({ address, name, type, repo, state, observed, since, noWait, payer, run, ...it }, several, orders) {
   const held = it.relievedBy ? `${state} by ${it.relievedBy}` : state;
@@ -510,7 +517,8 @@ function shown({ address, name, type, repo, state, observed, since, noWait, paye
   const context = `  context: ${it.context ?? 'unknown'}`;
   const next = orders && it.next ? [`  next, for the orchestrator: ${it.next}`] : [];
   if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : []), ...next];
-  const plan = run ? `; plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts` : '';
+  const ago = run?.since ? `, launched ${Math.round((Date.now() - run.since) / 60_000)} min ago` : '';
+  const plan = run ? `; plan ${run.plan}: ${run.state}, ${run.attempts} of ${run.ceiling} attempts${ago}${estimated(run)}` : '';
   const [turn, tasks, files, commits] = [it.turn, it.background, it.files, it.commits].map((value) => value ?? 'unknown');
   const sign = it.turn === 'running' ? '' : when(it.lastSign);
   const flight = `  in flight: turn ${turn}${sign}, background ${tasks}, files ${files}, commits ${commits}`;
@@ -521,13 +529,12 @@ function shown({ address, name, type, repo, state, observed, since, noWait, paye
 function queuedPlan(registry, plan, seen) {
   const wait = waits(registry, plan, registry.dir, true, seen);
   const ref = refOf(registry, plan);
-  const { tier, effort } = levelNow(registry, plan);
-  return { name: ref, tier, effort, next: wait ? null : `jorch launch ${ref}`, waits: wait, shares: shares(registry, plan) };
+  return { name: ref, ...askedOf(registry, plan), next: wait ? null : `jorch launch ${ref}`, waits: wait, shares: shares(registry, plan) };
 }
-function planLine({ name, next, waits: wait, shares: shared }) {
+function planLine({ name, estimate, next, waits: wait, shares: shared }) {
   const files = shared.map(({ session, plan, files: list, more }) =>
     `; shares files with ${session} (${plan}): ${list.join(', ')}${more ? ` and ${more} more` : ''}`);
-  return `plan ${name} has its go and waits: ${next ?? wait.reason.replace(/\s*\n\s*/g, ' ')}${files.join('')}`;
+  return `plan ${name}${estimated({ estimate })} has its go and waits: ${next ?? wait.reason.replace(/\s*\n\s*/g, ' ')}${files.join('')}`;
 }
 
 const requestLine = ({ id, type, from, to, at, overdue }) =>

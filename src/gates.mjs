@@ -1,11 +1,11 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { loadAdapters, orRefuse, quoted, refuse, runGit } from './config.mjs';
+import { git, loadAdapters, orRefuse, quoted, refuse, runGit } from './config.mjs';
 import { addresses, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { commitOf, headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
-import { findPlan, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
+import { askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
@@ -344,6 +344,16 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
   return `\nWrites the work: ${text.role}, ${what}${changed}`;
 }
 
+// What it says under the level: the estimate, then for a brief the whole file, which nobody else has shown to the human.
+function textLines({ repo, path }, revision) {
+  const file = isBrief(path) ? `\n\n${git(repo, ['cat-file', 'blob', revision]).replace(/[\r\n]+$/, '')}` : '';
+  return `\nEstimate: ${estimateText(planAt(repo, revision).estimate)}.${file}`;
+}
+
+// A go in writing would count for a text that the human has not read.
+const checkRead = (tx, plan) => isBrief(plan?.path)
+  && refuse('brief-question', `a brief has its go by its question only, which shows the whole file: ${askGo(tx, plan)}`);
+
 // What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level if asked.
 function mustHold(tx, { id, plan, revision, target, subject, tier, effort }) {
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
@@ -380,6 +390,7 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const what = about(tx, actor, type, { file, need, own, proposal, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
   const plan = asked.plan && planOf(tx, asked.plan);
+  if (announce) checkRead(tx, plan);
   const repo = asked.repo ?? plan?.repo ?? tx.get('SELECT repo FROM session WHERE address = ?', actor.session).repo;
   const gate = { type, session: actor.session, ...asked, repo };
   const why = obstacle(tx, gate);
@@ -401,7 +412,8 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
   const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
   const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
-  const text = question({ ...gate, label: labelOf(tx, repo), level: wins ? `${line}\n${wins}` : line }, plan, trial);
+  const level = [line, wins && `\n${wins}`, type === 'go' && plan && textLines(plan, revision)].filter(Boolean).join('');
+  const text = question({ ...gate, label: labelOf(tx, repo), level }, plan, trial);
   const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, asks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
     question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort`;
@@ -433,6 +445,7 @@ const saidSince = (tx, repo, name, at, session, revision) => tx.get(`WITH own AS
 // The go of a plan that the human names by themselves, in a message of this time: a row at the level of its text, to be given.
 function byName(tx, actor, name, at, rival) {
   const { label, file, path: repo, trunk, id } = namedPlan(tx, name);
+  checkRead(tx, { repo, path: file });
   // The blob that the trunk had a second before, by the log that git keeps: a warning says that this log begins later.
   const before = `refs/heads/${trunk}@{${Math.floor(at / 1000) - 1}}:${file}`;
   const { stderr, stdout } = runGit(repo, ['rev-parse', '--verify', before], [0, 128]);
@@ -514,7 +527,7 @@ export function withdrawGo(tx, plan, why = `the human has withdrawn the go of pl
   tx.run("UPDATE gate SET state = 'lapsed' WHERE type = 'acceptance' AND state = 'asked' AND plan = ?", id);
   const answers = "SELECT 'G' || id FROM gate WHERE type = 'acceptance' AND plan = ?"; // a yes ends with the go
   tx.run(`UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object IN (${answers})`, id);
-  const wait = 'nothing starts before a new go (jorch gate ask go <plan file> --announce); only the human abandons its live run';
+  const wait = `nothing starts before a new go (${askGo(tx, plan)}); only the human abandons its live run`;
   const [run, object] = [liveRun(tx, id), `${name} in ${repo}`]; // two repositories may have a plan of this name
   // Landed or not: the call that was to say it may have been killed.
   const merged = "SELECT max(id), \"merge\" AS it FROM integration WHERE run = ? AND state IN ('prepared', 'integrated')";

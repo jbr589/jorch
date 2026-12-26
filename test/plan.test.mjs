@@ -57,6 +57,7 @@ test('a size-S plan is read from the trunk, with its blob as revision', (t) => {
       { id: 'D2', text: 'a test covers it' },
     ],
     role: 'implement',
+    estimate: null,
     scope: ['src/**', 'test/**'],
     criterion: ['node', '--test', 'test/hello.test.mjs'],
     prompt: 'Say hello.\n\n- role: this line belongs to the prompt\n\n### Notes\n\nNothing more.',
@@ -100,6 +101,27 @@ test('a plan may ask a tier, an effort or both beside its role; whether the tier
     assert.partialDeepStrictEqual(readPlan(repo, 'dev', `${index}.md`), { ...plain, ...level });
   }
   assert.deepEqual([plain.tier, plain.effort], [undefined, undefined]);
+});
+
+test('an estimate is read as minutes and dollars; one that cannot be read is given as it is, and is never a refusal', (t) => {
+  const read = [
+    ['40 min, 3 $', { minutes: 40, usd: 3 }], ['5 min, 0.25 $', { minutes: 5, usd: 0.25 }], ['0 min, 0 $', { minutes: 0, usd: 0 }],
+    ...['', 'soon', '40 min', '3 $, 40 min', '1.5 min, 3 $', '-1 min, 3 $', '40 min, 3,5 $', '40 min, 3. $', '40 min, 3 € ou 4 $', 'null',
+      '40 min, 3 $ or more', '40 min,\u20283 $', 'a\u2029b', `${'9'.repeat(400)} min, 3 $`].map((text) => [text, text]),
+  ];
+  const files = read.map(([text], index) => [`${index}.md`, PLAN.replace('- role', `- estimate: ${text}`.trimEnd() + '\n- role')]);
+  const twice = PLAN.replace('- role', '- estimate: 1 min, 1 $\n- estimate: 1 min, 1 $\n- role');
+  const { repo, commit } = makeRepo(t, { ...Object.fromEntries(files), 'p.md': PLAN, 'twice.md': twice });
+  const { path, revision, ...plain } = readPlan(repo, 'dev', 'p.md');
+  assert.equal(plain.estimate, null);
+  for (const [index, [text, estimate]] of read.entries()) {
+    const { path: _, revision: __, ...found } = readPlan(repo, 'dev', `${index}.md`);
+    assert.deepEqual(found, { ...plain, estimate }, text);
+  }
+  assert.throws(() => readPlan(repo, 'dev', 'twice.md'), refused('bad-plan'));
+  // Any other field is read as before.
+  commit({ 'p.md': PLAN.replace('- role', '- effort: low\u2028\n- role'), 'done.md': PLAN.replace('- D1: ', '- D1: a\u2028b ') });
+  for (const file of ['p.md', 'done.md']) assert.throws(() => readPlan(repo, 'dev', file), refused('bad-plan'), file);
 });
 
 test('Windows line ends change nothing', (t) => {
