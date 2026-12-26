@@ -366,28 +366,30 @@ const whole = (pattern) => `(?<![\\p{L}\\p{N}][-:]?)${pattern}(?![-:]?[\\p{L}\\p
 const exact = (words) => whole(flat(words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 export const hasWords = (text, words) => flat(words) !== '' && new RegExp(exact(words), 'iu').test(flat(text));
 
-// The text is cut at each number of a gate, those inside a plan or a need hidden. The first piece that holds the plan or the need
-// begins with the number of this gate, and holds all the rest.
-function announces(text, [number, ...texts]) {
+// The text is cut at each number of a gate, those inside a plan or a need hidden. The first piece that holds the plan or the need,
+// and with `each` the first that holds any of the texts, begins with the number of this gate, and holds all the rest.
+function announces(text, [number, ...texts], each) {
   const hidden = (it) => it.replace(/G(?=\d)/gi, '#');
   const shown = texts.reduce((all, it) => all.replace(new RegExp(exact(it), 'giu'), hidden), flat(text));
   const gate = whole('G\\d+');
   const pieces = shown.split(new RegExp(`(?=${gate})`, 'iu')).filter((it) => new RegExp(`^${gate}`, 'iu').test(it));
-  const first = pieces.find((it) => hasWords(it, hidden(texts[0])));
-  return Boolean(first) && new RegExp(`^${exact(number)}`, 'iu').test(first) && texts.every((it) => hasWords(first, hidden(it)));
+  return (each ? texts : texts.slice(0, 1)).every((head) => {
+    const first = pieces.find((it) => hasWords(it, hidden(head)));
+    return Boolean(first) && new RegExp(`^${exact(number)}`, 'iu').test(first) && texts.every((it) => hasWords(first, hidden(it)));
+  });
 }
 
 // The latest message typed by the human that holds `words`, as { text, at, shown }, or null; never what they chose in a dialog.
 // `at`: when it was typed, the earlier of its two times. `shown`: it came after a text of the session, itself since `since`, that
 // announces `asked`, a number of a gate and its texts: the human could have read what they say yes to.
-export function typedSince(transcripts, sentPrompts, words, asked = [], since = 0) {
+export function typedSince(transcripts, sentPrompts, words, asked = [], since = 0, each = false) {
   let [sent, first, latest] = [[...sentPrompts], asked.length ? Infinity : 0, null];
   for (const line of transcripts.flatMap((path) => tryOr(() => readFileSync(path, 'utf8').split('\n'), []))) {
     const row = tryOr(() => Object(JSON.parse(line)), {});
     const at = Math.min(row.sentAtMs ?? Infinity, Date.parse(row.timestamp));
     if (row.type === 'assistant' && !row.isSidechain && at >= since) {
       const said = tryOr(() => row.message.content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n'), '');
-      if (asked.length && announces(said, asked)) first = Math.min(first, at);
+      if (asked.length && announces(said, asked, each)) first = Math.min(first, at);
     }
     for (const text of tryOr(() => (row.toolUseResult ? [] : humanTexts(row, sent)), [])) {
       if (hasWords(text, words) && at >= (latest?.at ?? 0)) latest = { text, at };

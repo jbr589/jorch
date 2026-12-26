@@ -290,7 +290,7 @@ test('a yes given ahead shows as long as it is in force, and not once its end ha
   const until = (end) => made.fixture('UPDATE gate SET subject = ?', end);
   const line = async () => (await made.status()).match(/^yes given ahead .*$/m)?.[0];
   const ahead = async () => JSON.parse(await made.status('--json')).ahead;
-  const says = (end) => `yes given ahead G1: each orchestrator relieved since is closed without a question, until ${end}: `
+  const says = (end) => `yes given ahead G1: each finished talk, framing and former orchestrator may be closed without a question, until ${end}: `
     + 'jorch gate withdraw G1 takes it back';
   assert.equal(await line(), says('you take it back'));
   assert.deepEqual(await ahead(), { gate: 1, ends: null });
@@ -299,10 +299,10 @@ test('a yes given ahead shows as long as it is in force, and not once its end ha
   assert.equal(await line(), says(end.toISOString()));
   assert.deepEqual(await ahead(), { gate: 1, ends: end.getTime() });
 
-  // Relieved without its handover, it is not known to have been so after the yes, and the status still shows.
+  // Relieved without its handover, it has no note to read from: the yes does not cover it, and the status still shows.
   made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode)
     VALUES ('S4', 'MAIN', ?, 'orchestrator', 'relieved', 1, 'manual')`, made.repo);
-  assert.match(await made.status(), /^S4 MAIN: relieved\n[^]*next, for the orchestrator: say once.* does not count for S4/m);
+  assert.match(await made.status(), /^S4 MAIN: relieved\n[^]*next, for the orchestrator: announce its closure\. Why: S4 has left no note, so G1 does not cover it: /m);
   until(new Date().toISOString());
   assert.deepEqual([await line(), await ahead()], [undefined, null]);
 });
@@ -664,7 +664,7 @@ test('a go announced has a line of its own, and nothing waits for the human nor 
     VALUES ('S1', 'go', 'Tidy.', 'talk', 'q', '[]', 0, 1)`);
   made.set('dialog', JSON.stringify({ tool: 'AskUserQuestion', since: 5 }), 'S1');
   const json = JSON.parse(await made.status('--json'));
-  assert.deepEqual(json.announced, [{ gate: 1, plan: 'p', session: 'S1' }, { gate: 2, plan: null, session: 'S1' }]);
+  assert.deepEqual(json.announced, [{ gate: 1, plan: 'p', session: 'S1', closes: null }, { gate: 2, plan: null, session: 'S1', closes: null }]);
   assert.deepEqual(json.human.filter(({ kind }) => kind === 'gate'), []);
   assert.equal(json.sessions.find(({ address }) => address === 'S1').since, 5, 'the time of the dialog, not of an announcement');
   made.set('dialog', null, 'S1');

@@ -1,7 +1,7 @@
 // The gates seen from the command line. Only the hook of the question tool records an answer; a go in writing comes this way.
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
-import { ask, withdraw, yes } from '../gates.mjs';
+import { ask, keep as keepOpen, withdraw, yes } from '../gates.mjs';
 import { closable, ownYes } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { named } from './talk.mjs';
@@ -9,10 +9,12 @@ import { named } from './talk.mjs';
 export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
   | gate ask go --type <talk|framing> --name <NAME> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>]
       [--announce]
-  | gate yes <G<n>|plan id> --words <their exact words>
+  | gate yes <G<n> [--keep <addresses>]|plan id|address> --words <their exact words>
+  | gate yes closure --ahead [--until <date>] --words <their exact words>
+  | gate keep <G<n>|addresses> --words <their exact words>
   | gate ask acceptance --file <what to try>
   | gate ask secret <finding>... [--repo <name>]
-  | gate ask closure [--all [--keep <addresses>] | --session <addresses> | --ahead [--until <date>]]
+  | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
 const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep'];
@@ -22,14 +24,18 @@ export function valid([act, what, ...rest], values) {
   const given = Object.keys(values);
   const only = (...names) => given.every((name) => names.includes(name));
   if (act === 'list') return !what && only('about');
-  if (act === 'yes') return Boolean(what) && !rest.length && only('words') && Boolean(values.words?.trim());
   const either = /^G[1-9]\d*$/.test(what) ? ['plan', 'gate'] : [];
+  if (act === 'yes' || act === 'keep') {
+    const blank = Object.values(values).some((value) => value !== true && !value.trim());
+    const more = values.ahead && what === 'closure' ? ['ahead', 'until'] : either.length ? ['keep'] : [];
+    return Boolean(what && values.words) && !rest.length && !blank && only('words', ...(act === 'yes' ? more : []));
+  }
   if (act === 'withdraw') return Boolean(what) && !rest.length && given.length < 2 && only(...either);
   if (!what || act !== 'ask') return false;
   const { type, name, need, file, again, session, ahead, all, keep, until } = values;
   if (what === 'closure' && ahead) return !rest.length && only('ahead', 'until') && until?.trim() !== '';
-  if (what === 'closure' && all) return !rest.length && only('all', 'keep') && keep?.trim() !== '';
-  if (what === 'closure' && session !== undefined) return !rest.length && only('session') && Boolean(session.trim());
+  if (what === 'closure' && all) return !rest.length && only('all', 'keep', 'announce') && keep?.trim() !== '';
+  if (what === 'closure' && session !== undefined) return !rest.length && only('session', 'announce') && Boolean(session.trim());
   if (what === 'go' && (type ?? need) !== undefined) {
     const known = only('type', 'name', 'need', 'repo', 'tier', 'effort', 'announce') && ['talk', 'framing'].includes(type);
     return !rest.length && known && named([name]) && Boolean(need?.trim());
@@ -46,9 +52,10 @@ export async function run([act, what, ...rest], values) {
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival } = await loadAdapters();
-  if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), rival);
-  // The end of a yes given ahead: empty when it has none, undefined for any other question.
+  // The end of a yes given ahead: empty when it has none, undefined for any other gate.
   const end = ahead ? until?.trim() ?? '' : undefined;
+  if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep, closable });
+  if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
   const given = { ...asked, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
   // Whether a finding is a secret is an arbitration, which jorch words.

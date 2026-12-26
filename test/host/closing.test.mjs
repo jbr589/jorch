@@ -17,7 +17,6 @@ import { cleanEnv, shellQuote } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
 
 const CLI = new URL('../../src/cli.mjs', import.meta.url).pathname;
-const CLOSE = 'Close it (Recommended)';
 const PLAN = `---
 id: hello
 status: ready
@@ -189,24 +188,24 @@ async function onHost(t, files, body) {
       await pause(700);
       tmux('send-keys', '-t', window(address), 'Enter');
     },
-    // The question about S1 is on the screen of the new one, given to its tool as jorch wrote it, and nothing is decided.
-    async asked() {
-      await until(`the question about S1 on the screen of ${next}`, () =>
-        closures('S1').length > 0 && /❯\s*1\.\s*Close it/.test(screen(next)));
-      shot(next, 'the question about the former orchestrator');
-      const flat = screen(next).replace(/[│┃|]/g, ' ').replace(/\s+/g, ' ');
-      for (const one of ['Close S1, the former orchestrator?', CLOSE, 'Keep it open']) {
-        assert.ok(flat.includes(one), `the question does not show "${one}":\n${screen(next)}`);
-      }
+    // The new one has announced the closure of S1 and said its number: no question, and nothing is decided.
+    async announced() {
+      await until(`the announcement about S1 by ${next}`, () => closures('S1').length > 0);
+      await says(/G\d+/);
+      await rested(next);
+      shot(next, 'the announcement about the former orchestrator');
       const [gate, ...more] = closures('S1');
-      assert.deepEqual([more, gate.session, gate.state], [[], next, 'asked']);
-      // The harness shows the question before its conversation holds the call. Changed, the answer would decide nothing.
-      await until('the call of the question tool in the conversation', () => calls(next, 'AskUserQuestion').length > 0);
-      const [{ input }, ...others] = calls(next, 'AskUserQuestion');
-      assert.deepEqual(others, [], 'asked more than once');
-      assert.equal(input.questions.length, 1);
-      assert.equal(input.questions[0].question, gate.question);
-      assert.deepEqual(input.questions[0].options.map(({ label }) => label), JSON.parse(gate.options).map(([label]) => label));
+      assert.deepEqual([more, gate.session, gate.state, gate.asks], [[], next, 'asked', 0]);
+      assert.deepEqual(calls(next, 'AskUserQuestion'), [], 'asked in a question');
+      assert.equal(row('S1').state, 'relieved', 'closed before the yes');
+    },
+    // The human agrees in writing, and the new one closes S1 on these words.
+    async agrees() {
+      await write(next, 'yes');
+      await until(`${next} to close S1`, () => row('S1').state === 'closed');
+      const [gate, ...more] = closures('S1');
+      assert.deepEqual([more, gate.state, gate.decision, gate.source], [[], 'decided', 'close', 'free']);
+      assert.deepEqual(calls(next, 'AskUserQuestion'), [], 'asked all the same');
     },
   };
   try {
@@ -227,22 +226,20 @@ async function onHost(t, files, body) {
   }
 }
 
-test('nothing runs: the question about the former orchestrator shows without a word of the human', (t) =>
-  onHost(t, {}, async ({ registry, row, paths, relieve, tookOver, asked }) => {
+test('nothing runs: the closure of the former orchestrator is announced without a word of the human, whose yes closes it', (t) =>
+  onHost(t, {}, async ({ registry, paths, relieve, tookOver, announced, agrees }) => {
     const next = await relieve();
     await tookOver();
-    await asked();
+    await announced();
     // Nothing was typed in this window: its only prompt is the one that jorch sent.
     const prompts = registry.all('SELECT fingerprint FROM sent_prompt WHERE session = ?', next);
     const sent = prompts.map(({ fingerprint }) => fingerprint);
     assert.equal(adapters.whoWrote(paths(next), sent, []), 'machine-only');
-    assert.equal(row('S1').state, 'relieved', 'closed before the answer');
+    await agrees();
   }));
 
-test('a live run: one line says that the former one is open, and the question waits for the words of the human', (t) =>
-  onHost(t, { 'p.md': PLAN }, async ({
-    repo, git, registry, row, calls, closures, shot, ok, rested, H, relieve, tookOver, says, write, asked,
-  }) => {
+test('a live run: the closure is announced at once, and the yes of the human leaves the run as it was', (t) =>
+  onHost(t, { 'p.md': PLAN }, async ({ repo, git, registry, row, ok, rested, H, relieve, tookOver, announced, agrees }) => {
     // The go is not what is tested.
     seed(registry, (tx) => {
       const revision = git('rev-parse', 'dev:p.md');
@@ -260,17 +257,10 @@ test('a live run: one line says that the former one is open, and the question wa
     const before = run();
     assert.deepEqual([before.state, before.live, before.plan, before.alive], ['active', 1, 'running', true]);
 
-    const next = await relieve();
+    await relieve();
     await tookOver();
-    await rested(next);
-    shot(next, 'at rest, before any word of the human');
-    await says(/open/i);
-    assert.deepEqual([closures('S1'), calls(next, 'AskUserQuestion')], [[], []], 'asked before the words of the human');
-    assert.equal(row('S1').state, 'relieved');
-
-    await write(next, 'I am back.');
-    await asked();
-    assert.equal(row('S1').state, 'relieved', 'closed before the answer');
+    await announced();
+    await agrees();
     assert.deepEqual(run(), before, 'the run is touched');
   }));
 

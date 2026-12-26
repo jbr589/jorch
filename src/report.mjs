@@ -1,8 +1,9 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
+import { aheadFor } from './gates.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
-import { isBusy, wrote } from './lifecycle.mjs';
+import { wrote } from './lifecycle.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { refOf, split } from './repo.mjs';
@@ -55,8 +56,6 @@ export function report(registry, actor, file) {
   const { files, commits } = done && (!type || type === 'framing') ? inFlight(run.repo, worktree, run.trunk, false) : {};
   // A talk or a framing that is finished, which can then be closed. A run that was reopened is neither: its `type` is `run`.
   const finished = done && ['talk', 'framing'].includes(type);
-  // What cannot be read makes the orchestrator wait for the words of the human.
-  const busy = finished && tryOr(() => isBusy(registry, session), true);
 
   return registry.write(actor, 'report', (tx, event) => {
     // Of the session, whatever the attempt: an earlier one may have merged before a crash.
@@ -124,8 +123,9 @@ export function report(registry, actor, file) {
     tx.run("UPDATE session SET state = 'reported' WHERE address = ?", session);
     Object.assign(event, { object: session, detail: { version, verdict, precheck } });
     const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
-    const when = busy ? 'when the human next writes, since something runs' : 'now, since nothing runs';
-    const ask = `jorch gate ask closure --all, ${when}`;
+    const ahead = finished && aheadFor(tx, session);
+    const ask = ahead ? `jorch close ${session}, on G${ahead.id}, the yes given ahead`
+      : 'jorch gate ask closure --all --announce, then say it, whatever runs';
     const then = finished ? `. Once acknowledged: ${ask}` : '';
     const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>${then}\n\n${text}`;
     const own = finished ? ask : 'nothing: the session asks the human for its closure';

@@ -764,7 +764,7 @@ test('a framing is done once the plan that it landed is ready on the trunk, and 
   assert.match(ok(await made.report()), /^report 1 is filed: done, OK\./);
   assert.equal(made.of(), 'reported');
   const notice = made.notices().find(({ kind }) => kind === 'report');
-  assert.match(notice.text, /\nNext: jorch gate ask closure --all, /);
+  assert.match(notice.text, /\nNext: jorch gate ask closure --all --announce, /);
   assert.match(ok(await made.O('ack', 'S3')), /Only a send-back, or the human/);
   ok(await made.O('gate', 'ask', 'go', 'docs/new.md'));
   ok(await made.O('ack', 'S3', '--send-back', 'one more thing'));
@@ -792,7 +792,7 @@ test('a framing gives its plan even when blocked; a talk a verdict and its open 
   talk.work({ 'notes.md': 'x\n' }); // never landed, and kept
   assert.match(ok(await talk.report()), /done, OK\./);
   assert.match(ok(await talk.report({ 'Open points': 'the leaflet' })), /report 2 is filed: done, OK\./);
-  assert.match(talk.notices().at(-1).text, /\nopen points: the leaflet\nNext: jorch gate ask closure --all, /);
+  assert.match(talk.notices().at(-1).text, /\nopen points: the leaflet\nNext: jorch gate ask closure --all --announce, /);
 });
 
 test('words of the human after the report of a framing send it back to work at its next integration', async (t) => {

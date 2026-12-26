@@ -235,7 +235,7 @@ test('an announced go waits for nobody: no notice, no waiting, a line of its own
   assert.match(status, /^announced, still open: G1 hello$/m);
   assert.doesNotMatch(status, /waits for you|\bwaiting\b|G1 \(go\)/);
   const json = JSON.parse(ok(await H('status', '--json')).stdout);
-  assert.deepEqual([json.announced, json.human], [[{ gate: 1, plan: 'hello', session: 'S1' }], []]);
+  assert.deepEqual([json.announced, json.human], [[{ gate: 1, plan: 'hello', session: 'S1', closes: null }], []]);
   assert.deepEqual(await project.rows('notice'), []);
   ok(await H('gate', 'withdraw', 'hello'));
   assert.doesNotMatch(ok(await H('status')).stdout, /announced, still open/);

@@ -11,7 +11,7 @@ const CLOSE = 'Close them (Recommended)';
 const KEEP = 'Keep them open';
 const OWN_CLOSE = 'Close it (Recommended)';
 const OWN_KEEP = 'Keep it open';
-const COMMAND = /jorch gate ask closure --all, or the human runs jorch close/;
+const COMMAND = /jorch gate ask closure --all --announce, or the human runs jorch close/;
 
 // A project with talks that have reported `done`, their turn over: S2, S3, and as many as asked.
 async function talks(t, names = ['ONE', 'TWO'], files, listen = true) {
@@ -80,11 +80,11 @@ test('two finished sessions are closed on one yes, with no turn, no notice and n
   for (const address of ['S2', 'S3']) {
     const refusal = await close(address);
     refused(refusal, 'closure-needed', COMMAND);
-    assert.match(await closureLine(address), /^refused: closure-needed: .*jorch gate ask closure --all/);
+    assert.match(await closureLine(address), /^refused: closure-needed: .*jorch gate ask closure --all --announce/);
   }
   assert.deepEqual(await notices('closure-needed'), [], 'it has nothing to ask');
   const [report] = await notices('report');
-  assert.match(report.text, /\nNext: jorch gate ask closure --all, now, since nothing runs$/);
+  assert.match(report.text, /\nNext: jorch gate ask closure --all --announce, then say it, whatever runs$/);
   const before = [await turns('S2'), await turns('S3')];
 
   const asked = await ask('--all');
@@ -186,7 +186,7 @@ test('a refusal to close them, free words or no answer close nothing and change 
   await answer(asked, KEEP);
   assert.deepEqual(await state(), before);
   for (const address of ['S2', 'S3']) {
-    refused(await close(address), 'closure-needed', new RegExp(`keeps ${address} open.*--session ${address}$`, 'm'));
+    refused(await close(address), 'closure-needed', new RegExp(`keeps ${address} open.*--session ${address} --announce$`, 'm'));
     assert.match(await closureLine(address), new RegExp(`the human keeps ${address} open.*--session ${address}`));
   }
   assert.deepEqual(await notices('closure-needed'), []);
@@ -240,7 +240,7 @@ test('a session kept by --keep is not proposed again before a new report, whatev
     assert.equal(asked.question, 'Close this finished session?\nS2 ONE, talk\nS3 stays open.');
     await answer(asked, option);
     if (option === CLOSE) ok(await close('S2'));
-    refused(await close('S3'), 'closure-needed', /keeps S3 open.*--session S3$/m);
+    refused(await close('S3'), 'closure-needed', /keeps S3 open.*--session S3 --announce$/m);
     assert.match(await closureLine('S3'), /the human keeps S3 open \(G1\)/);
     refused(await O.jorch('gate', 'ask', 'closure', '--all'), 'nothing-to-close', /S3 is left out: the human keeps it open/);
     await finished('S3', { Frictions: 'one' });
@@ -358,7 +358,7 @@ test('what keeps a finished session from the question is named, and a session as
   assert.equal((await H('gate', 'ask', 'closure', '--all', '--session', 'S3')).code, 2);
 });
 
-test('a framing that is at work holds the question back, and several repositories are named', async (t) => {
+test('a framing that is at work holds no announcement back, and several repositories are named', async (t) => {
   const documents = JSON.stringify({ ...PROJECT, documents: ['docs/**'] });
   const project = await talks(t, ['ONE'], { 'jorch.json': documents, 'p.md': planText() });
   const { H, ask, report, finished, answer, close, notices, says, harness } = project;
@@ -368,7 +368,7 @@ test('a framing that is at work holds the question back, and several repositorie
   ok(await H('talk', 'WEB', '--repo', 'web'));
   await until('the talk', async () => (await project.session('S4')).turn === 1);
   await finished('S4');
-  assert.match((await notices('report')).at(-1).text, /Next: jorch gate ask closure --all, when the human next writes/);
+  assert.match((await notices('report')).at(-1).text, /Next: jorch gate ask closure --all --announce, then say it, whatever runs/);
   assert.equal((await ask('--all')).question,
     'Close these finished sessions?\nS2 ONE, talk, in repo\nS4 WEB, talk, in web');
 });
@@ -408,7 +408,7 @@ test('an anomaly is read and acknowledged before its session is asked about', as
   ok(await project.report('S2', { Plan: 'docs/bye.md', Review: '1 minor', 'Open points': 'a minor finding' }));
   await harness('S2').endTurn();
   const notice = (await project.notices('report'))[0];
-  assert.match(notice.text, /jorch ack S2 --send-back <reason or answer>\. Once acknowledged: jorch gate ask closure --all, now/);
+  assert.match(notice.text, /jorch ack S2 --send-back <reason or answer>\. Once acknowledged: jorch gate ask closure --all --announce, then say it/);
   refused(await O.jorch('gate', 'ask', 'closure', '--all'), 'nothing-to-close', /read the anomalies of S2, then jorch ack S2/);
   ok(await O.jorch('ack', 'S2'));
   assert.match((await ask('--all')).question, /S2 IDEA, framing$/);
@@ -449,7 +449,7 @@ test('free words to a later question that names a session hold its former yes ba
   await answer(later, 'no, keep S2 for now');
   const refusal = await close('S2');
   heldBy(refusal, 1, 2);
-  assert.match(refusal.stderr, /ask again: jorch gate ask closure --session S2, or the human runs jorch close S2$/m);
+  assert.match(refusal.stderr, /ask again: jorch gate ask closure --session S2 --announce, or the human runs jorch close S2$/m);
   assert.match(await closureLine('S2'), /^refused: closure-needed: the yes of G1 is held back/);
   assert.deepEqual(await notices('closure-needed'), [], 'it has nothing to ask');
   ok(await close('S3'));

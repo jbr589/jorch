@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **Close on a written yes.** The orchestrator now announces the closure of finished sessions as text, whatever runs, and your `yes` in
+  its window closes them, as for a go: no question on screen. "Yes, but not S3" keeps one, "close S98" closes one that you name, and
+  "leave S3 open" keeps it. New: `jorch gate ask closure --all|--session ... --announce`, `jorch gate yes` for a closure, and
+  `jorch gate keep`. In `jorch status --json`, each item of `announced` has the new key `closes`.
+- **The yes given ahead covers every finished session**: talks, framings and former orchestrators, those finished before it too, but
+  not a run, nor one that you have said to keep. Say it in your own words. If `jorch status` shows a yes given ahead that an earlier
+  version of the sources recorded, take it back with `jorch gate withdraw` before the update: it would now cover more.
 - **A small task without a framing.** Say it to the orchestrator in a sentence: it writes a brief, `jorch brief` adds it to the trunk
   in `docs/briefs/`, and you read it whole in the question of its go, which is the only way to give it. See [the
   guide](docs/getting-started.md#a-small-task).
@@ -39,12 +46,12 @@
   `ready, no go: <name> (<file>)`. `jorch takeover` has these lines too, and `--json` the new key `ready`.
 - **An untested Claude Code is said.** `jorch start` warns when the version installed is newer than the last one tested, then goes on.
 - **Finished talks and framings close without a new turn.** A `done` report now means that the session can be closed: it asks
-  nothing. The orchestrator asks you one question about all of them, and your yes closes each one without waking it. `jorch close
+  nothing. The orchestrator announces them all at once, and your yes closes each one without waking it. `jorch close
   <address>` in a terminal does it too. New: `jorch gate ask closure --all [--keep <addresses>]`, and `--session` takes a list.
 - **A go in writing.** The orchestrator announces the ready plans as text, and your `yes` in its window is the go: it
   launches in the same turn, and says what starts. `I give you the go for` and the name of a plan works too, without an
-  announcement. The question still shows when your words are not enough. Every other question is unchanged. New: `jorch
-  gate ask go ... --announce` and `jorch gate yes`.
+  announcement. The question still shows when your words are not enough. New: `jorch gate ask go ... --announce` and `jorch
+  gate yes`.
 - **Each number with its text.** A yes to an announced go counts only when the message gave its number first, then its plan or
   need, with the name and the level asked, before the number of another gate, and named that plan or need under no other number before.
 - **Several repositories, one window.** `jorch repo add` gives a repository a name, once; `jorch repo move` follows it when its
@@ -54,10 +61,10 @@
   and you change them there. `jorch talk` and `jorch frame` take `--tier` and `--effort` too.
 - **Try before the merge.** A plan may say `acceptance: yes`. Its run says what to try and asks you, and merges only after your
   yes to that very commit. After a no, it corrects and asks again. It keeps its slot meanwhile.
-- **Closing the former orchestrator.** The new one always proposes it: at once when nothing runs, else at your next message.
+- **Closing the former orchestrator.** The new one always proposes it, at once, whatever runs.
   `jorch takeover` and `jorch status` say what to do of each one still open.
-- **A yes given ahead.** Tell the orchestrator to close the former ones by itself, until an hour or until you take it back. Each
-  closure is said. You are still asked about one in which you wrote after its note. `jorch status` shows the yes, and
+- **A yes given ahead.** Tell the orchestrator to close finished sessions by itself, until an hour or until you take it back.
+  Each closure is said. It does not close a former orchestrator in which you wrote after its note. `jorch status` shows the yes, and
   `jorch gate withdraw G<n>` takes it back.
 - **Ideas.** `jorch idea --list` lists the open ones, `--show` prints one, and you set several aside with `--drop`. With several
   repositories, `--repo` says which one.
@@ -98,7 +105,7 @@
 - **Fixed: a closure cut in the middle that no longer ended.** Once a tracked `.gitignore` was gone, what it ignored passed for files not
   committed, and a reopened session had files missing. The next closure or reopening now ends the removal.
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 8,846 lines, comments included, for a mark of 8,038 that only warns.
+- The core, `src/`, has 8,998 lines, comments included, for a mark of 8,038 that only warns.
 
 When you upgrade:
 

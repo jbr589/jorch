@@ -6,11 +6,11 @@ import {
 } from './config.mjs';
 import { costLine } from './cost.mjs';
 import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
-import { aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
+import { aheadFor, aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { settle } from './handover.mjs';
 import { heavyLine, heavyState } from './heavy.mjs';
-import { asks, holds, identity, isAlive, seen, takeRights, turnRuns } from './hold.mjs';
+import { asks, holds, identity, isAlive, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
 import {
   RESUMED, archiveClosed, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
@@ -128,8 +128,9 @@ function heldBack(tx, address, ready) {
 // Throws what forbids the closure. Else: `closed`, only the removal is left; `gate`, the agreement of the human when there is one;
 // `early`, they close a run whose plan is not done: like an abandon, it keeps the worktree and withdraws the go. `keep`, for a
 // session without a live run, which only the yes of the human closes: work that is not landed stays in its worktree. That yes may
-// be about several sessions, or, for one that can be closed, their command itself: `human` says that the call is theirs.
-function checkClosure(tx, address, human = false) {
+// be about several sessions, or, for one that can be closed, given ahead, or their command itself: `human` says that the call is
+// theirs. `began`: when the closing did, for the end of a yes ahead.
+function checkClosure(tx, address, human = false, began = Date.now()) {
   const { session, trunk, plan, worktree } = rowsOf(tx, address);
   if (session.state === 'closed') return { closed: true };
   const decided = pendingArbitration(tx, address);
@@ -143,7 +144,8 @@ function checkClosure(tx, address, human = false) {
   const yes = ready && (human || said && said.session !== address && yesOf(said, address, report));
   // `listed`: no mark of its gate is this session's alone. Their command also has their own yes that only words hold back.
   const theirs = human ? ownAgainst(tx, address, closureChosen(tx, address)) : undefined;
-  const gate = ownYes(tx, address) ?? (yes ? { listed: true } : theirs);
+  const ahead = ready && !yes ? aheadFor(tx, address, began)?.id : undefined;
+  const gate = ownYes(tx, address) ?? (yes || ahead ? { listed: true, ahead } : theirs);
   const early = plan && gate && plan.state !== 'done';
   if (early) checkNewerGo(tx, plan, gate);
   const done = !plan || early || (plan.state === 'done' && (gate || report.verdict === 'done'));
@@ -176,14 +178,14 @@ function checkClosure(tx, address, human = false) {
 
 // The way to close a session that can be closed, or whose yes is held back: nothing is asked of it.
 function asking(tx, address, held, ready) {
+  const again = `jorch gate ask closure --session ${address} --announce`;
   if (held) {
     const why = `the yes of G${held.yes.id} is held back: the human has answered G${held.words.id} in words since`;
-    const again = ready ? `ask again: jorch gate ask closure --session ${address}, or ` : '';
-    return `${why}. To close: ${again}the human runs jorch close ${address}`;
+    return `${why}. To close: ${ready ? `ask again: ${again}, or ` : ''}the human runs jorch close ${address}`;
   }
   const kept = keptOpen(tx, address);
-  if (kept) return `the human keeps ${address} open (G${kept.id}): on their words, jorch gate ask closure --session ${address}`;
-  return `${address} waits for the yes of the human: jorch gate ask closure --all, or the human runs jorch close ${address}`;
+  if (kept) return `the human keeps ${address} open (G${kept.id}): on their words, ${again}`;
+  return `${address} waits for the yes of the human: jorch gate ask closure --all --announce, or the human runs jorch close ${address}`;
 }
 
 // The last transaction of a closure and of an abandon.
@@ -223,22 +225,18 @@ const answerOn = (tx, address) => tx.get(`SELECT * FROM gate WHERE type = 'closu
 
 // The former orchestrator is closed by the human, or by the holder on their yes, whoever asked it: it has no right left, so
 // neither its turn nor what it runs counts. Returns `closed`, or `gate`, the yes to carry out, or `ahead`, the one given for each
-// orchestrator relieved after it, when no answer is about this very one. `began`: when the closing did, for the end of that yes.
+// finished session, when no answer is about this very one. `began`: when the closing did, for the end of that yes.
 function checkFormer(tx, actor, address, began) {
   const session = tx.get('SELECT * FROM session WHERE address = ?', address);
   if (session.state === 'closed') return { closed: true };
   if (!actor.session) return {}; // the command of the human is the yes
   const gate = answerOn(tx, address);
-  // Nor while they are asked about this one, or once they have answered with words of their own.
-  const asked = tx.get(`SELECT 1 FROM gate WHERE type = 'closure' AND target = ? AND (state = 'asked' OR note IS NOT NULL)`, address);
-  const ahead = gate || asked ? undefined : aheadOf(tx, began);
-  const again = `jorch gate ask closure --session ${address}, or the human runs jorch close ${address}`;
   const yes = gate?.state === 'decided' && gate.decision === 'close';
+  const ahead = yes ? undefined : aheadFor(tx, address, began);
+  const again = `jorch gate ask closure --session ${address} --announce, or the human runs jorch close ${address}`;
   if (!yes && !ahead) refuse('closure-needed', `the human has not agreed to close ${address}: ${again}`);
-  const relief = tx.get("SELECT at, ended_at FROM handover WHERE outgoing = ? AND state = 'transferred'", address);
-  if (ahead && !(ahead.decided_at < relief?.ended_at)) {
-    refuse('closure-needed', `G${ahead.id}, the yes given ahead, does not count for ${address}, relieved before it: ${again}`);
-  }
+  const relief = tx.get("SELECT at FROM handover WHERE outgoing = ? AND state = 'transferred'", address);
+  if (ahead && !relief) refuse('closure-needed', `${address} has left no note, so G${ahead.id} does not cover it: ${again}`);
   // For that one, since the note: what the human wrote after it is in none, and its reader does not know it.
   const [since, at] = ahead ? ['its note', relief.at] : ['the yes', gate.decided_at];
   const who = wrote(tx, session, at);
@@ -259,45 +257,33 @@ async function closeFormer(registry, actor, { address, attempt }) {
   return [`${address} is closed: its conversation is kept`, ...await costLine(registry, address)].join('\n'); // it owns no worktree
 }
 
-// What the holder has to do of a former orchestrator. `now`, given at the end of a transfer only: whether a question may show at
-// once. Read at any other time, this leaves the question for the words of the human.
-function orderFor(tx, address, now) {
-  const open = tx.get("SELECT id FROM gate WHERE type = 'closure' AND target = ? AND state = 'asked'", address);
-  if (open) return `G${open.id} asks the human about it already: ask nothing more`;
+// What the holder has to do of a former orchestrator. The yes given ahead comes before a gate still open.
+function orderFor(tx, address) {
+  const open = tx.get("SELECT * FROM gate WHERE type = 'closure' AND target = ? AND state = 'asked'", address);
+  const does = open?.asks ? 'asks the human about it' : 'announces its closure';
+  const there = open && `G${open.id} ${does} already: ask nothing more`;
   try {
     const { closed, gate, ahead } = checkFormer(tx, { session: 'S0' }, address, Date.now());
     if (closed) return 'it is closed, nothing to do';
+    if (!ahead && there) return there;
     const yes = ahead ? `G${ahead.id}, the yes given ahead` : `G${gate.id}, the yes of the human`;
-    return `close it${now === undefined ? '' : ' now'}, on ${yes}: jorch close ${address}. Then say so in one line`;
+    return `close it, on ${yes}: jorch close ${address}. Then say so in one line`;
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     const last = answerOn(tx, address);
+    if (there && !(last?.id > open.id)) return there;
     if (last?.state === 'decided' && !last.decision) return `the human chose to keep it open (G${last.id}): ask nothing more`;
-    const later = 'say once, in one line, that it is still open, and ask when the human next writes in your window';
-    return `${now ? 'ask the human now' : later}. Why: ${error.message}`;
+    return `announce its closure. Why: ${error.message}`;
   }
 }
 
-// Whether a question on the screen of the orchestrator would hold back a report or a launch. A talk reports nothing to carry out,
-// and `apart`, the session that is reporting, has no work left.
-export function isBusy(tx, apart = null) {
-  const framings = tx.all("SELECT * FROM session WHERE type = 'framing' AND state <> 'closed' AND address IS NOT ?", apart).map(seen);
-  const works = (row) => turnRuns(row, Date.now()) || (row.alive && JSON.parse(row.background ?? '[]').length > 0);
-  const needs = tx.all(`SELECT repo.* FROM gate JOIN repo ON path = gate.repo
-    WHERE type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0`);
-  const read = new Map();
-  const due = (plan) => [undefined, 'instructed'].includes(waits(tx, plan, tx.dir, true, read)?.code);
-  return liveRuns(tx).length > 0 || framings.some(works) || needs.some((row) => !lacks(row, false).length) || queued(tx).some(due);
-}
-
 // For the session that has taken the role over, the end of what it reads: one line for each former holder still open. Those to close
-// come first: a question holds the turn, and the yes ahead may end before its answer.
+// come first: the yes ahead may end.
 export function formers(tx, { incoming }) {
   if (holderOf(tx) !== incoming) return [];
-  const now = !isBusy(tx);
-  const closes = (line) => line.includes(': close it now, ');
+  const closes = (line) => line.includes(': close it, ');
   return tx.all("SELECT address FROM session WHERE type = 'orchestrator' AND state = 'relieved' ORDER BY rowid")
-    .map(({ address }) => `former orchestrator ${address}: ${orderFor(tx, address, now)}`)
+    .map(({ address }) => `former orchestrator ${address}: ${orderFor(tx, address)}`)
     .sort((one, other) => closes(other) - closes(one));
 }
 
@@ -309,12 +295,14 @@ export async function close([address]) {
   const former = session.type === 'orchestrator' && ['relieved', 'closed'].includes(session.state);
   if (former) return closeFormer(registry, actor, session);
   rowsOf(registry, address); // the orchestrator that holds the job, or is to take it, has nothing to close
+  const began = Date.now();
   try {
-    checkClosure(registry, address, !actor.session);
+    checkClosure(registry, address, !actor.session, began);
     await stop(registry, session);
     registry.write(actor, 'close', (tx, event) => {
-      const { closed, gate, early, keep } = checkClosure(tx, (event.object = address), !actor.session);
+      const { closed, gate, early, keep } = checkClosure(tx, (event.object = address), !actor.session, began);
       if (closed) return;
+      if (gate?.ahead) event.detail = { ahead: gate.ahead };
       if (early) withdrawGo(tx, rowsOf(tx, address).plan, `the human has closed ${address} before its plan was done`);
       else if (!keep) tx.run("UPDATE worktree SET state = 'removing' WHERE session = ?", address);
       end(tx, address, session.attempt, gate);
@@ -559,7 +547,8 @@ function instructionLine(tx, { id, blocks, scope, targets, ends, words }) {
   return `instruction I${id} (blocks ${blocks}, scope ${scope}${name ? ` ${name}` : ''}${end}): ${JSON.stringify(words)}`;
 }
 
-const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each orchestrator relieved since is closed without a question, \
+const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each finished talk, framing and former orchestrator may be \
+closed without a question, \
 until ${ends ? new Date(ends).toISOString() : 'you take it back'}: jorch gate withdraw G${gate} takes it back`;
 
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.
@@ -612,7 +601,8 @@ export async function status(words, { json, orders = true } = {}) {
   const ahead = yes ? { gate: yes.id, ends: yes.subject ? Date.parse(yes.subject) : null } : null;
   // Proposed, and left to the human: it waits for nobody, so it has a line of its own.
   const announced = registry.all("SELECT * FROM gate WHERE state = 'asked' AND asks = 0 ORDER BY id")
-    .map(({ id, plan, session }) => ({ gate: id, plan: plan ? planOf(registry, plan).ref : null, session }));
+    .map(({ id, type, plan, session, target }) => ({ gate: id, plan: plan ? planOf(registry, plan).ref : null, session,
+      closes: type === 'closure' ? target.split(' ').filter((it) => rows.some((row) => row.address === it)) : null }));
   const ready = registry.all('SELECT * FROM repo ORDER BY label').flatMap((row) =>
     readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
   if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
@@ -624,7 +614,8 @@ export async function status(words, { json, orders = true } = {}) {
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
     ...instructions.map((one) => instructionLine(registry, one)),
     ...requests.map(requestLine), ...count, ...plans.map(planLine), ...(heavy?.works.length ? [heavyLine(heavy)] : []),
-    ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`),
+    ...announced.map(({ gate, plan, closes }) =>
+      `announced, still open: G${gate} ${plan ?? (closes ? `(to close ${closes.join(', ')})` : '(a need)')}`),
     ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...pushes.lines, ...problems,
   ].join('\n') || 'no session is open';
 }

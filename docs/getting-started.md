@@ -313,8 +313,8 @@ asks it at once, in the dialog where Claude Code asks its own:
 - `Type something else`, which Claude Code adds to every question, decides nothing: the question stays open.
 
 Answer this question in its dialog, in the terminal or by Remote Control: words typed beside it decide nothing. The same holds for every
-other question of jorch, such as the trial of a result or the closure of a session: only a go can be written. An answer that a hook gives in
-your place is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves
+other question of jorch, such as the trial of a result. Only a go and [a closure](#close-finished-talks-and-framings) can be written. An
+answer that a hook gives in your place is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves
 it is yours.
 
 The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
@@ -425,28 +425,35 @@ It has its own working copy, and lives beside the runs. Talk with it in its wind
 answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a **gate**. A decision that you write in your own
 words is recorded with those words. `jorch gate list` shows them all.
 
-When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then asks you, in its own window,
-[which finished sessions to close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
+When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then tells you, in its own window,
+[which finished sessions it can close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
 `jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
 captures. What it wrote and did not merge, if anything, is kept in its working copy. If a decision changes the project, start a framing.
 
 ## Close finished talks and framings
 
-A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing. The orchestrator asks
-you one question about all of them, as soon as nothing runs, else at your next message:
+A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing. The orchestrator says
+all of them in one message, whatever runs, with what each one did and left open:
 
 ```
-Close these finished sessions?
-S3 MAIN-IDEAS, talk
-S4 GROUPS, framing
+G5: S3 MAIN-IDEAS is done, S4 GROUPS has framed its plan. "Yes" closes both.
 ```
 
-- **Close them**: each one closes, without a word from it. What it did not merge is kept in its working copy.
-- **Keep them open**: nothing is closed, and you are not asked about them again before a new report. To keep only one, say so: you are
-  asked again about the others.
+Type `yes` in its window: each one closes, without a word from it, and no question shows. What it did not merge is kept in its
+working copy. You can also write:
+
+- `yes, but not S4`: S4 stays open;
+- `no`, or `leave S4 open`: nothing closes, or S4 does not, and you are not asked about it again before a new report;
+- `close S3`: that one closes, announced or not.
+
+When your words are not enough, the orchestrator asks a question instead: **Close them** or **Keep them open**.
 
 Your yes does not close a session in which you have written since its report. Write there if you want it to go on: it answers, and
 reports again when you are done. You can also close one yourself, from a terminal, with `jorch close S3`.
+
+To have them closed without being asked, say so, with an end if you want one: `close the finished ones yourself until 8 tomorrow`.
+This is [the yes given ahead](#a-night-of-handovers). A talk then closes soon after its last report, while you may still be reading
+it: its conversation is kept, and `jorch reopen <address>` brings it back.
 
 ## A first framing
 
@@ -839,14 +846,14 @@ S1 MAIN: active, waiting since <time>
 S4 GROUPS: reported
   context: 40115; interactive: no
   in flight: turn over since <time>, background 0, files 0, commits 0
-  closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all, or the human runs jorch close S4
+  closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all --announce, or the human runs jorch close S4
 ```
 
 A talk, a framing or a run may also have a line `decided there: G2 cut "Ce découpage"`: the answers that you gave there and that
 start nothing, such as a choice of design or a no. The orchestrator is not told of them. `jorch gate list` shows every decision.
 
-A go that was announced and not answered waits for nobody. It has a line of its own, further down, such as
-`announced, still open: G4 farewells:bye-by-name`.
+A go or a closure that was announced and not answered waits for nobody. It has a line of its own, further down, such as
+`announced, still open: G4 farewells:bye-by-name` or `announced, still open: G5 (to close S3, S4)`.
 
 A plan that is ready and has no go has a line too, after these: `ready, no go: farewells:bye-by-name (plans/bye-by-name.md)`, with its
 name and its file on the trunk, for every repository. It is ready when its file on the trunk says `status: ready`, its prerequisites are
@@ -1368,17 +1375,12 @@ S3 MAIN: active
 S1 MAIN: relieved by S3
   context: 212345
   closure: jorch close S1
-  next, for the orchestrator: say once, in one line, that it is still open, and ask when the human next writes in your window. Why: the human has not agreed to close S1: jorch gate ask closure --session S1, or the human runs jorch close S1
+  next, for the orchestrator: announce its closure. Why: the human has not agreed to close S1: jorch gate ask closure --session S1 --announce, or the human runs jorch close S1
 slots: 1 of 3, held by S2 (greet-by-name)
 ```
 
-The new orchestrator always proposes to close the former one: **Close it** or **Keep it open**. Kept open, it is not proposed
-again.
-
-- **When nothing runs**, the question shows in the new window at once, without a word from you.
-- **When something runs**, a question on the screen would hold it back. So the orchestrator says in one line that the former one
-  is still open, and asks when you next write in its window. Something runs when a run is live, when a framing is at work, or when
-  a plan or a need that has its go is about to start. A talk does not count.
+The new orchestrator always proposes to close the former one. It says so in its window at once, whatever runs, and you answer `yes`,
+or `leave it open`. Kept open, it is not proposed again. A question shows only when your words are not enough.
 
 A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator asks
 again what still matters, once you have written in its window. You can also close the former one yourself, at any time. Its
@@ -1404,42 +1406,29 @@ Over a long night, the orchestrator may hand its job over several times. To find
 yes ahead. Say it in the window of the orchestrator, with an end if you want one:
 
 ```text
-Close the former orchestrators yourself until tomorrow at eight
+Close the finished ones yourself until tomorrow at eight
 ```
 
-It asks you to confirm it, in a question:
+The orchestrator records your words with that end, with no question, and says what it covers, what it leaves out and how to take it
+back. It covers each finished talk, framing and former orchestrator, those finished before your yes too, and the ones finished
+later. It does not cover a run. From then on, each closure is said in one line, with what the report left open, even while a run is
+live. `jorch status` shows the yes as long as it is in force, with its end in UTC:
 
 ```
-From now on, close each orchestrator that has handed its job over, without asking you? It holds until Thu Jan 31 2030 08:00:00 GMT+0000 (Coordinated Universal Time).
+yes given ahead G3: each finished talk, framing and former orchestrator may be closed without a question, until 2030-01-31T08:00:00.000Z: jorch gate withdraw G3 takes it back
 ```
 
-- **Close them**: "What each one left running is stopped, its conversation is kept, and you are told. You are asked all the same
-  if you wrote there after its note."
-- **Ask me each time**: "Nothing is closed without a question, and a yes given ahead before is over."
+**It ends** at the hour that you gave, without a word. **To take it back** before that, either:
 
-The end is shown in your local time. Without an end, the question says `It holds until you take it back`.
-
-From then on, each new orchestrator closes the one that it relieves, even while a run is live, and says so in one line.
-`jorch status` shows the yes as long as it is in force, with its end in UTC:
-
-```
-yes given ahead G3: each orchestrator relieved since is closed without a question, until 2030-01-31T08:00:00.000Z: jorch gate withdraw G3 takes it back
-```
-
-**It ends** at the hour that you gave, without a word: from the next handover, you are asked about each former one again. **To
-take it back** before that, either:
-
-- say so in the window of the orchestrator. It asks the same question again, and the former yes is over as soon as it asks,
-  whatever you answer. Answer **Ask me each time**;
+- say so in the window of the orchestrator. It asks you the question of the yes ahead, and the former yes is over as soon as it
+  asks, whatever you answer. Answer **Ask me each time**;
 - or run `jorch gate withdraw G3` in your own terminal, with the number that `jorch status` gives.
 
-**You are asked all the same** about a former orchestrator:
+**Nothing is closed this way**, and you are asked or told:
 
-- in which you have written since its note, since those words are not in the note, or where jorch cannot tell who wrote;
-- that had handed its job over before you gave your yes;
-- about which a question is open already, or was answered in words of your own.
-
-One that you have chosen to keep open stays open: your yes ahead does not close it.
+- a session in which you have written since its report or its note, since those words are not in it, or where jorch cannot tell who
+  wrote;
+- a session that you have said to keep open, even once it has reported again, or about which you answered in words of your own.
 
 ## Stop everything now
 

@@ -1352,7 +1352,7 @@ test('a yes ahead that a hook gave is none, one without proof is signalled with 
   const [{ recipient, text }] = talk.told('gate-unproven');
   assert.equal(recipient, 'H');
   assert.match(text, /nothing proves that you gave it[^]*AskUserQuestion; jorch gate withdraw G1 takes it back$/);
-  assert.match(talk.told('gate-decided')[0].text, /"Close them \(Recommended\)"\nNext: nothing to do yet: .*jorch takeover/);
+  assert.match(talk.told('gate-decided')[0].text, /"Close them \(Recommended\)"\nNext: nothing to wait for: run each jorch close that jorch status gives/);
   assert.equal((await made.jorch(['gate', 'withdraw', 'G1'])).stdout, 'G1 is withdrawn\n');
   assert.equal(aheadOf(made.registry), undefined);
 });
@@ -1805,7 +1805,7 @@ test('only an announced go of this session is given by its number, and only once
   say('G1 G2 G9 hello Tidy the docs.');
   type('yes');
   await assert.rejects(made.yes('G1', 'yes'), refused('unknown-gate'));
-  await assert.rejects(made.yes('G9', 'yes'), says('unknown-gate', 'G9 is not a go that this session has announced'));
+  await assert.rejects(made.yes('G9', 'yes'), says('unknown-gate', 'G9 is not a go or a closure that this session has announced'));
   announce(); // G3
   fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S9', 'X', ?, 'run', 'active', 1)", repo);
   fixture("UPDATE gate SET session = 'S9' WHERE id = 3");

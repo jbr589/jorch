@@ -386,7 +386,7 @@ test('the takeover gives the question of a brief whose go has lapsed, for when t
   const { stdout } = ok(await project.harness('S2').jorch('takeover'));
   assert.match(stdout, new RegExp(`^  ask it only once the human has written in this window, since a question on screen holds back the reports: \
 jorch gate ask go ${FILE} --tier deep --effort low$`, 'm'));
-  assert.doesNotMatch(stdout, /announce it|--announce/);
+  assert.doesNotMatch(stdout, /announce it\b|gate ask go .*--announce/);
 });
 
 test('a brief put off by "Not now" leaves the ready plans until its text changes, and no other answer has it leave', async (t) => {

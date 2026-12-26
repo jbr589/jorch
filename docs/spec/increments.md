@@ -720,6 +720,8 @@ The registry does not change: no table, no column, no kind of notice. Nothing ne
   with `--replace` relieves nobody, and has no `takeover` to run. That line never says "ask now": the status is read at any time, so the
   question waits there for the words of H. The status that `takeover` prints leaves the line out: one order only. When a question about that
   session is open already, both name it, and O asks nothing more.
+- **Changed since** by [the written closure](../plans/written-closure.md): O announces the closure at once, whatever runs, and the status
+  says the same line as `takeover`. The two points that follow say what this lot built.
 - **Ask now** when nothing runs at the end of the transfer. Otherwise the question would hold back a report or a launch: O says in one line
   that the former one is still open, and asks when H first writes in its window. Something runs when a run is live, a framing is in a turn
   or has an agent in the background, a plan of the queue can start or waits only for the end of an instruction, or the go of a need has not
@@ -728,9 +730,12 @@ The registry does not change: no table, no column, no kind of notice. Nothing ne
   `jorch gate ask closure --ahead [--until <date>]`. The question gives the end in local time, or says that the yes holds until H takes it
   back. The two answers are "Close them" and "Ask me each time".
 - **What it covers**: each orchestrator whose transfer comes after the yes, and that is closed before its end, a run being live or not.
-  It belongs to the role: the next holders use it.
+  It belongs to the role: the next holders use it. Since [the written closure](../plans/written-closure.md): each finished talk or
+  framing too, and each former orchestrator, relieved before the yes or after it.
 - **What it does not cover**: a former orchestrator in which H has written since its note, or where nobody can tell who wrote; one about
-  which H has answered by itself; one relieved before the yes. O asks, as without it.
+  which H has answered by itself; one relieved before the yes. O asks, as without it. Since
+  [the written closure](../plans/written-closure.md): the one relieved before is covered; a run is not, nor a session about which the last
+  answer of H is not a yes; an open question or an announcement holds nothing back.
 - **Seen**: one line of `jorch status`, with its number, its end and the command that takes it back, as long as it is in force.
 - **Ended**: by its date, without a word; by the same question, asked again when H says so in the window; or by
   `jorch gate withdraw G<n>` in a terminal, even before the answer is judged. The last question counts: once it is asked again, the
@@ -1031,7 +1036,7 @@ plan, and Y1 in the [Decisions](model.md#decisions) holds what outlives it; the 
 - **The proof**: the whole message, the words quoted, its time and the announcement if there was one, in the gate log.
 - **Else the question**, as today, and at once, since H has just written.
 - **Out**: any gate but a `go`; a need given without an announcement; a no in writing that takes a go back; a question that shows without a
-  word of H when nothing runs.
+  word of H when nothing runs. Since [the written closure](../plans/written-closure.md), a `closure` is announced and given in writing too.
 
 ### Hard cases of the written go
 

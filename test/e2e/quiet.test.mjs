@@ -75,7 +75,7 @@ test('each decision, and whether its notice is closed at once or left to be told
   await project.go('q.md', NOT_NOW);
   await expect('a go refused', 1, /^nothing to do$/);
   await project.gate(O, CLOSE_ALL, 'closure', '--ahead');
-  await expect('a yes given ahead', 1, /^nothing to do yet: /);
+  await expect('a yes given ahead', 1, /^nothing to wait for: /);
   await project.gate(O, 'Ask me each time', 'closure', '--ahead');
   await expect('a yes given ahead, refused', 1, /^nothing to do$/);
   await project.instruct({ words: 'Nothing is pushed tonight.' });

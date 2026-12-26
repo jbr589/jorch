@@ -18,7 +18,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `sent_prompt` | a prompt that jorch sent, so that it is not taken for the words of the human |
 | `worktree` | the worktree and the branch of a session; both keep the name of the first one |
 | `task` | the task of a run, its tries and their results |
-| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. The `subject` of the `go` of a need, which has no plan, is the type and the name of the session to start, `framing READ-CI`; the type alone for a go given before such a session had a name. A `closure` that the orchestrator asks about talks and framings, one or several, has for `target` their addresses, in order, separated by a space, and for `subject` those that the question names as staying open; its yes has the `decision` `close`, and `executed` stays 0. Whether it counts for a session is read from the times: asked after the current report of that session, where nobody but the machine has written since. A `closure` whose `target` is `S0` is about every orchestrator relieved from then on, whatever its repository: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last question of this kind and its end has not passed. `target` is a plan by its name alone, whose repository is `repo`: the one of its plan, for the go of a need the one where its session will work, else the one of the session that asks. `tier` and `effort` are the level that the human chose at this go, for a plan or for the session of a need; empty, each is the one of the plan, or none is asked. For a plan, the last go given on its revision counts. `asks` counts the times that its question was shown: 0 on a `go` announced, or given without any question. A `go` given in writing has `source` `free`, `entry` the whole message of the human, `answer` the words quoted, `decided_at` the time of the message and no `tool_use`; named by the human without an announcement, its `question` is empty |
+| `gate` | a question that only the human decides, or a decision the human gave; `type` may be `instruction`. The `subject` of an `acceptance` is the commit that the human tries. The `subject` of the `go` of a need, which has no plan, is the type and the name of the session to start, `framing READ-CI`; the type alone for a go given before such a session had a name. A `closure` that the orchestrator asks about talks and framings, one or several, has for `target` their addresses, in order, separated by a space, and for `subject` those that the question names as staying open; its yes has the `decision` `close`, and `executed` stays 0. Whether it counts for a session is read from the times: asked after the current report of that session, where nobody but the machine has written since. A `closure` whose `target` is `S0` is about every finished talk, framing and former orchestrator, whatever its repository: its `subject` is its end, a date in UTC, or empty, and its yes has the `decision` `ahead`. It is in force as long as it is the last row of this kind and its end has not passed. A row with `source` `free` and no `decision`, one for each session that the human keeps open in writing, or the announcement itself, records that they keep it. `target` is a plan by its name alone, whose repository is `repo`: the one of its plan, for the go of a need the one where its session will work, else the one of the session that asks. `tier` and `effort` are the level that the human chose at this go, for a plan or for the session of a need; empty, each is the one of the plan, or none is asked. For a plan, the last go given on its revision counts. `asks` counts the times that its question was shown: 0 on a `go` or a `closure` announced, or given without any question, and on what the human keeps open in writing. A `go` or a `closure` given in writing has `source` `free`, `entry` the whole message of the human, `answer` the words quoted, `decided_at` the time of the message and no `tool_use`; named by the human without an announcement, its `question` is empty |
 | `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
@@ -50,7 +50,7 @@ refused.
 | `talk` | the human starts a talk |
 | `frame` | the human starts a framing |
 | `reopen` | the human reopens a closed session |
-| `withdraw` | the human withdraws the go of a plan or of a need, or the yes given ahead to close the former orchestrators, or a run is abandoned because they chose to rewrite its plan |
+| `withdraw` | the human withdraws the go of a plan or of a need, or the yes given ahead to close the finished sessions, or a run is abandoned because they chose to rewrite its plan |
 | `repo` | the human adds a repository, changes its name or its trunk, or says where its folder has moved: every row then follows; `detail` gives both paths, and the commits said to be undone there |
 | `abandon` | a session is abandoned: its rights are taken away |
 | `launch` | a run is reserved, or a talk or a framing on the go of a need |
@@ -64,7 +64,7 @@ refused.
 | `claim` | the window takes the start over, just before it runs the agent |
 | `release` | a start is looked at for its removal; `detail.failed` says whether it had failed |
 | `released` | a failed start is over: what it had created is removed, or kept when it cannot be. `detail.uncounted` is there when the command of the agent was missing: true if the go of a run got its attempt back |
-| `close` | a session is closed; a relieved orchestrator by the human, or by the holder on its `closure` gate, or on the one given ahead, whose number is then in `detail.ahead` |
+| `close` | a session is closed; a relieved orchestrator by the human, or by the holder on its `closure` gate, or on the one given ahead, whose number is then in `detail.ahead`; a talk or a framing closed on that yes has it too |
 | `removing` | its worktree is being removed: the session is reserved for it, as long as the process that removes it lives |
 | `removed` | its worktree and its branch are removed |
 | `abandoned` | the processes of an abandoned session are gone, and it is closed |
@@ -77,7 +77,7 @@ refused.
 | `PermissionRequest` | the agent shows the human a permission or a question |
 | `PostToolUse` | the question tool has been used |
 | `gate-ask` | a gate is asked, or asked again |
-| `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it. Also a go given in writing by `jorch gate yes`, whose `detail.words` are the words quoted |
+| `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it. Also a go or a closure given in writing by `jorch gate yes`, and what `jorch gate keep` keeps open, whose `detail.words` are the words quoted |
 | `decide` | a session records a decision that the human wrote freely |
 | `task-start` | a try of the task begins |
 | `task-check` | a check is asked on a commit |
@@ -149,26 +149,39 @@ asks with `jorch gate ask closure --all [--keep <addresses>]` or `--session <add
 human. `--all` names on the error stream each finished one that it leaves out, and why; `nothing-to-close` when none is left. An
 address of `--session` that is one of a talk or a framing, or a list, is taken so; any other single one for a former orchestrator.
 Without a yes, `close` is refused with `closure-needed`, which names the command, and the session is told nothing. Words
-given to a `closure` question about talks and framings, under `--keep` too, set its `decided_at`: it is then the last answer
+given to a `closure` question about other sessions, under `--keep` too, set its `decided_at`: it is then the last answer
 about each session that it names, even once lapsed, and holds back a yes given before them; `close` typed by the human still
 closes on their yes in the window of the session. A question without any answer holds nothing back. The report of such a
-session says to the orchestrator whether to ask now or when the human next writes.
+session says to the orchestrator to announce the closure, or gives `jorch close` with the number of the yes given ahead.
+
+The same command with `--announce` records the closure with `asks` 0 and prints a text to say: its number, then the address of each
+session listed or kept, none of them earlier under another number. `jorch gate yes G<n> --words "<words>" [--keep <addresses>]`
+gives it, as a go, and takes an announcement that another one or another list has replaced; a session about which the human has
+answered since is left out. `jorch gate yes <address> --words` closes one that the human names by themselves, announced or not
+(`not-named`, `not-last`, `ambiguous-name`; a run is `not-a-talk`). `jorch gate keep <G<n>|addresses> --words` records that they
+keep open any session but a run: it gives no right. It takes those sessions out of the `target` of a yes not carried out yet
+(into its `subject` when the words came after it) and out of its `gate-decided` notice, which closes once nothing is left to close;
+with none left in the `target`, the yes keeps no decision. Words typed since an announcement win over the yes to it, whichever is
+recorded first; a session about which any other later yes is the last word is left out, and the call says so with the number of
+that yes. With none left to keep, it is refused (`not-last`).
 
 A relieved orchestrator stays open until the human closes it: `jorch close <address>` in a terminal, or a yes to the `closure` gate
-that the holder asks with `jorch gate ask closure --session <address>`. That gate is found by its `target`, so a later holder
+that the holder asks or announces with `jorch gate ask closure --session <address> [--announce]`, or a written yes. That gate is found by its `target`, so a later holder
 carries the yes out; once the human has written in the former conversation after it, the question is asked again. "Keep it open"
 changes no state. A session that has been relieved, and an incoming one that never took over, are never reopened nor resumed
 (`relieved`, which names who took the job over, `given-up`, or `handing-over` until then). To abandon one of the two sessions of the
 open handover of a run gives it up: with the outgoing one, both end; without the incoming one, the outgoing one keeps the run. An
 orchestrator is never abandoned (`no-run`).
 
-The holder may also ask ahead, with `jorch gate ask closure --ahead [--until <date>]`: the yes closes, without another question,
-each orchestrator whose transfer comes after it. It does not count for one about which the human is being asked or has answered,
-nor for one where they, or nobody can tell who, have written since its note: `close` is then refused with `closure-needed`, as
-without it. The end is compared with the time when the closing begins, the rest is read again when `closed` is written. The last
-question counts: asked again, it ends the former yes, whatever comes of it. An end that is not a date, or that has passed, is
-refused with `bad-end`. The human takes the last one back with `jorch gate withdraw G<n>`, answered or not; a former one is
-refused with `no-go`, which names the last. The gate is never marked `executed`.
+The yes may also be given ahead: `jorch gate yes closure --ahead [--until <date>] --words`, or the question
+`jorch gate ask closure --ahead [--until <date>]`. It closes each talk or framing that can be closed and each former
+orchestrator where nobody but the machine has written since its note, until its end; never a run, nor a session about which the
+last answer of the human is not a yes, whatever it has reported since. The end is compared with the time when the closing begins,
+the rest is read again when `closed` is written. The last question or written yes counts: asked again, it ends the former yes,
+whatever comes of it. An end that is not a date, or that has passed, is refused with `bad-end`; a written one with `not-last` when
+one was asked, given or taken back since the message, or when the last question got no choice and keeps no time. The human takes
+the last one back with `jorch gate withdraw G<n>`, answered or not; a former one is refused with `no-go`, which names the last. The
+gate is never marked `executed`.
 
 ## The mark of an archived conversation
 
@@ -396,7 +409,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
 | `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
-| `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
+| `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
@@ -453,8 +466,8 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
 | `heavy` | `{ used, total, works }`: how many heavy works have a place, how many there may be, and each work, those that have their place first, then those that wait, in the order in which they will go: `{ session, kind, command, state, since }`. `session` is `null` for the human. `kind` is `check`, `merge` or `command`; `command` is on one line of 60 characters at most, `null` for the two others. `state` is `works`, `killed` (its process is gone, the next one stops what it has left), `waits`, `program` (it waits for the other program) or `stopped` (no sign of life for 30 seconds: the others pass it). `since` is the start of the work, or of the wait. `null` when `heavy.db` cannot be read, which `problems` then says |
-| `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
-| `announced` | the gos announced and still open, which wait for nobody: `{ gate, plan, session }`, the number of the gate, the name of the plan, `null` for a need, and who announced it |
+| `ahead` | the yes given ahead to close the finished sessions, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
+| `announced` | the gos and closures announced and still open, which wait for nobody: `{ gate, plan, session, closes }`, the number of the gate, the name of the plan, `null` for a need or a closure, who announced it, and for a closure the addresses that it would close and are still open, `null` for a go |
 | `ready` | the plans that are ready and have no go, of every repository, empty when there is none: `{ name, file }`, the name of the plan and its file on the trunk. Such a file has a header with an `id` and `status: ready`, its prerequisites are `done`, and its own plan is unknown here or `no go`. A [brief](plan-format.md#briefs) leaves the list when the last question of its go, about this very text, was answered "Not now"; a new text is listed again. A repository whose trunk cannot be read adds none: `repos` says what it lacks |
 | `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason; and why the heavy works cannot be shown |
 

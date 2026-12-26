@@ -44,7 +44,7 @@ holds it, and keeps it if the fresh one fails to start.
 ### `relieved`
 
 A fresh session now holds the job, after a [handover](handover.md). The old one starts no more work, and stays open
-until you agree to close it, when you are asked or ahead.
+until you agree to close it, when it is proposed or ahead.
 
 ### `closed`
 

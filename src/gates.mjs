@@ -1,7 +1,7 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { git, loadAdapters, orRefuse, quoted, refuse, runGit } from './config.mjs';
+import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { commitOf, headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
@@ -97,12 +97,12 @@ Look at its window first: jorch show ${target}`,
   ['Close it (Recommended)', 'close', 'Its harness, and what it left running, are stopped. Nothing is deleted.'],
   ['Keep it open', null, 'It stays relieved: it has no right left.'],
 ];
-// The same, given ahead for each one relieved from then on: its target is the role, its subject its end, or nothing.
+// The same, given ahead for each finished session: its target is the role, its subject its end, or nothing.
 const AHEAD = [
-  ({ subject }) => `From now on, close each orchestrator that has handed its job over, without asking you? \
-It holds until ${subject ? new Date(subject) : 'you take it back'}.`,
-  ['Close them (Recommended)', 'ahead', 'What each one left running is stopped, its conversation is kept, and you are told. \
-You are asked all the same if you wrote there after its note.'],
+  ({ subject, held }) => `From now on, close each finished talk or framing, and each orchestrator that has handed its job over, \
+without asking you? It holds until ${subject ? new Date(subject) : 'you take it back'}.${held}`,
+  ['Close them (Recommended)', 'ahead', 'Their conversations are kept, unmerged work too, and you are told of each. \
+None is closed this way if you wrote there after its report or its note.'],
   ['Ask me each time', null, 'Nothing is closed without a question, and a yes given ahead before is over.'],
 ];
 
@@ -174,6 +174,23 @@ export function aheadOf(tx, now = Date.now()) {
   return last?.decision === 'ahead' && !(Date.parse(last.subject) <= now) ? last : undefined;
 }
 
+// The last answer of the human about a session, when it is no yes for it: it keeps it out of the yes ahead. So do their words
+// about a former orchestrator, which a row written before this version holds without a time.
+function keptFromAhead(tx, address) {
+  const said = closureSaid(tx, address);
+  if (said && !(said.decision === 'close' && !addresses(said.subject).includes(address))) return said;
+  return tx.get(`SELECT id FROM gate WHERE type = 'closure' AND target = ?1 AND session <> ?1 AND note IS NOT NULL
+    AND decided_at IS NULL`, address);
+}
+export const aheadFor = (tx, address, now) => (keptFromAhead(tx, address) ? undefined : aheadOf(tx, now));
+const heldLines = (tx) => tx.all(`SELECT address FROM session WHERE state <> 'closed' AND (type IN ('talk', 'framing')
+  OR state = 'relieved') ORDER BY rowid`).map(({ address }) => [address, keptFromAhead(tx, address)]).filter(([, by]) => by)
+  .map(([address, by]) => `${address} is left out: the last answer about it, G${by.id}, is no yes.`);
+// The sessions of an announcement that the human has answered about since its text, or whose answer was recorded after it.
+const answeredSince = (tx, { id, asked_at: asked, target }) => addresses(target)
+  .map((address) => [address, closureSaid(tx, address)]).filter(([, said]) => said?.decided_at >= asked || said?.id > id);
+const unclosed = (tx, address) => tx.get("SELECT type FROM session WHERE address = ? AND state <> 'closed'", address);
+
 const talks = (tx) => tx.all("SELECT * FROM session WHERE type IN ('talk', 'framing') AND state <> 'closed' ORDER BY rowid");
 // Whether a gate asks about talks and framings. Their target never holds a former orchestrator, nor the session that asks.
 const aboutTalks = (tx, { type, session, target }) => type === 'closure' && target !== session && (target.includes(' ')
@@ -188,15 +205,17 @@ function leftOut(tx, address, closable, ownYes) {
   if (why && !own) return why[1];
   const said = own || closureSaid(tx, address);
   if (own || yesOf(said, address, reportOf(tx, address))) return `the yes of G${said.id} is to be carried out: jorch close ${address}`;
+  const ahead = aheadFor(tx, address);
+  if (ahead) return `G${ahead.id}, the yes given ahead, closes it: jorch close ${address}`;
   const kept = keptOpen(tx, address);
-  const way = `on their words, jorch gate ask closure --session ${address}`;
+  const way = `on their words, jorch gate ask closure --session ${address} --announce`;
   return kept && `the human keeps it open (G${kept.id}): ${way}`;
 }
 
 // One question about several talks and framings: those of `of`, or with `all` each that is finished and can be closed, but those
 // of `keep`. `left` receives why each other finished one is not asked about. `closable(tx, address)` says why one cannot be closed,
 // and `ownYes(tx, address)` gives their yes to its own question.
-function several(tx, actor, { all, of, keep, left = [], closable, ownYes }) {
+function several(tx, actor, { all, of, keep, left = [], closable, ownYes, byName }) {
   checkOrchestrator(tx, actor);
   const open = talks(tx);
   const [named, kept] = [given(of), given(keep)];
@@ -217,7 +236,8 @@ function several(tx, actor, { all, of, keep, left = [], closable, ownYes }) {
   const subject = open.map(({ address }) => address).filter((address) => kept.includes(address)).join(' ');
   // A new report, or another list, makes another question: the yes to the former one would not count.
   const since = Math.max(...chosen.map(({ address }) => reportOf(tx, address).at));
-  tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND session = ?1 AND state = 'asked' AND tool_use IS NULL
+  // A yes by name ends no other question.
+  if (!byName) tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND session = ?1 AND state = 'asked' AND tool_use IS NULL
     AND target NOT IN ('S0', ?1) AND target NOT IN (SELECT address FROM session WHERE type = 'orchestrator')
     AND (target <> ?2 OR subject <> ?3 OR asked_at < ?4)`, actor.session, target, subject, since);
   const lines = chosen.map(({ address, name, type, repo }) => {
@@ -234,7 +254,7 @@ const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-function about(tx, actor, type, { file, need, kind, repo: named, own, findings, proposal, of, until, all, keep, left, closable, ownYes }) {
+function about(tx, actor, type, { file, need, kind, repo: named, own, findings, proposal, of, until, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -251,11 +271,11 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
     const subject = until && orRefuse('bad-end', `${until} is not a date`, () => new Date(until).toISOString());
     tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND target = 'S0' AND state = 'asked' AND tool_use IS NULL
       AND subject <> ?`, subject);
-    return { target: 'S0', subject };
+    return { target: 'S0', subject, held: heldLines(tx).map((line) => `\n${line}`).join('') };
   }
   // A list, or one that is a talk or a framing; any other single address is taken for a former orchestrator.
   const listed = of && (of.includes(',') || aboutTalks(tx, { type, session: actor.session, target: of }));
-  if (type === 'closure' && (all || listed)) return several(tx, actor, { all, of, keep, left, closable, ownYes });
+  if (type === 'closure' && (list.all || listed)) return several(tx, actor, { of, ...list });
   if (type === 'closure' && of) {
     checkOrchestrator(tx, actor);
     if (of === 'S0') refuse('not-relieved', `${of} is not a relieved orchestrator`); // the target of the one ahead
@@ -355,16 +375,18 @@ const checkRead = (tx, plan) => isBrief(plan?.path)
   && refuse('brief-question', `a brief has its go by its question only, which shows the whole file: ${askGo(tx, plan)}`);
 
 // What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level if asked.
-function mustHold(tx, { id, plan, revision, target, subject, tier, effort }) {
+function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort }) {
+  if (type === 'closure') return [`G${id}`, ...addresses(target), ...addresses(subject)];
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
   const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort }) : { tier, effort };
   return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort].filter(Boolean);
 }
 const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
-const ORDER = 'the number first, then the rest, before the number of another gate, and no plan or need named earlier under another number';
+const order = ({ type }) => `the number first, then the rest, before the number of another gate, and no \
+${type === 'closure' ? 'session' : 'plan or need'} named earlier under another number`;
 
-// Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go, returns a text to
-// say instead, and nothing is shown.
+// Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
+// returns a text to say instead, and nothing is shown.
 export function ask(registry, actor, type, file, { announce, ...more } = {}) {
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
@@ -378,8 +400,9 @@ export function ask(registry, actor, type, file, { announce, ...more } = {}) {
     tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-unanswered' AND object = ?", event.object);
     if (type === 'closure') tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", row.session);
     if (!announce) return { questions: [{ question: row.question, header: event.object, options: shown(row), multiSelect: false }] };
-    return `${event.object} is announced: no question shows, and nothing starts by itself.\n${row.question}
-Say it to the human as text, which holds ${listed(mustHold(tx, row))}: ${ORDER}. Once they say yes:
+    const act = type === 'closure' ? 'closes' : 'starts';
+    return `${event.object} is announced: no question shows, and nothing ${act} by itself.\n${row.question}
+Say it to the human as text, which holds ${listed(mustHold(tx, row))}: ${order(row)}. Once they say yes:
 jorch gate yes ${event.object} --words "<their exact words>"`;
   });
 }
@@ -402,6 +425,9 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND (revision IS NOT ? OR tool_use IS NULL
     AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ?)))`,
   ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null);
+  // Answered about one of its sessions since, the same list is announced under a new number.
+  const before = announce && type === 'closure' && tx.get(`SELECT * FROM gate WHERE ${open} AND asks = 0`, ...key);
+  if (before && answeredSince(tx, before).length) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", before.id);
   const given = tx.get(`SELECT id FROM gate WHERE ${open} AND tool_use IS NOT NULL`, ...key);
   refuseUnjudged(given);
   const added = own ? consult(tx, gate, tx.get(`SELECT asked_at FROM gate WHERE ${open}`, ...key), again) : '';
@@ -468,28 +494,83 @@ function byName(tx, actor, name, at, rival) {
   return record(tx, actor, 'go', `${label}:${file}`, { announce: true, rival });
 }
 
-// The yes that the human has written, to a go announced, by its number, or for a plan that they name. The model says what the
-// words mean; jorch checks who typed them, when, and what could be read then. A refusal leaves everything as it was.
-export async function yes(registry, actor, name, words, rival) {
+// The closure of a session that the human names by themselves, in a message of this time: a row of its own, since the time of an
+// open one would count for the reports.
+function closureByName(tx, actor, { address, type }, at, closable) {
+  const plan = tx.get('SELECT 1 FROM plan WHERE name = ?', address) || tryOr(() => plansNamed(tx, address).length, 0);
+  if (plan) refuse('ambiguous-name', `${address} is a plan too: ask the question`);
+  if (type === 'run') refuse('not-a-talk', `${address} runs or has run a plan: jorch close ${address} says what closes it`);
+  const last = closureSaid(tx, address);
+  if (last?.decided_at >= at) refuse('not-last', `G${last.id} was answered about ${address} at that message or since`);
+  if (reportOf(tx, address)?.at >= at) refuse('not-last', `${address} has filed a report since that message`);
+  tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND session = ? AND target = ? AND state = 'asked'
+    AND tool_use IS NULL`, actor.session, address);
+  return record(tx, actor, 'closure', undefined, { announce: true, of: address, closable, byName: true });
+}
+
+// The yes given ahead in writing: never twice by one message, nor once it was asked or taken back since. A question asked twice
+// or answered in words, and not chosen, keeps no time of that.
+function aheadGiven(tx, actor, at, until) {
+  const ahead = "type = 'closure' AND target = 'S0'";
+  const since = tx.get(`SELECT id FROM gate WHERE ${ahead} AND (asked_at >= ?1 OR decided_at >= ?1
+      OR id = (SELECT max(id) FROM gate WHERE ${ahead}) AND state <> 'decided' AND (asks > 1 OR note IS NOT NULL))
+    UNION ALL SELECT substr(object, 2) FROM notice WHERE kind = 'gate-lapsed' AND at >= ?1
+    AND object IN (SELECT 'G' || id FROM gate WHERE ${ahead})`, at);
+  const why = `G${since?.id} was asked, given or taken back since that message, or keeps no time of it`;
+  if (since) refuse('not-last', `${why}: jorch gate ask closure --ahead`);
+  return record(tx, actor, 'closure', undefined, { announce: true, until });
+}
+
+// Records their yes to a closure. `keep`, and what they have answered since the announcement, narrow its list.
+function giveClosure(tx, event, gate, { text, words, at, keep, numbered }) {
+  const [id, kept, ahead] = [`G${gate.id}`, given(keep), gate.target === 'S0'];
+  const other = kept.find((address) => !addresses(gate.target).includes(address));
+  if (other) refuse('unknown-session', `${id} does not close ${other}`);
+  const answered = new Map(ahead ? [] : answeredSince(tx, gate));
+  const out = [...answered].map(([address, said]) => `${address} is left out: the human has answered about it since (G${said.id}).`);
+  const rest = ahead ? ['S0']
+    : addresses(gate.target).filter((address) => !kept.includes(address) && !answered.has(address) && unclosed(tx, address));
+  if (!rest.length) refuse(kept.length ? 'nothing-to-close' : 'not-last', `${id} leaves nothing to close. ${out.join(' ')}`);
+  const [decision, target] = [ahead ? 'ahead' : 'close', rest.join(' ')];
+  const subject = [...addresses(gate.subject), ...kept].join(' ');
+  tx.run(`UPDATE gate SET state = 'decided', decision = ?, source = 'free', entry = ?, answer = ?, decided_at = ?, question = ?,
+    target = ?, subject = ? WHERE id = ?`, decision, text, words, at, numbered ? gate.question : '', target, subject, gate.id);
+  Object.assign(event, { object: id, detail: { words } });
+  const next = conclude(tx, { ...gate, target, subject, answer: words, decided_at: at }, decision);
+  const end = subject ? `until ${subject}` : 'until the human takes it back';
+  const done = ahead ? [`${id}: yes given ahead, ${end}: jorch gate withdraw ${id} takes it back.`, ...heldLines(tx)]
+    : [`${id}: closure given for ${rest.join(', ')}.`, ...out];
+  return [...done, `Next: ${next}`].join('\n');
+}
+
+// The yes that the human has written: to a go or a closure announced, by its number; for a plan or a session that they name; or
+// ahead, `until` its end, empty when it has none. The model says what the words mean; jorch checks who typed them, when, and what
+// could be read then. A refusal leaves everything as it was.
+export async function yes(registry, actor, name, words, { rival, until, keep, closable } = {}) {
   if (!actor.session) refuse('no-session', 'a yes is given by the orchestrator, in whose window the human wrote it');
   const { hasWords, typedSince } = await loadAdapters();
   return registry.write(actor, 'gate-answer', (tx, event) => {
     checkOrchestrator(tx, actor);
-    const numbered = /^G[1-9]\d*$/.test(name);
-    const announced = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND asks = 0 AND session = ?";
+    const [numbered, ahead] = [/^G[1-9]\d*$/.test(name), until !== undefined];
+    const session = !ahead && /^S[1-9]\d*$/.test(name) && tx.get('SELECT * FROM session WHERE address = ?', name);
+    const announced = "SELECT * FROM gate WHERE id = ? AND type IN ('go', 'closure') AND asks = 0 AND session = ?";
     let gate = numbered && tx.get(announced, Number(name.slice(1)), actor.session);
-    if (numbered && !gate) refuse('unknown-gate', `${name} is not a go that this session has announced`);
-    if (numbered && gate.state !== 'asked') refuse('gate-over', `${name} is already ${gate.state}`);
-    if (!numbered && !hasWords(words, name)) refuse('not-named', `these words do not hold ${name}: quote those that do`);
+    if (numbered && !gate) refuse('unknown-gate', `${name} is not a go or a closure that this session has announced`);
+    // A closure that another one or another list has replaced still takes it: a report never costs a second yes.
+    const over = numbered && (gate.state === 'decided' || gate.state === 'lapsed' && gate.type === 'go');
+    if (over) refuse('gate-over', `${name} is already ${gate.state}`);
+    if (!numbered && !ahead && !hasWords(words, name)) refuse('not-named', `these words do not hold ${name}: quote those that do`);
     const held = numbered ? mustHold(tx, gate) : [];
-    const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at);
+    const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at, gate.type === 'closure');
     if (!message) refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
     const { text, at, shown: read } = message;
-    if (!read) refuse('not-shown', `typed before your text with ${listed(held)} (${ORDER}), so without having read it: ask the question`);
+    if (!read) refuse('not-shown', `typed before your text with ${listed(held)} (${order(gate)}), so without having read it: ask the question`);
     screened(text, 'your message'); // kept whole, so read whole
     const why = numbered && obstacle(tx, gate);
     if (why) refuse(...why);
-    gate ||= byName(tx, actor, name, at, rival);
+    gate ||= ahead ? aheadGiven(tx, actor, at, until)
+      : session ? closureByName(tx, actor, session, at, closable) : byName(tx, actor, name, at, rival);
+    if (gate.type === 'closure') return giveClosure(tx, event, gate, { text, words, at, keep, numbered });
     const sql = `UPDATE gate SET state = 'decided', decision = 'go', source = 'free', entry = ?, answer = ?, decided_at = ?,
       question = ? WHERE id = ?`;
     tx.run(sql, text, words, at, numbered ? gate.question : '', gate.id); // by name, none was read
@@ -499,6 +580,71 @@ export async function yes(registry, actor, name, words, rival) {
     const given = gate.plan ? `plan ${planOf(tx, gate.plan).ref}` : 'this need';
     return [`G${gate.id}: go given to ${given}.`, ...level, `Next: ${next}`].join('\n');
   });
+}
+
+// The human keeps sessions open, in writing: those of an announcement, by its number, or those that they name. It gives no right,
+// so the addresses are not looked for in their words.
+export async function keep(registry, actor, name, words) {
+  if (!actor.session) refuse('no-session', 'what the human keeps open is recorded by the orchestrator, in whose window they wrote it');
+  const { typedSince } = await loadAdapters();
+  return registry.write(actor, 'gate-answer', (tx, event) => {
+    checkOrchestrator(tx, actor);
+    const sql = "SELECT * FROM gate WHERE id = ? AND type = 'closure' AND asks = 0 AND session = ? AND target <> 'S0'";
+    const gate = /^G[1-9]\d*$/.test(name) && (tx.get(sql, Number(name.slice(1)), actor.session)
+      ?? refuse('unknown-gate', `${name} is not a closure that this session has announced`));
+    const { text, at } = typedSince(...heard(tx, actor.session), words)
+      ?? refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
+    screened(text, 'your message');
+    const yesTo = (address) => {
+      const said = closureSaid(tx, address);
+      return said?.decision === 'close' && addresses(said.target).includes(address) ? said : undefined;
+    };
+    // Once a yes, its list is also what was taken out of it since, which is kept still.
+    const gone = gate?.state === 'decided' ? addresses(gate.subject).filter((address) => !yesTo(address)) : [];
+    const listed = gate && [...addresses(gate.target), ...gone].sort((a, b) => a.slice(1) - b.slice(1));
+    const named = listed ? listed.filter((address) => unclosed(tx, address)) : given(name);
+    const other = named.find((address) => (unclosed(tx, address)?.type ?? 'run') === 'run');
+    if (other || !named.length) refuse('unknown-session', `${other ?? name}: no open session without a plan to keep`);
+    // Words typed since an announcement win over the yes to it, whichever is recorded first. A later yes stays the last word, and its
+    // session is left out. At their time, a yes ranks above the announcement that they decide when its row is the newer one.
+    const row = gate && gate.state !== 'decided' ? gate.id : Infinity;
+    const left = new Map(named.map((address) => [address, yesTo(address)]).filter(([, said]) => said && (said.asks || said.asked_at > at)
+      && (said.decided_at > at || said.decided_at === at && said.id > row)));
+    const out = [...left].map(([address, said]) => `${address} is left out: G${said.id} is a yes about it, given with these words or later.`);
+    const kept = named.filter((address) => !left.has(address));
+    if (!kept.length) refuse('not-last', out.join(' '));
+    const decided = "state = 'decided', source = 'free', entry = ?, answer = ?, decided_at = ?";
+    const insert = `INSERT INTO gate (session, type, repo, target, question, options, asks, source, entry, answer, decided_at, state)
+      VALUES (?1, 'closure', (SELECT repo FROM session WHERE address = ?1), ?, '', '[]', 0, 'free', ?, ?, ?, 'decided')`;
+    if (row === Infinity) for (const address of kept) tx.run(insert, actor.session, address, text, words, at);
+    else {
+      const target = addresses(gate.target).filter((address) => !left.has(address)).join(' ');
+      tx.run(`UPDATE gate SET ${decided}, target = ? WHERE id = ?`, text, words, at, target, row);
+    }
+    for (const address of kept) for (let said = yesTo(address); said; said = yesTo(address)) narrow(tx, said, kept, at);
+    // A yes not carried out yet orders no closure of what is kept.
+    const due = `SELECT gate.* FROM notice JOIN gate ON object = 'G' || gate.id
+      WHERE kind = 'gate-decided' AND handled = 0 AND decision = 'close'`;
+    for (const ordered of tx.all(due)) narrow(tx, ordered, kept, at);
+    Object.assign(event, { object: gate ? name : kept.join(' '), detail: { words } });
+    return [`Kept open on their words: ${kept.join(', ')}. No yes given before or ahead closes what is kept.`, ...out].join('\n');
+  });
+}
+
+// Takes what the human keeps, by words typed at `at`, out of a yes to a closure and of its notice. With none left, the yes
+// decides nothing. What they kept after it is in its subject, as after `--keep`; what they kept before it is not, so that a
+// report filed between their words and the yes is one after their words.
+function narrow(tx, gate, kept, at) {
+  const list = addresses(gate.target);
+  const rest = list.filter((address) => !kept.includes(address)).join(' ');
+  if (!rest) return takeBack(tx, gate.id);
+  const out = at < gate.decided_at ? [] : list.filter((address) => kept.includes(address));
+  const subject = [...addresses(gate.subject), ...out].join(' ');
+  tx.run('UPDATE gate SET target = ?, subject = ? WHERE id = ?', rest, subject, gate.id);
+  const next = apply(tx, { ...gate, target: rest }, 'close');
+  const [object, text] = [`G${gate.id}`, `G${gate.id} (closure, ${gate.session}): "${gate.answer}"\nNext: ${next}`];
+  const sql = "UPDATE notice SET text = ?, handled = ? WHERE kind = 'gate-decided' AND object = ? AND handled = 0";
+  tx.run(sql, text, Number(next.startsWith('nothing to ')), object);
 }
 
 // A go answered and not judged yet, or announced, must not give afterwards what is taken back now: its gate lapses, for those
@@ -516,7 +662,7 @@ export function checkNewerGo(tx, plan, { decided_at: at }) {
   if (newer) refuse('answered', `G${newer.id} is a go given since, and not judged yet: try later`);
 }
 
-// The go of a need that is taken back: the answer stays in the log and allows nothing more.
+// The go of a need, or a yes to a closure, that is taken back: the answer stays in the log and allows nothing more.
 function takeBack(tx, id) {
   tx.run('UPDATE gate SET decision = NULL WHERE id = ?', id);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${id}`);
@@ -563,7 +709,7 @@ function apply(tx, gate, decision) {
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
   if (type === 'acceptance') return decision ? 'run jorch integrate' : 'have it corrected, then ask again';
-  if (decision === 'ahead') return 'nothing to do yet: from now on, jorch takeover tells each new holder what to close';
+  if (decision === 'ahead') return 'nothing to wait for: run each jorch close that jorch status gives, then those of the reports';
   if (decision === 'close' && aboutTalks(tx, gate)) {
     const open = talks(tx).filter((row) => addresses(target).includes(row.address));
     return open.length ? `run ${open.map((row) => `jorch close ${row.address}`).join(', then ')}` : 'nothing to do';
@@ -610,6 +756,8 @@ function lapse(tx, gate, reason) {
   notify(tx, to, 'gate-lapsed', id, what, `if the question still stands, ask it again with ${same}`);
 }
 
+const ofAnother = ({ type, session, target }) => type === 'closure' && target !== session && target !== 'S0';
+
 // Decides an answer received, once the conversation is read: `said` is what it says of the call, undefined when no row of it can
 // be found. A hook that has answered leaves `hook` as `source`, whatever it has written in the answer: refused. The human in the
 // dialog, in a terminal or by Remote Control, leaves `user_temporary`. Anything else is counted, and the human is told that
@@ -622,7 +770,7 @@ export function judge(tx, found, said) {
   const set = (columns, ...values) => tx.run(`UPDATE gate SET ${columns} WHERE id = ?`, ...values, gate.id);
   const given = `the answer "${gate.answer}" to ${id} (${gate.type}, ${gate.session})`;
   if (source === 'hook') {
-    const worded = gate.note !== null && aboutTalks(tx, gate); // those words stay the last answer
+    const worded = gate.note !== null && ofAnother(gate); // those words stay the last answer
     set('answer = NULL, tool_use = NULL, decided_at = ?, executed = 0', worded ? gate.decided_at : null);
     const next = `tell the human to remove the hook that answers AskUserQuestion, and end your turn: ${id} is asked again after that`;
     return notify(tx, to, 'gate-unanswered', id, `${given} comes from a hook, not from the human: it is not counted`, next);
@@ -663,8 +811,8 @@ function settle(tx, session, { header, question, options }, text, call) {
     return refused(...why);
   }
   if (!JSON.parse(gate.options).some(([label]) => label === text)) {
-    // Words about finished sessions are the last answer about each, from now on: unlike a gate that a session asks about itself.
-    const at = aboutTalks(tx, gate) ? Date.now() : gate.decided_at;
+    // Words about the closure of other sessions are the last answer about each, from now on.
+    const at = ofAnother(gate) ? Date.now() : gate.decided_at;
     tx.run("UPDATE gate SET note = iif(note IS NULL, '', note || char(10)) || ?, decided_at = ? WHERE id = ?", text, at, gate.id);
     return { gate: header, note: text };
   }
@@ -735,6 +883,10 @@ export function withdraw(registry, actor, name, as) {
     if (gate.type === 'closure' && gate.state === 'asked') lapse(tx, gate, why);
     else if (!drop(tx, 'id', gate.id, why) && !gate.decision) refuse('no-go', `${name} allows nothing`);
     takeBack(tx, gate.id);
+    // Nothing else keeps the time of it, and a message typed before must not give the yes ahead again.
+    if (gate.type === 'closure' && gate.state !== 'asked') {
+      notify(tx, 'S0', 'gate-lapsed', name, `${name} (closure) is withdrawn`, 'nothing to do', null, 1);
+    }
     event.object = name;
     // Once its session is reserved, a start that goes on is not stopped.
     const open = "SELECT address FROM session WHERE need = ? AND state <> 'closed'";
