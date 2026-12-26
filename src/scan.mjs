@@ -1,5 +1,6 @@
 // What `gitleaks` finds in the commits of a branch. It reads them from an empty repository that borrows the objects of the true one: no
 // setting, attribute or replacement of git is there to hide a text from it. No text that it finds is kept.
+import { spawnSync } from 'node:child_process';
 import { accessSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
@@ -9,8 +10,11 @@ import { execute } from './git.mjs';
 const [RULES, IGNORED] = ['.gitleaks.toml', '.gitleaksignore'];
 const DEFAULT = '[extend]\nuseDefault = true\n';
 const MESSAGE = '(message)'; // stands for the file of a finding in the message of a commit
-// Blank lines before a message, as many bytes as the scanner reads of its input at once. It takes the kind of a file from what it reads
-// first, and skips a binary one: it sees these alone, then the message alone, so that no rule matches across the two.
+// The end of a signature block in the tag that a merge copies: what is armored, after the header lines, holds no text.
+const SIGNATURE = /(^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----\n(?:[A-Za-z][\w-]*: .*\n)*)[A-Za-z0-9+/=\n]*(?=-----END \2-----\n*(?![^]))/m;
+const LATE = 'SIGKILL, out of time';
+// Blank lines before a text, as many bytes as the scanner reads of its input at once. It takes the kind of a file from what it reads
+// first, and skips a binary one: it sees these alone, then the text alone, so that no rule matches across the two.
 const BLANK = '\n'.repeat(100_000);
 const NO_WRAPPER = 'the temporary folder runs no script: after a conflict, a file may be named b/<file>, and an exception on it not count';
 const UNPROVED = 'the temporary folder runs no script, and after a conflict a rule or an exception on a path would judge b/<file> instead of \
@@ -25,8 +29,36 @@ function namesAnother(rules) {
   return forms.some((form) => new RegExp(form, 'im').test(text));
 }
 
-// The findings in the commits of `to` that `from` lacks, both commit identifiers, and in their messages: { findings, said }, each finding
-// `<commit>:<file>:<rule>:<line>`. What the commit `rules` excuses is left out, and so are the findings `freed`. `said`: why the rules of
+// What a person can write in a commit object, each as [name, text]: the message, then each header, but `tree` and `parent`, which name
+// objects, and the signatures of the commit. A header is named by its kind and rank, never by what it holds.
+function textsOf(object) {
+  const end = object.indexOf('\n\n');
+  const [head, message] = end < 0 ? [object, ''] : [object.slice(0, end), object.slice(end + 2)];
+  const [texts, ranks] = [[[MESSAGE, message]], {}];
+  for (const header of head.split(/\n(?! )/)) {
+    if (!header || /^(?:(?:tree|parent) [0-9a-f]+$|gpgsig(?:-sha256)? )/.test(header)) continue;
+    const [, known] = /^(author|committer|mergetag) /.exec(header) ?? [];
+    const kind = known ?? 'header';
+    ranks[kind] = (ranks[kind] ?? 0) + 1;
+    let text = (known ? header.slice(known.length + 1) : header).replaceAll('\n ', '\n');
+    // Without its date, an identity is one text for all its commits.
+    if (known === 'author' || known === 'committer') text = text.replace(/ \d+ [+-]\d+$/, '');
+    if (known === 'mergetag') text = text.replace(SIGNATURE, '$1');
+    texts.push([ranks[kind] > 1 ? `(${kind} ${ranks[kind]})` : `(${kind})`, text]);
+  }
+  return texts;
+}
+
+// A failure is told once for each reason: what differs from one try to the next is taken out of the words of the scanner and of git.
+const steady = (words) => words
+  .replace(/^\S+ (?:TRC|DBG|INF|WRN) .*\n?/gm, '') // with their counts and durations
+  .replace(/^\d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]M)? /gm, '')
+  .replace(/0x[0-9a-f]+/g, '0x?').replace(/goroutine \d+/g, 'goroutine ?');
+const unnamed = (words) => words.replace(/[^\s'"]*jorch-scan-\w{6}/g, 'jorch-scan').replace(/message-\d/g, 'message');
+
+// The findings in the commits of `to` that `from` lacks, both commit identifiers, and in their other texts: { findings, said }, each
+// finding `<commit>:<file>:<rule>:<line>`, where the file of a text is its name in `textsOf`, and the line is the one in that text.
+// What the commit `rules` excuses is left out, and so are the findings `freed`. `said`: why the rules of
 // that commit are not used, or may not all count, if so. It throws when the scan fails, or takes more than `limit` ms, and when nothing is
 // found where the names of the files cannot be trusted.
 export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000) {
@@ -42,8 +74,9 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
     const ended = execute(command, empty, env, end - Date.now(), () => {}, from).finally(() => closeSync(from));
     const { code, signal, stdout, stderr } = await ended;
     if (code === null && stderr.endsWith('ENOENT')) throw new Error(`${command[0]} is not on this machine: install it`);
-    const why = /^\S+ (?:ERR|FTL) .*/m.exec(stderr)?.[0] ?? (code !== 0 && `(${signal ?? code}) ${stderr}`);
-    if (why) throw new Error(`${command[0]} failed: ${oneLine(why).slice(0, 300)}`);
+    if (signal === LATE) throw new Error(`the scan did not end within its limit: ${LATE}`);
+    const why = /^\S+ ((?:ERR|FTL) .*)/m.exec(stderr)?.[1] ?? (code !== 0 && `(${signal ?? code}) ${steady(stderr)}`);
+    if (why) throw new Error(`${command[0]} failed: ${oneLine(unnamed(why)).slice(0, 300)}`);
     return { stdout, stderr };
   };
   const look = async (what, input) => {
@@ -62,14 +95,33 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
     if (!read && /^[1-9]/m.test(counted)) throw new Error('gitleaks has read nothing, where git counts added lines');
     return found.map((one) => `${one.Commit}:${one.File}:${one.RuleID}:${one.StartLine}`);
   };
-  // By its input, the scanner gives a message no name: an exception on a path excuses none.
-  const message = async (file, commit, text) => {
-    writeFileSync(file, `${BLANK}${text}`);
+  // The commit objects as they are: `log` would rewrite a message by the encoding that its commit declares. A character is a byte.
+  const commitObjects = async () => {
+    const { stdout: listed } = await run(['git', 'rev-list', range]);
+    const options = { cwd: empty, env: cleanEnv(alone), input: listed, maxBuffer: 2 ** 26, killSignal: 'SIGKILL' };
+    const done = spawnSync('git', ['cat-file', '--batch'], { ...options, timeout: Math.max(1, end - Date.now()) });
+    if (done.error?.code === 'ENOBUFS') throw new Error('the messages of the commits are too long to be read');
+    if (done.error?.code === 'ETIMEDOUT') throw new Error(`the scan did not end within its limit: ${LATE}`);
+    if (done.status !== 0) throw new Error(`git failed: ${oneLine(unnamed(String(done.error?.message ?? done.stderr))).slice(0, 300)}`);
+    const output = done.stdout.toString('latin1');
+    let at = 0;
+    return listed.split('\n').filter(Boolean).map((commit) => {
+      const line = output.indexOf('\n', at);
+      const [, size] = new RegExp(`^${commit} commit (\\d+)$`).exec(output.slice(at, line)) ?? [];
+      at = line + 2 + Number(size);
+      if (output[at - 1] !== '\n') throw new Error(`git has not given the commit ${commit} whole`);
+      return [commit, output.slice(line + 1, at - 1)];
+    });
+  };
+  // By its input, the scanner gives a text no name: an exception on a path excuses none. Returns each `<rule>:<line>`.
+  const read = async (file, text, [commit, name]) => {
+    writeFileSync(file, `${BLANK}${text}`, 'latin1');
     const { found, stderr } = await look(['stdin'], file);
-    const read = Number(/ scanned ~(\d+) bytes/.exec(stderr)?.[1]);
-    if (read !== BLANK.length + Buffer.byteLength(text)) throw new Error(`gitleaks has not read the whole message of ${commit}`);
+    if (Number(/ scanned ~(\d+) bytes/.exec(stderr)?.[1]) !== BLANK.length + text.length) {
+      throw new Error(`gitleaks has not read the whole ${name === MESSAGE ? 'message' : name} of ${commit}`);
+    }
     const own = found.filter((one) => one.StartLine > BLANK.length); // a rule may match blank lines
-    return own.map((one) => `${commit}:${MESSAGE}:${one.RuleID}:${one.StartLine - BLANK.length}`);
+    return own.map((one) => `${one.RuleID}:${one.StartLine - BLANK.length}`);
   };
   try {
     mkdirSync(empty);
@@ -97,13 +149,32 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
     // `--remerge-diff` says nothing of a merge of three parents or more, and `-m`, on the others, would find again what they bring.
     const { stdout: many } = await run(['git', 'rev-list', '--min-parents=3', range]);
     if (many) findings.push(...await commits('-m', '--min-parents=3'));
-    const { stdout: written } = await run(['git', 'log', '-z', '--format=%H%n%B', range]);
-    if (written && !written.endsWith('\0')) throw new Error('the messages of the commits are too long to be read');
-    const left = [...written.matchAll(/([0-9a-f]+)\n([^\0]*)/g)];
+    const texts = new Map(); // a text that several commits hold is read once: the identities of a long branch are few
+    for (const [commit, object] of await commitObjects()) {
+      for (const [name, text] of textsOf(object)) {
+        if (!texts.has(text)) texts.set(text, []);
+        texts.get(text).push([commit, name]);
+      }
+    }
+    // One start of the scanner for each text: a long branch would take too long one after the other. Of several failures, the one of the
+    // first text is given, the same at each try.
+    const [left, failures] = [[...texts], []];
+    let next = 0;
     const reader = async (_, rank) => {
-      for (let one; (one = left.shift()); ) findings.push(...await message(join(folder, `message-${rank}`), one[1], one[2]));
+      while (!failures.length && next < left.length) {
+        const index = next++;
+        const [text, places] = left[index];
+        try {
+          const found = await read(join(folder, `message-${rank}`), text, places[0]);
+          findings.push(...places.flatMap(([commit, name]) => found.map((one) => `${commit}:${name}:${one}`)));
+        } catch (error) {
+          failures[index] = error;
+        }
+      }
     };
-    await Promise.all(Array.from({ length: 8 }, reader)); // one start of the scanner for each: a long branch would take too long
+    await Promise.all(Array.from({ length: 8 }, reader));
+    const failure = failures.find(Boolean);
+    if (failure) throw failure;
     const free = new Set([...freed, ...excused.split('\n').map((line) => line.trim())]);
     const kept = [...new Set(findings)].filter((one) => !free.has(one));
     // Without the wrapper, the file of a merge that had a conflict is read as `b/<file>`, and a secret on it can be missed. git writes a
@@ -114,6 +185,9 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
       if (/^remerge /m.test(conflicts)) throw new Error(UNPROVED);
     }
     return { findings: kept, said: [said, unfit].filter(Boolean).join('; ') || undefined };
+  } catch (error) {
+    error.message = unnamed(error.message); // of a file of the folder that could not be written
+    throw error;
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

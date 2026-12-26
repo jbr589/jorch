@@ -116,8 +116,8 @@ export function setUp(t, { forge: kind = 'none', address, files = {}, lines = ''
 new DatabaseSync(${JSON.stringify(join(state, 'registry.db'))}, { timeout: 5000 }).exec(${JSON.stringify(sql)});`);
       return `'${process.execPath}' '${script}'`;
     },
-    // The calls that would have left this machine.
-    network: () => [...forge.calls('git').filter((call) => / (ls-remote --symref|fetch|push) /.test(call)), ...forge.calls('forge')],
+    // The calls that would have left this machine: every `ls-remote`, but the one that only reads an address.
+    network: () => [...forge.calls('git').filter((call) => / (ls-remote(?! --get-url)|fetch|push) /.test(call)), ...forge.calls('forge')],
     pushes: () => forge.calls('git').filter((call) => / push /.test(call)),
     status: async () => ok(await project.H('status')).stdout,
     line: async () => (await project.status()).split('\n').find((line) => line.startsWith('push repo: ')),

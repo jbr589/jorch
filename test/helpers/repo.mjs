@@ -67,8 +67,8 @@ export function breakSubmodule(worktree) {
   return git('rev-parse', 'HEAD');
 }
 
-// A repository whose main checkout is on `main` while the trunk `dev` is checked out nowhere, and a state folder outside it.
-export function makeRepo(t, files = {}) {
+// A repository whose main checkout is on `main` while the trunk, `dev` unless named, is checked out nowhere, and a state folder outside it.
+export function makeRepo(t, files = {}, trunk = 'dev') {
   const root = tempDir(t);
   const repo = join(root, 'repo');
   const state = join(root, 'state');
@@ -77,7 +77,7 @@ export function makeRepo(t, files = {}) {
 
   // Commits on the trunk (`null` deletes a file) and returns the commit. The main checkout ends where it was.
   function commit(changes, message = 'change') {
-    git('checkout', '-q', '--detach', 'dev');
+    git('checkout', '-q', '--detach', trunk);
     for (const [name, text] of Object.entries(changes)) {
       const file = join(place, name);
       if (text === null) rmSync(file);
@@ -88,9 +88,9 @@ export function makeRepo(t, files = {}) {
     }
     git('add', '-A');
     git('commit', '-q', '-m', message);
-    git('branch', '-f', 'dev', 'HEAD');
+    git('branch', '-f', trunk, 'HEAD');
     git('checkout', '-q', 'main');
-    return git('rev-parse', 'dev');
+    return git('rev-parse', trunk);
   }
 
   mkdirSync(repo);
@@ -99,7 +99,7 @@ export function makeRepo(t, files = {}) {
   const config = { 'user.name': 'test', 'user.email': 'test', 'commit.gpgsign': 'false', 'core.hooksPath': '/dev/null' };
   for (const [key, value] of Object.entries(config)) git('config', key, value);
   git('commit', '-q', '--allow-empty', '-m', `start of ${root}`); // else two made in the same second would have the same one
-  git('branch', 'dev');
+  git('branch', trunk);
   commit({ 'jorch.json': JSON.stringify(PROJECT), ...files }, 'project');
 
   return {

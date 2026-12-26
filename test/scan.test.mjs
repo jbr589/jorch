@@ -3,7 +3,7 @@
 import { makeRepo } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cleanEnv } from '../src/config.mjs';
@@ -46,8 +46,9 @@ test('the scanner gets the range as commit identifiers, hides what it finds, and
   assert.equal(findings.length, 2);
   assert.ok(!findings.join().includes(secret));
   assert.deepEqual(left(), []);
-  const [git, dir, ...others] = calls();
+  const [git, dir, identity, ...others] = calls(); // the message, then the identity of the commit
   assert.deepEqual(others, []);
+  assert.match(identity, /^stdin /);
   assert.match(git, new RegExp(`^git --log-opts=--root --text --remerge-diff ${base}\\.\\.${head} \\. --redact --ignore-gitleaks-allow -c `));
   assert.match(dir, /^stdin --redact --ignore-gitleaks-allow -c /);
 });
@@ -55,8 +56,8 @@ test('the scanner gets the range as commit identifiers, hides what it finds, and
 test('a scan that fails says so, whatever the exit code, repeats no text, and leaves nothing', async (t) => {
   const says = (level, text) => `echo '1:00PM ${level} ${text}' >&2`;
   const cases = {
-    'an error line, exit 0': [`${says('ERR', 'boom')}; echo '[]'; exit 0`, /gitleaks failed: 1:00PM ERR boom$/],
-    'a fatal line': [`${says('FTL', 'boom')}; exit 1`, /gitleaks failed: 1:00PM FTL boom$/],
+    'an error line, exit 0': [`${says('ERR', 'boom')}; echo '[]'; exit 0`, /gitleaks failed: ERR boom$/],
+    'a fatal line': [`${says('FTL', 'boom')}; exit 1`, /gitleaks failed: FTL boom$/],
     'an exit code': ['echo broken >&2; exit 2', /gitleaks failed: \(2\) broken$/],
     'no result': [`${says('INF', '1 commits scanned.')}; exit 0`, /result that cannot be read$/],
     'a result cut short': [`${says('INF', '1 commits scanned.')}; echo '[{"Secret": "hidden'; exit 0`, /result that cannot be read$/],
@@ -74,6 +75,24 @@ test('a scan that fails says so, whatever the exit code, repeats no text, and le
   }
 });
 
+test('the reason of a failed scan holds nothing that another try would change: a time, the temporary folder, an address', async (t) => {
+  // `$*` names the files of the temporary folder, and `$$` is another number at each call.
+  const cases = {
+    'an error line': ['echo "$(($$ % 12 + 1)):$(($$ % 50 + 10))AM ERR unable to open $7" >&2; exit 1',
+      'gitleaks failed: ERR unable to open jorch-scan/rules.toml'],
+    'no line of its own': [`echo "10:$(($$ % 50 + 10))PM INF scanned in $$ms" >&2; echo "12:00:$(($$ % 50 + 10)) WRN slow $$" >&2
+echo "panic: at 0x$$ in goroutine $$ of $7" >&2; exit 2`, 'gitleaks failed: (2) panic: at 0x? in goroutine ? of jorch-scan/rules.toml'],
+    'a time without a half of the day': ['echo "23:$(($$ % 50 + 10)) broken" >&2; exit 2', 'gitleaks failed: (2) broken'],
+  };
+  for (const [name, [lines, reason]] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      install(t, lines);
+      const made = branch(t);
+      for (const _ of [1, 2]) await assert.rejects(made.scan(), { message: reason });
+    });
+  }
+});
+
 // A scanner that finds nothing, and says that it has read all that it was given.
 const WELL = 'echo "1:00PM INF 1 commits scanned, scanned ~$(wc -c) bytes" >&2; echo "[]"; exit 0';
 
@@ -86,6 +105,14 @@ test('a message that the scanner does not say to have read whole is a failed sca
       assert.deepEqual(made.left(), []);
     }
   });
+  await t.test('a text of a header', async (t) => {
+    // All but the identity is read as the true scanner would say: whole.
+    install(t, `[ "$1" = stdin ] || { ${WELL}; }
+file=$(mktemp "\${7%/*}/XXXXXX"); cat > "$file"; bytes=$(wc -c < "$file"); grep -q '<test>' "$file" && bytes=1
+echo "1:00PM INF scanned ~$bytes bytes" >&2; echo "[]"; exit 0`);
+    const made = branch(t);
+    await assert.rejects(made.scan(), { message: `gitleaks has not read the whole (author) of ${made.head}` });
+  });
   await t.test('cut short', async (t) => {
     install(t, WELL);
     const { repo, base, head } = branch(t);
@@ -93,6 +120,66 @@ test('a message that the scanner does not say to have read whole is a failed sca
     const long = execFileSync('git', ['-C', repo, 'commit-tree', `${head}^{tree}`, '-p', head], { env: cleanEnv(), input, encoding: 'utf8' });
     await assert.rejects(scan(repo, base, long.trim(), base), /^Error: the messages of the commits are too long to be read$/);
   });
+});
+
+test('a text is read once, however many commits hold it, and the failure given is the one of the first text', async (t) => {
+  await t.test('once', async (t) => {
+    const { calls } = install(t, WELL);
+    const made = branch(t);
+    let head = made.head;
+    // Each with a date of its own: the identity is one text all the same.
+    for (const [second, message] of ['same', 'same', 'other'].entries()) {
+      const date = `170000000${second} +0100`;
+      const env = cleanEnv({ GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+      const args = ['-C', made.repo, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', message];
+      head = execFileSync('git', args, { env, encoding: 'utf8' }).trim();
+    }
+    await scan(made.repo, made.base, head, made.base);
+    // The messages `add <secret>`, `same`, `other`, and one identity.
+    assert.equal(calls().filter((call) => call.startsWith('stdin')).length, 4);
+  });
+  await t.test('first', async (t) => {
+    // Every text fails to be read; the first one is the last to say so.
+    install(t, `[ "$1" = git ] && { ${WELL}; }
+if grep -q newest; then sleep 1; fi
+echo "1:00PM INF scanned ~1 bytes" >&2; echo "[]"; exit 0`);
+    const made = branch(t);
+    const [second, newest] = [made.commit({ b: 'b\n' }, 'second'), made.commit({ c: 'c\n' }, 'newest')];
+    assert.notEqual(second, newest);
+    await assert.rejects(scan(made.repo, made.base, newest, made.base), { message: `gitleaks has not read the whole message of ${newest}` });
+  });
+});
+
+test('a commit that git does not give whole is a failed scan, however git says it, or does not', async (t) => {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const cases = {
+    missing: ['while read id; do echo "$id missing"; done', /^git has not given the commit \w{40} whole$/],
+    'cut short': [`'${real}' "$@" | head -c 100`, /^git has not given the commit \w{40} whole$/],
+    'nothing at all': ['exit 0', /^git has not given the commit \w{40} whole$/],
+    'an exit code': ['echo "fatal: broken in $PWD" >&2; exit 128', /^git failed: fatal: broken in jorch-scan\/empty$/],
+    'no end': ['exec sleep 600', /^the scan did not end within its limit: SIGKILL, out of time$/],
+  };
+  for (const [name, [lines, why]] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      install(t, WELL);
+      const made = branch(t);
+      const bin = join(made.root, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1 $2" = 'cat-file --batch' ] || exec '${real}' "$@"\n${lines}\n`, { mode: 0o700 });
+      process.env.PATH = `${bin}:${process.env.PATH}`;
+      await assert.rejects(ends(made.scan(name === 'no end' ? 3000 : undefined), 'the end of the scan', 60), (error) => why.test(error.message));
+      assert.deepEqual(made.left(), []);
+    });
+  }
+});
+
+test('a file of the temporary folder that cannot be written is said without the random name of the folder', async (t) => {
+  // `$7` is a file of that folder: the reader of the first text finds a folder where it writes.
+  install(t, `[ "$1" = git ] && mkdir -p "\${7%/*}/message-0"; ${WELL}`);
+  const made = branch(t);
+  const message = "EISDIR: illegal operation on a directory, open 'jorch-scan/message'";
+  await assert.rejects(made.scan(), { message });
+  assert.deepEqual(made.left(), []);
 });
 
 test('a range that git cannot read is a failed scan, though the scanner says that all is well', async (t) => {
@@ -115,7 +202,7 @@ test('no scanner is said by its name, and one that never ends is stopped at the 
   await t.test('endless', async (t) => {
     install(t, 'sleep 600');
     const made = branch(t);
-    await assert.rejects(ends(made.scan(3000), 'the limit of the scan', 60), /out of time/);
+    await assert.rejects(ends(made.scan(3000), 'the limit of the scan', 60), { message: 'the scan did not end within its limit: SIGKILL, out of time' });
     assert.deepEqual(made.left(), []);
   });
 });

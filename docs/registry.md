@@ -251,16 +251,18 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 `push/<name>.json`, beside it, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
 and the `address` that it is about. The rest is about the tries, below. One that cannot be read counts as missing.
 
-With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their messages, to `gitleaks`.
-What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text; `(message)` stands for the
-file when it is in the message of the commit, which no exception on a path excuses. The rules are `.gitleaks.toml` and `.gitleaksignore` of
+With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their other texts, to `gitleaks`.
+What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text. When it is in a text of the
+commit object, read as its bytes are, whatever encoding it declares, the file is `(message)`, `(author)`, `(committer)`, `(mergetag)`,
+the tag that a merge copies, or `(header)`, any other header but `tree`, `parent` and the signatures; the second of a kind in one commit is
+`(mergetag 2)`, and so on. The line is the one in that text. No exception on a path excuses it. The rules are `.gitleaks.toml` and `.gitleaksignore` of
 `commit`: those that the branch brings, or that only the trunk has, count for nothing, nor does a `gitleaks:allow` mark. When they name
 another file, or cannot be read, the rules of the scanner itself are used, without any exception. Without a `.gitleaks.toml`, they are used
 too, and `.gitleaksignore` still counts. A line that begins with `warning:`, on the error stream, says so in these cases, and also says
-`not scanned` when `commit` is not known, when `gitleaks` is missing or fails, when it does not say that it has read the whole of a message,
+`not scanned` when `commit` is not known, when `gitleaks` is missing or fails, when it does not say that it has read the whole of such a text,
 or after 2 minutes: the merge then goes on.
 
-Two limits. The scanner reads a long message in pieces: each ends at the first blank line after 100,000 bytes, or after 125,000 bytes when
+Two limits. The scanner reads a long text of a commit in pieces: each ends at the first blank line after 100,000 bytes, or after 125,000 bytes when
 there is none before. A secret that such an end without a blank line cuts in two is not found, and nothing says so. Where the temporary
 folder (`TMPDIR`) runs no script, as when it is mounted `noexec`, a file of a merge that had a conflict is read as `b/<file>`, and a rule or
 an exception on its path judges that name. A scan that finds nothing, where the range holds such a merge, is then a failed scan, which names
@@ -295,14 +297,17 @@ keeps in `human` what `toldCode` says is for the human, without a time, as long 
 - `toldFor` is no longer the project of the setting;
 - `status` sees it in the setting, in git and in the local commits: the address now suits the forge (`bad-config`), no repository known for
   longer names the project and the trunk (`same-address`), the first push is made (`first-push`), the trunk has its merges again, or has one
-  that is not sent yet (`rewritten`), git pushes to the address again (`other-address`), the trunk no longer has the commit seen on the
-  remote (`taken-off`), no forge is asked (`not-private`, `signed-out`, `no-command`);
+  that is not sent yet (`rewritten`), git pushes to the address again (`other-address`), the trunk no longer has any commit of `taken`,
+  or, without it, the commit seen on the remote (`taken-off`), no forge is asked (`not-private`, `signed-out`, `no-command`);
 - a try has seen it before it met the silence, and takes `toldCode` out: the command is installed (`no-scanner`, `no-command`), the remote
-  has let it in (`no-access`), holds the branch (`no-branch`) or the commit (`taken-off`), or the forge has shown a private project
+  has let it in (`no-access`), holds the branch (`no-branch`), holds all that the trunk has of what it was seen to hold
+  (`taken-off`), or the forge has shown a private project
   (`signed-out`, `not-private`).
 
 What nobody can see during the silence stays. A file without `toldFor` is about the project that the file names.
-`last` is the number of the last `integration` landed at the last success, and `page` the one of the project.
+`last` is the number of the last `integration` landed at the last success, and `page` the one of the project. `taken` lists the commits
+that the remote was seen to hold and no longer has, kept through the later successes: as long as the trunk has one of them, the push of
+`wait` and of O is refused `taken-off`. Those that the remote holds again, as after a push of the human that brings them, are forgotten.
 
 A refusal about the session that calls, such as `not-orchestrator` or `unacknowledged`, is for that session alone: it is neither told nor
 written there. Nor is any error of the call of the human that only shows: it is said to them alone. What a push needs is checked in this

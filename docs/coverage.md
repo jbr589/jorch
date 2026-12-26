@@ -194,13 +194,45 @@ proof.
 **Requests, instructions and texts**
 
 - A request to a run that is still starting is accepted. If that start fails, the request lapses and its sender is told.
-- An instruction that blocks `push` is shown and has to be acknowledged, but jorch does not enforce it: it makes no push.
 - The guard against secrets catches a mistake, not malice. It knows a short list of forms: an unknown or a disguised secret
   passes. It reads what a command is given to record, not what a hook gives (a free answer in the dialog of a gate, the command
   of a background task) nor the output of a criterion or of the tests.
 
 - Only a line of a handover note that names an object of jorch together with a word of state is pointed out. A state told in
   other words passes: it changes no act of jorch, which reads no note to decide, but the new session may believe it.
+
+**Push**
+
+- The scanner knows a list of forms: what it does not see leaves. What the remote already holds excuses a secret that comes after it: an
+  exception that lands before the secret that it excuses counts.
+- Three things are not read by the scan, at the merge as at the push, and nothing says so:
+  - a text in UTF-16;
+  - a file that the default rules of the scanner leave out by its name, such as a `.png`, a `.bin` or a `package-lock.json`;
+  - what a file of Git LFS holds. Only its pointer is read: the content leaves unread.
+- Of a commit, the scan reads the message and each text that a person can write in its headers. It does not read the signatures of the
+  commit, nor the armored part of one in a tag that a merge copies.
+- A commit taken off the remote is known by its identifier: the same change brought back by a rebase or a cherry-pick is not seen as
+  `taken-off`. Where git has pruned the last commit seen on the remote before a try has seen it taken off, the older ones taken off with it
+  are not known. Another folder, trunk or address forgets them all, and so does a `push/<name>.json` that is lost.
+- Only the project that the address names is asked about. One that its forge copies to a public project is pushed to.
+- The limits of the [scan](registry.md#the-settings-and-the-secrets-of-a-branch) and of [Git LFS](registry.md#the-push-of-a-trunk) hold.
+  Two more: a custom transfer agent (`lfs.standalonetransferagent`) is not looked for, and nor are the attributes that only earlier commits
+  of what leaves hold.
+- A `403` of the forge is read as no answer: it is told after 30 minutes only.
+- A merge with a lower number that lands after a push and is then taken out by a rewriting is not seen as `rewritten`.
+- For a plan with an acceptance, the scan comes after the yes of the human: a secret found then costs a second yes.
+- A temporary folder that is really mounted `noexec`, and another git than 2.53, were not tried.
+- The push towards a real GitLab and a real GitHub (`test/host/push-forges.test.mjs`), and the one that outlives its session
+  (`test/host/push-session.test.mjs`), are played on a workstation only, when `HOST_CHECK_REMOTES` names a private throwaway project on
+  each forge. CI plays neither.
+- In both files the test writes the merges in the registry: no `jorch integrate` lands them.
+- Not shown towards a real forge: an https address, a project that is not private, a signed out or refused login, a refusal of the server,
+  Git LFS, a remote that has moved, a long history.
+- Not shown with a real session: more than one remote (GitLab alone, without its private check), a slow server (a hook of this machine
+  makes the push slow), the closure of a run or of a framing (a talk is closed), and a model other than the smallest.
+- A push that `wait` or a session starts is given neither a display, nor a terminal, nor the socket of the agent of ssh: a locked key or an
+  absent credential fails instead of asking. Not seen: a credential helper or a keyring that opens a window by its own means, without the
+  display that it is refused. The machine of the checks has none: its helpers are those of git, and the one of `glab` for one host.
 
 **Closure**
 

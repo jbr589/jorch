@@ -36,7 +36,9 @@ export const BINARY = [
   [128, 'DICM'], [257, 'ustar'], [32769, 'CD001'],
 ];
 
-const say = (level, text) => process.stderr.write(`1:00PM ${level} ${text}\n`);
+// As the real one, each line begins with a time of day: another one for each call here.
+const time = `${(process.pid % 12) + 1}:${String(process.pid % 60).padStart(2, '0')}PM`;
+const say = (level, text) => process.stderr.write(`${time} ${level} ${text}\n`);
 function fatal(text) {
   say('FTL', text);
   process.exit(1);

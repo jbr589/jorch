@@ -1628,7 +1628,7 @@ test('no scanner, a scan that fails, or one that has no end: one line of warning
     await lands(pushing(t, made), /gitleaks is not on this machine: install it/, { PATH: bin });
   });
   await t.test('failed', (t) =>
-    lands(pushing(t, setUp(t), undefined, "echo '1:00PM ERR boom' >&2; echo '[]'; exit 0"), /gitleaks failed: 1:00PM ERR boom\./));
+    lands(pushing(t, setUp(t), undefined, "echo '1:00PM ERR boom' >&2; echo '[]'; exit 0"), /gitleaks failed: ERR boom\./));
   await t.test('endless', async (t) => {
     const made = pushing(t, setUp(t), undefined, 'exec sleep 600');
     const delays = join(made.root, 'delays');

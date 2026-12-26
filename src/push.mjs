@@ -60,6 +60,20 @@ const isAnother = (about, row, setting) => {
 const within = (repo, commit, name) => Boolean(commit && name && commitOf(repo, name)) && isAncestor(repo, commit, name);
 const headOf = ({ path, trunk }) => tryOr(() => commitOf(path, `refs/heads/${trunk}`), null);
 
+// The commits that the remote was seen to hold, and that `held`, what it holds now, lacks. Of one that git has pruned, its name alone.
+function takenOff(repo, { commit, taken }, held) {
+  const seen = [taken ?? []].flat();
+  if (commit) seen.push(...(commitOf(repo, commit) ? list(repo, ['rev-list', `${held}..${commit}`], '\n') : [commit]));
+  if (!seen.length) return [];
+  const back = new Set(list(repo, ['rev-list', held], '\n'));
+  return [...new Set(seen)].filter((one) => !back.has(one));
+}
+// The newest of `commits` that `head` has.
+function newestOf(repo, commits, head) {
+  const named = new Set(commits);
+  return named.size ? list(repo, ['rev-list', '--topo-order', head], '\n').find((one) => named.has(one)) : undefined;
+}
+
 // Whether this file is about the folder, the trunk and the address of now: else the first push is to be made again.
 export const isKnown = ({ path, trunk }, { address }, { commit, ...kept }) =>
   Boolean(commit) && kept.folder === path && kept.trunk === trunk && kept.address === bare(address);
@@ -165,7 +179,9 @@ function succeeded(registry, row, setting, kept, { commit, page = pageOf(row, se
       close(tx, label);
     });
   }
-  keep(registry.dir, label, { folder, trunk, address: bare(setting.address), commit, head, last, page });
+  const taken = isKnown(row, setting, kept) ? takenOff(folder, kept, commit) : [];
+  const more = taken.length ? { taken } : {};
+  keep(registry.dir, label, { folder, trunk, address: bare(setting.address), commit, head, last, page, ...more });
 }
 
 // ---- Each check ----
@@ -360,14 +376,18 @@ the human reads it, then sends it with jorch push ${label}`);
   let to = human ? head : newest;
   if (at) {
     await server.bring(trunk, at);
-    if (has(kept.commit, at)) settled.add('taken-off');
+    // Kept in the file, whatever comes of this try and of the next successes: what was taken off must not come back.
+    const taken = known ? takenOff(repo, kept, at) : [];
+    if (known) kept.taken = taken.length ? taken : undefined;
+    const again = newestOf(repo, taken, head);
+    if (known && !again) settled.add('taken-off');
     if (!has(at, head)) {
       const more = list(repo, ['rev-list', `${head}..${at}`], '\n');
       refuse('remote-moved', `${trunk} of ${label} lacks ${more.length} commits of its remote, ${some(more, 5)}: they are merged into it by \
 hand or by a plan, never overwritten`);
     }
-    if (!human && has(kept.commit, head) && !has(kept.commit, at)) {
-      refuse('taken-off', `the remote of ${label} no longer holds ${kept.commit}, which ${trunk} still has: the human takes it off here too, or \
+    if (!human && again) {
+      refuse('taken-off', `the remote of ${label} no longer holds ${again}, which ${trunk} still has: the human takes it off here too, or \
 gives it again with jorch push ${label}`);
     }
     if (to && !has(to, at) && !has(at, to)) to = head;
@@ -470,7 +490,8 @@ function isOver(registry, row, setting, kept, code) {
     'bad-config': () => !misfit(setting),
     'same-address': () => checkAlone(registry, row, setting.address) ?? true,
     'first-push': () => isKnown(row, setting, kept),
-    'taken-off': () => head && !within(row.path, kept.commit, head),
+    // Without `taken`, the file is from before it, or from before the try that would have written it.
+    'taken-off': () => head && !newestOf(row.path, [kept.taken?.length ? kept.taken : kept.commit].flat(), head),
     rewritten: () => {
       const { sent, lost } = merges();
       return !(sent && lost.length);

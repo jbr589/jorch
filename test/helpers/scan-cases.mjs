@@ -65,6 +65,8 @@ export const BLINDS = {
   },
   'color.ui': ({ git }) => git('config', 'color.ui', 'always'),
   'format.pretty': ({ git }) => git('config', 'format.pretty', 'oneline'),
+  // Written in each commit made from now on: a reader that obeys it gets other characters for the message.
+  'i18n.commitEncoding': ({ git }) => git('config', 'i18n.commitEncoding', 'UTF-16LE'),
 };
 
 export function playCases(test) {
@@ -191,6 +193,74 @@ export function playCases(test) {
     await found(of(say('nothing\n')), ...findings);
   });
 
+  // A commit on `dev` that changes nothing, written header by header: what `git commit` alone does not write is there too.
+  function written({ git, repo }, { author = 'a <a@x>', committer = author, headers = [], message = 'work\n' }) {
+    const lines = [`tree ${git('rev-parse', 'dev^{tree}')}`, `parent ${git('rev-parse', 'dev')}`, `author ${author} 1700000000 +0100`,
+      `committer ${committer} 1700000001 -0230`, ...headers.map(([name, value]) => `${name} ${value.replaceAll('\n', '\n ')}`)];
+    const args = ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin', '--literally'];
+    const input = Buffer.concat([Buffer.from(`${lines.join('\n')}\n\n`), Buffer.from(message)]);
+    const commit = execFileSync('git', args, { env: cleanEnv(), input, encoding: 'utf8' }).trim();
+    git('branch', '-f', 'dev', commit);
+    return commit;
+  }
+  const signed = (body, kind = 'PGP SIGNATURE', armor = '') => `-----BEGIN ${kind}-----\n${armor}\n${body}\n=Ab1d\n-----END ${kind}-----`;
+  const tagged = (text, signature = '') => `object ${'1'.repeat(40)}\ntype commit\ntag v1\ntagger t <t@x> 1700000000 +0000\n\n${text}\n${signature}`;
+
+  test('a message is read as its commit holds it, whatever encoding it declares, and each other text that a person writes there', async (t) => {
+    const made = setUp(t);
+    const [secret, mail] = [planted(), planted()];
+    // Bytes that are no UTF-8, and a NUL: the message is read as it is, to the last of them.
+    const bytes = written(made, { message: Buffer.from(`caf\xe9 \x00 \xff\n${planted()}\n`, 'latin1') });
+    await found(made.of(bytes), `${bytes}:(message):${RULE}:2`);
+    const declared = written(made, { headers: [['encoding', 'UTF-16LE']], message: `fix\n\nuse ${planted()}\n` });
+    const authored = written(made, { author: `${secret} <a@x>`, committer: 'c <c@x>' });
+    const committed = written(made, { committer: `c <${mail}@x>` });
+    const released = written(made, { headers: [['mergetag', tagged(`release ${planted()}`)]] });
+    const two = written(made, { headers: [['mergetag', tagged('one')], ['mergetag', tagged(`two ${planted()}`)]] });
+    const others = written(made, { headers: [['x-note', 'nothing'], ['x-note', `first\n\nthen ${planted()}`], [planted(), '']] });
+    const findings = [`${declared}:(message):${RULE}:3`, `${authored}:(author):${RULE}:1`, `${committed}:(committer):${RULE}:1`,
+      `${released}:(mergetag):${RULE}:6`, `${two}:(mergetag 2):${RULE}:6`, `${others}:(header 2):${RULE}:3`, `${others}:(header 3):${RULE}:1`];
+    await found(made.of(others, undefined, [], bytes), ...findings);
+    // Each is freed by its own name, and no exception on a path excuses any.
+    await found(made.of(others, undefined, findings.slice(1), bytes), findings[0]);
+    await found(made.of(others, undefined, [findings[0]], bytes), ...findings.slice(1));
+    const rules = made.commit({ '.gitleaks.toml': without('.*'), '.gitleaksignore': `${findings[1]}\n` });
+    await found(made.of(others, rules, [], bytes), ...findings.filter((one) => one !== findings[1]));
+  });
+
+  test('a text that several commits hold is found in each of them, and a rule matches across no two texts', async (t) => {
+    const made = setUp(t);
+    const who = `${planted()} <a@x>`;
+    const [one, two] = [written(made, { author: who }), written(made, { author: who, committer: 'c <c@x>' })];
+    await found(made.of(two), ...['author', 'committer'].map((name) => `${one}:(${name}):${RULE}:1`), `${two}:(author):${RULE}:1`);
+    const across = `${OWN}\n[[rules]]\nid = "across"\nregex = '''first[\\s\\S]*second'''\n`;
+    const rules = made.commit({ '.gitleaks.toml': across });
+    const apart = written(made, { author: 'first <a@x>', committer: 'second <c@x>', message: 'second\n' });
+    const whole = written(made, { message: 'first\n\nsecond\n' });
+    await found(made.of(apart, rules, [], rules));
+    await found(made.of(whole, rules, [], apart), `${whole}:(message):across:1`);
+  });
+
+  test('the signatures of a commit, its tree and its parents are not read; a text put where a signature stands is', async (t) => {
+    const made = setUp(t);
+    const needle = `[[rules]]\nid = "needle"\nregex = '''needle[0-9]|[0-9a-f]{40}'''\n`;
+    const rules = made.commit({ '.gitleaks.toml': `${OWN}\n${needle}` });
+    const headers = [['gpgsig', signed('needle1AAAA')], ['gpgsig-sha256', signed('needle2AAAA', 'SSH SIGNATURE')]];
+    const clean = written(made, { headers });
+    await found(made.of(clean, rules, [], rules));
+    const tags = [signed('needle3AAAA'), signed('needle4AAAA', 'SSH SIGNATURE'), signed('needle5AAAA', 'PGP SIGNATURE', 'Version: 1\n')];
+    const merged = written(made, { headers: tags.map((one) => ['mergetag', tagged('v1', one).replace('1'.repeat(40), 'the commit')]) });
+    await found(made.of(merged, rules, [], clean));
+    const disguised = written(made, { headers: [
+      ['mergetag', tagged('v1', signed(`${planted()}`))],
+      ['mergetag', `${tagged('v1', signed('AAAA', 'PGP SIGNATURE', 'Comment: needle6\n'))}\nafter needle7`],
+      ['mergetag', tagged(signed('needle8AAAA'), 'after')],
+    ].map(([name, value]) => [name, value.replace('1'.repeat(40), 'the commit')]) });
+    const { findings } = await made.of(disguised, rules, [], merged);
+    const names = findings.map((one) => one.split(':').slice(1, 3).join(':')).sort();
+    assert.deepEqual(names, [`(mergetag 2):needle`, '(mergetag 2):needle', '(mergetag 3):needle', `(mergetag):${RULE}`].sort());
+  });
+
   test('a held rule on blank lines finds none that jorch adds to a message, and counts from its first line', async (t) => {
     const { of, commit, say } = setUp(t);
     const rule = (id, form) => `\n[[rules]]\nid = "${id}"\nregex = '''${form}'''\n`;
@@ -272,9 +342,9 @@ export function playCases(test) {
       const clean = made.commit({ 'token.txt': 'nothing\n' });
       blind({ ...made, home });
       await found(made.of(clean));
-      const head = made.commit({ 'token.txt': `${planted()}\n` });
+      const head = made.commit({ 'token.txt': `${planted()}\n` }, `added\n\nuse ${planted()}`);
       blind({ ...made, home }, head);
-      await found(made.of(head), `${head}:token.txt:${RULE}:1`);
+      await found(made.of(head), `${head}:token.txt:${RULE}:1`, `${head}:(message):${RULE}:3`);
     });
   }
 

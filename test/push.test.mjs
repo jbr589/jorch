@@ -1,9 +1,10 @@
 // Criteria 1 to 6 and 12 of increment 6a-1, for the push: what leaves, where, when, and what is said when nothing does. The remote is a
 // bare repository on the disk, the forge gives recorded answers, and every call of git is written.
-import { CLI, makeRepo } from './helpers/repo.mjs';
+import { CLI, makeRepo, run } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -681,6 +682,130 @@ test('E3: the branch moved back on the remote while the trunk holds what was the
   assert.equal(forge.tip(), next);
 });
 
+// A run begun on `base`, which lands on whatever the trunk has become: it brings back what `base` holds.
+function landsLate(made, base) {
+  const { git } = made;
+  const head = git('commit-tree', `${base}^{tree}`, '-p', base, '-m', 'late work');
+  const on = made.dev();
+  const merge = git('commit-tree', `${on}^{tree}`, '-p', on, '-p', head, '-m', 'Merge late');
+  git('branch', '-f', 'dev', merge);
+  const sql = "INSERT INTO integration (session, run, state, head, expected, \"merge\") VALUES ('S2', 1, 'integrated', ?, ?, ?)";
+  made.fixture(sql, head, on, merge);
+  return merge;
+}
+
+test('what was taken off the remote is still known after the next pushes: a run begun before does not bring it back', async (t) => {
+  const made = setUp(t);
+  const { forge, file, git } = made;
+  const first = made.merge();
+  await made.begin();
+  const second = made.merge();
+  ok(await made.due());
+  forge.inRemote('update-ref', 'refs/heads/dev', first);
+  git('branch', '-f', 'dev', first);
+  const next = made.merge();
+  ok(await made.due());
+  assert.equal(forge.tip(), next);
+  assert.ok(file.read().taken.includes(second));
+  made.merge();
+  ok(await made.due());
+  const at = forge.tip();
+  const late = landsLate(made, second);
+  refused(await made.due(), 'taken-off', new RegExp(`the remote of repo no longer holds ${second}, which dev still has`));
+  refused(await made.O('push', 'repo'), 'taken-off');
+  assert.equal(forge.tip(), at);
+  assert.deepEqual((await made.human()).map(({ text }) => text.split(':')[0]), ['taken-off']);
+  // H gives it again: the remote holds it, and nothing of it is kept as taken off.
+  ok(await made.H('push', 'repo'));
+  assert.deepEqual([forge.tip(), file.read().taken, await made.human()], [late, undefined, []]);
+  made.merge();
+  ok(await made.due());
+  assert.equal(forge.tip(), made.dev());
+});
+
+test('of several merges taken off, a run begun on an older one does not bring it back, during a silence neither', async (t) => {
+  const made = setUp(t);
+  const { forge, file, git } = made;
+  const first = made.merge();
+  await made.begin();
+  const second = made.merge();
+  made.merge();
+  ok(await made.due());
+  forge.inRemote('update-ref', 'refs/heads/dev', first);
+  git('branch', '-f', 'dev', first);
+  const next = made.merge();
+  ok(await made.due());
+  landsLate(made, second);
+  refused(await made.due(), 'taken-off', new RegExp(`no longer holds ${second}, which`));
+  forge.away();
+  refused(await made.due(), 'no-answer');
+  assert.deepEqual((await made.human()).map(({ text }) => text.split(':')[0]), ['taken-off']);
+  // Taken off the trunk again, though the last commit seen on the remote is on it.
+  git('branch', '-f', 'dev', next);
+  assert.deepEqual(await made.human(), []);
+  forge.back();
+  assert.equal(file.read().commit, next);
+});
+
+test('taken off and not yet followed by a push: an older commit that the trunk keeps holds the push, and a silence that follows', async (t) => {
+  const made = setUp(t);
+  const { forge, git } = made;
+  const first = made.merge();
+  await made.begin();
+  const second = made.merge();
+  made.merge();
+  ok(await made.due());
+  forge.inRemote('update-ref', 'refs/heads/dev', first);
+  // The trunk is cleaned of the last merge alone.
+  git('branch', '-f', 'dev', second);
+  made.merge();
+  refused(await made.due(), 'taken-off', new RegExp(`no longer holds ${second}, which`));
+  forge.away();
+  refused(await made.due(), 'no-answer');
+  assert.deepEqual((await made.human()).map(({ text }) => text.split(':')[0]), ['taken-off']);
+  forge.back();
+  assert.equal(forge.tip(), first);
+});
+
+test('the branch deleted and made again by H without what was there: it is known as taken off', async (t) => {
+  const made = setUp(t);
+  const { forge, file, git } = made;
+  const first = made.merge();
+  await made.begin();
+  const second = made.merge();
+  ok(await made.due());
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  git('branch', '-f', 'dev', first);
+  ok(await made.H('push', 'repo', '--first'));
+  assert.ok(file.read().taken.includes(second));
+  landsLate(made, second);
+  refused(await made.due(), 'taken-off');
+});
+
+test('the commit last seen on the remote pruned by git, a file with another content, or about another address: nothing breaks', async (t) => {
+  const made = setUp(t);
+  const { file } = made;
+  made.merge();
+  await made.begin();
+  const gone = 'f'.repeat(40);
+  file.write({ ...file.read(), commit: gone });
+  made.merge();
+  ok(await made.due());
+  assert.deepEqual(file.read().taken, [gone]);
+  file.write({ ...file.read(), taken: 'not a commit' });
+  made.merge();
+  ok(await made.due());
+  assert.deepEqual(file.read().taken, ['not a commit']);
+  // About another address: what it says was taken off is about another project. The preview writes none of it, and the push drops it.
+  const about = { ...file.read(), address: 'elsewhere', taken: ['e'.repeat(40)] };
+  file.write(about);
+  made.merge();
+  ok(await made.H('push', 'repo'));
+  assert.deepEqual(file.read(), about);
+  ok(await made.H('push', 'repo', '--first'));
+  assert.equal(file.read().taken, undefined);
+});
+
 test('the branch gone from the remote is no-branch, not a silence: H makes it again, whether a merge has landed since or not', async (t) => {
   const made = setUp(t);
   const { forge } = made;
@@ -1020,6 +1145,23 @@ test('a scan that fails holds the push; rules that name another file are not use
   assert.equal(forge.tip(), made.dev());
 });
 
+test('a scan that keeps failing is told once, whatever time of day and temporary folder the scanner names at each try', async (t) => {
+  // `$7` is a file of the temporary folder of the scan, and `$$` another number at each call.
+  const lines = `[ "$1" = git ] && [ -f "$(dirname "$0")/fails" ] &&
+{ echo "$(($$ % 12 + 1)):$(($$ % 50 + 10))AM ERR failed to scan $7" >&2; exit 1; }`;
+  const made = setUp(t, { lines });
+  made.merge();
+  await made.begin();
+  writeFileSync(join(made.scanner.env.PATH.split(':')[0], 'fails'), '');
+  made.merge();
+  for (const _ of [1, 2, 3]) {
+    refused(await made.due(), 'scan-failed');
+    made.file.later(11 * MINUTE);
+  }
+  assert.equal(made.notices().length, 1);
+  assert.equal(made.file.read().why.text, 'gitleaks failed: ERR failed to scan jorch-scan/rules.toml');
+});
+
 test('git-lfs is given the address of the setting, whatever a .lfsconfig or a setting names: itself for ssh, /info/lfs for https', async (t) => {
   const elsewhere = 'https://files.example.org/lfs';
   const cases = [
@@ -1290,6 +1432,31 @@ test('E4: a live wait starts one push and awaits nothing: items come at once, te
 });
 
 // ---- What is seen ----
+
+test('a credential helper that a push of --due calls has no display and no terminal to open a window or to ask in', async (t) => {
+  const server = createServer((_, answer) => answer.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }).end());
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const made = setUp(t, { address: `http://127.0.0.1:${server.address().port}/widget.git` });
+  const { repo, git, file, setting } = made;
+  const seen = join(made.root, 'seen');
+  git('config', 'credential.helper', `!f() { { env; echo "tty=$(ps -o tty= -p $$ | tr -d ' ')"; echo "asked=$1"; } >> '${seen}'; }; f`);
+  mkdirSync(join(made.state, 'push'), { recursive: true });
+  file.write({ folder: repo, trunk: 'dev', address: setting.address, commit: made.dev() });
+  made.merge();
+  // In a terminal and with a display, as the `wait` of a session in a desktop has them.
+  const env = cleanEnv({ PATH: made.PATH, HOME: made.home, JORCH_STATE_DIR: made.state, DISPLAY: ':9', WAYLAND_DISPLAY: 'wayland-9' });
+  const command = [process.execPath, CLI, 'push', 'repo', '--due'].map((word) => `'${word}'`).join(' ');
+  const running = run('script', ['-qec', command, '/dev/null'], { env, cwd: repo });
+  const { code, stdout } = await ends(running, 'the end of the push', 60);
+  assert.equal(code, 3, stdout);
+  assert.match(stdout, /^refused: no-access: /m);
+  const lines = readFileSync(seen, 'utf8').split('\n');
+  assert.ok(lines.includes('asked=get'), 'the helper was not called');
+  assert.ok(lines.includes('GIT_ASKPASS=true') && lines.includes('GIT_TERMINAL_PROMPT=0'));
+  assert.deepEqual(lines.filter((line) => /^(DISPLAY|WAYLAND_DISPLAY)=/.test(line)), []);
+  assert.deepEqual([...new Set(lines.filter((line) => line.startsWith('tty=')))], ['tty=?']);
+});
 
 test('status calls no network: what has not left and why, what waits for H, and a setting that is wrong or names no repository', async (t) => {
   const made = setUp(t);
