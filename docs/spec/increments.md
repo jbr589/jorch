@@ -1504,7 +1504,8 @@ Each has one rule and one test, named by its criterion.
 
 ### 6a-2 in short
 
-Its plans, for criteria 7 and 8, were written before `push-trunk` was merged: each names what is to be read again before its go.
+Its plans, for criteria 7 and 8, were written before `push-trunk` was merged. `trunk-ci-read` and `trunk-ci-guide` were read again against its code on
+26 December 2026; `trunk-ci-light` still names what is to be read again before its go.
 
 - **Read** through the command of the forge that H is already signed in to, `gh` or `glab`: no token goes through jorch. With `none`, the
   push is made and the CI is never followed, and `status` says so.
