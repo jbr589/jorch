@@ -229,8 +229,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     not turn the second one green.
   - `failed → running`: **S**, with a fresh agent, once; on the second failure **S** asks H an `arbitration` gate (replan or
     abandon). A `done` task whose branch receives a new commit (review fix) is checked again on the new head, then that head gets a
-    fresh review: green, the evidence moves to that head; red, it stays on the old one and T refuses the integration until S
-    corrects. After an interruption T observes the commit and its criterion before counting a failure.
+    fresh review, of the fix or of the whole diff (see Typed agent): green, the evidence moves to that head; red, it stays on the old
+    one and T refuses the integration until S corrects. After an interruption T observes the commit and its criterion before counting a
+    failure.
 - **Invariants.** One fresh agent per task, compact handoff. Ceiling: a task fits under 200k tokens of context, otherwise the
   plan splits it. S serializes writes and commits in a worktree; independent reads may overlap. Heavy commands take a token
   (see Queue).
@@ -686,9 +687,9 @@ in its scope, acknowledged or not.
     branch and corrects.
   - **Project file.** The one of the expected trunk judges the merge. The one that the merge brings must be readable too, else a refusal:
     on the trunk, it would stop every start of a plan and every merge of its repository.
-  - **Work of others.** The review judges the work against the merge base of the trunk and the head, so that it shows what a merge of
-    the trunk into the branch, badly solved, takes out. T looks at it too, and says it in the report, after the merge: it refuses
-    nothing.
+  - **Work of others.** A review of the whole diff judges the work against the merge base of the trunk and the head, so that it shows
+    what a merge of the trunk into the branch, badly solved, takes out: after such a merge, the review is a whole one. T looks at
+    it too, and says it in the report, after the merge: it refuses nothing.
   - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
     green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
   - Reservation, go, `acceptance`, revision, holder, attempt and active instructions are checked again in the transaction that lands the
@@ -727,7 +728,11 @@ in its scope, acknowledged or not.
   medium | high | xhigh | max`). It is the level of the role of the task in this run, and the agents of that role write everything there,
   a second try and a fix included. It applies neither to the session that leads the run nor to the reviewer. H sees it at the go and may
   change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
-- Review: always a fresh agent that did not write the work.
+- Review: always a fresh agent that did not write the work. In a run, critical and major findings are fixed before the merge. Minor
+  ones alone never send the work back: it is integrated, and each one left, of an earlier review too, is under the open points of the
+  report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix
+  only. After any other fix, once the trunk was merged into the branch, or in a doubt, the whole diff is reviewed again. A text that a
+  program or an agent follows is code here.
 
 ## Epic (view)
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Fewer review rounds.** A run no longer sends its work back for minor findings alone: they are in its report. After a fix of
+  tests, documentation or comments alone, the reviewer reads that fix only. The agent that writes code is told what reviews find.
 - **A name for the session of a need.** `jorch gate ask go --type <talk|framing>` now asks
   `--name <NAME>`: the question says it, and the session bears it.
 - **A note before the go.** `jorch note` accepts a plan of a trunk for which no go was ever asked; it gives no

@@ -90,13 +90,21 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 ## 2. The review
 
 1. Start a fresh `jorch:reviewer`, never one that has already worked in this run. Give it the command that prints the authorized text,
-   the base, the **full** id of the head, and ask for the diff between the two to be reviewed. The base is what
-   `git merge-base <trunk> HEAD` prints, read again for each review: once the trunk is merged into your branch, the diff shows what
+   the base, the **full** id of the head, and ask for the diff between the two to be reviewed. The base of a review of the whole diff
+   is what `git merge-base <trunk> HEAD` prints, read again each time: once the trunk is merged into your branch, the diff shows what
    your work takes out of it. Your first message names the trunk.
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`, which
    `jorch integrate` reads. If that line is missing or names another commit, ask the reviewer for it: never write it yourself.
-3. Have every critical and major finding fixed by a fresh agent, which commits. A minor one may stay: write it under `Open points`.
-4. After **each** fix, do both again: `jorch task check`, then a fresh review of the new head.
+   Before a later review takes its place, keep the former one under another name in `$JORCH_OUT`: its minor findings stay yours.
+3. **Critical or major findings.** A fresh agent fixes them and commits. It is given these, and the minor ones that touch only tests
+   or documentation. It does only the fix, in the smallest way, and checks what the fix itself changes.
+4. **Minor findings alone.** They never send the work back: go on, and write each one under `Open points`, with those that an earlier
+   review left.
+5. After **each** fix, `jorch task check`, then a fresh reviewer on the new head:
+   - the fix changes only tests, documentation or comments: the reviewer gets the diff from the last reviewed head to the new one, and
+     is told that it judges this fix only. Its `Verdict` line names the new head, as `jorch integrate` asks;
+   - anything else, a trunk merged since the last review, or a doubt: the whole diff, from the base of point 1. A text that a program
+     or an agent follows, such as a configuration, a session sheet or the instructions of an agent, is code here.
 
 ## 3. The acceptance
 
@@ -168,7 +176,8 @@ Tests: <what jorch integrate ran, or the criterion>
 - One line of evidence for each `D` of the plan. Be exact about deviations and open points: the orchestrator is shown them, they
   hold nothing back, and `none` when there are some is a false report.
 - In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When `jorch integrate` ran no test, name the criterion.
-- A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is.
+- A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is, of
+  an earlier review too. This is no reason to fix a minor one.
 - So does a line that others landed since your branch was made, and that your merge takes out or rewrites: say under `Deviations` which
   one and why.
 - `Verdict: blocked` when you cannot go on, `Verdict: question` when you need a fact from the orchestrator. `Open points` then says why,
@@ -230,7 +239,8 @@ session.
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
 - Go on from where `task:` stands: a task `running` needs no new `jorch task start`. Files not committed are work in progress:
-  keep them, and have a fresh agent finish and commit. The base of your review is the one of section 2, not the one of `commits since the base`.
+  keep them, and have a fresh agent finish and commit. The base of your review is the one that section 2 says, never the one of
+  `commits since the base`.
 - Ask again, at once, a lapsed question without which you cannot go on.
 
 ## Resumed
