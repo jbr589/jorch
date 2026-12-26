@@ -2,6 +2,7 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { heard } from './decide.mjs';
 import { HOLDS_LEASE, PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
@@ -37,6 +38,20 @@ export const transcriptOf = (tx, { address, harness_id: id }) =>
 export function looked(tx, row, dialogWaits) {
   if (!row?.dialog) return seen(row);
   return { ...seen(row), awaits: dialogWaits(transcriptOf(tx, row), JSON.parse(row.dialog).since) };
+}
+
+// Marks as archived the conversations that jorch began for a closed session. Called once the closure is recorded, outside of
+// any transaction; it never throws, since the closure stands.
+export async function archiveClosed(registry, address) {
+  try {
+    const { archive } = await loadAdapters();
+    const closed = () => sessionOf(registry, address).state === 'closed';
+    if (!closed()) return;
+    const [paths, sent] = heard(registry, address);
+    for (const path of paths) archive(path, sent, closed);
+  } catch (error) {
+    console.error(`warning: ${address} is closed, but its conversation is not marked as archived: ${error.message}`);
+  }
 }
 
 // What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
@@ -105,10 +120,10 @@ function levelFor(tx, address) {
 // the reason, and the caller decides what becomes of the session. `look` is the command that shows the window.
 export async function startHarness(registry, actor, act, condition, target) {
   const { fingerprint, open, stop, takeFailure } = await loadAdapters();
-  let [prompt, level] = [];
+  let [prompt, level, replaced] = [];
   await releaseFailed(registry);
   const session = registry.write(actor, act, (tx, event) => {
-    ({ address: event.object, prompt } = condition(tx));
+    ({ address: event.object, prompt, replaced } = condition(tx));
     level = levelFor(tx, event.object);
     tx.run('UPDATE session SET started_by = ? WHERE address = ?', actor.session ?? actor.name, event.object);
     const taken = take(tx, 'session', event.object, ENDLESS); // until the folder is there
@@ -123,7 +138,10 @@ export async function startHarness(registry, actor, act, condition, target) {
     const closed = `SELECT address ${HOLDERS} WHERE session.state = 'closed'`;
     const role = session.type === 'orchestrator' ? registry.all(closed).map((row) => row.address) : [];
     if (session.type === 'orchestrator') await settle(registry); // and of who was to relieve one that this start has replaced
-    for (const address of new Set([session.address, ...role])) await stop(registry, { address, attempt: session.attempt });
+    for (const address of new Set([session.address, ...role])) {
+      await stop(registry, { address, attempt: session.attempt });
+      if (address === replaced) await archiveClosed(registry, address); // the one that this very start has closed
+    }
     checkMine(registry, 'session', session);
     const cwd = ownFolder(registry, session);
     look = open(registry, session, { cwd, prompt, level });
@@ -216,7 +234,7 @@ async function release(registry, address, mine) {
     // Whatever the reason: a folder that cannot be removed must not block the next launches.
     left = `${address} has not started, but its worktree ${row.path} is kept: ${error.message}`;
   }
-  return registry.write(TOOL, 'released', (tx, event) => {
+  const released = registry.write(TOOL, 'released', (tx, event) => {
     event.object = address;
     if (!endSession(tx, address, attempt)) return false;
     tx.run('UPDATE worktree SET state = ? WHERE session = ?', left || session.kept === 'all' ? 'owned' : 'removed', address);
@@ -225,6 +243,8 @@ async function release(registry, address, mine) {
     if (left) notify(tx, 'S0', 'worktree-kept', address, left, next);
     return true;
   });
+  await archiveClosed(registry, address);
+  return released;
 }
 
 // Whatever its type, a start that failed is cleared by the next one, and by `status`. One that cannot be cleared stays as it is
@@ -279,7 +299,7 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
     const prompt = `You are session ${address} of jorch, named MAIN: ${leads(row)}
 You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
-    return { address, prompt };
+    return { address, prompt, replaced: former?.address };
   });
   return { ...started, before };
 }

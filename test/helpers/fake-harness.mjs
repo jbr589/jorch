@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,7 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 // ---- The interface of src/adapters.mjs ----
 
 export {
-  answeredBy, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, typedSince,
+  answeredBy, archive, callerConversation, contextSize, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules, typedSince,
   whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
@@ -250,6 +250,9 @@ const ACTS = {
     const signed = origin ? { origin: { kind: origin } } : {};
     if (!during) {
       me.busy = true;
+      // The mark of an archived conversation is taken off by the harness itself, at a prompt.
+      const mark = join(dirname(me.path), me.id, 'archived.json');
+      if (existsSync(mark)) writeFileSync(mark, JSON.stringify({ archived: false, at: new Date().toISOString(), by: 'cli' }));
       user(content, { ...signed, ...rest });
       await hook('UserPromptSubmit', { prompt: content });
       return;
@@ -310,10 +313,19 @@ const ACTS = {
   },
   // `jorch <args>` run by the session, with its rights: { code, stdout, stderr }.
   jorch: (...args) => command(args),
-  // The human clears the conversation: another one begins in the same harness.
-  async clear() {
+  // The human clears the conversation: another one begins in the same harness. `written`: with the rows that the real one writes
+  // there, both without an origin.
+  async clear(written) {
     converse(randomUUID());
     await hook('SessionStart', { source: 'clear' });
+    if (!written) return;
+    user('<local-command-caveat>Caveat: a command of the human follows.</local-command-caveat>', { isMeta: true });
+    user('<command-name>/clear</command-name>');
+  },
+  // `/resume` in the window: the harness goes on in another conversation, which is on disk already.
+  async switchTo(id) {
+    converse(id);
+    await hook('SessionStart', { source: 'resume' });
   },
   // Leaves a detached child that survives the harness and writes to the file returned until its group is stopped.
   async detach() {

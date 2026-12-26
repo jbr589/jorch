@@ -10,7 +10,7 @@ import { settle } from './handover.mjs';
 import { asks, holds, identity, isAlive, seen, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
 import {
-  RESUMED, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
+  RESUMED, archiveClosed, endSession, leads, looked, observedState, ownPrompt, releaseFailed, startHarness, startOrRelease, transcriptOf,
 } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
 import { levelOf, planAt, readyPlans } from './plan.mjs';
@@ -252,6 +252,7 @@ async function closeFormer(registry, actor, { address, attempt }) {
     if (ahead) event.detail = { ahead: ahead.id };
     if (!closed) end(tx, address, attempt, gate);
   });
+  await archiveClosed(registry, address);
   return `${address} is closed: its conversation is kept`; // it owns no worktree
 }
 
@@ -322,6 +323,7 @@ export async function close([address]) {
     if (error.code === 'closure-needed' && !error.quiet) registry.write(TOOL, 'closure-needed', tell);
     throw error;
   }
+  await archiveClosed(registry, address);
   // The closure ends the notice of the report, which may have been filed since anybody read the former one.
   const report = currentReport(registry, address); // none after a start that failed
   return [removeRest(registry, address), ...(report ? declared(report) : [])].join('\n');
@@ -353,6 +355,7 @@ export async function abandon([address]) {
   const attempt = registry.write(actor, gate?.decision ?? 'abandon', begin, { gate: gate?.id ?? null });
   await stop(registry, { address, attempt });
   registry.write(TOOL, 'abandoned', (tx, event) => end(tx, (event.object = address), attempt, gate));
+  await archiveClosed(registry, address);
   await settle(registry); // its handover, if one was open: the session that was to relieve it goes too
   return removeRest(registry, address);
 }

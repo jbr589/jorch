@@ -389,6 +389,18 @@ lost then: see [the machine has restarted](#when-something-goes-wrong).
 
 To stop the orchestrator, type `/exit` in its window. `jorch resume S1` brings it back, with its conversation.
 
+### Closed conversations leave the lists
+
+When jorch closes a session, it marks its conversation as archived, so that it leaves the lists of `claude --resume` and of Claude
+Desktop. No file is moved. In `claude --resume`, `Ctrl+S` shows the archived ones and `Ctrl+E` brings one back; in Desktop,
+"Unarchive" does. Claude Code hides them only where its list offers `Ctrl+E`. One that you bring back stays in the lists until the
+next closure of its session, or `jorch close <address>`, which also archives a session closed before this version.
+
+What stays in the lists: a conversation that you began with `/clear` in the window of a session, which you archive yourself with
+`Ctrl+E`; and maybe one that you opened there with `/resume`. jorch never marks a conversation of yours. One of another session of jorch
+is marked by the closure of the session that began it only: if that one is closed already, run `jorch close` on it again.
+[Reopening](#reopen-a-session) a session brings back its last conversation only.
+
 ## A first talk
 
 A **talk** is a session to ask and explore. Start it from your own terminal, in any folder, with a name in capitals, and a need if you have

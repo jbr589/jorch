@@ -63,7 +63,8 @@ export function ends(promise, what = 'the end of a command', seconds = 30) {
 }
 
 // The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
-// `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are gone), `open` (the window is there).
+// `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are gone), `open` (the window is there),
+// `archive` (the closure is recorded, the mark is not).
 function withPoints(root) {
   const file = join(root, 'points.mjs');
   writeFileSync(file, `import * as fake from ${JSON.stringify(FAKE)};
@@ -72,6 +73,7 @@ const [at, signal] = (process.env.POINT ?? '').split(':');
 const reach = (name) => { if (at === name) process.kill(process.pid, signal); };
 export const stop = async (...args) => { reach('stop'); await fake.stop(...args); reach('stopped'); };
 export const open = (...args) => { const look = fake.open(...args); reach('open'); return look; };
+export const archive = (...args) => { reach('archive'); fake.archive(...args); };
 `);
   return file;
 }

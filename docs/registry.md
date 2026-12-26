@@ -166,6 +166,24 @@ question counts: asked again, it ends the former yes, whatever comes of it. An e
 refused with `bad-end`. The human takes the last one back with `jorch gate withdraw G<n>`, answered or not; a former one is
 refused with `no-go`, which names the last. The gate is never marked `executed`.
 
+## The mark of an archived conversation
+
+Once a session is `closed` and its harness stopped, jorch marks its conversations in Claude Code: for `<folder>/<id>.jsonl`, the file
+`<folder>/<id>/archived.json`, written beside and renamed into place:
+
+```json
+{"archived":true,"at":"<date>","by":"sdk"}
+```
+
+Only a conversation whose first row of type `user`, whatever its origin, has the fingerprint of a prompt of `sent_prompt` for that
+session is marked. The `.jsonl` is not touched. Nothing of the mark is in the registry: no table, no column and no act. `jorch close`
+on a closed session writes it again.
+
+**None of this is documented**; it was seen with Claude Code 2.1.358. There, `claude --resume <id> -- <prompt>` finds a marked
+conversation and writes `"archived":false` itself, and the list of `claude --resume` follows the mark only where Claude Code shows the
+key `Ctrl+E`, a switch that it reads from its servers. Claude Desktop reads and writes the same file: seen in its code, not tried. A
+later version that changes this leaves a closure as good as before: only the lists keep the conversation.
+
 ## No secret in a text
 
 Every text that a command records is read first: each argument (a reason, a need, a title, words), each file that it takes (a

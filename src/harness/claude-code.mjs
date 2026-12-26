@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  closeSync, cpSync, fstatSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync,
+  closeSync, cpSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -134,6 +135,28 @@ export function launchArgs(session, dir, prompt, level) {
 
 // How a prompt sent by jorch is recognized later: the harness records it as typed by the human.
 export const fingerprint = (prompt) => createHash('sha256').update(prompt.trim()).digest('hex');
+
+// The mark that takes a conversation out of the lists of Claude Code, which takes it off itself at the next prompt; not
+// documented. Only a conversation whose first row of type `user` is a prompt that jorch sent: one that the human opened with
+// `/resume`, or began with `/clear`, is left alone, and so is one that cannot be read. `still` is asked just before the rename.
+export function archive(path, sentPrompts, still) {
+  const first = tryOr(() => {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const { type, message } = JSON.parse(line);
+      if (type === 'user') return [message.content].flat().map((block) => block.text ?? block).join('\n');
+    }
+  }, null);
+  if (!first || !sentPrompts.includes(fingerprint(first))) return;
+  const folder = path.replace(/\.jsonl$/, '');
+  mkdirSync(folder, { recursive: true });
+  const [file, draft] = [join(folder, 'archived.json'), join(folder, `archived.${process.pid}`)];
+  try {
+    writeFileSync(draft, JSON.stringify({ archived: true, at: new Date().toISOString(), by: 'sdk' }));
+    if (still()) renameSync(draft, file);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+}
 
 const MACHINE = ['peer', 'task-notification', 'auto-continuation'];
 const MACHINE_TEXT = /^<(?:task-notification|agent-message|cross-session-message)\b/;

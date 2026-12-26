@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Closed conversations leave the lists.** When jorch closes a session, it marks its conversation as archived in Claude Code, so
+  that it leaves the lists of `claude --resume` and of Claude Desktop. No file is moved, and a reopening brings it back. For a
+  session closed before this version, `jorch close <address>`.
 - **Fewer review rounds.** A run no longer sends its work back for minor findings alone: they are in its report. After a fix of
   tests, documentation or comments alone, the reviewer reads that fix only. The agent that writes code is told what reviews find.
 - **A name for the session of a need.** `jorch gate ask go --type <talk|framing>` now asks

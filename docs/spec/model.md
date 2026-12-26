@@ -393,6 +393,12 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     clean. A crash before `closed` leaves a session to close or resume; after it, the next closure only finishes the deletions,
     with no new attestation: a file that is only missing was deleted by the removal that stopped, a tracked
     `.gitignore` that is missing is put back first, a changed or new file still refuses, and so does a submodule that git can no longer read. A relieved former holder only regains read access, even if reopened.
+- **Archive.** Once a closure is recorded and the harness stopped, T marks the conversation of the session as archived in the
+  harness, which takes it out of its lists and takes the mark off itself when the conversation goes on. It holds for every closure,
+  an abandon, a replaced or relieved session and a failed start included. Only a conversation that T began for that very session is
+  marked: its first input is a prompt that T sent to it, so never one of H, of another session, or one begun by a clear. Nothing
+  else is written, and no file is moved. A mark that cannot be written is a warning: the closure stands. The close command on a
+  session already closed sets it again; nothing else does.
 - **Nothing in flight** (computed by T): no agent, command or act running (its own `wait` excepted), no modified or untracked file in the worktree
   (ignored files excluded, whatever the settings of git say of the others), no repository made in a tracked folder, no commit of the branch missing from the trunk, and no commit in a
   submodule of the worktree that no remote has: its repository goes with the worktree, while the trunk only holds the number of

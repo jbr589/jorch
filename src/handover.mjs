@@ -7,7 +7,7 @@ import { described } from './decide.mjs';
 import { pendingArbitration } from './gates.mjs';
 import { inFlight } from './git.mjs';
 import { MINE, asks, forget, holds, isAlive, seen, takeRights } from './hold.mjs';
-import { endSession, leads, looked, newSession, observedState, startOrRelease } from './launch.mjs';
+import { archiveClosed, endSession, leads, looked, newSession, observedState, startOrRelease } from './launch.mjs';
 import { wrote } from './lifecycle.mjs';
 import { prove } from './pending.mjs';
 import { LINE, TOOL, checkOrchestrator, notify, ownRun } from './registry.mjs';
@@ -112,6 +112,7 @@ export async function settle(registry) {
     try {
       await stop(registry, { address, attempt });
       registry.write(TOOL, 'given-up', (tx, event) => endSession(tx, (event.object = address), attempt));
+      await archiveClosed(registry, address);
     } catch (error) {
       problems.push(`${address}, which relieves nobody any more, cannot be ended: ${error.message}`);
     }
@@ -223,6 +224,11 @@ export async function takeover(registry, actor) {
   const session = actor.session ?? refuse('no-session', 'only the session that relieves another one does this');
   const end = Date.now() + TAKEOVER_WAIT;
   await settle(registry);
+  let relieved; // by this very call: run again, it leaves the mark as the human has it
+  const handOn = (tx, row) => {
+    transfer(tx, row);
+    relieved = row.outgoing;
+  };
   const act = (name, write) => registry.write(actor, name, (tx, event) => {
     const row = ready(tx, session);
     event.object = row.outgoing;
@@ -245,11 +251,12 @@ export async function takeover(registry, actor) {
         act('stopping', (tx, { id, stopping: begun }) => begun ?? tx.run(stopping, Date.now(), STOP_DELAY, id));
         await stop(registry, { address: row.outgoing, attempt: row.outgoing_attempt });
       }
-      act('takeover', transfer);
+      act('takeover', handOn);
     } catch (error) {
       if (error.code !== 'outgoing-busy' || Date.now() >= end) throw error;
     }
   }
+  if (relieved) await archiveClosed(registry, relieved); // a run is closed by its transfer, an orchestrator is not
   jobOf(registry, actor); // it may have been relieved since
   return ready(registry, session);
 }
