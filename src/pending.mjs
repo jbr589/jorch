@@ -323,7 +323,7 @@ export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the huma
   || iif(handled, ', and is closed', ', who closes it with jorch '
   || iif(kind = 'request', 'answer ' || substr(object, 2), 'ack ' || iif(kind = 'instruction', object, id)) || iif(recipient = 'H', ' in a terminal', '')
   || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free',
-    'request-overdue', 'context', 'handover-failed'), ', unless its cause ends first', ''))`;
+    'request-overdue', 'context', 'handover-failed', 'push-blocked'), ', unless its cause ends first', ''))`;
 
 // Closes an item of the caller. `id`: the number of the item, or `I<n>`, an instruction, also named by its item.
 export function acknowledge(registry, actor, id) {

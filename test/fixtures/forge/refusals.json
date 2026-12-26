@@ -1,0 +1,6 @@
+{
+  "gitlab-protected": {"remote": ["GitLab: You are not allowed to push code to protected branches on this project."], "reason": "pre-receive hook declined"},
+  "github-protected": {"remote": ["error: GH006: Protected branch update failed for refs/heads/dev.", "- Cannot change this locked branch"], "reason": "protected branch hook declined"},
+  "github-size": {"remote": ["error: File big.bin is 104.90 MB; this exceeds GitHub's file size limit of 100.00 MB", "error: GH001: Large files detected. You may want to try Git Large File Storage - https://git-lfs.github.example.com."], "reason": "pre-receive hook declined"},
+  "gitlab-lfs": {"remote": ["GitLab: LFS objects are missing. Ensure LFS is properly set up or try a manual \"git lfs push --all\"."], "reason": "pre-receive hook declined"}
+}

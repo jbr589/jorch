@@ -13,7 +13,7 @@ import { identity, isAlive } from './hold.mjs';
 export const commitOf = (target, name) =>
   runGit(target, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`], [0, 1]).stdout.trim() || null;
 
-function isAncestor(repo, commit, name) {
+export function isAncestor(repo, commit, name) {
   if (!commit || !commitOf(repo, commit)) return false; // a commit that git has cleaned up was on no branch
   return runGit(repo, ['merge-base', '--is-ancestor', commit, name], [0, 1]).status === 0;
 }
@@ -216,17 +216,18 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
 // Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
 // killed: a server would keep the output open for ever. So is the whole group after `limit` ms: a command without an end then
 // gives its answer while the reservation of its caller holds. What left the group is not waited for, and ends with its session.
-export const execute = ([command, ...args], cwd, env, limit, started, input = 'ignore') =>
+// `apart` false: it stays in the group of the caller, whose terminal it can then read, and nothing of the above is done to it.
+export const execute = ([command, ...args], cwd, env, limit, started, input = 'ignore', apart = true) =>
   new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
-    const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: true });
+    const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: apart });
     // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it.
     const isLong = (text) => text.length > 2 ** 26;
     const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
     child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
     if (child.pid) started(identity(child.pid)); // the leader of its group
-    const kill = () => tryOr(() => process.kill(-child.pid, 'SIGKILL'), null); // it fails when nothing is left
+    const kill = () => apart && tryOr(() => process.kill(-child.pid, 'SIGKILL'), null); // it fails when nothing is left
     // Not the `timeout` of `spawn`, which keeps jorch waiting when the command does not exist.
     const late = setTimeout(() => { out.signal = 'SIGKILL, out of time'; kill(); }, limit).unref();
     child.on('exit', () => {

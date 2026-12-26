@@ -12,10 +12,15 @@ export const groupName = (registry, session) => `jorch-${registry.id}-${session.
 export const available = () => systemctl('show', '--property=Version').status === 0;
 
 // A process that ignores the polite signal is killed after 5 seconds.
-export const wrap = (name, command) => [
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', `--unit=${name}`, '--property=TimeoutStopSec=5', '--'],
+export const wrap = (name, command, more = []) => [
+  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', `--unit=${name}`, '--property=TimeoutStopSec=5', ...more, '--'],
   ...command,
 ];
+
+// For a push: a group that `stop` does not look for, and that the system ends whole after `limit` ms. Its name is new each time, since
+// what a hook leaves behind may keep the former one.
+export const apart = (registry, name, limit, command) =>
+  wrap(`jorch-${registry.id}-push-${name}-${Date.now()}`, command, [`--property=RuntimeMaxSec=${limit / 1000}`]);
 
 // The live groups of a session, but for those above this attempt (10 is above 9); null when systemd does not answer.
 function groups(registry, { address, attempt }) {

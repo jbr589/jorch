@@ -31,10 +31,10 @@ export function owes(tx, address, now = Date.now()) {
   return rows.filter((row) => covers(row, place) && !tx.get(signed, row.id, address));
 }
 
-// The first instruction that keeps the plan `id` of `repo` from being launched. Not one that the orchestrator has only to
-// acknowledge first: it is asked to by an item, and by the refusal.
-export const holding = (tx, { repo, id }) =>
-  inForce(tx).find((row) => ['launch', 'all'].includes(row.blocks) && covers(row, { repo, plan: id }));
+// The first instruction that keeps the plan `id` of `repo` from being launched, or its merge from being pushed; without an `id`, any
+// push of `repo`. Not one that the orchestrator has only to acknowledge first: it is asked to by an item, and by the refusal.
+export const holding = (tx, { repo, id }, act = 'launch') =>
+  inForce(tx).find((row) => [act, 'all'].includes(row.blocks) && covers(row, { repo, plan: id }));
 export const said = ({ id, blocks, words }) => `instruction I${id} blocks ${BLOCKED[blocks]}: ${JSON.stringify(words)}`;
 
 // What forbids an act, or null: [code, instruction]. `target`: { session } or { repo, plan } of what the act starts or touches.
@@ -169,8 +169,7 @@ export async function instruct(registry, actor, { file, lift }) {
   if (!humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), row.words)) {
     refuse('not-said', 'no entry of the human in this session holds these words: an instruction is in their words');
   }
-  const unkept = ['push', 'all'].includes(row.blocks) ? '\nPush is not enforced by this version of jorch.' : '';
-  const question = `Confirm this instruction?\n${quoted(row.words)}\n${terms(registry, row)}${unkept}`;
+  const question = `Confirm this instruction?\n${quoted(row.words)}\n${terms(registry, row)}`;
   const { words, ...subject } = row;
   return ask(registry, actor, 'instruction', null, { proposal: { target: words, subject: JSON.stringify(subject), question } });
 }

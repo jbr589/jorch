@@ -5,6 +5,7 @@ import { Refusal, refuse } from '../config.mjs';
 import { settle } from '../handover.mjs';
 import { identity, isAlive } from '../hold.mjs';
 import { evaluate, render, take } from '../pending.mjs';
+import { startDue } from '../push.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
 const MARGIN = 60 * 60_000; // ends by itself this long before the harness would end it in silence
@@ -39,6 +40,7 @@ export async function run(words, { hook }) {
       evaluate(registry);
       const items = take(registry, actor);
       if (items.length) return give(render(items));
+      startDue(registry); // started and not awaited: it delays no item, and it throws nothing, or this wait would end
       // After its own items: this may wait for the end of a group. One that does not end is left alone for a minute.
       if (Date.now() >= later && (await settle(registry)).length) later = Date.now() + 60_000;
       if (Date.now() >= end) return give(render(take(registry, actor, Date.now(), true)) || 'nothing is pending, end your turn');

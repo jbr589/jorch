@@ -55,6 +55,9 @@ export { takeFailure } from '../../src/runner/tmux.mjs';
 // The tmux of the fake: it only says what it would show.
 export const show = (registry, session) => console.log(`window of ${session.address}-${session.attempt}`);
 
+// A push is in none of the groups that a session names. It has no limit here: only a system sets one.
+export const apart = (registry, name, limit, command) => ['env', `FAKE_GROUP=push-${name}@${registry.dir}`, ...command];
+
 export function stop(registry, { address, attempt }) {
   if (options(registry.dir).stuck === address) throw new Error(`the group of ${address} does not stop`);
   const prefix = `jorch-${registry.id}-${address}-`;
@@ -134,7 +137,7 @@ export function useFake(t, state) {
       return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
     },
     // The live process groups, detached children included, as `<address>-<attempt>`.
-    groups: () => [...new Set(members((name) => name.endsWith(`@${state}`)).map(({ name }) => /S\d+-\d+(?=@)/.exec(name)[0]))].sort(),
+    groups: () => [...new Set(members((name) => name.endsWith(`@${state}`)).flatMap(({ name }) => /S\d+-\d+(?=@)/.exec(name) ?? []))].sort(),
     harness(address) {
       const order = (act) => (...args) => send(join(dir, `${address}.sock`), { act, args });
       return Object.fromEntries(Object.keys(ACTS).map((act) => [act, order(act)]));

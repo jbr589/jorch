@@ -82,11 +82,12 @@ function setUp(t) {
 const CELLS = {
   'talk frame reopen launch resume claim handover': ['launch', 'all'],
   'integrate integrated idea idea-drop': ['integration', 'all'],
+  push: ['push', 'all'],
   'task-start': ['all'],
   [`start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit Stop
     StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found integration-refused
     report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver request answer
-    request-withdraw request-lapse note stopping takeover give-up given-up repo`]: [],
+    request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed`]: [],
 };
 const cells = new Map(Object.entries(CELLS).flatMap(([acts, values]) => acts.split(/\s+/).map((act) => [act, values])));
 
@@ -177,7 +178,7 @@ test('a refusal leaves nothing but that it happened; the human is reminded in on
   assert.equal(items('S2', 'instruction').length, 0);
 });
 
-test('the gate confirms what the human has said, and states what it applies to and what jorch cannot enforce', async (t) => {
+test('the gate confirms what the human has said, and states what it applies to and blocks', async (t) => {
   const made = setUp(t);
   const { O, H, says, file, decide, rows, items, registry } = made;
   const proposal = { words: WORDS, scope: 'all', blocks: 'push' };
@@ -197,7 +198,7 @@ test('the gate confirms what the human has said, and states what it applies to a
   assert.equal(rows().length, 0);
   const asked = await decide('Confirm it (Recommended)', '--file', file({ ...proposal, scope: ['hello', 'idle'] }));
   assert.match(asked, /^Confirm this instruction\?\n {2}> nothing starts tonight\nApplies to the plans hello, idle\. Blocks every push/);
-  assert.match(asked, /Ends when the human lifts it\.\nPush is not enforced by this version of jorch\.$/);
+  assert.match(asked, /Ends when the human lifts it\.$/);
   assert.partialDeepStrictEqual(rows()[0], { words: WORDS, scope: 'plans', targets: '[1,3]', blocks: 'push', state: 'active' });
   assert.deepEqual([items('S2', 'instruction').length, items('S3', 'instruction').length], [1, 0]);
   const plain = await decide('Not now', '--file', file({ ...proposal, scope: 'repo', blocks: 'launch', end: '2999-01-01' }));

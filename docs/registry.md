@@ -37,8 +37,9 @@ address of a session. A refused act usually leaves none.
 
 An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
 never the resume, the claim and the handover of the orchestrator;
-`integration` refuses `integrate`, `integrated`, `idea` and `idea-drop`; `all` refuses these and `task-start`; `push` and `none` refuse
-none. Until a session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
+`integration` refuses `integrate`, `integrated`, `idea` and `idea-drop`; `push` refuses `push`, also the
+one that T starts, and one on some plans refuses it when a merge of theirs would leave; `all` refuses all of these and `task-start`;
+`none` refuses none. Until a session has acknowledged an instruction in its scope, these acts of it are refused too, `claim` apart. An `integrate` whose
 merge the trunk already holds is not refused: nothing is left to land. An instruction on one repository refuses the orchestrator what it
 does there, and nothing that it does in another one, wherever it runs. No other act is ever refused. The human is reminded, never
 refused.
@@ -87,6 +88,9 @@ refused.
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
 | `integration-refused` | the integration stops; `detail.code` says why |
+| `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
+| `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
+| `push-failed` | what holds the push back is told; `detail.code` says why |
 | `report` | a report is filed |
 | `ack` | a report is acknowledged, or sent back when `detail.reason` is there |
 | `handled` | a session, or the human, has dealt with a notice |
@@ -184,10 +188,10 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | Key | Content |
 | --- | --- |
 | `slots` | how many runs may live at once: a whole number above 0, 3 without it |
-| `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. This version pushes nothing yet: with this setting, it looks for secrets at the merge. A wrong one holds back no launch |
+| `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
 `push/<name>.json`, beside it, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
-and the `address` that it is about. One that cannot be read counts as missing. Nothing writes it before the first push.
+and the `address` that it is about. The rest is about the tries, below. One that cannot be read counts as missing.
 
 With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their messages, to `gitleaks`.
 What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text; `(message)` stands for the
@@ -212,6 +216,55 @@ One in a file whose name holds a control character, a tab for instance, cannot b
 `jorch task check` and the report name the files that any commit of the branch changes outside the scope of the plan, even if a later
 commit takes them out again, and those that change what the scanner excuses.
 
+## The push of a trunk
+
+`jorch push [<name>]` sends the trunk of a repository of the setting to the branch of the same name of its remote, never by force, with
+neither a tag nor a submodule. The first one, for a folder, a trunk and an address, is for the human: it shows what would leave and where,
+and sends nothing; with `--first` it sends, and makes the branch when it is missing. Then every live `jorch wait` looks every 10 seconds,
+for the whole machine, and starts one push when the trunk has moved since the last try, or 10 minutes after one that failed. It sends the
+newest merge that jorch has landed; the human sends the head of the trunk. Only what the remote is then seen to hold is `pushed`. With
+nothing to send, the push of `wait` calls no network, unless the last try has failed: only the remote says whether its cause is over.
+
+The work is done in a process group of its own, under the lock `push/<name>.lock`, within 10 minutes, one hour for a first push. In
+`push/<name>.json`, `began` and `ends` are there as long as it lasts: found there past `ends`, that try was killed. `head` is the
+trunk at the last try, `failed` the time of its failure, and `why` its reason: `code`, `text`, `since`, `told`, the text told last, which
+a silence of the remote or of the forge leaves there, and `silent`, whether that silence is told.
+`last` is the number of the last `integration` landed at the last success, and `page` the one of the project.
+
+A refusal about the session that calls, such as `not-orchestrator` or `unacknowledged`, is for that session alone: it is neither told nor
+written there. What a push needs is checked in this order. Each refusal is a code; those with a star are for the human alone, and `jorch
+status` shows them in `human`.
+
+| Code | Why |
+| --- | --- |
+| `no-remote` | the setting does not name the repository |
+| `bad-config` * | the setting is wrong, or its address is neither ssh nor https on port 443 while a forge is to be asked |
+| `in-progress` | another push of this repository is under way |
+| `no-start` | the process group or the lock cannot be made |
+| `stopped` | the last try was stopped before its end, at its limit or by somebody |
+| `instructed` | an instruction holds the push |
+| `other-address` * | git would push elsewhere than to the one address of the setting, or would send the files of Git LFS elsewhere |
+| `same-address` * | a repository known for longer pushes to the same project and trunk |
+| `first-push` * | the human has not made the first push |
+| `rewritten` * | the trunk no longer has merges that landed since the last push |
+| `no-answer` | the remote or the forge does not answer, or says nothing that is known; told once it has lasted 30 minutes |
+| `no-access` * | the remote answers, and does not let this machine in |
+| `remote-moved` | the remote holds commits that the trunk lacks |
+| `taken-off` * | the remote no longer holds what it was seen to hold, and the trunk still has it |
+| `no-branch` * | the branch is not on the remote |
+| `no-scanner` *, `scan-failed` | nothing leaves without having been read |
+| `secret` | the scanner finds something in what would leave, by the rules of what the remote holds |
+| `no-command` * | `gh` or `glab` is missing |
+| `signed-out` * | the forge refuses to show the project: signed out, token refused, or project not shown |
+| `not-private` * | the project is not private, or the answer is about another one |
+| `push-refused` | the remote does not hold the commit after the sending; the words of the server or of the hook are quoted |
+| `push-failed` | an error that no other code names |
+
+Git LFS is given the address of the setting at each push. Where it could send a file, `other-address` also refuses an `insteadOf` or a
+`pushInsteadOf` that would rewrite that address: when the git folder holds objects of git-lfs, when an attribute `filter=lfs` is in the
+commit, in `info/attributes` or in the file of the human, or when the hook `pre-push` runs git-lfs. Not seen: the attributes of the system, a
+filter of another name, and a hook that runs git-lfs through another file.
+
 ## Kinds of notice (`notice.kind`)
 
 The recipient `S0` is the orchestrator, whichever session holds the role, and `H` the human.
@@ -225,6 +278,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
+| `push-blocked` | orchestrator | the trunk of a repository, the `object`, does not leave: the code, why, and what to do next. Told once for each text; a new one closes the former, and so does the next success. A silence, `no-answer`, closes none, and ends with the next answer |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |
 | `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay. A talk or a framing that can be closed is not told at all, unless the human keeps it open |
@@ -268,7 +322,7 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 
 | Key | Content |
 | --- | --- |
-| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be resumed, or started again), `repository` (one where work is open is gone, has no trunk or is not approved, as long as it is so: `about` is its name) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or that name; `closes`, of a notice only, says to whom it is addressed and what closes it |
+| `human` | what waits for the human: `{ kind, about, text, since, closes }`; `kind` is `gate`, `notice` (one sent to `H`, or an open `turn-failed`), `dialog` (a permission or a question), `orchestrator` (to be resumed, or started again), `repository` (one where work is open is gone, has no trunk or is not approved, as long as it is so: `about` is its name), `push` (what only the human can settle for the trunk of a repository to leave: `about` is its name) or `setting` (`config.json` cannot be read, listed first); the others come the oldest first, what has no time last; `about` is a session, the object of the notice, or that name; `closes`, of a notice only, says to whom it is addressed and what closes it |
 | `repos` | every repository: `{ name, path, trunk, lacks }`; `lacks` is a list of texts, what a launch would miss there |
 | `sessions` | the sessions not closed, and the closed ones whose removal is not finished |
 | `plans` | the plans that have their go and wait for a launch, in the order of their gos: `{ name, tier, effort, next, waits, shares }`. `tier` and `effort` are what its last go asks, else its text, `null` for what neither does. `waits` is `null` when the plan can start, else `{ code, reason }`, and `next`, its launch command, is then `null`. `shares` lists the live runs whose files it shares: `{ session, plan, files, more }` |

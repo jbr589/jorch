@@ -296,16 +296,17 @@ export const caller = (env = process.env) =>
 const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'repo', 'idea-drop'];
 
 // Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
-// of its own), `all`, or never, which also owes no acknowledgement. Nothing pushes yet. Every kind of notice follows. Both lists
-// are published in docs/registry.md: any other name is a defect.
+// of its own), `push`, `all`, or never, which also owes no acknowledgement. Every kind of notice follows. Both lists are published in
+// docs/registry.md: any other name is a defect.
 const CLASSES = {
   launch: 'talk frame reopen launch resume claim handover',
   integration: 'integrate integrated idea idea-drop',
+  push: 'push',
   all: 'task-start',
   never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
-    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo`,
+    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
@@ -314,7 +315,7 @@ export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
-  'context', 'handover-failed',
+  'context', 'handover-failed', 'push-blocked',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.

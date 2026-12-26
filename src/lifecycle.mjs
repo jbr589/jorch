@@ -14,6 +14,7 @@ import {
 } from './launch.mjs';
 import { CLOSES, observe } from './pending.mjs';
 import { levelOf, planAt, readyPlans } from './plan.mjs';
+import { standing } from './push.mjs';
 import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
 import { checkFolder, isOpen, labelOf, lacks, refOf } from './repo.mjs';
 import { currentReport, declared } from './report.mjs';
@@ -562,6 +563,8 @@ export async function status(words, { json, orders = true } = {}) {
     if (text) human.push({ kind: 'repository', about: row.label, text, since: null, closes: null });
     return { name: row.label, path: row.path, trunk: row.trunk, lacks: lacks(row) };
   });
+  const pushes = standing(registry); // read in git and in the state folder: no call to the network
+  human.push(...pushes.human);
   human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
   // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.
   const seen = new Map();
@@ -593,6 +596,6 @@ export async function status(words, { json, orders = true } = {}) {
     ...instructions.map((one) => instructionLine(registry, one)),
     ...requests.map(requestLine), ...count, ...plans.map(planLine),
     ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`),
-    ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...problems,
+    ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...pushes.lines, ...problems,
   ].join('\n') || 'no session is open';
 }

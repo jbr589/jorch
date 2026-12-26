@@ -1,0 +1,11 @@
+{
+  "private": {"call": "--hostname github.example.com repos/acme/widget", "exit": 0, "stdout": {"full_name": "acme/widget", "visibility": "private", "private": true, "html_url": "https://github.example.com/acme/widget", "ssh_url": "git@github.example.com:acme/widget.git", "clone_url": "https://github.example.com/acme/widget.git"}, "stderr": ""},
+  "public": {"call": "--hostname github.example.com repos/acme/open-widget", "exit": 0, "stdout": {"full_name": "acme/open-widget", "visibility": "public", "private": false, "html_url": "https://github.example.com/acme/open-widget", "ssh_url": "git@github.example.com:acme/open-widget.git", "clone_url": "https://github.example.com/acme/open-widget.git"}, "stderr": ""},
+  "capitals": {"call": "--hostname github.example.com repos/Acme/Widget", "exit": 0, "stdout": {"full_name": "acme/widget", "visibility": "private", "private": true, "html_url": "https://github.example.com/acme/widget", "ssh_url": "git@github.example.com:acme/widget.git", "clone_url": "https://github.example.com/acme/widget.git"}, "stderr": ""},
+  "not-shown": {"call": "--hostname github.example.com repos/acme/absent", "exit": 1, "stdout": {"message": "Not Found", "status": "404"}, "stderr": "gh: Not Found (HTTP 404)"},
+  "dotgit": {"call": "--hostname github.example.com repos/acme/widget.git", "exit": 1, "stdout": {"message": "Not Found", "status": "404"}, "stderr": "gh: Not Found (HTTP 404)"},
+  "signed-out": {"call": "--hostname github.example.com repos/acme/widget", "exit": 4, "stdout": "", "stderr": "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."},
+  "bad-token": {"call": "--hostname github.example.com repos/acme/widget", "exit": 1, "stdout": {"message": "Bad credentials", "status": "401"}, "stderr": "gh: Bad credentials (HTTP 401)"},
+  "offline": {"call": "--hostname github.example.com repos/acme/widget", "exit": 1, "stdout": "", "stderr": "error connecting to api.github.example.com\ncheck your internet connection or https://status.example.com"},
+  "mute": {"call": "--hostname github.example.com repos/acme/widget", "exit": 1, "stdout": "", "stderr": "Get \"https://api.github.example.com/repos/acme/widget\": proxyconnect tcp: dial tcp 192.0.2.1:9: i/o timeout"}
+}
