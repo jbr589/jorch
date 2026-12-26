@@ -483,7 +483,7 @@ test('a run that has had a design choice decided closes as before, and a later g
   assert.match((await jorch(['close', 'S2'])).stderr, /^refused: not-reported: /);
   answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md'), 0));
   assert.equal(gate(2).executed, 0);
-  assert.equal(registry.get("SELECT handled FROM notice WHERE object = 'G2'").handled, 0);
+  assert.equal(registry.get("SELECT handled FROM notice WHERE object = 'G2'").handled, 1, 'closed at once: nothing to do');
 });
 
 // A session that reports without a run: a talk.
@@ -558,19 +558,20 @@ function heldNeeds(t, lease) {
     answer(registry, MAIN, reply(need(registry, MAIN, text), 0));
     return notices().filter(({ kind }) => kind === 'gate-decided').at(-1).object;
   };
-  // What the open notices of the gos say to do next, once T has looked: nothing is written twice.
+  // What the last notice of each go says to do next, once T has looked: nothing is written twice. `(closed)`: it asks for nothing.
   const said = () => {
     evaluate(registry);
     const events = () => registry.get('SELECT count(*) AS n FROM event').n;
     const seen = events();
     evaluate(registry);
     assert.equal(events(), seen, 'the same state writes nothing');
-    const open = registry.all("SELECT object, text FROM notice WHERE kind = 'gate-decided' AND handled = 0 ORDER BY object, id");
-    return open.map(({ object, text }) => `${object} ${text.split('\nNext: ')[1]}`);
+    const last = registry.all(`SELECT object, text, handled FROM notice WHERE id IN
+      (SELECT max(id) FROM notice WHERE kind = 'gate-decided' GROUP BY object) ORDER BY object`);
+    return last.map(({ object, text, handled }) => `${object} ${text.split('\nNext: ')[1]}${handled ? ' (closed)' : ''}`);
   };
   const acknowledge = () => fixture("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided'");
   const waits = (id, blocks) => `nothing to launch yet: instruction I${id} blocks ${blocks}: "not tonight". `
-    + 'jorch tells when that changes: acknowledge this notice';
+    + 'jorch tells when that changes (closed)';
   const [START, ALL] = ['every start and resume of a session', 'every act that starts, changes or lands work'];
 
   instruct('integration', 'all');
@@ -587,29 +588,30 @@ function heldNeeds(t, lease) {
   assert.match(notices().at(-1).text, /\nNext: nothing to launch yet: instruction I4 /, 'and before it');
   instruct('all', 'all');
   lift(4);
-  assert.deepEqual(said(), [`${first} ${waits(5, ALL)}`, `${second} ${waits(5, ALL)}`], 'another one still holds them');
-  acknowledge();
+  const held = [`${first} ${waits(4, START)}`, `${second} ${waits(4, START)}`];
+  assert.deepEqual(said(), held, 'another one still holds them: nothing new to say');
   lift(1);
-  assert.deepEqual(said(), []);
+  assert.deepEqual(said(), held);
   lift(5);
   const both = [first, second].map((id) => `${id} run jorch launch --gate ${id.slice(1)}`);
   assert.deepEqual(said(), both);
   acknowledge();
-  assert.deepEqual(said(), [], 'told once');
+  const told = both.map((line) => `${line} (closed)`);
+  assert.deepEqual(said(), told, 'told once');
 
   instruct('launch', 'all');
-  assert.deepEqual(said(), []);
+  assert.deepEqual(said(), told);
   lift(6);
-  assert.deepEqual(said(), [], 'nor by the end of a later instruction');
+  assert.deepEqual(said(), told, 'nor by the end of a later instruction');
 
-  // Taken back or used while it was held, a go is told no more. The notice of the other one, still open, is replaced.
+  // Taken back or used while it was held, a go is told no more. The other one is followed by its command.
   instruct('launch', 'all');
   const [third, fourth, fifth] = ['Three.', 'Four.', 'Five.'].map(give);
   withdraw(registry, HUMAN, third);
   fixture('UPDATE gate SET executed = 1 WHERE id = ?', Number(fourth.slice(1)));
-  fixture('UPDATE notice SET handled = 1 WHERE object = ?', fourth);
   lift(7);
-  assert.deepEqual(said(), [`${fifth} run jorch launch --gate ${fifth.slice(1)}`]);
+  const open = said().filter((line) => !line.endsWith(' (closed)'));
+  assert.deepEqual(open, [`${fifth} run jorch launch --gate ${fifth.slice(1)}`]);
   assert.deepEqual(registry.all('SELECT handled FROM notice WHERE object = ? ORDER BY id', fifth).map(({ handled }) => handled), [1, 0]);
 }
 
@@ -987,7 +989,8 @@ test('a go takes back what was answered before it, judged or not, and nothing an
     }
     assert.partialDeepStrictEqual(made.gate(2), { type: 'closure', decision: 'close', executed: Number(!goFirst) });
     const told = made.notices().filter(({ object }) => object === 'G2');
-    const next = goFirst ? /Next: run jorch close S2$/ : /Next: nothing to do: a go given since has taken it back$/;
+    // S2 has reported done: a closure that this go takes back may have waited for that answer, so it is told all the same.
+    const next = goFirst ? /Next: run jorch close S2$/ : /Next: S2 has reported done and may now be closed: jorch status says how$/;
     assert.match(told[0].text, next);
     const handled = made.registry.get("SELECT handled FROM notice WHERE kind = 'gate-decided' AND object = 'G2'");
     assert.deepEqual({ ...handled }, { handled: 0 }, 'a later yes is still to be acted on');
@@ -1914,7 +1917,7 @@ test('a yes under an instruction that blocks launches gives the go, and says wha
   made.type('yes');
   made.fixture(`INSERT INTO instruction (words, scope, targets, blocks, gate, session, state, at)
     VALUES ('nothing starts', 'all', '[]', 'launch', 1, 'S1', 'active', 1)`);
-  const held = /\nNext: nothing to launch yet: instruction I1 .*"nothing starts".*acknowledge this notice$/;
+  const held = /\nNext: nothing to launch yet: instruction I1 .*"nothing starts".*jorch tells when that changes$/;
   assert.match(await made.yes('G1', 'yes'), held);
   assert.equal(made.plan().state, 'queued');
 });

@@ -546,6 +546,11 @@ acknowledged or that refused it and, for O, the signals of T. While its `done` r
 acknowledgement for an instruction or its end, nor for the answer or lapse of an `act`: that answer or lapse is then pending for
 `MAIN`, which asks the gate itself if one is needed.
 
+A decision of the human that leaves nothing to carry out is no item: its notice is written closed, unless the session that asked has a
+current `done` report, whose closure may wait for that answer. An answer given in the window of the session that is to be told is not
+handed to it by a `wait` during the turn of that answer, nor in the 5 seconds after it, and never for more than 10 minutes after the
+answer while that turn has no recorded end; a command hands it at once.
+
 T marks each item that it hands to a session. The mark avoids repeating, it proves nothing and closes nothing. It belongs to one
 attempt, only the current attempt writes it, and T erases it when the conversation is compacted or cleared. An item still pending a
 published delay after its mark is handed over once more; two delays after its first mark, it is signalled to **O** (to **H** for O),

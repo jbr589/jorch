@@ -744,6 +744,9 @@ S4 GROUPS: reported
   closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all, or the human runs jorch close S4
 ```
 
+A talk, a framing or a run may also have a line `decided there: G2 cut "Ce découpage"`: the answers that you gave there and that
+start nothing, such as a choice of design or a no. The orchestrator is not told of them. `jorch gate list` shows every decision.
+
 A go that was announced and not answered waits for nobody. It has a line of its own, further down, such as
 `announced, still open: G4 farewells:bye-by-name`.
 

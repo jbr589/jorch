@@ -219,8 +219,11 @@ test('a notice left open comes back with the name that its repository has now, t
   for (const head of ['gate-decided G1 (site)', 'report S2 (site)']) assert.ok(last.includes(head), last.join());
   // Neither the orchestrator nor what it asked, but a go, is of one repository: its folder says nothing.
   await project.instruct({ words: 'be brief' });
-  seed(project.registry(), (tx) =>
-    tx.run("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'handover-failed', 'S1', 'x')"));
+  seed(project.registry(), (tx) => {
+    tx.run("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'handover-failed', 'S1', 'x')");
+    // A confirmed instruction tells nobody: its notice is opened again, for its head to be read.
+    tx.run("UPDATE notice SET handled = 0 WHERE kind = 'gate-decided' AND text LIKE '%(instruction, %'");
+  });
   const told = ok(await O.jorch('status')).stderr;
   for (const head of [/^notice \d+: gate-decided G\d+$/m, /^notice \d+: handover-failed S1$/m]) assert.match(told, head);
 });

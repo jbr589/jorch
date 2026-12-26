@@ -63,6 +63,7 @@ export const PROMPT_NOTES = 64 * 1024;
 // The delays of what waits for somebody, compared with times of the registry.
 export const REQUEST_DEADLINE = 60 * 60_000;
 export const DELIVERY_DELAY = 10 * 60_000;
+export const OWN_DELAY = 5_000; // after the turn in which the human answered, for what its session is then doing about it
 export const SILENCE_DELAY = 2 * 60 * 60_000;
 
 // The size of its context, in tokens, at which a session is told to be relieved, and what separates each reminder from the next.

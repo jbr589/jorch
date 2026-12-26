@@ -1,6 +1,6 @@
 // The items that wait for somebody (rows of `notice`): what is due for each, how it reaches its session, what T says when not.
 import {
-  CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, SILENCE_DELAY, loadAdapters, refuse, tryOr,
+  CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, OWN_DELAY, SILENCE_DELAY, loadAdapters, refuse, tryOr,
 } from './config.mjs';
 import { keptOpen } from './decide.mjs';
 import { judge, planOf } from './gates.mjs';
@@ -62,12 +62,19 @@ const relieving = (tx, address, now) => Boolean(tx.get(`SELECT 1 FROM handover W
   OR ?1 IN (incoming, outgoing) AND state = 'open' AND deadline > ?2`, address, now));
 
 // Nothing for a session that may no longer act: it could not mark. `all`: what is open, due or not.
-function toDeliver(tx, { session: address, attempt }, now, all) {
+function toDeliver(tx, { session: address, attempt }, now, all, waiting) {
   const session = sessionOf(tx, address);
   if (session?.attempt !== attempt || session.state === 'closed' || !(session.hooks >= HOOKS)) return [];
   const sql = `SELECT * FROM notice WHERE handled = 0 AND ${MINE} AND NOT ${HELD} ORDER BY id`;
   const items = tx.all(sql, address, address, address, address);
-  return items.filter((item) => all || due(item, session, now).some((what) => what !== 'signal'));
+  // An answer given in this very window is known there: a `wait` leaves it the time to act on it, a command says what is left.
+  const asked = "SELECT decided_at AS at FROM gate WHERE 'G' || id = ? AND session = ?";
+  const own = ({ kind, object, since }) => {
+    const gate = waiting && kind === 'gate-decided' && tx.get(asked, object, address);
+    // Without `since`, its turn still runs, or its end was lost: the answer then limits the wait.
+    return gate && (since === null ? turnRuns(session, now) && now < gate.at + DELIVERY_DELAY : now < since + OWN_DELAY);
+  };
+  return items.filter((item) => all || !own(item) && due(item, session, now).some((what) => what !== 'signal'));
 }
 
 // The object of an item as a text gives it. The one of `go-withdrawn` is a key, `<plan> in <path>`.
@@ -100,10 +107,10 @@ function renamed(tx) {
 
 // Marks what is to be given to the session that calls, and returns it. It reads first: a `wait` that polls takes no lock and
 // leaves no event.
-export function take(registry, actor, now = Date.now(), all = false) {
-  if (!toDeliver(registry, actor, now, all).length) return [];
+export function take(registry, actor, now = Date.now(), all = false, waiting = false) {
+  if (!toDeliver(registry, actor, now, all, waiting).length) return [];
   return registry.write(actor, 'deliver', (tx, event) => {
-    const items = toDeliver(tx, actor, now, all);
+    const items = toDeliver(tx, actor, now, all, waiting);
     // The first mark of an attempt leaves the start of the delays to the end of the turn that receives the item.
     const sql = `UPDATE notice SET marks = iif(mark_attempt IS ?, marks + 1, 1), since = iif(mark_attempt IS ?, since, NULL),
       marked_at = ?, mark_attempt = ?, handled = kind = 'instruction-again' WHERE id = ?`; // a reminder is closed once given

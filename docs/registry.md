@@ -292,7 +292,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | --- | --- | --- |
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
-| `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
+| `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
@@ -364,6 +364,10 @@ API key pays it, else `claude`, which means as Claude Code is set up: jorch cann
 `payer` never holds the path of the key file, but the commands and notices written for the human do, here and in the text, as
 does `jorch export`: look at them before you show them. `context` is the size of its context in tokens, read at that moment in what
 the harness records and kept nowhere: `null`, `unknown` in the text, before its first answer and from a compaction to the next one.
+Every session but the orchestrator and a relieved one also has `decided`, the answers of the human to its questions that start no act,
+a choice of design or a no, in the order of the answers: `{ gate, type, subject, answer }`, `subject` being `null` but for an
+`arbitration`, `answer` without ` (Recommended)`, empty when there is none. For the session that holds a run, those of the sessions that
+held it before are there too. In the text, `decided there: G2 cut "One"; G3 place "Two"` stands before `closure`.
 Every session but the orchestrator also has `run` (`{ plan, state, attempts, ceiling, since, tier, effort, estimate }` of its live run, or `null`; the level is the one of its next start, and the estimate that of its text, as in `plans`; `since` is the time of its launch, that of its first session when it was handed over, `null` when the log does not say it), `interactive` (`yes`, `no`,
 `unknown`), `turn` (`over`, `running`, or `failed` while a `turn-failed` is open), `lastSign` (the time of its last sign of
 life: a hook or a command of its own, or the send-back of its report), `background`, `files` and `commits` (how many are in

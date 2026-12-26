@@ -436,13 +436,13 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
 export const newAddress = (tx) => `S${tx.get('SELECT count(*) + 1 AS n FROM session').n}`;
 
 // `recipient`: an address, or `S0` for the orchestrator, whoever it is. `next`: what its reader has to do.
-export function notify(tx, recipient, kind, object, what, next, attempt = null) {
+export function notify(tx, recipient, kind, object, what, next, attempt = null, handled = 0) {
   if (!KINDS.includes(kind)) throw new Error(`there is no kind of notice ${kind}`);
   const holder = `SELECT session.* FROM lease JOIN session ON address = session WHERE ${HOLDS_LEASE}`;
   const to = recipient === 'S0' ? tx.get(holder) : tx.get('SELECT * FROM session WHERE address = ?', recipient);
   const since = to && turnRuns(seen(to), Date.now()) ? null : Date.now(); // while a turn runs, its delays start at its end
-  const sql = 'INSERT INTO notice (recipient, kind, object, text, attempt, since) VALUES (?, ?, ?, ?, ?, ?)';
-  tx.run(sql, recipient, kind, object, `${what}\nNext: ${next}`, attempt, since);
+  const sql = 'INSERT INTO notice (recipient, kind, object, text, attempt, since, handled) VALUES (?, ?, ?, ?, ?, ?, ?)';
+  tx.run(sql, recipient, kind, object, `${what}\nNext: ${next}`, attempt, since, handled);
 }
 
 // `?1`, and the sessions that it has relieved, one after the other.

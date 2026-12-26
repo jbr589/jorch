@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **The orchestrator is woken only to act.** A decision that leaves nothing to do, such as a choice of design or a no, is no longer told.
+  Nor is it woken during the turn in which you answered in its own window, or in the 5 seconds after it. A go that waits for a slot is
+  told once it can start. `jorch launch` closes the notice of the go. `jorch status` lists, under each open talk, framing and run, what you
+  decided there that starts no act: `decided there: ...`, also in `--json`, key `decided`.
 - **Closed conversations leave the lists.** When jorch closes a session, it marks its conversation as archived in Claude Code, so
   that it leaves the lists of `claude --resume` and of Claude Desktop. No file is moved, and a reopening brings it back. For a
   session closed before this version, `jorch close <address>`.

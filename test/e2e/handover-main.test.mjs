@@ -60,7 +60,13 @@ test('the orchestrator hands over at its threshold with two runs alive: nothing 
       await project.gate(O, 'Two', 'arbitration', '--file', file);
       return `G${(await project.rows('gate')).at(-1).id}`;
     };
-    const [done, unread] = [await choose('port'), await choose('name')];
+    await choose('port');
+    // A choice wakes nobody: what waits for the job is a go, whose command is still to run.
+    const need = async (name) => {
+      await project.gate(O, GO, 'go', '--type', 'talk', '--name', name, '--need', `${name}, please.`);
+      return `G${(await project.rows('gate')).at(-1).id}`;
+    };
+    const [done, unread] = [await need('ONE'), await need('TWO')];
     const item = (await project.rows('notice')).find(({ object }) => object === done);
     ok(await O.jorch('ack', String(item.id)));
     await finish(project, 'S2');

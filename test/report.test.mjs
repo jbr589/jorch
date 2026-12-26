@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { VERSION, git as gitIn } from '../src/config.mjs';
+import { OWN_DELAY, VERSION, git as gitIn } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
@@ -543,7 +543,9 @@ test('a go given again to a session that has reported blocked: the orchestrator 
   made.fixture('UPDATE notice SET handled = 1');
   const waiting = made.S('wait');
   give(made, JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md'))));
-  const [, address, reason] = /\nNext: run jorch ack (S2) --send-back "([^"]+)"/.exec(ok(await ends(made.O('wait'))));
+  const woken = made.O('wait');
+  await pause(OWN_DELAY); // it is the window of the orchestrator that was answered
+  const [, address, reason] = /\nNext: run jorch ack (S2) --send-back "([^"]+)"/.exec(ok(await ends(woken)));
   ok(await made.O('ack', address, '--send-back', reason));
   assert.match(ok(await ends(waiting)), new RegExp(`: sent-back S2\\n.*${reason}\\nNext: go on with the work`));
   assert.deepEqual(made.states(), ['active', 'running']);
@@ -574,6 +576,7 @@ test('a decided gate wakes up an orchestrator that waits, and everybody can writ
   }
   assert.ok(refusals < 30, `${refusals} refusals out of 60`);
   give(made, question);
+  await pause(OWN_DELAY); // it is the window of the orchestrator that was answered
   assert.match(ok(await ends(waiting)), /^notice 2: gate-decided G1\n.*\nNext: run jorch launch hello\n/);
 });
 

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { seen } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
-import { DELIVERY_DELAY as D, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
+import { DELIVERY_DELAY as D, OWN_DELAY as OWN, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
 import { identity, isAlive, take as reserve } from '../src/hold.mjs';
 import { due, evaluate, take } from '../src/pending.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
@@ -636,11 +636,11 @@ test('an item of T for a run whose window died is told by any command', async (t
 });
 
 // The item of a go whose plan `q` waits for its launch, as T writes it.
-function goOf(made, name = 'q') {
+function goOf(made, name = 'q', next = `run jorch launch ${name}`) {
   const { id } = made.one('SELECT id FROM plan WHERE name = ?', name);
   made.fixture(`INSERT INTO gate (id, session, type, plan, target, question, options, state, decision)
     VALUES (1, 'S1', 'go', ?, ?, 'q', '[]', 'decided', 'go')`, id, name);
-  seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', 'G1', 'go', `run jorch launch ${name}`));
+  seed(made.registry, (tx) => void notify(tx, 'S0', 'gate-decided', 'G1', 'go', next));
 }
 
 test('a go that can start and is left beside a live run is late; without a free slot it never is', (t) => {
@@ -675,7 +675,8 @@ test('with several repositories, what T tells of a plan names it in full: a laun
 test('a prerequisite done, its run still open, names the dependent plan, whose go is late only from then', (t) => {
   const made = setUp(t);
   made.queue('q', { requires: 'p' });
-  goOf(made);
+  // A go given again while a run lived: its notice stays open while the plan is back in the queue.
+  goOf(made, 'q', 'S3 may go on, resume it if interrupted; if closed, jorch launch q');
   const told = () => made.registry.all("SELECT object, at FROM notice WHERE kind = 'slot-free' AND handled = 0");
   made.pass(S);
   made.look();
@@ -704,4 +705,75 @@ test('a go announced holds nothing back: no reminder at the end of a turn, no wa
   const items = "SELECT 1 FROM notice WHERE kind IN ('gate-unanswered', 'gate-waiting')";
   assert.deepEqual(made.registry.all(items), []);
   assert.equal(observedState(made.registry, seen(made.one("SELECT * FROM session WHERE address = 'S1'"))), null);
+});
+
+// A decision, G1, about a gate that `session` asked, told to the orchestrator: answered at `T0`, and its turn over at `since`,
+// or still running, or never recorded, when it is null.
+function answered(made, { session = 'S1', since = null, kind = 'gate-decided', decided = 0 } = {}) {
+  const T0 = Date.now();
+  made.fixture('DELETE FROM notice');
+  made.fixture('DELETE FROM gate');
+  made.fixture(`INSERT INTO gate (id, session, type, target, question, options, state, decided_at)
+    VALUES (1, ?, 'closure', 'S3', 'q', '[]', 'decided', ?)`, session, T0 - decided);
+  made.fixture("INSERT INTO notice (recipient, kind, object, text, at, since) VALUES ('S0', ?, 'G1', 'x', ?, ?)",
+    kind, T0, since === null ? null : T0 + since);
+  made.fixture('UPDATE session SET turn = ?, turn_at = ? WHERE address = ?', Number(since === null), T0, 'S1');
+  return T0;
+}
+// What a `wait` of the orchestrator gives at `now`, then, with `waiting` false, what a command gives.
+const given = (made, now, waiting = true, all = false) => take(made.registry, MAIN, now, all, waiting).length;
+
+test('a wait keeps back the answer given in its own window: for the turn, then 5 seconds, or 10 minutes after the answer', (t) => {
+  const made = setUp(t);
+  let T0 = answered(made);
+  assert.deepEqual([given(made, T0), given(made, T0 + D - 1)], [0, 0], 'its turn runs');
+  assert.equal(given(made, T0 + D), 1, 'its end may be lost');
+  T0 = answered(made);
+  assert.equal(given(made, T0, false), 1, 'a command gives it at once');
+  T0 = answered(made);
+  assert.equal(given(made, T0, true, true), 1, 'the last look of a wait gives everything');
+  T0 = answered(made, { since: 0 });
+  assert.deepEqual([given(made, T0 + OWN - 1), given(made, T0 + OWN)], [0, 1]);
+  T0 = answered(made, { since: 0 });
+  made.fixture("UPDATE session SET turn = 1, turn_at = ? WHERE address = 'S1'", T0 + 1000);
+  assert.equal(given(made, T0 + OWN), 1, 'another turn holds nothing back');
+  T0 = answered(made, { decided: D });
+  assert.equal(given(made, T0), 1, 'told about an answer given long before');
+});
+
+test('nothing else is kept back: another kind, or the answer to a gate that another session asked', (t) => {
+  const made = setUp(t);
+  made.fixture("UPDATE session SET turn = 1, turn_at = ? WHERE address = 'S1'", Date.now());
+  for (const session of ['S2', 'S4']) {
+    if (session === 'S4') {
+      made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S4', 'M', ?, 'orchestrator', 'relieved', 1)`,
+        made.repo);
+    }
+    assert.equal(given(made, answered(made, { session })), 1, `asked by ${session}`);
+  }
+  assert.equal(given(made, answered(made, { kind: 'gate-lapsed' })), 1);
+});
+
+test('being kept back makes no notice late sooner: a turn begun within the 5 seconds, or one whose end is never recorded', (t) => {
+  const made = setUp(t);
+  // The minute at which `late` is first said, looked at for 200 of them.
+  const late = (waiting, scenario) => {
+    const T0 = scenario();
+    for (let minute = 0; minute <= 200; minute++) {
+      const now = T0 + minute * MIN;
+      take(made.registry, MAIN, now, false, waiting);
+      made.look(now);
+      if (made.signals().some(([to, object]) => to === 'H' && object === 'S1')) return minute;
+    }
+    return Infinity;
+  };
+  const again = () => {
+    const T0 = answered(made, { since: 0 });
+    made.fixture("UPDATE session SET turn = 1, turn_at = ? WHERE address = 'S1'", T0 + 2000);
+    return T0;
+  };
+  for (const scenario of [again, () => answered(made)]) {
+    const [kept, plain] = [late(true, scenario), late(false, scenario)];
+    assert.ok(plain < Infinity && kept >= plain, `late at ${kept} min, without the hold at ${plain}`);
+  }
 });

@@ -10,7 +10,7 @@ import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
 import { jsonIn, screened, textIn } from './secrets.mjs';
-import { goNext, waits } from './slots.mjs';
+import { goNext, needs, waits } from './slots.mjs';
 
 // The question, then the options: label, act that it allows, description. The recommended one comes first, with the mark that
 // the question tool wants in its label: were the agent to add it, the answer would no longer match.
@@ -426,7 +426,11 @@ function conclude(tx, gate, decision) {
   const { id, type, session, answer: chosen } = gate;
   // Of an acceptance or a secret, the session is told: its merge may have been refused until now, and its turn be over.
   const [reader, next] = [type === 'acceptance' || isSecret(gate) ? session : 'S0', apply(tx, gate, decision)];
-  notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, next);
+  // Kept, and told to nobody, when nothing is left to carry out: unless the closure of a session that has reported waited for it.
+  const over = type === 'instruction' || next.startsWith('nothing to ');
+  const freed = over && reportOf(tx, session)?.verdict === 'done';
+  const then = freed ? `${session} has reported done and may now be closed: jorch status says how` : next;
+  notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, then, null, Number(over && !freed));
   return next;
 }
 
@@ -578,7 +582,9 @@ function apply(tx, gate, decision) {
       AND ifnull(decided_at, 0) <= ? AND plan = ? UNION SELECT name || ' in ' || repo FROM plan WHERE id = ?`;
     tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('gate-decided', 'go-withdrawn') AND object IN (${told})`, at, plan, plan);
     const given = planOf(tx, plan);
-    if (!run) return goNext(given.ref, waits(tx, given, tx.dir)?.reason);
+    const wait = !run && waits(tx, given, tx.dir);
+    const human = wait && needs(tx, given, wait, true);
+    if (!run) return goNext(given.ref, (human || wait)?.reason, Boolean(human));
     const { state } = tx.get('SELECT state FROM session WHERE address = ?', run.session);
     const act = `run jorch ack ${run.session} --send-back "the go is given again", or it stays on its report. Then `;
     // Closed: an abandon had begun before this go, and leaves the plan in the queue.

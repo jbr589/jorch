@@ -605,10 +605,11 @@ test('a run abandoned from a terminal while the orchestrator is idle: a wait end
   await project.go('third.md');
   const goes = async () => (await rows('notice')).filter((row) => row.kind === 'gate-decided').map((row) => row.text.split('\n')[1]);
   const full = 'Next: nothing to launch yet: no slot is free, 1 taken of 1, by S2 (hello). '
-    + 'jorch tells when that changes: acknowledge this notice';
+    + 'jorch tells when that changes';
   // The go given while a slot was free says what is true now, and the one given since says it at once.
-  assert.deepEqual((await goes()).slice(1), ['Next: nothing to launch yet: no slot is free. '
-    + 'jorch tells when that changes: acknowledge this notice', full]);
+  assert.deepEqual((await goes()).slice(1), ['Next: nothing to launch yet: no slot is free. jorch tells when that changes', full]);
+  const open = (await rows('notice')).filter((row) => row.kind === 'gate-decided' && !row.handled);
+  assert.deepEqual(open, [], 'the first is closed by its launch, the two others ask for nothing');
   const main = as({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
   ok(await main('status'));
   const idle = async () => {
@@ -643,7 +644,8 @@ test('a go that can start is its own notice; left without a launch once acknowle
   setting(project.state, '{');
   await project.go('other.md');
   const judged = (await rows('notice')).filter((row) => row.kind === 'gate-decided').at(-1);
-  assert.match(judged.text, /\nNext: nothing to launch yet: \S+config\.json cannot be read: [^\n]+acknowledge this notice$/);
+  assert.match(judged.text, /\nNext: tell the human what waits for them: \S+config\.json cannot be read: [^\n]+$/);
+  assert.equal(judged.handled, 0);
 });
 
 // ---- A repository that is not ready ----
@@ -701,7 +703,7 @@ test('the notice of a go given when there was one repository still says what its
   await addWeb(t, project);
   project.fake.set({ untrusted: [project.repo] });
   ok(await project.H('status'));
-  assert.match(await last(), /^Next: nothing to launch yet: repo is not approved in the harness: /);
+  assert.match(await last(), /^Next: tell the human what waits for them: repo is not approved in the harness: /);
 });
 
 test('the prerequisites of a plan are those of its own repository, named in full', async (t) => {

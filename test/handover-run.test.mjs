@@ -159,7 +159,7 @@ test('each run and the orchestrator hand over at the same time: as many transfer
 
 // ---- What it is told ----
 
-test('the choices of the human, before and after the note, reach every later session, and MAIN still has their items', async (t) => {
+test('the choices of the human, before and after the note, reach every later session, and wake nobody', async (t) => {
   const project = await setUp(t);
   const { O, S, N } = project;
   await project.choose('S2', 'port', 'One (Recommended)');
@@ -176,13 +176,42 @@ test('the choices of the human, before and after the note, reach every later ses
     /^ {2}option: "Two": "The second\."$/m, /^the human wrote in S2 after its note$/m);
   assert.doesNotMatch(stdout, /^G1 /m, 'the go of its plan is in the state');
   assert.doesNotMatch(stderr, /gate-/);
-  assert.deepEqual((await project.open('gate-decided')).map(({ recipient, object }) => `${recipient} ${object}`), ['S0 G1', 'S0 G2', 'S0 G5']);
-  assert.match(ok(await O.jorch('status')).stderr, /gate-decided G5\nG5 \(arbitration, S2\): "Two"/);
+  const told = (await project.rows('notice')).filter(({ kind }) => kind === 'gate-decided');
+  assert.deepEqual(told.map(({ recipient, object, handled }) => `${recipient} ${object} ${handled}`), ['S0 G1 1', 'S0 G2 1', 'S0 G5 1']);
+  assert.doesNotMatch(ok(await O.jorch('status')).stderr, /gate-decided/);
+  assert.match(ok(await O.jorch('gate', 'list')).stdout, /^G5 arbitration decided[^\n]*on "colour"/m);
   // Asked again, answered in the new window; the third session reads all of it.
   await project.choose('S3', 'name', 'Two');
   const next = (await project.relieve('S3', 'S4', 'Go on.')).stdout;
   inOrder(next, /^decided by the human in S2, S3, /m, /^G2 .*"port"/m, /Keep the old parser/, /^G5 .*"colour"/m, /^G6 .*"name"/m, /> Go on\.$/m);
   assert.doesNotMatch(next, /^lapsed at/m);
+});
+
+test('the status lists under a run what the human answered there, also during a handover and after it', async (t) => {
+  const project = await setUp(t);
+  const { H, S, N } = project;
+  const lines = async () => ok(await H('status')).stdout.split('\n').filter((line) => /decided there|^S\d/.test(line));
+  const answers = async () => JSON.parse(ok(await H('status', '--json')).stdout).sessions
+    .map(({ address, decided }) => [address, decided]);
+  assert.deepEqual(await answers(), [['S1', undefined], ['S2', []]], 'none before');
+  await project.choose('S2', 'cut\nS9 it', 'One (Recommended)');
+  await project.choose('S2', 'place', 'Two');
+  await project.choose('S2', 'open');
+  const [cut, place] = ['G2 cut S9 it "One"', 'G3 place "Two"'];
+  const shown = await lines();
+  assert.match(shown.at(-2), /^S2 /, shown.join('\n'));
+  assert.equal(shown.at(-1), `  decided there: ${cut}; ${place}`, 'one line, under the run');
+  ok(await project.hand());
+  const during = await lines();
+  assert.deepEqual(during.filter((line) => line.includes('decided there')), [`  decided there: ${cut}; ${place}`], during.join('\n'));
+  await S.endTurn();
+  ok(await N.jorch('takeover'));
+  await project.choose('S3', 'colour', 'One (Recommended)');
+  const after = await lines();
+  assert.deepEqual(after.filter((line) => line.includes('decided there')), [`  decided there: ${cut}; ${place}; G5 colour "One"`]);
+  assert.match(after[after.findIndex((line) => line.includes('decided there')) - 1], /^S3 /);
+  const own = (await answers()).find(([address]) => address === 'S3')[1];
+  assert.deepEqual(own[0], { gate: 2, type: 'arbitration', subject: 'cut\nS9 it', answer: 'One' });
 });
 
 test('a merge that MAIN has to settle, and has not read, is given to it under the new address', async (t) => {

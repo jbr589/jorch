@@ -1286,7 +1286,7 @@ test('a session that has ended leaves nothing to answer: its report, and what wa
   await project.report(BLOCKED);
   project.go();
   const decided = () => project.notices('gate-decided').map(({ object, handled }) => [object, handled]);
-  assert.deepEqual(decided(), [['G1', 0], ['G2', 1], ['G3', 0]]);
+  assert.deepEqual(decided(), [['G1', 1], ['G2', 1], ['G3', 0]]);
   assert.equal(project.notices('report')[0].handled, 0);
   ok(await H('abandon', 'S2'));
   assert.equal(project.notices('report')[0].handled, 1);
@@ -1604,10 +1604,8 @@ const gatesDecided = async (project) => (await project.rows('notice'))
 test('a yes to close the former orchestrator is carried out by whoever holds the job then, on its own processes only', async (t) => {
   const project = await startProject(t);
   const { H, O, fake } = project;
-  // A choice made in S1, which nobody has read: it is for the role, and outlives S1.
-  const choice = project.text(JSON.stringify({ about: 'S1', subject: 'port', question: 'Which port?',
-    options: [{ label: 'One', description: 'The first.' }, { label: 'Two', description: 'The second.' }] }));
-  await project.gate(O, 'Two', 'arbitration', '--file', choice);
+  // The go of a need given in S1, which nobody has launched: it is for the role, and outlives S1.
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'PORT', '--need', 'Which port?');
   await relieve(project, 'S1', 'S2');
   const N = project.harness('S2');
   refused(await N.jorch('close', 'S1'), 'closure-needed', /jorch gate ask closure --session S1.*jorch close S1/);
@@ -1629,7 +1627,7 @@ test('a yes to close the former orchestrator is carried out by whoever holds the
   assert.deepEqual(await gatesDecided(project), ['G1', 'G2'], 'S3 is still told of both');
   ok(await project.harness('S3').jorch('close', 'S1'));
   assert.deepEqual(fake.groups(), ['S3-3']);
-  assert.deepEqual(await gatesDecided(project), ['G1'], 'the choice is still to be read');
+  assert.deepEqual(await gatesDecided(project), ['G1'], 'the go is still to be launched');
   assert.equal((await project.session('S1')).state, 'closed');
 });
 

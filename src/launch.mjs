@@ -405,6 +405,8 @@ export async function launch(registry, actor, name) {
     const run = 'INSERT INTO run (plan, session, revision, version) VALUES (?, ?, ?, ?)';
     tx.run('INSERT INTO task (run) VALUES (?)', tx.run(run, id, address, plan.revision, VERSION).lastInsertRowid);
     tx.run("UPDATE plan SET state = 'running', attempts = attempts + 1 WHERE id = ?", id);
+    tx.run(`UPDATE notice SET handled = 1 WHERE kind = 'gate-decided'
+      AND object IN (SELECT 'G' || id FROM gate WHERE type = 'go' AND plan = ?)`, id);
     const prompt = `You are session ${address} of jorch. You run the plan ${plan.ref} (${plan.path}, revision ${plan.revision}).
 The authorized text is what this prints, and nothing else: git cat-file blob ${plan.revision}
 Your worktree is ${path}, on the branch ${address}, made from the trunk ${plan.trunk}: write nowhere else.

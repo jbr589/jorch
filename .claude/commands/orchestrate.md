@@ -89,7 +89,8 @@ and decisions". Show it at once, since they have just written, in these cases on
   likely mean, whose question names its repository.
 
 `jorch launch` prints the address of the session and the command that shows its window: give both to the human. `gate ask`
-refuses a plan that cannot run: give them the reason, it must be corrected on the trunk. They say stop: launch nothing more of
+refuses a plan that cannot run: give them the reason, it must be corrected on the trunk. On their yes to a question asked here, run
+the command in that very turn. They say stop: launch nothing more of
 it, and ask the same go again, whose "Not now" takes it back.
 
 ## The queue
@@ -127,11 +128,13 @@ A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says wha
 there has the present name of its repository after it, `report S2 (web)`: the text may be older. It comes on the error stream after any `jorch`
 command, or wakes you. Never start `jorch wait` yourself: the harness does. Do what `Next:` says, then run `jorch ack <n>`, unless the act
 has closed it already. Never acknowledge what you have not done: a notice left open comes back, in the end every two hours. Then end
-your turn. `jorch status` also shows notices `addressed to the human`: only they close those, never you.
+your turn. Act on an answer given in your window in that very turn. A decision with nothing to do is not told: `jorch gate list` has
+them all, `jorch status` those of the open talks, framings and runs. `jorch status` also shows notices `addressed to the human`:
+only they close those, never you.
 
 | Notice | What to do |
 | --- | --- |
-| `gate-decided` | run the command it gives, unless you have already done so. No command (`nothing to launch yet`, an instruction): only acknowledge it |
+| `gate-decided` | run the command it gives, unless you have already done so. Without one to run at once, do what it says: a session may go on, something waits for the human, or a session may now be closed |
 | `gate-lapsed` | a changed plan: announce it again. A go withdrawn, or another gate: again once the human says that they still want it |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
 | `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
@@ -233,7 +236,7 @@ A `done` report of a talk or a framing means that it can be closed. It asks noth
   when a run is live, when a framing is at work, or when a go waits only for its launch; a talk does not count. A question on screen
   holds back every report.
 - With the question, one line for each session: what its report says was done, and its open points.
-- On their yes, `gate-decided`: each `jorch close <address>` that it gives. No session is woken.
+- On their yes, in that very turn: `jorch close <address>` for each session asked about. No session is woken.
 - "Keep them open": leave them. They want to keep one of them: ask again with `jorch gate ask closure --all --keep <address>`. One that
   was kept is asked about again after a new report, or on their words with `jorch gate ask closure --session <address>,<address>`.
 
@@ -254,7 +257,8 @@ Each session that `--all` leaves out is named with the reason:
 ## Closing
 
 `jorch close <session>` checks everything itself. A talk, a framing, and a run that was reopened close on a yes of the human only: run
-it when a `gate-decided` says so. Work of theirs that is not on the trunk keeps their worktree and branch. On a refusal:
+it on their yes, in that very turn when asked here, else when a `gate-decided` says so. Work of theirs that is not on the trunk
+keeps their worktree and branch. On a refusal:
 
 | Refusal | What to do |
 | --- | --- |
@@ -281,7 +285,7 @@ When `turn-running` lasts, look at `jorch status`:
 `jorch status` says what to do of it: do that.
 
 - A yes given ahead: close it, and say so in one line.
-- Nothing runs: `jorch gate ask closure --session <address>`, and ask what it prints. On their yes, `gate-decided`:
+- Nothing runs: `jorch gate ask closure --session <address>`, and ask what it prints. On their yes, in that very turn:
   `jorch close <address>`. "Keep it open": leave it.
 - Something runs: say in one line that it is still open, and ask that question when they next write in your window.
 

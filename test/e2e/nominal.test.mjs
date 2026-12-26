@@ -19,7 +19,10 @@ test('one run, from the go to the closure, with a review fix: the registry is th
 
   // The orchestrator asks the go, the human gives it, and a waiting command says what to do next, each time.
   await project.go();
-  assert.match(ok(await O.jorch('wait')).stdout, /^notice 1: gate-decided G1\n[^]*\nNext: run jorch launch hello\n/);
+  await O.endTurn(null); // during the turn of the answer, a wait keeps it back
+  const go = ok(await O.jorch('wait')).stdout;
+  assert.match(go, /^notice 1: gate-decided G1\n[^]*\nNext: run jorch launch hello\n/);
+  await O.type(go, { origin: 'task-notification' }); // woken by it
   assert.match(ok(await O.jorch('launch', 'hello')).stdout, /^S2 runs hello\. /);
   ok(await S.jorch('status')); // its harness listens once its first prompt is recorded: the order of the events is then known
   ok(await O.jorch('ack', '1'));
@@ -164,8 +167,8 @@ Estimate: none given.`,
 // Who, under which attempt number, did what, to what.
 const EVENTS = [
   ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1', 'S1 1 UserPromptSubmit S1'],
-  ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","answered":"Give the go (Recommended)"}]'],
-  ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
+  ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","answered":"Give the go (Recommended)"}]', 'S1 1 Stop S1'],
+  ...['S1 1 listen S1', 'S1 1 deliver S1 [1]', 'S1 1 UserPromptSubmit S1', 'S1 1 launch S2', 'T opening S2', 'S2 1 claim', 'S2 1 SessionStart S2', 'S2 1 UserPromptSubmit S2', 'S1 1 handled 1', 'S1 1 listen S1'],
   ...['S2 1 task-start BASE', 'S2 1 task-check FIRST', 'S2 1 task-checked FIRST {"green":true}'],
   ...['S2 1 task-check HEAD', 'S2 1 task-checked HEAD {"green":true}', 'S2 1 integrate S2'],
   // The merge is recorded, then its tests, then its landing.

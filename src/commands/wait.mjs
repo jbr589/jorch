@@ -38,7 +38,7 @@ export async function run(words, { hook }) {
       if (mine.state === 'relieved') return; // without a word: nothing wakes it any more
       listening ||= (listen(registry, actor), true);
       evaluate(registry);
-      const items = take(registry, actor);
+      const items = take(registry, actor, Date.now(), false, true);
       if (items.length) return give(render(items));
       startDue(registry); // started and not awaited: it delays no item, and it throws nothing, or this wait would end
       // After its own items: this may wait for the end of a group. One that does not end is left alone for a minute.

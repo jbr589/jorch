@@ -503,7 +503,12 @@ async function facts(registry, row, human) {
   const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? null);
   const last = { turn: row.failed ? 'failed' : ['over', 'running'][turn] ?? null, lastSign: row.turn_at };
   const flight = { ...last, background: tasks, files: changed, commits: ahead };
-  return { ...found, run, interactive, ...flight, closure: await closureOf(registry, address) };
+  // The answers that start no act: for the session that holds a run, those of the ones that held it before too.
+  const sql = `SELECT id AS gate, type, iif(type = 'arbitration', subject, NULL) AS subject, answer FROM gate
+    WHERE session IN (${run ? LINE : '?1'}) AND state = 'decided' AND source = 'question' AND decision IS NULL
+    AND answer IS NOT NULL ORDER BY decided_at, id`;
+  const decided = registry.all(sql, address).map((one) => ({ ...one, answer: one.answer.replace(/ \(Recommended\)$/, '') }));
+  return { ...found, run, interactive, ...flight, decided, closure: await closureOf(registry, address) };
 }
 
 const when = (since) => (since ? ` since ${new Date(since).toISOString()}` : '');
@@ -522,7 +527,11 @@ function shown({ address, name, type, repo, state, observed, since, noWait, paye
   const [turn, tasks, files, commits] = [it.turn, it.background, it.files, it.commits].map((value) => value ?? 'unknown');
   const sign = it.turn === 'running' ? '' : when(it.lastSign);
   const flight = `  in flight: turn ${turn}${sign}, background ${tasks}, files ${files}, commits ${commits}`;
-  return [head, `${context}${plan}; interactive: ${it.interactive}`, flight, `  closure: ${it.closure}`];
+  // A subject is a text of a session: on one line, so that no part of it passes for a line of the status.
+  const answers = it.decided.map(({ gate, type, subject, answer }) =>
+    `G${gate} ${(subject ?? type).replace(/\s+/g, ' ')} ${JSON.stringify(answer)}`);
+  const decided = answers.length ? [`  decided there: ${answers.join('; ')}`] : [];
+  return [head, `${context}${plan}; interactive: ${it.interactive}`, flight, ...decided, `  closure: ${it.closure}`];
 }
 
 // A plan of the queue: its command once it can start, else why it waits, and the live runs whose files it shares.

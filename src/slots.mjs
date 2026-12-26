@@ -33,9 +33,11 @@ export const full = (tx, dir) => tryOr(() => liveRuns(tx).length >= slotsOf(dir)
 
 // What a go, given for a plan without a run or for a need, tells the orchestrator to do.
 const WAIT = 'nothing to launch yet: ';
-export const goNext = (name, reason) => (reason
-  ? `${WAIT}${reason.replace(/\s*\n\s*/g, ' ')}. jorch tells when that changes: acknowledge this notice`
-  : `run jorch launch ${name}`);
+export const goNext = (name, reason, human) => {
+  if (!reason) return `run jorch launch ${name}`;
+  const why = reason.replace(/\s*\n\s*/g, ' ');
+  return human ? `tell the human what waits for them: ${why}` : `${WAIT}${why}. jorch tells when that changes`;
+};
 
 const failure = (check) => { try { return void check(); } catch (error) { return error; } };
 
@@ -83,13 +85,16 @@ export const shares = (tx, { id, repo, trunk, revision }) =>
     });
   }, []);
 
-// The part of a wait that only an act of the human ends: neither a slot, nor a prerequisite that is on its way.
-function needs(tx, { repo, revision }, { code, reason }) {
+// The part of a wait that only an act of the human ends: neither a slot, nor a prerequisite that is on its way. `all`: also a
+// prerequisite without a go, for which the queue does not name a plan.
+export function needs(tx, { repo, revision }, { code, reason }, all = false) {
   if (['no-slot', 'instructed'].includes(code)) return null; // an instruction tells of its own end
   if (code !== 'prerequisite') return { code, reason };
-  const given = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'abandoned'";
-  const lost = tryOr(() => planAt(repo, revision).requires.filter((id) => tx.get(given, repo, id)), []);
-  return lost.length ? { code, reason: `abandoned: ${lost.map((name) => refOf(tx, { repo, name })).join(', ')}` } : null;
+  const state = 'SELECT state FROM plan WHERE repo = ? AND name = ?';
+  const idle = (id) => ['abandoned', all && 'no go'].includes(tx.get(state, repo, id)?.state ?? 'no go'); // unknown: no go
+  const lost = tryOr(() => planAt(repo, revision).requires.filter(idle), []);
+  const what = all ? 'abandoned or without a go' : 'abandoned';
+  return lost.length ? { code, reason: `${what}: ${lost.map((name) => refOf(tx, { repo, name })).join(', ')}` } : null;
 }
 
 const lineOf = (tx, plan) => `plan ${refOf(tx, plan)} (${plan.repo}) `;
@@ -122,7 +127,8 @@ export function followNeeds(tx) {
     const held = holding(tx, { repo });
     const [what, former = ''] = text.split('\nNext: ');
     const next = goNext(`--gate ${gate}`, held && said(held));
-    if (held) return over || former === next ? [] : [(own) => own.run('UPDATE notice SET text = ? WHERE id = ?', `${what}\nNext: ${next}`, id)];
+    const reword = 'UPDATE notice SET text = ?, handled = 1 WHERE id = ?'; // a reason to wait asks for nothing
+    if (held) return over || former === next ? [] : [(own) => own.run(reword, `${what}\nNext: ${next}`, id)];
     if (!former.startsWith(WAIT)) return [];
     // Replaced, not rewritten: the acknowledgement that the former one asks for must not close this one.
     return [(own) => {
@@ -151,9 +157,10 @@ export function wakeUp(tx) {
     // gives: a repository may have been added, or named otherwise, since.
     const open = tx.all(GO, plan.id).filter(({ text }) => text.includes(TOLD));
     if (wait) {
+      const human = !taken && Boolean(needs(tx, plan, wait)); // only that stays open: it asks for an act
       for (const { id, text } of open) {
-        const said = `${text.slice(0, text.indexOf(TOLD))}\nNext: ${goNext('', wait.reason)}`;
-        writes.push((own) => own.run('UPDATE notice SET text = ? WHERE id = ?', said, id));
+        const said = `${text.slice(0, text.indexOf(TOLD))}\nNext: ${goNext('', wait.reason, human)}`;
+        writes.push((own) => own.run('UPDATE notice SET text = ?, handled = ? WHERE id = ?', said, Number(!human), id));
       }
     }
     const entry = (token, line) => [{ token, plan, line, told: !wait && open.length > 0 }];
