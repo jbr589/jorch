@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **A sign in each tab.** Before the address, `●` says that the session works, `?` that it waits for you, `✓` that it has finished,
+  whatever makes it work: a turn, a command or an agent in the background. It follows within about two seconds. See [the
+  guide](docs/getting-started.md#4-start-the-orchestrator).
 - **Close on a written yes.** The orchestrator now announces the closure of finished sessions as text, whatever runs, and your `yes` in
   its window closes them, as for a go: no question on screen. "Yes, but not S3" keeps one, "close S98" closes one that you name, and
   "leave S3 open" keeps it. New: `jorch gate ask closure --all|--session ... --announce`, `jorch gate yes` for a closure, and

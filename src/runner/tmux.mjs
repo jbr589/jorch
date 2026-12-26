@@ -49,6 +49,13 @@ export function takeFailure(registry, { address }) {
 // What the human reads in the list of windows: the address, then the plan of a run or the name of the session.
 const windowName = ({ address, name }) => `${address} ${name}`;
 
+// The sign of a tab. A tmux that hangs may answer 0 to a polite signal: it is killed, and the error is read before the status.
+export function markTab(registry, session, state) {
+  const args = ['-L', `jorch-${registry.id}`, 'set-option', '-w', '-t', `=jorch:=${windowName(session)}`, '@jorch-state', state];
+  const { error, status } = spawnSync('tmux', args, { env: cleanEnv(), stdio: 'ignore', timeout: 500, killSignal: 'SIGKILL' });
+  return error?.code === 'ETIMEDOUT' ? 'hung' : !error && status === 0 ? 'done' : 'refused';
+}
+
 // Attaches the terminal of the caller to the window of this session.
 export function show(registry, session) {
   const tmux = (args, stdio) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), stdio }).status;

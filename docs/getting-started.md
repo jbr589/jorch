@@ -245,6 +245,32 @@ With a key, a second line says that this key pays from now on, and that the agen
 At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
 marks an orchestrator.
 
+Before the address of each tab, one sign says where its session stands:
+
+| Sign | Its session | When |
+| --- | --- | --- |
+| `●` | works | a turn runs or the session is starting; or something that it has left in the background is still at work, such as a command or an agent; or it is a run between two turns, which goes on without you; or a request that it has sent is still open |
+| `?` | waits for you | a question or a permission is open in its window; or its last turn ended on an error, or you stopped it; or it has reported `blocked` or `question`; or you have written there since its `done` report, or jorch cannot tell who has; or it is a talk, a framing or a reopened run that has ended its turn |
+| `✓` | has finished | it has reported `done`; or it is an orchestrator that has ended its turn and asks nothing; or it has handed its job over |
+
+Where several of these hold at once, the first of this list wins: it has handed its job over (`✓`); a question or a permission is open
+(`?`); a turn runs or it is starting (`●`); its last turn ended on an error or was stopped (`?`); something in its background is still at
+work (`●`); then its report, or what an idle session is. A tab that has just opened has no sign for a moment.
+
+An orchestrator that has **announced** a go or a closure in its message and ended its turn shows `✓`: an announcement waits for your
+words, but no question is open. `jorch status` lists it.
+
+The signs follow within about two seconds. They are written by the `jorch wait` that each session runs in the background, so they can be
+late:
+
+- up to a minute, when tmux has just failed to answer, or when two `jorch wait` wrote the same tab at the same instant;
+- up to 30 seconds, while a `jorch wait` closes a handover that was given up;
+- for as long as no session that is open runs a `jorch wait`;
+- a window that you have renamed keeps its last sign.
+
+A turn that gives no sign of life for two hours shows as if it were over. A tmux server of jorch that was running before an update gets
+the signs when the next session opens.
+
 - **To change tabs**, click on one, or turn the wheel on the bar. With the keyboard, press `Ctrl-b`, release, then press `n` for the next
   one, `p` for the previous one, or `w` for a list.
 - **To leave**, press `Ctrl-b`, release, then press `d`. Every session goes on, and the same command brings you back. Do not type `/exit` to

@@ -292,6 +292,16 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   it, or its last start was never reported and its reservation no longer holds, or its rights were taken away and nobody has
   closed it yet). An observed state hides the stored one without
   replacing it.
+- **Sign in the tab.** A display only, computed at each look and never stored: nothing decides on it. For a session whose harness
+  lives, the first that holds: relieved, **finished**; observed `waiting`, **waits for H**, even while something else of it runs
+  (an announced go or closure is no open gate); a turn runs, or its start is not over, **works**; its last turn ended on an error
+  or H stopped it, **waits**, whatever its background says; its background holds something, **works**; it has reported,
+  **finished** when the verdict is `done` and nobody but the machine has written there since, else **waits**; an idle orchestrator has
+  **finished**, an idle session with a live run or with an open request of its own **works**, any other idle one **waits**. Every
+  `wait` writes the signs of all the sessions, so that one that nothing reaches has its own too; the hooks write none. A change
+  shows within about two seconds, but up to a minute after tmux has failed to answer or two `wait` wrote one tab at once, and up to
+  30 seconds while a `wait` closes a handover that was given up. A relieved session runs no `wait`, and a window that somebody has
+  renamed keeps its last sign.
 - **Transitions.**
 
   | Transition | Decider | Condition |

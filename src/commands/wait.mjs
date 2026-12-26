@@ -7,6 +7,7 @@ import { identity, isAlive } from '../hold.mjs';
 import { evaluate, render, take } from '../pending.mjs';
 import { startDue } from '../push.mjs';
 import { caller, openRegistry } from '../registry.mjs';
+import { showStates } from '../tabs.mjs';
 
 const MARGIN = 60 * 60_000; // ends by itself this long before the harness would end it in silence
 
@@ -40,6 +41,7 @@ export async function run(words, { hook }) {
       evaluate(registry);
       const items = take(registry, actor, Date.now(), false, true);
       if (items.length) return give(render(items));
+      showStates(registry); // the signs of the tabs, of every session: what is due already has gone first
       startDue(registry); // started and not awaited: it delays no item, and it throws nothing, or this wait would end
       // After its own items: this may wait for the end of a group. One that does not end is left alone for a minute.
       if (Date.now() >= later && (await settle(registry)).length) later = Date.now() + 60_000;

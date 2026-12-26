@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { cleanEnv, loadAdapters, refuse, stateDir } from '../../src/config.mjs';
 import { checkKey, checkMode, keyRivals, launchArgs } from '../../src/harness/claude-code.mjs';
 import { groupName } from '../../src/runner/scope.mjs';
-import { launchFile, outDir } from '../../src/runner/tmux.mjs';
+import { launchFile, markTab as realMarkTab, outDir } from '../../src/runner/tmux.mjs';
 import { stopAtEnd } from './cleanup.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -54,6 +54,21 @@ export { takeFailure } from '../../src/runner/tmux.mjs';
 
 // The tmux of the fake: it only says what it would show.
 export const show = (registry, session) => console.log(`window of ${session.address}-${session.attempt}`);
+
+// No tab to mark: the calls are recorded, and answered as the option `tabs` says, for all sessions or by address: 'done' (as
+// without it), 'refused', 'hung', 'throw', { slow: ms }, or 'real' for the real function, whose tmux the test puts in PATH.
+export function markTab(registry, session, state) {
+  const dir = join(registry.dir, 'fake');
+  const { address, attempt } = session;
+  const row = { by: process.env.JORCH_SESSION ?? null, address, attempt, state, at: Date.now() };
+  if (existsSync(dir)) appendFileSync(join(dir, 'tabs.jsonl'), `${JSON.stringify(row)}\n`);
+  const { tabs } = options(registry.dir);
+  const answer = tabs?.[address] ?? tabs ?? 'done';
+  if (answer === 'real') return realMarkTab(registry, session, state);
+  if (answer === 'throw') throw new Error('no tab to mark');
+  if (answer.slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, answer.slow);
+  return typeof answer === 'string' ? answer : 'done';
+}
 
 // A push is in none of the groups that a session names. It has no limit here: only a system sets one.
 export const apart = (registry, name, limit, command) => ['env', `FAKE_GROUP=push-${name}@${registry.dir}`, ...command];
@@ -136,6 +151,11 @@ export function useFake(t, state) {
     // the command of the real one, without its prompt.
     runs() {
       const file = join(dir, 'runs.jsonl');
+      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+    },
+    // Every mark of a tab, in order: { by, address, attempt, state, at }.
+    tabs() {
+      const file = join(dir, 'tabs.jsonl');
       return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
     },
     // The live process groups, detached children included, as `<address>-<attempt>`.

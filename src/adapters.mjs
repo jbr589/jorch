@@ -11,7 +11,7 @@ export {
   isTrusted, typedSince, whoWrote,
 } from './harness/claude-code.mjs';
 export { apart, living, stop } from './runner/scope.mjs';
-export { show, takeFailure } from './runner/tmux.mjs';
+export { markTab, show, takeFailure } from './runner/tmux.mjs';
 
 // To be called before any reservation: each refusal says what to do. What may be wrong with a key goes to `warn` at once.
 export function preflight(repo, permissionMode, keyFile, warn) {
