@@ -249,7 +249,7 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
 `push/<name>.json`, beside it, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
-and the `address` that it is about. The rest is about the tries, below. One that cannot be read counts as missing.
+and the `address` that it is about. The rest is about the tries and about the CI, below. One that cannot be read counts as missing.
 
 With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their other texts, to `gitleaks`.
 What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text. When it is in a text of the
@@ -285,7 +285,8 @@ neither a tag nor a submodule. The first one, for a folder, a trunk and an addre
 and sends nothing; with `--first` it sends, and makes the branch when it is missing. Then every live `jorch wait` looks every 10 seconds,
 for the whole machine, and starts one push when the trunk has moved since the last try, or 10 minutes after one that failed. It sends the
 newest merge that jorch has landed; the human sends the head of the trunk. Only what the remote is then seen to hold is `pushed`. With
-nothing to send, the push of `wait` calls no network, unless the last try has failed: only the remote says whether its cause is over.
+nothing to send, the push of `wait` calls no network, unless the last try has failed: only the remote says whether its cause is over. Its CI
+is read apart, below.
 
 The work is done in a process group of its own, under the lock `push/<name>.lock`, within 10 minutes, one hour for a first push. In
 `push/<name>.json`, `began` and `ends` are there as long as it lasts: found there past `ends`, that try was killed. `head` is the
@@ -317,9 +318,9 @@ order. Each refusal is a code; those with a star are for the human alone, and `j
 | --- | --- |
 | `no-remote` | the setting does not name the repository |
 | `bad-config` * | the setting is wrong, or its address is neither ssh nor https on port 443 while a forge is to be asked |
-| `in-progress` | another push of this repository is under way |
+| `in-progress` | another push of this repository, or a reading of its CI, is under way |
 | `no-start` | the process group or the lock cannot be made |
-| `stopped` | the last try was stopped before its end, at its limit or by somebody |
+| `stopped` | the last try, or the reading of the CI, was stopped before its end, at its limit or by somebody. A reading so stopped is not told |
 | `instructed` | an instruction holds the push |
 | `moved`, `no-trunk` | the repository is no longer in its folder, or its trunk is no branch there |
 | `other-address` * | git would push elsewhere than to the one address of the setting, or would send the files of Git LFS elsewhere |
@@ -344,6 +345,42 @@ Git LFS is given the address of the setting at each push. Where it could send a 
 commit, in `info/attributes` or in the file of the human, or when the hook `pre-push` runs git-lfs. Not seen: the attributes of the system, a
 filter of another name, and a hook that runs git-lfs through another file.
 
+## The CI of a trunk
+
+With the forge `gitlab` or `github`, jorch reads the CI of the commits that the remote was seen to hold, on the trunk branch, by `glab` or
+`gh`: one call for each reading, which lists the runs started by a push of that branch. Only those count, on the full commit: on GitLab the
+newest pipeline of the commit, on GitHub the newest run of each workflow. No job is read. A commit is:
+
+| State | GitLab, the status of the pipeline | GitHub, the status then the conclusion of the runs |
+| --- | --- | --- |
+| `green` | `success` | all `completed`, one `success` at least, the others `success`, `neutral` or `skipped`. Not said in the first minute |
+| `red` | `failed` | one `failure`, `timed_out` or `startup_failure`, even while others run |
+| `running` | `created`, `waiting_for_resource`, `preparing`, `waiting_for_callback`, `pending`, `running`, `scheduled`, `canceling` | no red, and one not `completed`, but for `waiting` |
+| `none` | no pipeline, 5 minutes or more after the push; before, `running` | no run, the same |
+| `unknown` | `canceled`, `skipped`, `manual`, any other word; or still running 3 hours after the push | any other case, such as `cancelled`, `action_required`, `stale`, `waiting`, or nothing but `skipped` and `neutral` |
+
+A red commit stays red until it turns green itself, and a green one stays green. A page of 100 runs may cut those of a commit: the commit of
+its oldest run, and one that is no longer on a full page, keep their state.
+
+The process of the push does the reading, under its lock. A live `wait` starts it when there is a push or a result to read: the newest commit
+once a minute while it is running, every 10 minutes while it is `red`, `none` or `unknown`, and never once it is `green`. Without a red that
+goes on, it also ends once an answer has been read 3 hours or more after the push. `jorch push` by hand reads too, unless it is refused; an
+instruction holds a push, not a reading. A call that gives no answer (signed out, no network, an error text) changes no state, tells nothing,
+and is made again 10 minutes later.
+
+In `push/<name>.json`, `ci` holds it, and goes with `commit` when the folder, the trunk or the address changes: `read`, the date of the last
+call, written before it; `answered`, the date of the last answer; `no`, while there is none, with `since` and `why`; `commits`, oldest first
+in the history of the trunk. The first one is the last green, or else the first commit followed; then those seen on the remote after it,
+each with `commit`, `seen`, `state`, `since`, the `word` of an `unknown`, and the `page` of its run. One older than 3 hours leaves once an
+answer has been read, but for the newest one and, while a red goes on, the first red after the last green and all that follow it. What is no
+longer in the history of the newest commit leaves too; when that is the first one, the newest is followed alone.
+
+A red is told once, by a `trunk-red` whose `object` is `<name>:<commit>`, with every merge recorded since the last green, the 20 newest by name;
+before any green, every merge that the commit holds. It is not told again while a `trunk-red` of the repository, open or closed, names a
+commit of the trunk after the last green, or, before any green, the first one followed or one after it. An open one is closed when its commit
+is the last green or before it, or is no longer on the trunk, and, without any call, when its repository is renamed, taken out of the setting
+or given the forge `none`. Nothing is held back by a red.
+
 ## Kinds of notice (`notice.kind`)
 
 The recipient `S0` is the orchestrator, whichever session holds the role, and `H` the human.
@@ -358,6 +395,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `push-blocked` | orchestrator | the trunk of a repository, the `object`, does not leave: the code, why, and what to do next. Told once for each text; a new one closes the former, and so does the next success. A silence, `no-answer`, closes none, and ends with the next answer |
+| `trunk-red` | orchestrator | the CI of a pushed commit of the trunk is red: see [the CI of a trunk](#the-ci-of-a-trunk) for its `object`, its text and what closes it |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |
 | `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay. A talk or a framing that can be closed is not told at all, unless the human keeps it open |

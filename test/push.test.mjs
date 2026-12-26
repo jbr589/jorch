@@ -51,7 +51,7 @@ $`));
   const next = made.merge();
   assert.match(ok(await due()).stdout, /3 commits|2 commits/);
   assert.equal(forge.tip(), next);
-  assert.match(await made.line(), /^push repo: pushed, nothing is left here only; CI not read$/);
+  assert.match(await made.line(), /^push repo: pushed, nothing is left here only; CI never read: config\.json gives the forge "none"$/);
   assert.deepEqual(await made.human(), []);
   const acts = made.registry.all("SELECT actor, act FROM event WHERE act LIKE 'push%'").map(({ actor, act }) => `${actor} ${act}`);
   assert.deepEqual(acts, ['T push-failed', 'H push', 'T pushed', 'T push', 'T pushed']);
@@ -338,7 +338,8 @@ test('only a private project receives something: each recorded answer, by its co
     made.forge.answers('private');
     ok(await made.due());
     assert.equal(made.forge.tip(), made.dev());
-    assert.match(await made.line(), new RegExp(`; CI not read: https://${HOSTS[kind]}/acme/widget$`));
+    assert.match(await made.line(), /; CI running on [0-9a-f]{8} since \S+$/);
+    assert.equal(made.file.read().page, `https://${HOSTS[kind]}/acme/widget`);
     assert.deepEqual(made.notices().filter(({ handled }) => !handled), []);
   }
 });
@@ -844,7 +845,7 @@ test('an alert lasts as long as its cause is seen on the remote, although nothin
       const before = pushed();
       const stands = async () => {
         assert.deepEqual([made.notices().map(({ handled }) => handled), pushed(), made.file.read().why.code], [[0], before, code]);
-        assert.match(await made.line(), new RegExp(`^push repo: nothing new to send, ${code}: .*, since \\d{4}-[^;]*; CI not read$`));
+        assert.match(await made.line(), new RegExp(`^push repo: nothing new to send, ${code}: .*, since \\d{4}-[^;]*; CI never read: config\\.json gives the forge "none"$`));
         assert.deepEqual((await made.human()).map(({ text }) => text.split(':')[0]), [code]);
       };
       await stands();
@@ -856,7 +857,7 @@ test('an alert lasts as long as its cause is seen on the remote, although nothin
       made.forge.inRemote('update-ref', 'refs/heads/dev', second);
       assert.deepEqual(await made.after(() => made.look(11 * MINUTE)), ['repo']);
       assert.deepEqual([made.notices().map(({ handled }) => handled), pushed(), made.file.read().why], [[1], before + 1, undefined]);
-      assert.match(await made.line(), /^push repo: pushed, nothing is left here only; CI not read$/);
+      assert.match(await made.line(), /^push repo: pushed, nothing is left here only; CI never read: config\.json gives the forge "none"$/);
     });
   }
 });
@@ -1461,12 +1462,12 @@ test('a credential helper that a push of --due calls has no display and no termi
 test('status calls no network: what has not left and why, what waits for H, and a setting that is wrong or names no repository', async (t) => {
   const made = setUp(t);
   made.merge();
-  assert.match(await made.line(), /^push repo: 4 commits have not left, with 1 merges: the first push is not made; CI not read$/);
+  assert.match(await made.line(), /^push repo: 4 commits have not left, with 1 merges: the first push is not made; CI never read: config\.json gives the forge "none"$/);
   assert.deepEqual((await made.human()).map(({ about, text }) => [about, text]),
     [['repo', 'first-push: jorch push repo shows what would leave, then jorch push repo --first sends it']]);
   await made.begin();
   made.merge();
-  assert.match(await made.line(), /^push repo: 2 commits have not left, with 1 merges: the next live session sends them, or jorch push; CI not read$/);
+  assert.match(await made.line(), /^push repo: 2 commits have not left, with 1 merges: the next live session sends them, or jorch push; CI never read: config\.json gives the forge "none"$/);
   made.configure({ repo: { remote: 'origin' }, gone: made.setting });
   const human = await made.human();
   assert.deepEqual(human.map(({ about }) => about).sort(), ['gone', 'repo']);
@@ -1550,7 +1551,7 @@ test('nominal: runs land and leave by a live wait, however slow the remote; work
   const merges = (await project.rows('integration')).filter((row) => row.state === 'integrated').map((row) => row.merge);
   assert.equal(merges.length, 3);
   for (const merge of merges) forge.inRemote('merge-base', '--is-ancestor', merge, 'dev');
-  assert.match(ok(await H('status')).stdout, /^push repo: pushed, nothing is left here only; CI not read$/m);
+  assert.match(ok(await H('status')).stdout, /^push repo: pushed, nothing is left here only; CI never read: config\.json gives the forge "none"$/m);
 });
 
 // ---- What the reviews of the scan and of the push left open ----
@@ -1579,14 +1580,16 @@ test('a temporary folder that runs no script: after a conflict where nothing is 
 
 test('the page of the former project is not given once the folder, the trunk, the address or the forge has changed', async (t) => {
   const page = `https://${HOSTS.gitlab}/acme/widget`;
+  // The page of the project is given while the CI is not read yet: what was read of it is taken out of the file.
   const pushed = async () => {
     const made = setUp(t, { forge: 'gitlab' });
     made.merge();
     await made.begin();
-    assert.match(await made.line(), new RegExp(`; CI not read: ${page}$`));
+    made.file.write({ ...made.file.read(), ci: undefined });
+    assert.match(await made.line(), new RegExp(`; CI not read yet: ${page}$`));
     return made;
   };
-  const gone = async (made) => assert.match(await made.line(), /; CI not read$/);
+  const gone = async (made) => assert.doesNotMatch(await made.line(), /acme\/widget/);
   const other = SSH.gitlab.replace('widget', 'right');
   const move = (made, address) => {
     made.git('remote', 'set-url', 'origin', address);
@@ -1613,7 +1616,8 @@ test('the page of the former project is not given once the folder, the trunk, th
     move(made, other);
     made.forge.forget();
     ok(await made.H('push', 'repo', '--first'));
-    assert.deepEqual([made.pushes(), made.forge.calls('forge')], [[], []]);
+    const asked = made.forge.calls('forge').filter((call) => !call.includes('/pipelines?')); // the CI of the new one is read
+    assert.deepEqual([made.pushes(), asked], [[], []]);
     assert.equal(made.file.read().page, undefined);
     await gone(made);
   });

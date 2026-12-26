@@ -1,10 +1,12 @@
 // The trunk of a repository goes to the one remote that the human has named by its address, never by force. What that remote was seen to
-// hold, and what came of the last try, are in `push/<name>.json` of the state folder: docs/registry.md says each key.
+// hold, what came of the last try, and what is known of the CI there (ci.mjs), are in `push/<name>.json` of the state folder:
+// docs/registry.md says each key.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ciDue, ciWords, closeUnread, follow, readCi } from './ci.mjs';
 import { Refusal, cleanEnv, git, heldOf, oneLine, pushOf, refuse, runGit, settingsOf, shellQuote, tryOr } from './config.mjs';
 import { freedIn } from './gates.mjs';
 import { commitOf, execute, isAncestor, list, touchedFiles } from './git.mjs';
@@ -49,6 +51,13 @@ const misfit = ({ address, forge }) => {
   return forge !== 'none' && scheme !== 'ssh' && !(scheme === 'https' && port === '443');
 };
 
+function checkFit(label, setting) {
+  const { address, forge } = setting;
+  if (misfit(setting)) {
+    refuse('bad-config', `${hide(address)}, for ${label} in config.json, is neither ssh nor https on port 443: ${forge} could be another server`);
+  }
+}
+
 // The project that a reason is about, with its forge where the reason comes from one. It is another one once any of these has changed.
 const aboutOf = ({ path: folder, trunk }, { address, forge }, code) =>
   ({ folder, trunk, address: bare(address), ...(ASKS_FORGE.includes(code) && { forge }) });
@@ -90,7 +99,7 @@ function keep(dir, name, value) {
 }
 
 // The merges that T has recorded before it landed them, whether or not it could write that they have landed.
-const mergesOf = (tx, repo) => tx.all(`SELECT integration.id, "merge", integration.state, plan FROM integration
+const mergesOf = (tx, repo) => tx.all(`SELECT integration.id, "merge", integration.state, plan, integration.session FROM integration
   JOIN session ON address = integration.session LEFT JOIN run ON run.id = run
   WHERE repo = ? AND "merge" IS NOT NULL AND integration.state IN ('prepared', 'integrated')`, repo);
 
@@ -111,22 +120,37 @@ const isUnderWay = ({ began, ends }, now) => began <= now && now < ends;
 const isDue = (kept, head, now) => (kept.began ? !isUnderWay(kept, now)
   : Boolean(head) && (head !== kept.head || Math.abs(now - kept.failed) >= RETRY));
 
+// Whether this repository has a CI to be read, on the commit of the file.
+const isRead = (row, setting, kept) => Boolean(setting) && setting.forge !== 'none' && isKnown(row, setting, kept);
+
+// What there is to start for a repository: a push, which reads too, a reading alone, or nothing.
+function dueOf(dir, row, now) {
+  const kept = heldOf(dir, row.label);
+  if (isDue(kept, headOf(row), now)) return ['--due'];
+  if (kept.began) return null; // a try is under way
+  const setting = tryOr(() => pushOf(dir, row.label), null); // a wrong one stops no other look
+  return isRead(row, setting, kept) && ciDue(kept.ci, kept.commit, now) ? ['--due', '--read'] : null;
+}
+
 // One look every 10 seconds for the whole machine: whoever looks dates the folder. It throws nothing, and returns what it has started.
 export const startDue = (registry, now = Date.now()) => tryOr(() => {
   const folder = join(registry.dir, 'push');
   const { mtimeMs = 0 } = statSync(folder, { throwIfNoEntry: false }) ?? {};
   if (Math.abs(now - mtimeMs) < LOOK) return []; // a date to come counts as old
-  const named = Object.keys(Object(settingsOf(registry.dir).push));
-  const rows = registry.all('SELECT * FROM repo ORDER BY rowid').filter(({ label }) => named.includes(label));
+  const settings = settingsOf(registry.dir);
+  const named = Object.keys(Object(settings.push));
+  const known = registry.all('SELECT * FROM repo ORDER BY rowid');
+  tryOr(() => closeUnread(registry, settings, known)); // before the return: the last repository may be the one taken out
+  const rows = known.filter(({ label }) => named.includes(label));
   if (!rows.length) return [];
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   utimesSync(folder, now / 1000, now / 1000);
   const adapters = process.env.JORCH_ADAPTERS && resolve(process.env.JORCH_ADAPTERS);
   const env = cleanEnv({ JORCH_STATE_DIR: registry.dir, JORCH_ADAPTERS: adapters }); // no session: it acts as T
-  const due = rows.filter((one) => isDue(heldOf(registry.dir, one.label), headOf(one), now)).map(({ label }) => label);
+  const due = rows.map((row) => [row.label, tryOr(() => dueOf(registry.dir, row, now), null)]).filter(([, flags]) => flags);
   const options = { cwd: '/', env, detached: true, stdio: 'ignore' };
-  for (const label of due) spawn(process.execPath, [CLI, 'push', label, '--due'], options).on('error', () => {}).unref();
-  return due;
+  for (const [label, flags] of due) spawn(process.execPath, [CLI, 'push', label, ...flags], options).on('error', () => {}).unref();
+  return due.map(([label]) => label);
 }, []);
 
 // ---- What came of a try ----
@@ -181,7 +205,11 @@ function succeeded(registry, row, setting, kept, { commit, page = pageOf(row, se
   }
   const taken = isKnown(row, setting, kept) ? takenOff(folder, kept, commit) : [];
   const more = taken.length ? { taken } : {};
-  keep(registry.dir, label, { folder, trunk, address: bare(setting.address), commit, head, last, page, ...more });
+  // What is known of the CI is about the same project, or about none. With the forge `none`, no commit is added to it.
+  // A file from before the CI was read names the commit that the reading starts at.
+  const prior = isKnown(row, setting, kept) ? kept.ci ?? { commits: [{ commit: kept.commit, seen: Date.now() }] } : undefined;
+  const ci = setting.forge === 'none' ? kept.ci && prior : follow(prior, commit, Date.now());
+  keep(registry.dir, label, { folder, trunk, address: bare(setting.address), commit, head, last, page, ...more, ...(ci && { ci }) });
 }
 
 // ---- Each check ----
@@ -289,27 +317,34 @@ function serverOf({ path, label }, address, terminal) {
   };
 }
 
-// Asks the forge, at the host of the address, whether the project is private. Its content alone says what an answer is. Returns the page.
-async function checkPrivate(dir, forge, project) {
-  const { host, path } = project;
-  const [command, place] = [cliOf(forge), forge === 'gitlab' ? `projects/${path.replaceAll('/', '%2F')}` : `repos/${path}`];
+// Asks the forge, at the host of the address, for one of its pages. Its content alone says what an answer is. `unsaid` ends the words
+// of a silence.
+async function askForge(dir, forge, { host, path }, place, isAnswer, unsaid) {
+  const command = cliOf(forge);
   const ended = await execute([command, 'api', '--hostname', host, place], dir, cleanEnv(), ANSWER, () => {});
   const { code, signal, stdout, stderr } = ended;
   if (code === null && stderr.endsWith('ENOENT')) refuse('no-command', `${command} is not on this machine, and ${forge} is asked by it: install it`);
   const answer = Object(tryOr(() => JSON.parse(stdout), null));
-  const page = answer.web_url ?? answer.html_url;
-  if (typeof answer.visibility === 'string') {
-    const url = tryOr(() => new URL(page), { hostname: '', pathname: '' });
-    const same = placeOf({ host: url.hostname, path: url.pathname.slice(1) }) === placeOf(project);
-    if (!same) refuse('not-private', `${host} was asked about ${path}, and answers about ${quote([String(page)])}: nothing leaves`);
-    const act = 'jorch pushes to a private project only, a push towards any other one is an act of the human';
-    if (answer.visibility !== 'private') refuse('not-private', `${page} is ${oneLine(answer.visibility)}: ${act}`);
-    return page;
-  }
+  if (isAnswer(answer)) return answer;
   const denied = forge === 'github' && code === 4 || [answer.status, answer.message, answer.error].some((one) => /^40[14]\b/.test(one));
   const causes = 'signed out, or its token is refused, or the project is not shown to this account';
   if (denied) refuse('signed-out', `${host} does not show ${path}: ${causes}. The human signs in: ${command} auth login --hostname ${host}`);
-  return refuse(SILENT, `${host} does not say whether ${path} is private: ${quote([signal ?? '', ...linesOf(stderr || stdout).slice(0, 5)])}`);
+  return refuse(SILENT, `${host} does not say ${unsaid}: ${quote([signal ?? '', ...linesOf(stderr || stdout).slice(0, 5)])}`);
+}
+
+// Whether the project is private, for a push. Returns its page.
+async function checkPrivate(dir, forge, project) {
+  const { host, path } = project;
+  const place = forge === 'gitlab' ? `projects/${path.replaceAll('/', '%2F')}` : `repos/${path}`;
+  const isProject = (one) => typeof one.visibility === 'string';
+  const answer = await askForge(dir, forge, project, place, isProject, `whether ${path} is private`);
+  const page = answer.web_url ?? answer.html_url;
+  const url = tryOr(() => new URL(page), { hostname: '', pathname: '' });
+  const same = placeOf({ host: url.hostname, path: url.pathname.slice(1) }) === placeOf(project);
+  if (!same) refuse('not-private', `${host} was asked about ${path}, and answers about ${quote([String(page)])}: nothing leaves`);
+  const act = 'jorch pushes to a private project only, a push towards any other one is an act of the human';
+  if (answer.visibility !== 'private') refuse('not-private', `${page} is ${oneLine(answer.visibility)}: ${act}`);
+  return page;
 }
 
 // ---- The push ----
@@ -352,9 +387,7 @@ async function send(registry, actor, row, setting, kept, { first, due, limit, te
   checkTrunk(row);
   const address = checkAddress(row, setting);
   const project = projectOf(address);
-  if (misfit({ ...setting, address })) {
-    refuse('bad-config', `${hide(address)}, for ${label} in config.json, is neither ssh nor https on port 443: ${setting.forge} could be another server`);
-  }
+  checkFit(label, { ...setting, address });
   checkAlone(registry, row, address);
   const way = `jorch push ${label} shows what would leave, then jorch push ${label} --first sends it`;
   if (!known && !human) refuse('first-push', `the first push of ${label} to ${hide(address)} is for the human: ${way}`);
@@ -444,8 +477,53 @@ export function checkCaller(registry, actor, { path: repo }) {
   guard(registry, actor, 'push', { repo });
 }
 
-// The work of a push, in the process apart that holds the lock. Whatever comes of it is in the file, but for what only shows.
+// ---- The reading of the CI, by the same process, under the same lock ----
+
+// From the file as it is now: a push of this call may have just written it. `always`: whatever the date of the last one.
+async function reading(registry, row, always) {
+  const { dir } = registry;
+  const { label } = row;
+  const setting = tryOr(() => pushOf(dir, label), null);
+  const kept = heldOf(dir, label);
+  if (!isRead(row, setting, kept) || (!always && !ciDue(kept.ci, kept.commit, Date.now()))) return;
+  const project = projectOf(setting.address);
+  const ask = (place, isAnswer) => {
+    checkFit(label, setting);
+    return askForge(dir, setting.forge, project, place, isAnswer, `what the CI of ${project.path} says`);
+  };
+  const save = (ci) => keep(dir, label, { ...heldOf(dir, label), ci });
+  const why = ({ code, message }) => `${code ? `${code}: ` : ''}${hide(oneLine(message))}`;
+  const merges = () => mergesOf(registry, row.path);
+  const { commit, ci: prior } = kept;
+  await readCi(registry, row, { kind: setting.forge, commit, path: project.path, prior, ask, save, merges, why });
+}
+
+// A reading that could not start is kept as one without an answer: there was nothing to push.
+export function unread(registry, label, message) {
+  const kept = heldOf(registry.dir, label);
+  const [now, since] = [Date.now(), kept.ci?.no?.since];
+  keep(registry.dir, label, { ...kept, ci: { ...kept.ci, read: now, no: { since: since ?? now, why: hide(message) } } });
+}
+
+// What `wait` starts, `due`, pushes and then reads when a result is to be read, its push refused or not; `read`: it has nothing to push.
+// The call of the human or of the orchestrator reads whatever the date, but not one that is refused.
 export async function push(registry, actor, row, options) {
+  if (options.read) return reading(registry, row, false);
+  // A reading that fails ends neither what was pushed nor the words of a refusal.
+  const read = () => reading(registry, row, !options.due).catch((error) => console.error(`warning: the CI of ${row.label}: ${error.message}`));
+  let done;
+  try {
+    done = await sendTrunk(registry, actor, row, options);
+  } catch (error) {
+    if (options.due) await read();
+    throw error;
+  }
+  await read();
+  return done;
+}
+
+// The work of a push, in the process apart that holds the lock. Whatever comes of it is in the file, but for what only shows.
+async function sendTrunk(registry, actor, row, options) {
   const { dir } = registry;
   const { label } = row;
   const setting = tryOr(() => pushOf(dir, label), null);
@@ -506,6 +584,15 @@ function isOver(registry, row, setting, kept, code) {
   return tryOr(() => Boolean(checks[code]?.()), false);
 }
 
+// What the line of a repository says of its CI. A forge `none` has its own words, which are not those of a CI that shows no run.
+function ciLine(registry, row, setting, kept) {
+  if (setting.forge === 'none') return { rest: 'CI never read: config.json gives the forge "none"' };
+  if (!isKnown(row, setting, kept)) return { rest: 'CI not read before the first push' };
+  const words = ciWords(registry, row, kept.ci, kept.commit, mergesOf(registry, row.path));
+  const page = words.never && pageOf(row, setting, kept);
+  return page ? { rest: `${words.rest}: ${page}` } : words;
+}
+
 export function standing(registry) {
   const { dir } = registry;
   const { push = {} } = tryOr(() => settingsOf(dir), {}); // one that cannot be read at all is said with the slots
@@ -543,8 +630,8 @@ export function standing(registry) {
       || (known ? idle : 'the first push is not made');
     const state = left?.length === 0 ? (reason ? `nothing new to send, ${why}` : 'pushed, nothing is left here only')
       : `${left?.length ?? 'unknown'} commits have not left, with ${landed ?? 'unknown'} merges: ${why}`;
-    const page = pageOf(row, setting, kept);
-    lines.push(`push ${name}: ${state}; CI not read${page ? `: ${page}` : ''}`);
+    const { red, rest } = ciLine(registry, row, setting, kept);
+    lines.push(`push ${name}: ${red ? `${red}; ${state}` : `${state}; ${rest}`}`);
   }
   return { human, lines };
 }

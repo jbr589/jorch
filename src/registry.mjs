@@ -317,7 +317,7 @@ export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
-  'context', 'handover-failed', 'push-blocked',
+  'context', 'handover-failed', 'push-blocked', 'trunk-red',
 ];
 
 // `timeout`: how long to wait for another process that writes, in milliseconds.

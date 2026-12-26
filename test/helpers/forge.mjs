@@ -13,17 +13,34 @@ export const ANSWERS = { gitlab: recorded('gitlab'), github: recorded('github') 
 export const REFUSALS = recorded('refusals');
 export const HOSTS = { gitlab: 'gitlab.example.com', github: 'github.example.com' };
 
+const isRuns = (call) => /\/pipelines\?|\/actions\/runs\?/.test(call);
+const NO_RUN = { gitlab: 'gl-no-run', github: 'gh-no-run' };
+
 // The false forge answers what was recorded for the very call that it is given. `case` names the answer when the same call had several;
 // a call that nobody has recorded is a failure that no answer looks like.
 function main([dir, command, ...args]) {
   appendFileSync(join(dir, 'forge-calls'), `${command} ${args.join(' ')}\n`);
-  const answers = Object.entries(ANSWERS[command === 'glab' ? 'gitlab' : 'github']);
+  const kind = command === 'glab' ? 'gitlab' : 'github';
+  // The runs of a branch have their own answer, the one of no run without it: a push makes this call after the one of the project.
+  if (isRuns(args.join(' '))) {
+    const file = join(dir, 'runs.json');
+    const answer = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : ANSWERS[kind][NO_RUN[kind]];
+    if (answer.hang) return void setTimeout(() => reply(answer), answer.hang);
+    return reply(answer);
+  }
+  const answers = Object.entries(ANSWERS[kind]);
   const wanted = readFileSync(join(dir, 'case'), 'utf8');
   if (wanted === 'endless') return void setTimeout(() => {}, 60_000);
   const own = existsSync(join(dir, 'answer.json')) ? JSON.parse(readFileSync(join(dir, 'answer.json'), 'utf8')) : undefined;
   const same = answers.filter(([, { call }]) => `api ${call}` === args.join(' '));
   const { stdout, stderr, exit } = own ?? (same.find(([name]) => name === wanted) ?? same[0])?.[1]
     ?? { stdout: '', stderr: `never recorded: ${args.join(' ')}`, exit: 1 };
+  reply({ stdout, stderr, exit });
+}
+
+// `kill`: the caller is killed instead of being answered.
+function reply({ stdout = '', stderr = '', exit = 0, kill }) {
+  if (kill) return void process.kill(process.ppid, 'SIGKILL');
   process.stdout.write(typeof stdout === 'string' ? stdout : JSON.stringify(stdout));
   process.stderr.write(stderr);
   process.exitCode = exit;
@@ -62,6 +79,8 @@ exec "\${last%% *}" '${bare}'`);
       writeFileSync(join(root, 'case'), name);
       writeFileSync(join(root, 'answer.json'), JSON.stringify(own ?? null));
     },
+    // What the call of the runs of a branch gives, until another one: an answer of the fixtures, or one of the test.
+    runs: (answer) => writeFileSync(join(root, 'runs.json'), JSON.stringify(answer)),
     https: (address) => writeFileSync(join(root, 'https'), address),
     on: (name, text) => writeFileSync(join(root, `on-${name}`), `${text}\n`),
     tip: (branch = 'dev') => inRemote('for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`) || null,
@@ -88,9 +107,11 @@ export function pushFile(state, name = 'repo') {
     file, read, write,
     // All that is dated there is that much older, the last look included.
     later(ms) {
-      const { began, ends, failed, why, ...rest } = read() ?? {};
+      const { began, ends, failed, why, ci, ...rest } = read() ?? {};
       const old = (time) => (time === undefined ? undefined : time - ms);
-      if (read()) write({ ...rest, began: old(began), ends: old(ends), failed: old(failed), why: why && { ...why, since: old(why.since) } });
+      const commits = ci?.commits?.map((one) => ({ ...one, seen: old(one.seen), since: old(one.since) }));
+      const dated = ci && { ...ci, read: old(ci.read), answered: old(ci.answered), no: ci.no && { ...ci.no, since: old(ci.no.since) }, commits };
+      if (read()) write({ ...rest, began: old(began), ends: old(ends), failed: old(failed), why: why && { ...why, since: old(why.since) }, ci: dated });
       if (existsSync(join(state, 'push'))) utimesSync(join(state, 'push'), 0, 0);
     },
   };
