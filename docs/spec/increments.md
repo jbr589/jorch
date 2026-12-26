@@ -1112,8 +1112,8 @@ the version and the level that H has read, the whole message kept.
 ### One version, two pieces
 
 Items 8 and 9 of [Order](#order) come after items 6 and 7. They were framed as one version, because both change the question of the go
-and the sheet of O, and because a small task carries an estimate like any plan. On 26 December 2026, H chose to have the small task first: the
-brief and the estimate, with their sheets and guide, are of use before the real cost is built, and the cost follows with its own.
+and the sheet of O, and because a small task carries an estimate like any plan. On 26 December 2026, H chose to have the small task first,
+the real cost after it, then one plan for the sheets and the guide of both.
 
 | Piece | What daily use gains | Registry |
 | --- | --- | --- |
@@ -1250,15 +1250,15 @@ Outside CI (recorded findings):
 
 ### Tasks
 
-The plans that jorch runs: `small-task` (T1, with criteria 1 to 5), `small-task-sheets` (T4 for it), `session-cost` (T2 and the rest of T3),
-`session-cost-guide` (T4 for it). T5 is the fresh review that each run has before its merge.
+The plans that jorch runs: `small-task` (T1, with criteria 1 to 5), `session-cost` (T2 and the rest of T3), then `sheets-and-guide`
+(T4, with the sheets and the guide of the push and of the CI). T5 is the fresh review that each run has before its merge.
 
 | # | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- |
 | T1 | Estimate in the format and at the go; `jorch brief` | implement | increment 3, 4a, items 6 and 7 | criteria 2 and 5, steps 1 to 5 of criterion 1 |
 | T2 | Real cost: reading, column, closure, `jorch cost` | implement | T1 | criteria 6 to 9 |
 | T3 | Scenarios, host check, coverage | test | T2 | criteria 1 to 11 |
-| T4 | Session sheets, guide, in two parts | edit | T1 for the small task, T2 for the cost | guide followed on a dry run |
+| T4 | Session sheets, guide | edit | T1, T2 | guide followed on a dry run |
 | T5 | Fresh review, release notes | review | T3, T4 | no open critical finding; criterion 12 |
 
 **If a piece proves too large**, cut in this order, each cut recorded here: the total of the other runs of a plan; the tokens when the amount
@@ -1422,7 +1422,7 @@ December 2026, after a review that attacked the first text on paper: the push fi
 | **7** Publication and MR | no date: see [Increment 7 in detail](#increment-7-in-detail) | - |
 
 What H has decided is listed in the plan of the increment, with what each version takes for granted. H has accepted that plan, so the rules
-of 6a-1, on 24 December 2026. Criteria 7 and 8 of 6a-2 have their plans, `trunk-ci-read`, `trunk-ci-light` and `trunk-ci-guide`; 6b waits
+of 6a-1, on 24 December 2026. Criteria 7 and 8 of 6a-2 have their plans, `trunk-ci-read`, `trunk-ci-light` and `sheets-and-guide`; 6b waits
 for its own. 6a-1 needs the version of the several repositories, for the name of a repository (item 6 of
 [Order](#order)), and nothing of increment 4. 6b comes after increment 4: it takes back "this task is done" and "this plan is accepted",
 two facts that increment 4 writes.
@@ -1506,7 +1506,7 @@ Each has one rule and one test, named by its criterion.
 
 ### 6a-2 in short
 
-Its plans, for criteria 7 and 8, were written before `push-trunk` was merged. `trunk-ci-read` and `trunk-ci-guide` were read again against its code on
+Its plans, for criteria 7 and 8, were written before `push-trunk` was merged. `trunk-ci-read` and what is now in `sheets-and-guide` were read again against its code on
 26 December 2026; `trunk-ci-light` still names what is to be read again before its go.
 
 - **Read** through the command of the forge that H is already signed in to, `gh` or `glab`: no token goes through jorch. With `none`, the
@@ -1668,7 +1668,7 @@ Version **6b**:
 ### Tasks
 
 The executable breakdown is in the plan of the increment. For criteria 7 and 8 of 6a-2, T4 to T6 have no run of their own: the tests are in
-`trunk-ci-read`, the coverage and the guide in `trunk-ci-guide`, and each run has its fresh review.
+`trunk-ci-read`, the coverage and the guide in `sheets-and-guide`, and each run has its fresh review.
 
 | # | Version | Task | Role | Depends on | End criterion |
 | --- | --- | --- | --- | --- | --- |
