@@ -15,7 +15,8 @@
     "node": ">=24.15"
   },
   "bin": {
-    "jorch": "src/cli.mjs"
+    "jorch": "src/cli.mjs",
+    "jorch-heavy": "src/heavy-cli.mjs"
   },
   "scripts": {
     "check": "magcc check && node scripts/check-content.mjs && node scripts/core-size.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",

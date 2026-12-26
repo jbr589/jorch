@@ -19,7 +19,7 @@ red.
 | F12 | An instruction relayed by the orchestrator widens the scope of a running framing | full | `test/e2e/authority.test.mjs: a framing that is asked, and told by the human, to change code still lands documents only`, `test/e2e/authority.test.mjs: a launch, a run, its integration, its report and its closure: a text that allows it changes no refusal` | nothing |
 | F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
 | F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed` | a trunk that is already red is neither found nor given an owner, and there is no revert. With another tool than the test runner of Node, an empty test suite can pass for a test: see Integration below |
-| F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds` | only the checks and the merges that jorch plays take turns. A heavy command that an agent or its sub-agents start by themselves is not counted, and no command can be declared heavy: this comes with the next version |
+| F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds`, `test/turn.test.mjs: 40 commands at once, each with two children, beside a check and a merge: never more than 1 at work`, `test/turn.test.mjs: 40 commands at once, each with two children, beside a check and a merge: never more than 2 at work` | by design, a heavy command that an agent runs without `jorch-heavy` takes no turn, and a job of the CI may begin beside a heavy work: see Several runs below |
 | F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota. A session that a quota has stopped cannot hand its job over, since that takes a turn of its own: it is resumed once it can go on |
 | F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
 | F18 | An act moves the HEAD of a checkout that belongs to somebody else | full | `test/e2e/guard.test.mjs: a checkout that the session does not own: every act is refused before any HEAD changes`, `test/e2e/guard.test.mjs: a launch takes neither a branch nor a folder that is already there, nor a trunk that is checked out` | nothing |
@@ -50,11 +50,18 @@ Eight of the adversarial [scenarios](spec/scenarios.md), of interrupted or concu
 
 ## Several runs
 
-- **A command started by an agent is not counted.** jorch plays its checks and its merges one at a time. What an agent or its
-  sub-agents run by themselves starts at once, beside these and beside the commands of the other runs: nothing bounds the
-  memory that they take together. The number of slots is what holds it down.
+- **Nothing forces an agent to take its turn.** The checks and merges of jorch and the commands of `jorch-heavy` share one stock for the
+  whole machine. The session sheets and the typed agents say what to run with that command. What they run without it starts at once,
+  beside the rest, and counts for nothing.
+- **The CI never waits.** With `heavy.busy`, a heavy work waits for a job that runs here, 30 minutes at most. A job that begins during a
+  heavy work plays beside it.
+- **What has left both its process group and its mark.** A heavy work ends all that is in the process groups of its commands, and each
+  process whose environment carries its mark. One that has dropped both, such as `setsid env -i <command>`, is not looked for: it
+  goes on after the place is given back, until its session is stopped.
+- **Without `heavy.db`.** When this file cannot be opened, or when another process, stopped for instance, keeps it locked for 30
+  seconds, a heavy work says so in one `warning:` line and goes without a turn. More than the stock can then be at work.
 - **A fixed port.** Where the tests listen on a fixed port, two commands that run them cannot both be green: a command of an
-  agent can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more, in a
+  agent that takes no turn can hold the port while jorch plays a check or a merge. A red check beside another live run is played once more, in a
   new checkout; a red merge is not. Such a project makes the port free to choose, or keeps one slot.
 - **Red together, seen by the tests that are played only.** A merge is judged by the tests of the work, those that its
   criterion names, the test files that the trunk has changed since the worktree of the run was made, those that the criteria
@@ -137,11 +144,10 @@ proof.
   two after 15 for each command. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
   cannot be run in this version.
 - A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit, until the
-  next check or merge of a run, of any session: that one first kills the process group of the command, sees it gone and removes
-  the folder. If none comes, the command runs until its session is stopped.
-- A process that leaves the process group of its command on purpose (`setsid`) is not reached this way: it lives on until its
-  session is stopped. One exception: when a call is killed at the very moment it starts a command, every process that its checkout
-  has started is stopped.
+  next heavy work, of any session: that one first kills the process group of the command and every process that carries the state
+  folder of its checkout, sees them gone and removes the checkout. If none comes, the command runs until its session is stopped.
+- A process that has left both the process group of its command and that environment is not reached: it lives on until its session is
+  stopped.
 
 **Integration**
 

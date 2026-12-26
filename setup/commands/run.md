@@ -16,8 +16,16 @@ If your first message says that you are reopened, your run is over: go to the la
 - Stay in your worktree, on your branch. Never push, never move the trunk, never change branch.
 - `jorch task check` and `jorch integrate` may last more than 2 minutes: run them in the background, alone, and read their output when
   they end. Do nothing in the worktree meanwhile. Cut or killed, run the same command again.
-- One check or merge is played at a time, for all runs. `waiting for the check of S4`, or `for the merge of S4`, is not a refusal:
+- One heavy work is played at a time, unless the human has set more: the checks and merges of all runs, and the commands of
+  `jorch-heavy`. It also waits for a job of the CI on this machine, 30 minutes at most, when the human has set that. A merge goes
+  first. `waiting for the check of S4`, `for the merge of S4`, `for the command of S4` or `for another program` is not a refusal:
   yours waits its turn, however long. Let it run, end your turn, and its end wakes you. Report only once you have its result.
+- Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
+  several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
+  longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never
+  run it without `jorch-heavy` to go faster. One quick test file is not heavy: run it directly. Never a server, which has no end, nor
+  `jorch task check` or `jorch integrate`, which take their turn by themselves. When `jorch-heavy` is not found, run the command
+  directly, and say so in your report.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what is missing. Never go around it.
 - Your notes, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - An acceptance, a closure or an abandon is decided only by the question tool, with what `jorch gate ask` printed. A go is the

@@ -57,7 +57,8 @@ the command runs from it.
 When the conversation of the orchestrator or of a run grows long, it [hands its job
 over](docs/getting-started.md#when-a-conversation-is-full) to a fresh session, which goes on from there.
 
-Several plans go at once, three unless you set another number, and a plan can wait for others. One orchestrator looks after
+Several plans go at once, three unless you set another number, and a plan can wait for others. Their heavy commands, such as a whole test
+suite, [take turns](docs/getting-started.md#heavy-commands-take-turns) on the machine. One orchestrator looks after
 [several repositories](docs/getting-started.md#a-second-repository), and a plan may ask a
 [level](docs/getting-started.md#the-level-of-a-plan) for the agent that writes it. Beside them, you can open a **talk**, to ask
 and explore, or a **framing**, to turn a need into a plan.
@@ -85,6 +86,8 @@ by Claude Code itself.
   follows.
 - **Not your whole test suite.** Before a merge, jorch runs the tests that the change touches or that its plan names. A plan can name the
   whole suite.
+- **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
+  is not held back.
 - **No ceiling on cost.** Nothing stops a session that spends a lot, and jorch does not show what a session has cost.
 - **No sandbox.** The agents run with your rights, as Claude Code does. jorch keeps their work apart, not their access: its refusals stop
   mistakes, not a malicious agent.

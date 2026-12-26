@@ -10,6 +10,7 @@ import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
 import { ask, answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends, startProject, planText as wholePlan } from './helpers/e2e.mjs';
+import { freeze, heavy } from './helpers/heavy.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
@@ -246,8 +247,9 @@ test('a second call after the deadline of the first, paused: one merge, and the 
   made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text });
   const first = made.integrate();
   await slow.reached();
-  first.child.kill('SIGSTOP');
+  await freeze(first.child, made.state);
   made.fixture('UPDATE integration SET deadline = 0');
+  heavy(made.state, 'UPDATE work SET deadline = 0'); // its place among the heavy works too
   slow.free();
   const answer = ok(await made.integrate()).stdout;
   const after = [made.dev(), made.rows()];
@@ -1638,6 +1640,18 @@ test('no scanner, a scan that fails, or one that has no end: one line of warning
     const [first, second] = readFileSync(delays, 'utf8').trim().split('\n').map(Number);
     assert.ok(first <= 120_000 && first > 110_000 && second <= first, `${first}, then ${second}`);
   });
+});
+
+test('a merge that loses its place during the scan is refused for that, and says nothing of the scan', async (t) => {
+  const base = setUp(t);
+  const lose = `node -e 'const { DatabaseSync } = require("node:sqlite");
+new DatabaseSync(process.argv[1], { timeout: 5000 }).exec("UPDATE work SET lost = 1")' '${join(base.state, 'heavy.db')}'; echo '[]'`;
+  const made = pushing(t, base, undefined, lose);
+  made.ready(CODE);
+  const { code, stderr } = await made.integrate();
+  assert.equal(code, 3);
+  assert.match(stderr, /^refused: reservation-lost: [^\n]+\n$/);
+  assert.equal(made.merges(), 0);
 });
 
 test('what the human says to be none lands, in this repository only, and nothing beside it; a second secret is told too', async (t) => {

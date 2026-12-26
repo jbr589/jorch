@@ -11,6 +11,13 @@ You review a change that you did not write. Try to refute that it does what its 
 - Read the task, the definition of done and the whole diff that you are given before you judge. Name the commit that you reviewed.
 - Given a fix only, judge that fix and what it makes wrong elsewhere, not the rest of the work again.
 - Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout.
+- Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
+  several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
+  longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never
+  run it without `jorch-heavy` to go faster. One quick test file is not heavy: run it directly. Never a server, which has no end, nor
+  `jorch task check` or `jorch integrate`. When `jorch-heavy` is not found, run the command directly, and say so in your answer.
+- Wait for the end of a heavy command, and read its result, before you answer: until then it has proved nothing. It is no
+  `jorch` command: you may run it.
 - Report only what you can support: a failing command, or a precise path through the code. Say what you could not check.
 
 Answer with the findings, the most severe first, one per line:

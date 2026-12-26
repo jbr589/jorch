@@ -3,7 +3,8 @@
 import { CHECK_DELAY, git, readProject, refuse, tryOr } from './config.mjs';
 import { ask, pendingArbitration } from './gates.mjs';
 import { atCommit, headOf, inFlight, touchedFiles } from './git.mjs';
-import { finish, inTurn, take } from './hold.mjs';
+import { inTurn } from './heavy.mjs';
+import { finish, take } from './hold.mjs';
 import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
 import { strays } from './scan.mjs';
@@ -34,13 +35,40 @@ export function start(registry, actor) {
   return 'The task is running. Next: a fresh agent does it and commits, then jorch task check.';
 }
 
+// The result of the criterion at `head`, recorded. A check that has lost its place meanwhile records nothing.
+async function play(registry, actor, { run, head, criterion, prepare, taken }, place) {
+  const judge = () => atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
+    const { code, signal, stdout, stderr } = await checkout.run(criterion);
+    const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
+    return code === 0 ? { green: true } : { green: false, why };
+  });
+  // The machine is shared: beside another live run, a red is played once more, and the second result counts. In a new checkout:
+  // what the first try has left in its own could turn the second one green.
+  const beside = () => registry.get('SELECT 1 FROM run WHERE live = 1 AND id <> ?', run.id);
+  const twice = async (first) => (first.green || !beside() ? first : { ...(await judge()), tries: 2 });
+  const result = await judge().then(twice).catch((error) => ({ error }));
+  registry.write(actor, 'task-checked', (tx, event) => {
+    place.check();
+    finish(tx, 'task', taken);
+    Object.assign(event, { object: head, detail: result.error ? { error: result.error.message } : result });
+    if (result.error) return; // nothing was judged: the same commit can be checked again
+    const { state, results } = taskOf(tx, run);
+    const { tries, ...kept } = result;
+    tx.run('UPDATE task SET results = ? WHERE run = ?', JSON.stringify({ ...JSON.parse(results), [head]: kept }), run.id);
+    if (result.green) tx.run("UPDATE task SET state = 'done', checked_commit = ? WHERE run = ?", head, run.id);
+    else if (state === 'running') fail(tx, run);
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
 export async function check(registry, actor) {
   const judged = () => {
     const { run, head } = context(registry, actor);
     return Boolean(JSON.parse(taskOf(registry, run).results)[head]);
   };
   // All is read once the turn has come: the head and the state may have changed while waiting.
-  let { run, head, criterion, prepare, result, taken } = await inTurn(registry, 'task', actor.session, judged, (turn) => {
+  const { run, head, result } = await inTurn(registry, 'task', actor.session, judged, (turn) => {
     const { run, head } = context(registry, actor);
     const { files } = inFlight(run.repo, run.worktree, run.trunk, false);
     if (files.length) refuse('dirty-worktree', `a check judges a commit, and these files are in none: ${files.join(', ')}`);
@@ -59,30 +87,7 @@ export async function check(registry, actor) {
       return { taken: take(tx, 'task', run.id, CHECK_DELAY) };
     });
     return { run, head, criterion, prepare, ...found };
-  });
-  if (taken) {
-    const judge = () => atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
-      const { code, signal, stdout, stderr } = await checkout.run(criterion);
-      const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-      return code === 0 ? { green: true } : { green: false, why };
-    });
-    // The machine is shared: beside another live run, a red is played once more, and the second result counts. In a new checkout:
-    // what the first try has left in its own could turn the second one green.
-    const beside = () => registry.get('SELECT 1 FROM run WHERE live = 1 AND id <> ?', run.id);
-    const twice = async (first) => (first.green || !beside() ? first : { ...(await judge()), tries: 2 });
-    result = await judge().then(twice).catch((error) => ({ error }));
-    registry.write(actor, 'task-checked', (tx, event) => {
-      finish(tx, 'task', taken);
-      Object.assign(event, { object: head, detail: result.error ? { error: result.error.message } : result });
-      if (result.error) return; // nothing was judged: the same commit can be checked again
-      const { state, results } = taskOf(tx, run);
-      const { tries, ...kept } = result;
-      tx.run('UPDATE task SET results = ? WHERE run = ?', JSON.stringify({ ...JSON.parse(results), [head]: kept }), run.id);
-      if (result.green) tx.run("UPDATE task SET state = 'done', checked_commit = ? WHERE run = ?", head, run.id);
-      else if (state === 'running') fail(tx, run);
-    });
-    if (result.error) throw result.error;
-  }
+  }, async (found, place) => (found.taken ? { ...found, result: await play(registry, actor, found, place) } : found));
   return `${result.green ? `green: ${head}` : `red: ${head}: ${result.why}`}\n${warning(run, head)}${next(registry, actor, run, head)}`;
 }
 

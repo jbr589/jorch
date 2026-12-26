@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends } from './helpers/e2e.mjs';
+import { heavy } from './helpers/heavy.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 
@@ -265,13 +266,15 @@ test('two checks of a red commit at the same time: one is refused, one failure',
 });
 
 test('a check past its deadline: whoever takes over counts, the late result does not', async (t) => {
-  const { task, commitWork, row, judged, file, fixture, work, base } = setUp(t);
+  const { task, commitWork, row, judged, file, fixture, work, base, state } = setUp(t);
+  // The reservation, and the place among the heavy works.
+  const pass = () => [fixture('UPDATE task SET deadline = 0'), heavy(state, 'UPDATE work SET deadline = 0')];
   await task(1, 'start');
   commitWork({ hello: 'bad' });
   writeFileSync(file('hold'), '');
   const late = task(1, 'check');
   await until('the first criterion', () => judged() === 1);
-  fixture('UPDATE task SET deadline = 0');
+  pass();
   const second = task(1, 'check');
   await until('the second criterion', () => judged() === 2);
   rmSync(file('hold'));
@@ -285,7 +288,7 @@ test('a check past its deadline: whoever takes over counts, the late result does
   writeFileSync(file('hold'), '');
   const later = task(1, 'check');
   await until('the third criterion', () => judged() === 3);
-  fixture('UPDATE task SET deadline = 0');
+  pass();
   work('reset', '-q', '--hard', base);
   says(await task(1, 'failed', 'dropped'), /^Second failure/);
   rmSync(file('hold'));

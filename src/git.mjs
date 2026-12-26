@@ -4,10 +4,10 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
-import { identity, isAlive } from './hold.mjs';
+import { fieldsOf, identity, isAlive } from './hold.mjs';
 
 // The commit that a name stands for, null when there is none.
 export const commitOf = (target, name) =>
@@ -215,12 +215,19 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
   if (!keepBranch && commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);
 }
 
-// Never rejects: a command that cannot start gives the code null and the reason in stderr. What it leaves in its process group is
-// killed: a server would keep the output open for ever. So is the whole group after `limit` ms: a command without an end then
-// gives its answer while the reservation of its caller holds. What left the group is not waited for, and ends with its session.
+// The place that this process has among the heavy works, or null: `heavy.mjs` gives it. It is looked at around each command.
+let place = null;
+export const playIn = (given) => void (place = given);
+
+// A command that cannot start gives the code null and the reason in stderr: it rejects only when the place of this process is lost. What
+// the command leaves in its process group is killed, and seen gone: a server would keep the output open for ever. So is the whole group
+// after `limit` ms: a command without an end then gives its answer while the reservation of its caller holds. What left the group is not
+// waited for.
 // `apart` false: it stays in the group of the caller, whose terminal it can then read, and nothing of the above is done to it.
-export const execute = ([command, ...args], cwd, env, limit, started, input = 'ignore', apart = true) =>
-  new Promise((resolve, reject) => {
+export async function execute([command, ...args], cwd, env, limit, started, input = 'ignore', apart = true) {
+  place?.check();
+  let group;
+  const result = await new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: apart });
     // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it.
@@ -228,7 +235,11 @@ export const execute = ([command, ...args], cwd, env, limit, started, input = 'i
     const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
     child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
-    if (child.pid) started(identity(child.pid)); // the leader of its group
+    if (child.pid) {
+      group = groupOf(child.pid);
+      started(group);
+      place?.started(group);
+    }
     const kill = () => apart && tryOr(() => process.kill(-child.pid, 'SIGKILL'), null); // it fails when nothing is left
     // Not the `timeout` of `spawn`, which keeps jorch waiting when the command does not exist.
     const late = setTimeout(() => { out.signal = 'SIGKILL, out of time'; kill(); }, limit).unref();
@@ -238,6 +249,12 @@ export const execute = ([command, ...args], cwd, env, limit, started, input = 'i
       setTimeout(() => [child.stdout, child.stderr].forEach((stream) => stream.destroy()), 2000).unref();
     });
   }).catch((error) => ({ code: null, signal: null, stdout: '', stderr: error.message }));
+  // Killed is not gone: a large process takes a while to free its memory. One that does not end stays in the row, and hides no result.
+  const isOver = !apart || await stopGroup(group).then(() => true, () => false);
+  if (isOver) place?.ended(group);
+  place?.check(); // the end of a command that whoever took the turn has killed says nothing of it
+  return result;
+}
 
 // The owner file goes last. What cannot be removed now is left to a later call: it must not hide the result of a check.
 function discard(repo, folder) {
@@ -249,42 +266,80 @@ function discard(repo, folder) {
   } catch {}
 }
 
-async function endGroup(pid) {
-  for (const end = Date.now() + 10_000; tryOr(() => process.kill(-pid, 'SIGKILL'), false); await pause(10)) {
-    if (Date.now() > end) throw new Error(`the process group ${pid}, left by a killed call, does not end`);
+// The other processes of the machine that are not dead: { pid, group, start }.
+const others = () => readdirSync('/proc').flatMap((name) => {
+  const isOther = /^\d+$/.test(name) && Number(name) !== process.pid;
+  const fields = isOther && fieldsOf(tryOr(() => readFileSync(`/proc/${name}/stat`, 'utf8'), ''));
+  return fields ? [{ pid: Number(name), group: Number(fields[2]), start: fields[19] }] : [];
+});
+const ownGroup = () => Number(readFileSync('/proc/self/stat', 'utf8').split(') ').at(-1).split(' ')[2]);
+const kill = (pid) => tryOr(() => process.kill(pid, 'SIGKILL'), false);
+
+// Kills all that `find` gives until it is seen gone. Read twice without a find: a process may have left a child while it was read.
+async function endAll(what, find) {
+  const end = performance.now() + 10_000;
+  for (let gone = 0; gone < 2; ) {
+    const found = find();
+    found.forEach(({ pid }) => kill(pid));
+    gone = found.length ? 0 : gone + 1;
+    if (found.length && performance.now() > end) throw new Error(`${what} does not end, though it was killed`);
+    if (found.length) await pause(10);
   }
 }
 
-// The group of the command that a killed call was running is stopped, and seen gone. Its leader dead, its number is still nobody
-// else's while it has a member: the system gives no new process the number of a group that exists. A group of a former boot, or
-// a living leader that is not the recorded one, is somebody else's.
-async function stopGroup(group) {
+// A process, as the registry keeps it.
+export const stopProcess = (known) =>
+  endAll(`the process ${JSON.parse(known).pid}`, () => (isAlive(known) ? [JSON.parse(known)] : []));
+
+// The process group of a leader, as the registry keeps a process, a text. The leader may be dead already, and leave its group.
+export const groupOf = (pid) => identity(pid) ?? JSON.stringify({ ...JSON.parse(identity()), pid, starttime: null });
+
+// A group is stopped, and seen gone, but for this process if it is in it. Its leader dead, its number is still nobody else's while it
+// has a member: the system gives no new process the number of a group that exists. A group of a former boot, or a living leader that
+// is not the recorded one, is somebody else's.
+export async function stopGroup(group) {
   const { pid, boot_id: boot } = JSON.parse(group);
   const leader = identity(pid);
   if (boot !== JSON.parse(identity()).boot_id || (leader && leader !== group)) return;
-  await endGroup(pid);
+  // All at once, which no child escapes, but in the group of this process. It fails when nothing is left there that can be killed.
+  const own = pid === ownGroup();
+  await endAll(`the process group ${pid}`, () => (own || kill(-pid) ? others().filter((one) => one.group === pid) : []));
 }
 
-// A call killed between the start of a command and its record leaves a group that its folder does not name. What the checkout `name`
-// has started was given its state folder, which no other one has: all of it is found, what has left a former group on purpose too.
-function unrecordedGroups(name) {
-  const read = (pid, file) => tryOr(() => readFileSync(`/proc/${pid}/${file}`, 'utf8'), ''); // gone, or of another user
-  const given = (one) => one.startsWith('JORCH_STATE_DIR=') && one.endsWith(`/checkouts/${name}/state`);
-  const found = readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && read(pid, 'environ').split('\0').some(given));
-  return new Set(found.map((pid) => Number(read(pid, 'stat').split(') ').at(-1).split(' ')[2])).filter(Boolean));
+// The same for every process whose environment has a variable that `given` accepts, wherever it went, and for the group that one of
+// them leads. Not for the group of somebody else that one of them is in: this process, or whoever runs it, may be there too.
+export async function stopGiven(what, given) {
+  const read = (pid) => tryOr(() => readFileSync(`/proc/${pid}/environ`, 'utf8'), '').split('\0'); // gone, dying, or of another user
+  // Each one found, with its start, until its number is somebody else's: a process has no environment any more as soon as it dies, long
+  // before it is gone, and its group outlives it.
+  const marked = new Map();
+  await endAll(what, () => {
+    const all = others();
+    for (const { pid, start } of all) {
+      if (read(pid).some(given)) marked.set(pid, start);
+      else if (marked.get(pid) !== start) marked.delete(pid);
+    }
+    return all.filter(({ pid, group }) => marked.has(pid) || marked.has(group));
+  });
 }
 
-// What killed calls have left in the state folder `dir`, of any repository. Whoever takes the turn of heavy work does this first.
-export async function discardLeftovers(dir) {
+// What the checkout `name` has started was given its state folder, which no other one has: all of it is found, recorded or not, what
+// has left a group on purpose too.
+const stopCheckout = (name) => stopGiven(`a process of the checkout ${name}`,
+  (one) => one.startsWith('JORCH_STATE_DIR=') && one.endsWith(`/checkouts/${name}/state`));
+
+// What killed calls have left in the state folder `dir`, of any repository. Whoever takes the turn of heavy work does this first. Another
+// one may do it at the same time. `held`: what the call of this living process runs is stopped too, and its checkout left to it.
+export async function discardLeftovers(dir, held = null) {
   const checkouts = join(dir, 'checkouts');
   for (const name of tryOr(() => readdirSync(checkouts), [])) {
     const folder = join(checkouts, name);
     const owner = tryOr(() => JSON.parse(readFileSync(join(folder, 'owner.json'), 'utf8')), null);
     // Without an owner, it is being created or removed right now, unless that was long ago: then nothing more comes.
-    if (owner && !isAlive(owner.process)) {
+    if (owner && (owner.process === held || !isAlive(owner.process))) {
       if (owner.group) await stopGroup(owner.group);
-      else for (const pid of unrecordedGroups(name)) await endGroup(pid);
-      discard(owner.repo, folder);
+      await stopCheckout(name);
+      if (owner.process !== held) discard(owner.repo, folder);
     } else if (!owner) tryOr(() => Date.now() - statSync(folder).mtimeMs > 3_600_000 && rmSync(folder, { recursive: true }), null);
   }
 }
@@ -317,7 +372,9 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
     if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
     return await fn({ path, run });
   } finally {
-    discard(repo, folder);
+    // What has left the group of its command too: a `jorch-heavy` that it has called, for instance. One that does not end keeps the checkout,
+    // which a later call removes: it must not hide the result.
+    if (await stopCheckout(basename(folder)).then(() => true, () => false)) discard(repo, folder);
   }
 }
 

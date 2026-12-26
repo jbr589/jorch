@@ -5,8 +5,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync,
 import { homedir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
-import { cleanEnv, heldOf, loadAdapters, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
+import { cleanEnv, heavyOf, heldOf, loadAdapters, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
 import { openRegistry } from '../src/registry.mjs';
+import { slotsOf } from '../src/slots.mjs';
 
 const refused = (code) => (error) => error.name === 'Error' && error.code === code;
 
@@ -208,5 +209,48 @@ test('what the remote holds is read in the file of its repository; one that cann
   for (const text of ['', '{"commit": ', 'null']) {
     writeFileSync(join(state, 'push/repo.json'), text);
     assert.deepEqual(heldOf(state, 'repo'), {}, text);
+  }
+});
+
+test('a wrong `heavy` is left out, key by key, and named in one line; the other keys are judged as before', (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, 'config.json');
+  const right = { places: 1, busy: null, wrong: null };
+  assert.deepEqual(heavyOf(dir), right, 'no file');
+  const places = (value) => `heavy.places must be a whole number above 0, not ${value}`;
+  const busy = (value) => `heavy.busy must be a command, a list of words, not ${value}`;
+  const object = (value) => `it must be { "places", "busy" }, not ${value}`;
+  const words = ['docker', 'ps', '-q'];
+  for (const [heavy, found, wrong] of [
+    [undefined, {}, null],
+    [{}, {}, null],
+    [{ places: 3, busy: words }, { places: 3, busy: words }, null],
+    [{ places: 0, busy: words }, { busy: words }, places('0')],
+    [{ places: 1.5 }, {}, places('1.5')],
+    [{ places: '2' }, {}, places('"2"')],
+    [{ places: null }, {}, places('null')],
+    [{ places: 2, busy: 'docker ps' }, { places: 2 }, busy('"docker ps"')],
+    [{ places: 2, busy: [] }, { places: 2 }, busy('[]')],
+    [{ places: 2, busy: ['docker', 1] }, { places: 2 }, busy('["docker",1]')],
+    [{ busy: null }, {}, busy('null')],
+    [{ places: 2, place: 3 }, { places: 2 }, 'heavy.place is not a setting'],
+    [{ places: -1, busy: 1 }, {}, `${places('-1')}; ${busy('1')}`],
+  ]) {
+    writeFileSync(file, JSON.stringify({ slots: 4, heavy }));
+    assert.deepEqual(heavyOf(dir), { ...right, ...found, wrong: wrong && `${file}: ${wrong}: left out` }, JSON.stringify(heavy));
+    assert.equal(slotsOf(dir), 4);
+  }
+  for (const heavy of [null, 2, [], ['docker']]) {
+    writeFileSync(file, JSON.stringify({ heavy }));
+    assert.deepEqual(heavyOf(dir), { ...right, wrong: `heavy is left out: ${object(JSON.stringify(heavy))}` });
+  }
+  writeFileSync(file, JSON.stringify({ slots: 0, heavy: { places: 2 } }));
+  assert.deepEqual(heavyOf(dir), { ...right, places: 2 }, 'a wrong slots is nothing to it');
+  assert.throws(() => slotsOf(dir), refused('bad-config'));
+  for (const [text, why] of [['{ "heavy":', 'cannot be read: '], ['', 'cannot be read: '], ['[]', 'must hold a JSON object']]) {
+    writeFileSync(file, text);
+    const { wrong, ...rest } = heavyOf(dir);
+    assert.deepEqual(rest, { places: 1, busy: null });
+    assert.ok(wrong.startsWith(`heavy is left out: ${file} ${why}`) && !wrong.includes('\n'), wrong);
   }
 });

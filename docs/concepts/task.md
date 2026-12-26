@@ -9,7 +9,8 @@ A long job done in one go fills an agent's **context**, its working memory, and 
 
 A task says what to do and why, which [typed agent](typed-agent.md) does it and which files it should touch. When
 the work is harder or simpler than usual, it can ask for a stronger or a lighter agent. It also
-has an **end criterion**: a check that a tool can run, such as a test. An agent saying "I am finished" is not enough.
+has an **end criterion**: a check that a tool can run, such as a test. An agent saying "I am finished" is not enough. The check
+[waits for its turn](queue.md) when another heavy work is under way on the machine.
 
 A finished task joins the shared code at once, and the next one starts from there. If the plan is rewritten later, a task
 already done is kept, unless its own text has changed.

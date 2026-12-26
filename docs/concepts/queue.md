@@ -18,8 +18,8 @@ for instance during its update, is not counted against your go.
 jorch never holds work back because of the hour or of how much you have used. If you want nothing more to start, do not
 give your go.
 
-Some commands are heavy, such as a full test run that uses much of your machine's memory. Only so many of them run at
-the same time, and the others wait.
+Some commands are heavy, such as a full test run that uses much of your machine's memory. They take turns: one runs at a time, unless you
+allow more, and the others wait. This holds for the checks and merges of jorch, and for what an agent, or you, starts with `jorch-heavy`.
 
 ## Example
 

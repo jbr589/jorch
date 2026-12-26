@@ -251,10 +251,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **What T refuses to everybody.** No go; for a run, a revision that is not the authorized one, a prerequisite not `done`, a competing
   holder or reservation on the plan; an active instruction that blocks the launch.
 - **Heavy commands.** A heavy command waits for its turn; it is never refused, and it has a limit of time. The check of a task
-  and the merge of a run, from its preparation to its landing, are heavy: **T** plays them one at a time, and the wait comes
-  before the reservation. So is a command declared heavy (list kept by **H** in the configuration), whoever starts it,
-  sub-agents included: it takes from the same bounded stock, and T gives its place back only after the associated processes have
-  stopped, also when the command or the call of T dies: the next one stops what is left before it goes on.
+  and the merge of a run, from its preparation to its landing, are heavy, and their wait comes before the reservation. So is a
+  command that anybody, sub-agents included, gives to T as heavy: no list says which ones are, and nothing forces an agent to do it.
+  All take from one bounded stock for the whole machine, 1 unless **H** sets more, and T gives a place back only after the associated
+  processes have stopped, also when the command or the call of T dies: the next one stops what is left before it goes on. Of those
+  that wait, a merge goes first, then the others in the order in which they came. A work inside a heavy command takes no place of its
+  own. When H names a command that says whether another program works on the machine, such as the CI, that program counts for one
+  place, 30 minutes at most for each work that waits. It never waits itself.
 - **Launch rule.** **O** launches the first plan that can start, by priority; **T** checks. Priority: **H** (by default, the
   order of the gos). When a plan that waited can start, whatever the cause, or when it needs an act of H first, T tells O. What
   cannot be read, a plan, its repository or the setting, is a reason for that plan to wait: it stops nothing else. T starts none
@@ -341,9 +344,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   that observation. Not covered: a process that left the group on purpose (a service, a container, a terminal server already
   running). Where the operating system offers no such group, T refuses the launch rather than promise an exclusion.
   A preparation, a criterion and a test run each have a process group of their own, killed as soon as the command ends: what they
-  leave behind neither delays the result nor survives it. A command that does not end is killed with its group while the
-  reservation of its caller still holds. A child that left this group on purpose is not waited for, and ends with the group of
-  the session that asked.
+  leave behind does not survive it, and delays the result only until it is seen gone, for 10 seconds at most. A command that does
+  not end is killed with its group while the reservation of its caller still holds. A child that left this group on purpose does not
+  delay the end of its command. If it kept the environment that it was given, its mark, it is stopped before its checkout is removed;
+  if it left both, it is not looked for, and ends with the group of the session that asked.
 - **Who wrote.** `interactive` is established from the **origin** that the harness records for each input, wherever it records
   it (a message typed during a turn and an answer to a question that decided no gate included), never from the mere submission
   of a prompt: the return of a background agent and a message of another session submit prompts too. Origins: the human; the
@@ -824,6 +828,8 @@ request, tag), carried by the increment that publishes.
 - **Q2** jorch has no limit of use: the number of slots is the only setting, and it holds back O, not H (rejected: a quota threshold,
   a `green-light` gate to exceed it).
 - **Q3** One merge of a run at a time, tested on the trunk it will join (rejected: tests side by side, thrown away when the trunk moves).
+- **Q4** One heavy work at a time on the machine, whoever starts it, with a setting to allow more. It waits for a job of the CI that runs
+  there, 30 minutes at most; the CI never waits (rejected: a list of heavy commands kept by H, which would miss what costs most).
 - **P1** T pushes the trunk after a merge, once H has named the remote and made the first push (rejected: a command of O, when it sees fit;
   a yes of H each time). **Revised by H on 24 December 2026**, before it was built, with P4 to P6: until then T pushed by itself from the
   setting on, and each merge had its own push.

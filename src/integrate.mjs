@@ -6,7 +6,8 @@ import { INTEGRATION_DELAY, Refusal, git, heldOf, loadAdapters, oneLine, pushOf,
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
 import { checkAccepted, freedIn } from './gates.mjs';
-import { checkMine, finish, inTurn, isMine, take } from './hold.mjs';
+import { inTurn } from './heavy.mjs';
+import { checkMine, finish, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
@@ -201,7 +202,10 @@ async function checkSecrets(registry, repo, expected, head) {
   const { commit } = heldOf(registry.dir, label);
   const known = /^[0-9a-f]{40,64}$/.test(commit) && commitOf(repo, commit);
   if (!known) return warn(`not scanned for secrets: no commit is known here that the remote of ${label} holds, before its first push`);
-  const lost = (error) => warn(`not scanned for secrets: ${error.message}. The merge goes on, a push will not`);
+  const lost = (error) => {
+    if (error.code === 'reservation-lost') throw error;
+    return warn(`not scanned for secrets: ${error.message}. The merge goes on, a push will not`);
+  };
   const { findings = [], said } = await scan(repo, expected, head, known, freedIn(registry, repo)).catch(lost) ?? {};
   if (said) warn(said);
   if (!findings.length) return;
@@ -216,12 +220,13 @@ async function checkSecrets(registry, repo, expected, head) {
 
 // One request under its reservation, from the observation to the landing. True once it has landed the merge itself; false when
 // the merge was already there: the branch may have moved on since.
-async function work(registry, actor, row, now, review) {
+async function work(registry, actor, row, now, review, place) {
   const { id: run, type, repo, trunk, revision, worktree, head } = now;
   // `move` comes last: if it refuses, nothing is written; if this process dies right after it, the next call sees the merge.
   const save = (state, values, move, act = state) =>
     registry.write(actor, act, (tx, event) => {
       checkMine(tx, 'integration', row);
+      place?.check();
       if (state === 'integrated') finish(tx, 'integration', row);
       const { expected, merge, evidence } = Object.assign(row, values);
       [event.object, event.detail] = [actor.session, { expected, merge }];
@@ -266,11 +271,13 @@ async function work(registry, actor, row, now, review) {
 }
 
 // Ends the reservation of a call that stops, and the request with it: the next one is a new row. But the request stays open
-// when the recorded commit may be on the trunk: only this row says it, and the next call will look.
-function end(registry, row, session, { code, message }) {
+// when the recorded commit may be on the trunk: only this row says it, and the next call will look. A merge that has lost its place
+// among the heavy works records nothing: this throws `reservation-lost`.
+function end(registry, row, session, { code, message }, place) {
   registry.write(TOOL, 'integration-refused', (tx, event) => {
+    place?.check();
     [event.object, event.detail] = [session, { code }];
-    if (!isMine(tx, 'integration', row)) return; // another call goes on with it
+    if (code === 'reservation-lost' || !isMine(tx, 'integration', row)) return; // another call goes on with it
     finish(tx, 'integration', row);
     const sql = "UPDATE integration SET state = 'refused', evidence = ? WHERE id = ?";
     if (!['unknown', 'trunk-moved'].includes(code)) tx.run(sql, JSON.stringify({ code, reason: message }), row.id);
@@ -298,9 +305,10 @@ export async function integrate(registry, actor, review) {
     const work = ownWork(registry, actor);
     return Boolean(work.type || answered(registry, headOf(work.worktree)));
   };
+  const past = {}; // what `heavy.busy` said first holds for every round
   for (let round = 1; ; ) {
     // All is read once the turn has come: the head may have changed while waiting.
-    const { now, row } = await inTurn(registry, 'integration', actor.session, needsNone, (turn) => {
+    const done = await inTurn(registry, 'integration', actor.session, needsNone, (turn) => {
       const run = ownWork(registry, actor);
       if (run.type === 'talk') refuse('talk-lands-nothing', 'a talk lands nothing: ask for a framing, which lands documents');
       if (run.type === 'run') refuse('no-run', `${actor.session} has no live run: reopened, it lands nothing`);
@@ -318,14 +326,17 @@ export async function integrate(registry, actor, review) {
         return take(tx, 'integration', id, INTEGRATION_DELAY);
       }, { landed: landed(registry, now) });
       return { now, row };
-    });
-    if (row.state === 'integrated') return row;
-    try {
-      if (await work(registry, actor, row, now, review)) return row;
-    } catch (error) {
-      if (error instanceof Refusal) end(registry, row, actor.session, error);
-      const again = error.code === 'head-moved' || (error.code === 'trunk-moved' && round++ < ROUNDS);
-      if (!again) throw error;
-    }
+    }, async ({ now, row }, place) => {
+      if (row.state === 'integrated') return row;
+      try {
+        if (await work(registry, actor, row, now, review, place)) return row;
+      } catch (error) {
+        if (error instanceof Refusal) end(registry, row, actor.session, error, place);
+        const again = error.code === 'head-moved' || (error.code === 'trunk-moved' && round++ < ROUNDS);
+        if (!again) throw error;
+      }
+      return null; // another round
+    }, past);
+    if (done) return done;
   }
 }

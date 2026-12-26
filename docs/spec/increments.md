@@ -10,7 +10,7 @@ has replaced it in real use. `H` the human, `O` the orchestrator, `S` a session,
 | 2 | Speech: gates, talk, requests | Sessions where the human speaks; their decisions are neither lost nor relayed | Gate (closed list, log, recording free decisions with their target, comparison with a known decision before asking, asked again once, undecided signalled), `talk` and `framing` Sessions, reopening, silence signals, Message (request closed by its answer, note), Instruction (adds refusals only, scope confirmed by H, acknowledged; `push` declared not enforced until increment 6), pending items at each command, `wait` armed by a background hook and extended (Guard 2: no secret in a text), Idea (capture) | multi-plan queue, handover, prerequisites, request between two live runs (tested with increment 5) | F2, F3, F5, F6, F11, F12 full, F13 declared partial, and scenarios I to N in CI; an answer given while the sender works still reaches it; a request whose revision changed lapses; no instruction makes T accept an act it would refuse without it; delays published and tested at the deadline; host check replayed and recorded on the released version: a `wait` is armed from the start, wakes an idle session, starts no turn without an item but one a day, is signalled when killed, survives a registry error | L |
 | 3 | Handover | Context: relief at the threshold of the orchestrator and of a long run | Handover, lease (transfer, dead holder), transfer point, short note, context size | relief of a talk or a framing, reading again a former session through T | scenarios C, O, P and Q, F4, F9 in CI; one real handover of O on the released version, at the signal of T | M |
 | 4 | Acceptance, then plans of several tasks | The result: H tries it before it is merged. Order of work: one plan and one go for several tasks, several plans seen at once | **4a**, first after the first public release: `acceptance` gate, before the merge, for a plan of one task. **4b**, after 6a: Plan (several tasks in order, authorized revision under way), Task (one run each, finished or not), prerequisites across drafts, orphans, Epic (generated view + goal/DoD), Idea `framed` | tasks side by side, a prerequisite on a task, reverting a `done` plan (6b), publication (7) | 4a: scenario F for the acceptance in CI; one real plan tried, corrected and accepted before its merge. 4b: F7, F8 and scenarios E and H in CI; one real size-M plan run end to end | 4a S, 4b M |
-| 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, request between two live runs; its Cost (shown, decides nothing) comes earlier, see Order | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 full in CI (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
+| 5 | Queue and slots | Execution queues: O launches the plans that have their go, several at a time; H keeps the go and the number of slots | **5a**, right after 2a: Queue (slots, order of the gos), prerequisites checked at launch, one heavy work of T at a time, each merge judged with what landed beside it. **5b**, after 4: heavy commands of the agents, priority, request between two live runs; its Cost (shown, decides nothing) comes earlier, see Order | a limit of use (quota, hour, payer), a start by T alone, windows kept from one run to the next | 5a: two real independent plans run at the same time, launched by O after their go; F7 for the start of a plan, scenarios R to T in CI. 5b: F15 in CI, partial by design (stock respected, children included); a request between two live runs, answered and noted on both plans | 5a S, 5b M |
 | 6 | Push, red, revert | The trunk leaves the workstation by itself; safe rollback after integration | **6a-1**: Integration `pushed` (seen on the remote), one push for the newest merge, private remotes that H has named by their address, first push by H, Guard 2 (secret scan before a merge and before a push), instruction `push` enforced. **6a-2**: CI read on GitHub and GitLab, a red told with the merges since the last green. **6b**, after 4: `reverted`, re-arming, dependents held back, revalidation (C4, `validity` attribute) | rewriting the remote trunk, a red that holds work back, a revert decided without H | 6a-1: push refused on a detected secret or another address; one week without a push by hand. 6a-2: a red told once, F14 still partial; full in CI with criteria 9 to 11. 6b: scenario G in CI: T suspends only the dependents of the reverted prerequisite, replays them in order, O relaunches only the red ones | 6a-1 S, 6a-2 S, 6b M |
 | 7 | Publication and MR | Towards a public: release sequence, then repositories that refuse a push. No date: built only if its absence is a real hindrance; content proposed, not discussed | `publication` gate (final act by H), sequence release MR → tag on a SHA of the remote trunk, `MR` Integration mode (A4) | tag outside the remote trunk, public push by T | F10 full (provenance and order) in CI | M |
 
@@ -63,8 +63,8 @@ name the increments, not their rank. The order follows what the human misses eve
 12. **Revert (6b)**, its second half: it takes back what 4b writes, the finished tasks and the plans that depend on them, and carries
     C4.
 13. **OpenCode**, last: to be framed. Nothing waits for it.
-14. **Without a date**: the rest of the queue (5b) but for its cost, and publication and MR (7), replaceable until then by the
-    final act of the human and a written procedure.
+14. **Without a date**: the rest of the queue (5b) but for its cost and for the heavy commands of the agents (T7), which came before the
+    plans of several tasks, and publication and MR (7), replaceable until then by the final act of the human and a written procedure.
 15. **A go in writing**, right after items 6 and 7, whose files it changes, and before 6a-1: O announces the plans that are ready, H writes
     "yes", and O launches in the same turn; a go that H writes by themselves, by the name of the plan, counts too. Each go takes two turns
     of H today, several times a day. See [the detail](#a-go-in-writing-in-detail).
@@ -1272,7 +1272,7 @@ tests and the review of a small task, a cost that decides nothing, `at least` wh
 
 | Version | What daily use gains | What stays as before until the next one |
 | --- | --- | --- |
-| **5a** Several runs | Two or three plans of one task at the same time, launched by O as soon as they have their go and a slot; a plan that depends on another waits for it by itself; a merge is tested against what landed beside it | A heavy command that an agent starts by itself is not counted |
+| **5a** Several runs | Two or three plans of one task at the same time, launched by O as soon as they have their go and a slot; a plan that depends on another waits for it by itself; a merge is tested against what landed beside it | The heavy commands of the agents, which take no turn yet |
 | **5b** The rest of the queue | Heavy commands of the agents wait for their turn too; two live runs can settle a question. The cost of each run is taken out of it: see [Cost and small task in detail](#cost-and-small-task-in-detail) | — |
 
 5a comes first because it is the part that was missed, because it changes neither the registry nor its readers, and because it is
@@ -1318,7 +1318,7 @@ Each has one rule and one test, named by its criterion (5a unless it says 5b).
 | Two works green alone, red together | The merge itself is judged: by the criterion of the plan when its files are not those of the checked head, by the tests that landed since the branch was made, even once the trunk is merged into it, and by those that the criteria of these runs name. Red: refused, the trunk does not move. What none of these tests shows is not seen: a project that wants more names its whole suite in its criteria. | 7 |
 | Two launches race for the last slot | Counted in the transaction that reserves: one starts, the other is refused and stays `queued`. A start that fails gives the slot back, and O is told if a plan waited for it. | 2 |
 | A dead run keeps its slot | It does: its work is not over. O is told at once, as today, and resumes it, which needs no free slot. `status` names who holds each slot. Only a closure or an abandon frees it. | 3 |
-| Heavy commands at the same time (memory, fixed ports) | T plays its own one at a time; the next one first stops the command that a killed call has left. A red check beside other live runs is played once more, and the second result counts. Commands that agents start are counted in 5b; until then, a project whose tests use a fixed port makes it free to choose, or keeps one slot. | 6, 8; 5b: 14 |
+| Heavy commands at the same time (memory, fixed ports) | T plays its own one at a time; the next one first stops the command that a killed call has left. A red check beside other live runs is played once more, and the second result counts. Since T7, the commands that agents give to `jorch-heavy` take turns with these. A project whose tests use a fixed port still makes it free to choose, or keeps one slot: nothing forces an agent to use that command. | 6, 8; 5b: 14 |
 | Several gates in front of H | One window each, as today. `status` lists them all, the oldest first. O asks a go only when H has just written to it: a question that shows holds back the reports of every run. Since [the go in writing](#a-go-in-writing-in-detail), it announces it instead. | 11 |
 | A go withdrawn while the plan waits | `no go` at once; the launch, checked in its transaction, is refused; no notice proposes it again. | 4 |
 | The orchestrator is gone while runs work | They go on to their report and keep their slots. Nothing starts. The new one gets every report, and `status` tells it what can start. H may launch and close meanwhile. | 10 |
@@ -1370,15 +1370,17 @@ Version **5b**:
 
 13. **Requests between two live runs**: asked, answered, noted on both plans, seen by O and never waking it; the asking run closed
     ⇒ the rules of 2b.
-14. **Heavy commands** (F15): 40 declared commands at once, by agents and by T ⇒ never more at work than the stock, children
-    included; the command killed ⇒ its place comes back once its children are gone; one that does not end ⇒ O is told, then it is
-    stopped at its limit; a declared command inside a check, or inside another one, does not wait for itself.
+14. **Heavy commands** (F15): 40 commands of `jorch-heavy` at once, beside a check and a merge ⇒ never more at work than the stock,
+    children included; the command killed ⇒ its place comes back once its children are gone; one that does not end ⇒ `status` shows it,
+    nobody is told, and it is killed after 60 minutes; one inside a check, or inside another one, does not wait for itself. The merge
+    goes first. Another program at work, when H has named how to see it ⇒ a work waits for it, 30 minutes at most.
 15. **Priority**: a plan put first by H is the first proposed; refused from a session.
 16. **Cost**: taken out, see criteria 6 to 9 of [Cost and small task in detail](#cost-and-small-task-in-detail).
 
 Outside CI, for **each** version (recorded findings):
 
-17. **Coverage table** published. 5a: F7 partial (orphans and cycles come with increment 4), F15 partial. 5b: F15 full.
+17. **Coverage table** published. 5a: F7 partial (orphans and cycles come with increment 4), F15 partial. 5b: F15 partial
+    by design: an agent may run a heavy command without saying so, and the CI does not wait.
 18. **Host check** on a workstation, with the real harness: two runs started at the same time, each woken by its own notices, one
     killed and resumed while the other merges; replayed on the released version.
 19. **Size**: core files and total published; a mark, not a block: the size when the version starts, + 250 lines for 5a and + 230
@@ -1398,7 +1400,7 @@ The executable breakdown is in the plan of the increment.
 | T4 | 5a | End-to-end scenarios, host check, coverage | test | T3 | criteria 1 to 12, 17, 18 |
 | T5 | 5a | Session sheets and guide | edit | T3 | guide followed on a dry run |
 | T6 | 5a | Fresh review, release notes | review | T4, T5 | no open critical finding; criterion 19 |
-| T7 | 5b | Heavy commands of the agents | implement | T6, increment 4 | criterion 14 |
+| T7 | 5b | Heavy commands of the agents: `jorch-heavy`, and one stock for all heavy works | implement | T6 | criterion 14 |
 | T8 | 5b | Requests between runs, priority; the cost and its criterion 16 come earlier, see [Cost and small task in detail](#cost-and-small-task-in-detail) | implement | T7, version 2b | criteria 13, 15 |
 | T9 | 5b | Scenarios, sheets, fresh review, release notes | test, edit, review | T8 | criteria 13 to 15, 17 to 19 |
 

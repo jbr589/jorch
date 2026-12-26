@@ -87,7 +87,7 @@ refused.
 | `prepared` | the merge is recorded, then a second time once its tests are green |
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
-| `integration-refused` | the integration stops; `detail.code` says why |
+| `integration-refused` | the integration stops; `detail.code` says why. A merge that has lost its place among the heavy works leaves no such event |
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
 | `push-failed` | what holds the push back is told; `detail.code` says why |
@@ -108,6 +108,8 @@ refused.
 | `idea-drop` | the human sets one or several ideas aside, by one commit that writes `state: abandoned` in the head of each file; `detail.ideas` lists them |
 | `brief` | the orchestrator, or the human, adds a [brief](plan-format.md#briefs) to the trunk, or writes it over, by one commit that touches this file alone. The object is its file; the same text again leaves no event |
 | `cost` | what a closed session has cost was read; `detail.kept` is false when nothing was written, since the session was reopened, or read by another command, meanwhile |
+| `heavy` | a command of `jorch-heavy` has its turn and starts; `detail` is `{ session, command, waited }`: the `session` that started it, `null` for the human, and how long it `waited`, in milliseconds |
+| `heavy-ended` | that command is over; `detail` has the same, with how long it `lasted` and the `code` that `jorch-heavy` ends with. A `jorch-heavy` that is killed leaves no such event |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
 ### In a handover
@@ -246,9 +248,13 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | Key | Content |
 | --- | --- |
 | `slots` | how many runs may live at once: a whole number above 0, 3 without it |
+| `heavy` | the [heavy works](getting-started.md#heavy-commands-take-turns): `{ "places", "busy" }`. `places` is how many may be at work at once, a whole number above 0, 1 without it. `busy` is a command, a list of words, that prints something and ends with 0 when another program works on the machine. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
-`push/<name>.json`, beside it, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
+`heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
+is kept there once a work is over.
+
+`push/<name>.json`, beside it too, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
 and the `address` that it is about. The rest is about the tries and about the CI, below. One that cannot be read counts as missing.
 
 With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their other texts, to `gitleaks`.
@@ -446,10 +452,11 @@ One object. `jorch status` prints the same facts as lines. A time is in millisec
 | `instructions` | the instructions in force: `{ id, words, scope, targets, blocks, ends }` |
 | `requests` | the open requests, those between two runs included: `{ id, type, from, to, at, deadline, overdue }` |
 | `slots` | `{ used, total }`: the live runs, and the number of slots, `null` when its setting cannot be read |
+| `heavy` | `{ used, total, works }`: how many heavy works have a place, how many there may be, and each work, those that have their place first, then those that wait, in the order in which they will go: `{ session, kind, command, state, since }`. `session` is `null` for the human. `kind` is `check`, `merge` or `command`; `command` is on one line of 60 characters at most, `null` for the two others. `state` is `works`, `killed` (its process is gone, the next one stops what it has left), `waits`, `program` (it waits for the other program) or `stopped` (no sign of life for 30 seconds: the others pass it). `since` is the start of the work, or of the wait. `null` when `heavy.db` cannot be read, which `problems` then says |
 | `ahead` | the yes given ahead to close the former orchestrators, while it is in force: `{ gate, ends }`, the number of its gate, and its end or `null`; else `null` |
 | `announced` | the gos announced and still open, which wait for nobody: `{ gate, plan, session }`, the number of the gate, the name of the plan, `null` for a need, and who announced it |
 | `ready` | the plans that are ready and have no go, of every repository, empty when there is none: `{ name, file }`, the name of the plan and its file on the trunk. Such a file has a header with an `id` and `status: ready`, its prerequisites are `done`, and its own plan is unknown here or `no go`. A [brief](plan-format.md#briefs) leaves the list when the last question of its go, about this very text, was answered "Not now"; a new text is listed again. A repository whose trunk cannot be read adds none: `repos` says what it lacks |
-| `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason |
+| `problems` | the failed starts that could not be released, and the incoming sessions of a handover given up that could not be ended, each with its reason; and why the heavy works cannot be shown |
 
 The sessions are in the order of their addresses, the relieved ones last. A relieved session also has `relievedBy`, the session that
 took its job over, `closure`, the command that closes it, and `next`, what the orchestrator does of it: one line, which the end of

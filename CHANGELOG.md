@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **One heavy work at a time on the machine.** A new command, `jorch-heavy <command>`, waits for its turn, then runs a whole test suite, a
+  build or anything heavy. It shares its turns with the checks and merges of jorch, for all repositories; a merge goes first. The agents
+  are told to use it, and so can you. It can also wait for a job of your CI on the same machine. New key `heavy` in `config.json`, a line
+  in `jorch status`, and the key `heavy` in `--json`. After the update, run `npm link` once more in the folder of jorch, or make the second
+  link by hand. See [the guide](docs/getting-started.md#heavy-commands-take-turns).
+- **A check or a merge ends all that it has started.** What had left its process group, with `setsid` for instance, went on after it. It is
+  now stopped too, before the next one begins.
 - **The orchestrator is woken only to act.** A decision that leaves nothing to do, such as a choice of design or a no, is no longer told.
   Nor is it woken during the turn in which you answered in its own window, or in the 5 seconds after it. A go that waits for a slot is
   told once it can start. `jorch launch` closes the notice of the go. `jorch status` lists, under each open talk, framing and run, what you

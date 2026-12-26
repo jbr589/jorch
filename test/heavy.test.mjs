@@ -1,0 +1,891 @@
+// `jorch-heavy`: a command of anybody takes its turn among the heavy works of the machine, and leaves nothing behind. The checks and the
+// merges, which share that turn, are in `turn.test.mjs`.
+import { CLI, run } from './helpers/repo.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { execute, stopGroup } from '../src/git.mjs';
+import { heavyState, inTurn, takePlace } from '../src/heavy.mjs';
+import { identity } from '../src/hold.mjs';
+import { openRegistry } from '../src/registry.mjs';
+import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
+import { ends, until } from './helpers/e2e.mjs';
+import { HEAVY, delays, freeze, groupLives, isLiving, machine, slowToDie } from './helpers/heavy.mjs';
+
+const MINUTE = 60_000;
+const FAKE = fileURLToPath(new URL('./helpers/fake-harness.mjs', import.meta.url));
+const HUMAN = 'waiting for the command of the human\n';
+const PROGRAM = 'waiting for another program at work on this machine (heavy.busy)\n';
+
+// Resolves once `running`, which waits, has looked at everything again: taken out of the file, it comes back, then it looks.
+async function looksAgain(made, running) {
+  const own = () => made.rows().find((row) => JSON.parse(row.process).pid === running.child.pid);
+  for (let turns = 0; turns < 2; turns++) {
+    const former = own().id;
+    made.change('DELETE FROM work WHERE id = ?', former);
+    await until('its row again', () => (own()?.id ?? former) !== former);
+  }
+}
+const events = (made) => {
+  const registry = openRegistry({ dir: made.state });
+  try {
+    return registry.all("SELECT actor, act, detail FROM event WHERE act LIKE 'heavy%' ORDER BY id")
+      .map(({ detail, ...row }) => ({ ...row, ...JSON.parse(detail) }));
+  } finally {
+    registry.close();
+  }
+};
+const exited = ({ child }) => until('the end of a killed call', () => child.signalCode !== null);
+const ok = (result) => assert.equal(result.code, 0, result.stderr || result.signal) ?? result;
+
+test('the command runs where it is called, without a shell, as its caller, and all its words are its own', async (t) => {
+  const made = machine(t);
+  const show = 'pwd -P; echo "$MINE"; cat; shift; printf "<%s>" "$@"; echo wrong >&2';
+  const words = ['--help', 'a  b', '$HOME', ''];
+  // The file itself, as a link to it does: it is executable.
+  const env = { JORCH_STATE_DIR: made.state, MINE: 'kept' };
+  const running = killAtEnd(t, run(HEAVY, ['sh', '-c', show, 'sh', '-x', ...words], { cwd: made.root, env, input: 'typed' }));
+  const { code, stdout, stderr } = await running;
+  assert.deepEqual([code, stdout, stderr], [0, `${made.root}\nkept\n<--help><a  b><$HOME><>`, 'wrong\n']);
+});
+
+test('what the command writes comes as it comes, on the two streams', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const [, , script, ...words] = made.work('a');
+  const running = made.heavy('sh', '-c', `echo out; echo err >&2; ${script}`, ...words);
+  let out = '';
+  running.child.stdout.on('data', (text) => (out += text));
+  await until('both lines before its end', () => out === 'out\n' && running.said === 'err\n');
+  assert.deepEqual(made.names(), ['begin a']);
+  made.free('a');
+  assert.deepEqual([(await running).code, (await running).stdout], [0, 'out\n']);
+});
+
+test('whoever read what jorch-heavy says is gone: the command runs all the same', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  const b = made.heavy(...made.work('b'));
+  b.child.stderr.destroy();
+  await made.waiting(1);
+  await looksAgain(made, b); // it has said that it waits
+  made.free('a');
+  ok(await a);
+  ok(await b);
+  assert.deepEqual(made.names(), ['begin a', 'end a', 'begin b', 'end b']);
+});
+
+test('it ends as the command does: its code, 128 and the signal, 127 without a start', async (t) => {
+  const made = machine(t);
+  const code = async (...words) => (await made.heavy(...words)).code;
+  assert.equal(await code('sh', '-c', 'exit 7'), 7);
+  assert.equal(await code('sh', '-c', 'kill -TERM $$'), 143);
+  assert.equal(await code('sh', '-c', 'kill -KILL $$'), 137);
+  const missing = await made.heavy('no-such-command', 'x');
+  assert.deepEqual([missing.code, missing.stdout, missing.stderr], [127, '', 'jorch-heavy: cannot start: spawn no-such-command ENOENT\n']);
+  assert.equal(await code(''), 127);
+  assert.deepEqual(made.rows(), []);
+});
+
+test('no command, or words that look like a secret: nothing runs, waits nor is recorded', async (t) => {
+  const made = machine(t);
+  const none = await made.heavy();
+  assert.deepEqual([none.code, none.stdout, none.stderr], [2, '', 'usage: jorch-heavy <command> [arguments]\n']);
+  const secret = await made.heavy('touch', made.at('ran'), `glpat-${'a'.repeat(20)}`);
+  assert.equal(secret.code, 3);
+  assert.match(secret.stderr, /^refused: secret: [^\n]*a GitLab token[^\n]*\n$/);
+  assert.deepEqual([existsSync(made.at('ran')), existsSync(join(made.state, 'heavy.db'))], [false, false]);
+});
+
+test('one at a time, in the order in which they began to wait, each told once what it waits for', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const all = [made.heavy(...made.work('a'), { JORCH_SESSION: 'S4' })];
+  await made.began('a');
+  for (const [index, name] of ['b', 'c', 'd'].entries()) {
+    all.push(made.heavy(...made.work(name)));
+    await made.waiting(index + 1);
+  }
+  await Promise.all(all.slice(1).map((one) => made.says(one, 'waiting')));
+  made.hold('c');
+  made.free('a');
+  await made.says(all[3], HUMAN);
+  made.free('c');
+  const [, b, , d] = await Promise.all(all);
+  assert.deepEqual(made.names(), ['a', 'b', 'c', 'd'].flatMap((name) => [`begin ${name}`, `end ${name}`]));
+  assert.equal(b.stderr, 'waiting for the command of S4\n');
+  assert.equal(d.stderr, `waiting for the command of S4\n${HUMAN}`, 'again only when it changes');
+  assert.deepEqual(made.rows(), []);
+});
+
+// Each row: whether it works, its kind, its session; then whether it is a merge inside a heavy command, or gives no sign of life.
+const [AT_WORK, WAITS] = [true, false];
+// The place of a work of S9, taken by a process of its own and given back at once.
+const TAKES = `const { takePlace } = await import(${JSON.stringify(new URL('../src/heavy.mjs', import.meta.url).href)});
+  const place = await takePlace(process.env.JORCH_STATE_DIR, { kind: process.argv[1], session: 'S9' });
+  await place.leave();`;
+const takes = (t, made, kind, env) => {
+  const running = run(process.execPath, ['--input-type=module', '-e', TAKES, kind], { env: { JORCH_STATE_DIR: made.state, ...env } });
+  stopAtEnd(t, () => (running.child.kill('SIGKILL'), running));
+  running.said = '';
+  running.child.stderr.on('data', (text) => (running.said += text));
+  return running;
+};
+test('who goes before whom, with each stock: a merge first, then by rank; what cannot go yet, or is silent, holds nobody back', async (t) => {
+  const cases = [
+    [1, [[AT_WORK, 'command', 'S1']], 'command', 'the command of S1'],
+    [2, [[AT_WORK, 'command', 'S1']], 'command', null],
+    [1, [[AT_WORK, 'check', 'S9']], 'check', 'the check of S9'], // its own, for more than a minute already
+    [1, [[WAITS, 'check', 'S1']], 'check', 'the check of S1'],
+    [1, [[WAITS, 'check', 'S1'], [WAITS, 'command', 'S2']], 'merge', null],
+    [1, [[WAITS, 'check', 'S1'], [WAITS, 'merge', 'S2']], 'command', 'the merge of S2'],
+    [3, [[AT_WORK, 'command', 'S1'], [WAITS, 'check', 'S2'], [WAITS, 'merge', 'S3']], 'command', 'the command of S1'],
+    [4, [[AT_WORK, 'command', 'S1'], [WAITS, 'check', 'S2'], [WAITS, 'merge', 'S3']], 'command', null],
+    [4, [[AT_WORK, 'merge', 'S1']], 'merge', 'the merge of S1'],
+    [4, [[WAITS, 'merge', 'S1']], 'merge', 'the merge of S1'],
+    [2, [[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S2']], 'merge', 'the command of S1'],
+    [2, [[AT_WORK, 'merge', 'S1'], [WAITS, 'merge', 'S2']], 'command', null],
+    [2, [[WAITS, 'merge', 'S1'], [WAITS, 'merge', 'S2']], 'command', null],
+    [2, [[AT_WORK, 'command', 'S1'], [AT_WORK, 'merge', 'S1', 'inside']], 'command', null],
+    [2, [[AT_WORK, 'command', 'S1'], [AT_WORK, 'merge', 'S1', 'inside']], 'merge', 'the merge of S1'],
+    [2, [[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S1', 'inside']], 'command', null],
+    [2, [[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S1', 'inside']], 'merge', 'the command of S1'], // two merges keep their order
+    [2, [[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S1', 'inside'], [WAITS, 'merge', 'S2']], 'command', null],
+    [1, [[WAITS, 'command', 'S1', 'silent']], 'command', null],
+  ];
+  await Promise.all(cases.map(async ([places, others, kind, behind], index) => {
+    const made = machine(t, { heavy: { places } });
+    ok(await made.heavy('true')); // makes the file
+    const now = Date.now();
+    for (const [rank, [works, other, session, more]] of others.entries()) {
+      made.change(`INSERT INTO work (place, process, session, kind, inside, since, seen, at, deadline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `${rank}`, identity(), session, other, Number(more === 'inside'), now, more === 'silent' ? now - 31_000 : now + 3_600_000,
+        works ? now - 61_000 : null, works ? now + 3_600_000 : null);
+    }
+    const running = takes(t, made, kind);
+    if (behind) {
+      await until(`case ${index} waits`, () => running.said !== '');
+      made.change('DELETE FROM work WHERE process = ?', identity());
+    }
+    assert.equal(ok(await ends(running, `the end of case ${index}`)).stderr, behind ? `waiting for ${behind}\n` : '', `case ${index}`);
+  }));
+});
+
+test('what a killed command has left is stopped by the first of the line, not by those behind', async (t) => {
+  const made = machine(t);
+  ok(await made.heavy('true')); // makes the file
+  const add = (place, process, at) => made.change(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline)
+    VALUES (?1, ?2, 'command', 0, ?3, ?3, ?4, ?4)`, place, process, Date.now() + 60 * MINUTE, at);
+  add('killed', JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' }), Date.now() + 60 * MINUTE);
+  add('first', identity(), null);
+  const running = made.heavy('true');
+  await made.says(running, HUMAN);
+  await looksAgain(made, running);
+  assert.deepEqual(made.rows().slice(0, 2).map(({ place }) => place), ['killed', 'first']);
+  made.change("DELETE FROM work WHERE place = 'first'");
+  ok(await running);
+  assert.deepEqual(made.rows(), []);
+});
+
+test('a merge inside a heavy command leaves what killed commands have left, its own one perhaps, to those outside', async (t) => {
+  const made = machine(t, { heavy: { places: 2 } });
+  ok(await made.heavy('true')); // makes the file
+  const add = (place, process) => made.change(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline)
+    VALUES (?1, ?2, 'command', 0, ?3, ?3, ?3, ?3 + 3600000)`, place, process, Date.now());
+  add('outer', identity());
+  add('killed', JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' }));
+  ok(await takes(t, made, 'merge', { JORCH_HEAVY: 'outer' }));
+  assert.deepEqual(made.rows().map(({ place }) => place), ['outer', 'killed']);
+  ok(await takes(t, made, 'merge'));
+  assert.deepEqual(made.rows().map(({ place }) => place), ['outer']);
+});
+
+test('a merge that waits inside a heavy command keeps nobody behind it from stopping what a killed command has left', async (t) => {
+  for (const kind of ['command', 'merge']) {
+    await t.test(kind, async (t) => {
+      const made = machine(t, { heavy: { places: 2 } });
+      ok(await made.heavy('true')); // makes the file
+      const add = (place, process, kind, inside, at) => made.change(`INSERT INTO work
+        (place, process, session, kind, inside, since, seen, at, deadline) VALUES (?1, ?2, 'S1', ?3, ?4, ?5, ?5, ?6, ?5)`,
+      place, process, kind, inside, Date.now() + 60 * MINUTE, at);
+      add('merge', identity(), 'merge', 0, Date.now());
+      add('killed', JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' }), 'command', 0, Date.now());
+      add('inner', identity(), 'merge', 1, null);
+      const running = takes(t, made, kind);
+      await until('the end of the killed one', () => !made.rows().some(({ place }) => place === 'killed'));
+      if (kind === 'merge') {
+        await made.says(running, 'waiting for the merge of S1\n');
+        assert.deepEqual(made.rows().slice(0, 2).map(({ place }) => place), ['merge', 'inner']);
+        made.change("DELETE FROM work WHERE place IN ('merge', 'inner')");
+      }
+      ok(await ends(running));
+      assert.deepEqual(made.rows().map(({ place }) => place), kind === 'merge' ? [] : ['merge', 'inner']);
+    });
+  }
+});
+
+test('the first of the line killed, or stopped by Ctrl-Z, holds nobody back; the stopped one goes in its turn once it moves', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  const start = async (name, count) => {
+    const running = made.heavy(...made.work(name));
+    await made.waiting(count);
+    return [running]; // alone, it would be waited for
+  };
+  const [[killed], [stopped], [next]] = [await start('b', 1), await start('c', 2), await start('d', 3)];
+  killed.child.kill('SIGKILL');
+  await killed;
+  await freeze(stopped.child, made.state);
+  const { id } = made.rows().find(({ process }) => JSON.parse(process).pid === stopped.child.pid);
+  const silent = (seconds) => made.change('UPDATE work SET seen = ? WHERE id = ?', Date.now() - seconds * 1000, id);
+  // 20 seconds without a sign: it keeps its rank, and the one behind it waits.
+  silent(20);
+  made.free('a');
+  ok(await a);
+  await looksAgain(made, next);
+  assert.deepEqual(made.names(), ['begin a', 'end a']);
+  made.hold('d');
+  silent(31);
+  await made.began('d');
+  const [last] = await start('e', 2);
+  stopped.child.kill('SIGCONT');
+  await until('its sign of life', () => made.rows().find((row) => row.id === id).seen > Date.now() - 20_000);
+  made.free('d');
+  for (const one of [next, stopped, last]) ok(await one);
+  assert.deepEqual(made.names().slice(2), ['begin d', 'end d', 'begin c', 'end c', 'begin e', 'end e'], 'its rank was kept');
+});
+
+test('a call inside a heavy command goes at once and gives nothing back before that one ends', async (t) => {
+  const made = machine(t);
+  ok(await ends(made.heavy(process.execPath, HEAVY, process.execPath, HEAVY, 'true'), 'three in one'));
+  // The first one ends only its own command: what comes after it still runs, and holds the place.
+  made.hold('b');
+  const script = `"$0" "$1" sh -c 'echo $JORCH_HEAVY'; shift; echo $JORCH_HEAVY; exec "$@"`;
+  const outer = made.heavy('sh', '-c', script, process.execPath, HEAVY, ...made.work('b'));
+  await made.began('b');
+  const other = made.heavy(...made.work('c'));
+  await made.says(other, HUMAN);
+  assert.equal(made.rows().filter((row) => row.at !== null).length, 1);
+  made.free('b');
+  const [inner, own] = ok(await outer).stdout.split('\n');
+  assert.match(own, /^[0-9a-f]{32}$/);
+  assert.equal(inner, own, 'the mark is kept as it is');
+  ok(await other);
+  assert.deepEqual(made.names(), ['begin b', 'end b', 'begin c', 'end c']);
+});
+
+test('the mark of a place that is over, or of another state folder, gives nothing', async (t) => {
+  const [made, elsewhere] = [machine(t), machine(t)];
+  const old = ok(await made.heavy('sh', '-c', 'echo $JORCH_HEAVY')).stdout.trim();
+  elsewhere.hold('e');
+  const there = elsewhere.heavy(...elsewhere.work('e'));
+  await elsewhere.began('e');
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  for (const [index, mark] of [old, elsewhere.rows()[0].place].entries()) {
+    const running = made.heavy('true', { JORCH_HEAVY: mark });
+    await made.waiting(index + 1);
+    await made.says(running, HUMAN);
+  }
+  // The one of the work that runs now lets it go at once.
+  ok(await made.heavy('true', { JORCH_HEAVY: made.rows().find((row) => row.at !== null).place }));
+  made.free('a');
+  elsewhere.free('e');
+  ok(await a);
+  ok(await there);
+  // It is kept beside the new one: the work that it names, elsewhere, still ends all that it has started.
+  assert.match(ok(await made.heavy('sh', '-c', 'echo $JORCH_HEAVY', { JORCH_HEAVY: old })).stdout, new RegExp(`^${old} [0-9a-f]{32}\n$`));
+  // Nor does the one of a work that was killed, for what it has left: that is stopped first.
+  made.hold('k');
+  const killed = made.heavy(...made.work('k'));
+  const left = await made.began('k');
+  const [{ place }] = made.rows();
+  killed.child.kill('SIGKILL');
+  await exited(killed);
+  ok(await made.heavy('true', { JORCH_HEAVY: place }));
+  assert.ok(!isLiving(left));
+});
+
+// What is killed, its command and all that this one has started: a child in its group, one that has left the group, `env -i` that has
+// dropped the mark, and the same by a second `jorch-heavy`.
+const CHILD = 'echo "begin child $$" >> "$1/log"; exec sleep 60';
+const FORMS = {
+  'its command': (root) => ['sh', '-c', `sh -c '${CHILD}' sh "$1" & wait`, 'sh', root],
+  'a child that has left the group': (root) => ['sh', '-c', `setsid sh -c '${CHILD}' sh "$1" & sleep 60`, 'sh', root],
+  'env -i': (root) => ['env', '-i', 'PATH=/usr/bin:/bin', 'sh', '-c', `sh -c '${CHILD}' sh "$1" & wait`, 'sh', root],
+};
+for (const [what, form] of Object.entries(FORMS)) {
+  for (const inside of [false, true]) {
+    const words = (root) => [...(inside ? ['env', '-u', 'NODE_OPTIONS', process.execPath, HEAVY] : []), ...form(root)];
+    const name = `${what}${inside ? ', in a second jorch-heavy' : ''}`;
+
+    test(`killed by SIGKILL: ${name} is gone before the next one begins`, async (t) => {
+      const made = machine(t);
+      const running = made.heavy(...words(made.root));
+      const child = await made.began('child');
+      running.child.kill('SIGKILL');
+      await exited(running); // its outputs stay open as long as the child lives
+      assert.ok(isLiving(child), 'it outlives the call');
+      // Seen from inside the next command: nothing is left when it begins.
+      const seen = 'if grep -qs "^State:[[:space:]]*[^ZX]" "/proc/$1/status"; then echo alive; else echo gone; fi';
+      assert.equal(ok(await made.heavy('sh', '-c', seen, 'sh', String(child))).stdout, 'gone\n');
+      assert.ok(!isLiving(child));
+      assert.deepEqual(made.rows(), []);
+    });
+
+    test(`ended by a signal: ${name} is gone at its end`, async (t) => {
+      for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) {
+        const made = machine(t);
+        const running = made.heavy(...words(made.root));
+        const child = await made.began('child');
+        running.child.kill(signal);
+        assert.equal((await running).code, code);
+        assert.ok(!isLiving(child), signal);
+        assert.deepEqual(made.rows(), []);
+        assert.equal(events(made).at(-1).code, code);
+      }
+    });
+
+    test(`after 60 minutes: ${name} is gone, and it says so`, async (t) => {
+      const made = machine(t);
+      const late = delays(made.root);
+      const running = made.heavy(...words(made.root), { ...late.env, JORCH_SESSION: 'S4' });
+      const child = await made.began('child');
+      assert.deepEqual(late.asked().filter((delay) => delay > 30_000), [60 * MINUTE]);
+      late.pass(60 * MINUTE);
+      const { code, stderr } = await running;
+      assert.equal(code, 124);
+      assert.match(stderr, /^jorch-heavy: killed after 60 minutes, with all that it had started: [^\n]+\n$/);
+      assert.ok(!isLiving(child));
+      const last = events(made).at(-1);
+      assert.deepEqual([last.act, last.session, last.code], ['heavy-ended', 'S4', 124]);
+    });
+  }
+}
+
+test('what a command leaves in the background is gone at its end, and its code is the one of the command', async (t) => {
+  const made = machine(t);
+  for (const start of ['', 'setsid ']) {
+    rmSync(made.at('log'), { force: true });
+    const script = `${start}sh -c '${CHILD}' sh "$1" & while [ ! -e "$1/log" ]; do sleep 0.02; done; exit 5`;
+    assert.equal((await made.heavy('sh', '-c', script, 'sh', made.root)).code, 5);
+    assert.ok(!isLiving(await made.began('child')), start);
+  }
+});
+
+test('a signal while it waits: it goes, with nothing run nor left', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  const waiting = made.heavy(...made.work('b'));
+  await made.says(waiting, HUMAN);
+  waiting.child.kill('SIGTERM');
+  assert.equal((await waiting).code, 143);
+  assert.equal(made.rows().length, 1);
+  made.free('a');
+  ok(await a);
+  assert.deepEqual(made.names(), ['begin a', 'end a']);
+});
+
+test('the limit of each kind counts from the moment it has its place: 55 minutes for a check, 60 for a merge and a command', async (t) => {
+  for (const [kind, minutes] of [['check', 55], ['merge', 60], ['command', 60]]) {
+    const made = machine(t);
+    const place = await takePlace(made.state, { kind });
+    const [{ at, deadline }] = made.rows();
+    await place.leave();
+    assert.equal(deadline - at, minutes * MINUTE, kind);
+    assert.deepEqual(made.rows(), []);
+  }
+});
+
+test('a second check of the same session says nothing while the first one begins, or is about to, and speaks after a minute', async (t) => {
+  const made = machine(t);
+  const later = Date.now() + 60 * MINUTE; // that minute has not passed, however slow the machine is
+  // The first one, whose process is the one of this test: at work, after a first yes.
+  await (await takePlace(made.state, { kind: 'check' })).leave(); // makes the file
+  made.change(`INSERT INTO work (place, process, session, kind, inside, since, seen, at, deadline, yes)
+    VALUES ('first', ?1, 'S9', 'check', 0, ?2, ?2, ?2, ?2, 1)`, identity(), later);
+  const second = takes(t, made, 'check');
+  await until('its row', () => made.rows().length === 2);
+  await looksAgain(made, second);
+  assert.equal(second.said, '');
+  made.change("UPDATE work SET at = NULL, yes = NULL WHERE place = 'first'");
+  await looksAgain(made, second);
+  assert.equal(second.said, '');
+  made.change("UPDATE work SET since = ? WHERE place = 'first'", Date.now() - MINUTE);
+  await made.says(second, 'waiting for the check of S9\n');
+});
+
+test('a check that needed no turn, and needs one once it reads again to take its reservation: it waits for its turn', async (t) => {
+  const made = machine(t);
+  const registry = { dir: made.state, all: () => [] }; // no check is under way
+  let read = 0;
+  const act = (turn) => (read++, turn(registry), 'taken');
+  const work = async (found, place) => [found, place !== null, made.rows().length];
+  assert.deepEqual(await inTurn(registry, 'task', 'S2', () => true, act, work), ['taken', true, 1]);
+  assert.deepEqual([read, made.rows()], [2, []]);
+});
+
+test('a signal while heavy.busy is asked: the command does not start', async (t) => {
+  const made = programs(t, 1, 'while [ -e "$1/hold-busy" ]; do sleep 0.02; done');
+  made.hold('busy');
+  const running = made.heavy(...made.work('a'));
+  await until('the question', () => made.asks() === 1);
+  running.child.kill('SIGTERM');
+  await pause(300); // the signal comes first, unless the machine is slow
+  made.free('busy');
+  assert.equal((await running).code, 143);
+  assert.deepEqual([made.names(), made.rows(), events(made)], [[], [], []]);
+});
+
+test('one stopped by Ctrl-Z is left alone until 2 minutes past its limit, then it is killed with its command, and the next one goes', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const stopped = made.heavy(...made.work('a'));
+  const group = await made.began('a');
+  await freeze(stopped.child, made.state);
+  const past = (ms) => made.change('UPDATE work SET deadline = ? WHERE at IS NOT NULL', Date.now() - ms);
+  past(MINUTE);
+  const next = made.heavy(...made.work('b'));
+  await made.says(next, HUMAN);
+  await looksAgain(made, next);
+  assert.deepEqual([isLiving(stopped.child.pid), groupLives(group)], [true, true]);
+  // Marked before it is stopped: one that wakes up meanwhile knows that it has lost its place.
+  made.change('CREATE TABLE told (place TEXT, lost INTEGER)');
+  made.change('CREATE TRIGGER telling AFTER DELETE ON work BEGIN INSERT INTO told VALUES (OLD.place, OLD.lost); END');
+  const [{ place }] = made.rows();
+  past(2 * MINUTE + 1);
+  ok(await next);
+  assert.equal(made.change('SELECT lost FROM told WHERE place = ?', place)[0].lost, 1);
+  assert.equal((await stopped).signal, 'SIGKILL');
+  assert.ok(!groupLives(group));
+  assert.deepEqual(made.names(), ['begin a', 'begin b', 'end b']);
+});
+
+test('a command that begins just as its work loses its place is stopped by that work: the other one has not seen it', async (t) => {
+  const made = machine(t);
+  const place = await takePlace(made.state, { kind: 'check', session: 'S2' });
+  t.after(() => place.leave());
+  const begins = () => {
+    const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    stopAtEnd(t, () => child.kill('SIGKILL'));
+    place.started(identity(child.pid));
+    return child;
+  };
+  const first = begins();
+  made.change('UPDATE work SET lost = 1');
+  const second = begins();
+  await until('the end of the second one', () => second.signalCode === 'SIGKILL');
+  assert.ok(isLiving(first.pid));
+  assert.throws(() => place.check(), { code: 'reservation-lost' });
+  // Nor does it start another one.
+  let starts = 0;
+  await assert.rejects(execute(['true'], made.root, process.env, MINUTE, () => starts++), { code: 'reservation-lost' });
+  assert.equal(starts, 0);
+});
+
+test('a merge killed while it runs a command out of any checkout, as the scanner: that command is in its row, and is stopped', async (t) => {
+  const made = machine(t);
+  const at = (path) => JSON.stringify(new URL(path, import.meta.url).href);
+  const script = `const [{ takePlace }, { execute }] = await Promise.all([import(${at('../src/heavy.mjs')}), import(${at('../src/git.mjs')})]);
+    await takePlace(process.env.JORCH_STATE_DIR, { kind: 'merge', session: 'S9' });
+    const play = (...command) => execute(command, '.', { PATH: process.env.PATH }, 60_000, () => {});
+    await play('true');
+    await play('sh', '-c', 'echo "begin scan $$" >> "$0"; exec sleep 60', process.argv[1]);`;
+  const killed = run(process.execPath, ['--input-type=module', '-e', script, made.at('log')], { env: { JORCH_STATE_DIR: made.state } });
+  const scan = await made.began('scan');
+  stopAtEnd(t, () => isLiving(scan) && process.kill(scan, 'SIGKILL'));
+  assert.deepEqual(JSON.parse(made.rows()[0].groups).map((group) => JSON.parse(group).pid), [scan], 'the one that has ended is out of it');
+  killed.child.kill('SIGKILL');
+  await exited(killed);
+  ok(await made.heavy('true'));
+  assert.ok(!isLiving(scan));
+});
+
+test('a check whose command leaves what does not end has its result, and does not give its place back', async (t) => {
+  const made = machine(t);
+  const place = await takePlace(made.state, { kind: 'check', session: 'S2' });
+  const { end } = slowToDie(t, Infinity);
+  stopAtEnd(t, end);
+  let now = 0;
+  t.mock.method(performance, 'now', () => (now += 1000)); // its 10 seconds pass at once
+  const told = t.mock.method(process.stderr, 'write', () => true);
+  const { code, stdout } = await execute(['sh', '-c', 'sleep 60 > /dev/null 2>&1 & echo $!; exit 3'], '.', process.env, MINUTE, () => {});
+  await place.leave();
+  told.mock.restore();
+  const left = Number(stdout);
+  assert.deepEqual([code, isLiving(left)], [3, true]);
+  const [{ groups }, ...more] = made.rows();
+  assert.deepEqual([JSON.parse(groups).length, more], [1, []]);
+  assert.match(told.mock.calls[0].arguments[0], /^warning: the place of this work is not given back: the process group \d+ does not end, /);
+  end();
+  process.kill(left, 'SIGKILL');
+});
+
+test('a call inside a work that goes on starting commands while that work is stopped: each one that it has recorded is gone', async (t) => {
+  const made = machine(t);
+  const place = await takePlace(made.state, { kind: 'command' });
+  // As a jorch-heavy inside does it. Each command drops the mark: only its group, in the row, tells of it.
+  const script = `import { spawn } from 'node:child_process';
+    import { appendFileSync } from 'node:fs';
+    const { heavy } = await import(${JSON.stringify(new URL('./helpers/heavy.mjs', import.meta.url).href)});
+    const { identity } = await import(${JSON.stringify(new URL('../src/hold.mjs', import.meta.url).href)});
+    for (;;) {
+      const { pid } = spawn('sleep', ['60'], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH } });
+      appendFileSync(process.argv[1], pid + '\\n');
+      heavy(process.argv[2], "UPDATE work SET groups = json_insert(groups, '$[#]', ?)", identity(pid));
+      appendFileSync(process.argv[3], pid + '\\n');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }`;
+  const read = (name) => (existsSync(made.at(name)) ? readFileSync(made.at(name), 'utf8').trim().split('\n').map(Number) : []);
+  const inner = spawn(process.execPath, ['--input-type=module', '-e', script, made.at('begun'), made.state, made.at('recorded')],
+    { stdio: 'ignore', env: { ...process.env, ...place.mark } });
+  stopAtEnd(t, () => {
+    inner.kill('SIGKILL');
+    for (const pid of read('begun').filter(isLiving)) process.kill(pid, 'SIGKILL');
+  });
+  await until('some commands', () => read('recorded').length > 5);
+  await place.leave();
+  assert.deepEqual(read('recorded').filter(isLiving), []);
+  assert.ok(!isLiving(inner.pid));
+});
+
+test('what a killed check has left without a place, as when heavy.db was locked, is stopped before anything begins', async (t) => {
+  const made = machine(t);
+  const left = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+  stopAtEnd(t, () => left.kill('SIGKILL'));
+  const folder = join(made.state, 'checkouts/0123456789ab');
+  mkdirSync(folder, { recursive: true });
+  const process = JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' });
+  writeFileSync(join(folder, 'owner.json'), JSON.stringify({ process, repo: made.root, group: identity(left.pid) }));
+  const look = 'case "$(cat "/proc/$0/stat" 2>/dev/null)" in ""|*") Z "*) echo gone;; esac';
+  assert.equal(ok(await made.heavy('sh', '-c', look, `${left.pid}`)).stdout, 'gone\n');
+  assert.ok(!existsSync(folder));
+});
+
+test('a dead one whose parent has not read its end counts as gone', async (t) => {
+  // The parent never waits for its child, which stays a zombie in the group.
+  const made = machine(t);
+  const parent = killAtEnd(t, run('python3', ['-c', `import os, time
+pid = os.fork()
+if pid == 0:
+  os.setsid()
+  open(${JSON.stringify(made.at('log'))}, 'w').write('begin child %d\\n' % os.getpid())
+  time.sleep(60)
+time.sleep(60)`]));
+  const child = await made.began('child');
+  const start = performance.now();
+  await ends(stopGroup(identity(child)), 'the end of the group');
+  assert.ok(performance.now() - start < 8000, 'not after its limit of 10 seconds');
+  assert.match(readFileSync(`/proc/${child}/stat`, 'utf8'), /\) Z /);
+  parent.child.kill('SIGKILL');
+});
+
+// `heavy.busy` says what the file `busy` holds, and writes each time that it is asked.
+function programs(t, places = 1, busy = 'cat "$1/busy"') {
+  const made = machine(t);
+  writeFileSync(join(made.state, 'config.json'), JSON.stringify({ heavy: { places, busy: ['sh', '-c', `echo asked >> "$1/asks"; ${busy}`, 'sh', made.root] } }));
+  writeFileSync(made.at('busy'), 'a job\n');
+  const late = delays(made.root);
+  return Object.assign(made, {
+    late,
+    asks: () => (existsSync(made.at('asks')) ? readFileSync(made.at('asks'), 'utf8').split('\n').length - 1 : 0),
+    yes: () => made.rows().map((row) => row.yes),
+    ago: (minutes) => made.change('UPDATE work SET yes = ? WHERE yes IS NOT NULL', Date.now() - minutes * MINUTE),
+  });
+}
+
+test('another program at work: it waits and says so, asks again after 10 seconds, and goes once that one has ended', async (t) => {
+  const made = programs(t);
+  const running = made.heavy(...made.work('a'), made.late.env);
+  await made.says(running, PROGRAM);
+  writeFileSync(made.at('busy'), '');
+  await until('its next look', () => made.late.asked().includes(10_000));
+  assert.deepEqual([made.asks(), made.names()], [1, []]);
+  made.late.pass(10_000);
+  assert.equal(ok(await running).stderr, PROGRAM);
+  assert.equal(made.asks(), 2);
+  assert.deepEqual(made.names(), ['begin a', 'end a']);
+});
+
+test('a program that never ends holds a work back for 30 minutes from its first yes, not one less', async (t) => {
+  const made = programs(t);
+  const running = made.heavy(...made.work('a'), made.late.env);
+  await made.says(running, PROGRAM);
+  made.ago(29);
+  made.late.pass(10_000);
+  const [first] = made.yes();
+  await until('the next answers', () => made.asks() > 2);
+  assert.deepEqual([made.names(), made.yes()], [[], [first]], 'the first yes stays');
+  made.ago(30);
+  const { stderr } = ok(await running);
+  assert.equal(stderr, `${PROGRAM}30 minutes have passed since the first yes of heavy.busy: going beside the other program, if it still works\n`);
+});
+
+test('two that wait for a program that never ends: only the first one asks, and the second has its own 30 minutes', async (t) => {
+  const made = programs(t);
+  const first = made.heavy(...made.work('a'), made.late.env); // it does not ask again, however slow the machine is
+  await made.says(first, PROGRAM);
+  const second = made.heavy(...made.work('b'));
+  await made.says(second, HUMAN);
+  assert.equal(made.asks(), 1);
+  assert.equal(made.yes()[1], null);
+  made.hold('a');
+  made.ago(30);
+  await made.began('a');
+  assert.deepEqual([made.asks(), made.yes()[1]], [1, null]);
+  made.free('a');
+  ok(await first);
+  await made.says(second, PROGRAM);
+  assert.ok(made.yes()[0] > Date.now() - 10 * MINUTE);
+  assert.deepEqual(made.names(), ['begin a', 'end a']);
+  made.ago(30);
+  ok(await second);
+});
+
+test('with a stock of 2, the other program takes one place: one work goes beside it, a second one waits', async (t) => {
+  const made = programs(t, 2);
+  made.hold('a');
+  const first = made.heavy(...made.work('a'));
+  await made.began('a');
+  assert.equal(made.asks(), 0, 'whatever the answer, there is a place');
+  const second = made.heavy(...made.work('b'));
+  await made.says(second, PROGRAM);
+  assert.deepEqual(made.names(), ['begin a']);
+  made.free('a');
+  ok(await first);
+  ok(await second);
+  assert.equal(second.said, PROGRAM);
+});
+
+test('a place taken by another work, just as one was about to take it: what is then the last place is asked for', async (t) => {
+  const made = programs(t, 2);
+  ok(await made.heavy('true')); // makes the file
+  const db = new DatabaseSync(join(made.state, 'heavy.db'), { timeout: 5000 });
+  t.after(() => db.close());
+  const works = (name) => db.prepare(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline)
+    VALUES (?1, ?2, 'command', 0, ?3, ?3, ?3, ?3 + 3600000)`).run(name, identity(), Date.now());
+  for (const name of ['one', 'two']) works(name);
+  const running = made.heavy(...made.work('a'));
+  await made.says(running, HUMAN);
+  db.exec("DELETE FROM work WHERE place IN ('one', 'two'); BEGIN IMMEDIATE");
+  await pause(1000); // it sees two places and waits for the lock, unless the machine is slow: the end is the same
+  works('three');
+  db.exec('COMMIT');
+  await made.says(running, PROGRAM);
+  assert.deepEqual(made.names(), []);
+  writeFileSync(made.at('busy'), '');
+  made.change("DELETE FROM work WHERE place = 'three'");
+  ok(await running);
+});
+
+test('past the 30 minutes, a work that has a place left beside the other program has nothing to say of it', async (t) => {
+  const made = programs(t, 2);
+  made.hold('a');
+  const first = made.heavy(...made.work('a'));
+  const held = await made.began('a').then(() => made.rows()[0].id);
+  const second = made.heavy(...made.work('b'));
+  await made.says(second, PROGRAM);
+  // At once: the first one takes no place any more, and the yes is old.
+  made.change('UPDATE work SET inside = (id = ?), yes = CASE id WHEN ? THEN NULL ELSE ? END', held, held, Date.now() - 31 * MINUTE);
+  assert.equal(ok(await second).stderr, PROGRAM);
+  made.free('a');
+  ok(await first);
+});
+
+test('a command that cannot tell, too slow, failed or missing, holds nothing back and is named; the error stream is no yes', async (t) => {
+  const cases = {
+    failed: [['sh', '-c', 'echo yes; echo broken >&2; exit 3'], 'exit code 3 broken'],
+    missing: [['no-such-command'], 'cannot start spawn no-such-command ENOENT'],
+    killed: [['sh', '-c', 'echo yes; kill -9 $$'], 'ended by SIGKILL'],
+  };
+  for (const [name, [busy, why]] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const made = machine(t, { heavy: { busy } });
+      assert.equal(ok(await made.heavy('true')).stderr, `warning: heavy.busy says nothing, and counts as a no: ${why}\n`);
+    });
+  }
+  await t.test('hung', async (t) => {
+    const made = programs(t, 1, 'echo "begin busy $$" >> "$1/log"; echo yes; exec sleep 60');
+    const running = made.heavy('true', { ...made.late.env, OVER: '4000' });
+    const hung = await made.began('busy');
+    made.late.pass(5000);
+    assert.equal(ok(await running).stderr, 'warning: heavy.busy says nothing, and counts as a no: ended by SIGKILL, out of time\n');
+    assert.ok(!isLiving(hung));
+  });
+  await t.test('error stream only', async (t) => {
+    const made = machine(t, { heavy: { busy: ['sh', '-c', 'echo yes >&2'] } });
+    assert.equal(ok(await made.heavy('true')).stderr, '');
+  });
+});
+
+test('a wrong setting holds nothing back: one line names it, and what is right beside it counts', async (t) => {
+  const made = machine(t, { heavy: { places: 2, busy: 'docker ps' } });
+  const file = join(made.state, 'config.json');
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  ok(await made.heavy(...made.work('b')));
+  made.free('a');
+  assert.equal(ok(await a).stderr, `warning: ${file}: heavy.busy must be a command, a list of words, not "docker ps": left out\n`);
+  writeFileSync(file, '{ "heavy": ');
+  const { stderr } = ok(await made.heavy('true'));
+  assert.match(stderr, /^warning: heavy is left out: [^\n]*config\.json cannot be read: [^\n]+\n$/);
+});
+
+test('the start and the end of a command are two events, whoever calls', async (t) => {
+  const made = machine(t);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  const b = made.heavy('sh', '-c', 'exit 4', { JORCH_SESSION: 'S7', JORCH_ATTEMPT: '3' });
+  await made.waiting(1);
+  made.change('UPDATE work SET since = since');
+  made.free('a');
+  ok(await a);
+  assert.equal((await b).code, 4);
+  const [start, end] = events(made).filter(({ session }) => session === 'S7');
+  const { waited, lasted } = end;
+  assert.deepEqual([start, end], [
+    { actor: 'T', act: 'heavy', session: 'S7', command: "sh -c 'exit 4'", waited },
+    { actor: 'T', act: 'heavy-ended', session: 'S7', command: "sh -c 'exit 4'", waited, lasted, code: 4 },
+  ]);
+  assert.ok(waited > 0 && Number.isInteger(lasted));
+  assert.deepEqual(events(made).filter(({ session }) => session === null).map(({ act, code }) => [act, code]), [['heavy', undefined], ['heavy-ended', 0]]);
+  ok(await made.heavy('true', { JORCH_SESSION: 'of something else' }));
+  assert.equal(events(made).at(-1).session, null);
+});
+
+test('a registry that cannot be written changes neither the turn nor the code, and one line says so', async (t) => {
+  const made = machine(t);
+  writeFileSync(join(made.state, 'registry.db'), 'not a database, and long enough to be read as the header of one'.repeat(20));
+  made.hold('a');
+  const a = made.heavy(...made.work('a'));
+  await made.began('a');
+  const b = made.heavy('sh', '-c', 'exit 4');
+  await made.says(b, HUMAN);
+  made.free('a');
+  ok(await a);
+  const { code, stderr } = await b;
+  assert.equal(code, 4);
+  assert.equal(stderr, `${HUMAN}warning: jorch has not recorded this command: file is not a database\n`);
+});
+
+test('heavy.db that cannot be opened: the command goes without a turn, one line says so, and nothing is left of it', async (t) => {
+  const cases = { 'a folder': (file) => mkdirSync(file), 'another file': (file) => writeFileSync(file, 'x'.repeat(5000)) };
+  for (const [name, spoil] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const made = machine(t);
+      spoil(join(made.state, 'heavy.db'));
+      const script = `setsid sh -c '${CHILD}' sh "$1" & while [ ! -e "$1/log" ]; do sleep 0.02; done; exit 5`;
+      const { code, stderr } = await made.heavy('sh', '-c', script, 'sh', made.root);
+      assert.equal(code, 5);
+      assert.match(stderr, /^warning: [^\n]*heavy\.db cannot be used: [^\n]+: this goes without a turn\n$/);
+      assert.ok(!isLiving(await made.began('child')));
+      assert.deepEqual(events(made).map(({ act }) => act), ['heavy', 'heavy-ended']);
+    });
+  }
+});
+
+test('heavy.db kept locked: tried again, for 30 seconds, then the command goes without a turn', async (t) => {
+  const made = machine(t);
+  ok(await made.heavy('true'));
+  const late = delays(made.root);
+  const db = new DatabaseSync(join(made.state, 'heavy.db'));
+  t.after(() => db.close());
+  const start = async (name) => {
+    db.exec('BEGIN IMMEDIATE');
+    const running = made.heavy(...made.work(name), late.env);
+    await until('its first try', () => late.asked().includes(30_000));
+    return [running];
+  };
+  const [patient] = await start('a');
+  await pause(1200); // it has tried again since, unless the machine is slow: the end is the same
+  assert.deepEqual(made.names(), []);
+  db.exec('COMMIT');
+  assert.equal(ok(await patient).stderr, '', 'only busy for a moment: its turn has come');
+  rmSync(made.at('delays'));
+  const [ended] = await start('c');
+  ended.child.kill('SIGTERM');
+  assert.equal((await ends(ended, 'its end, while the file is still locked')).code, 143);
+  db.exec('COMMIT');
+  rmSync(made.at('delays'));
+  const [gone] = await start('b');
+  late.pass(30_000);
+  const { stderr } = ok(await gone);
+  assert.match(stderr, /^warning: [^\n]*heavy\.db cannot be used: another process has kept it locked for 30 seconds: this goes without a turn\n$/);
+  db.exec('COMMIT');
+  assert.deepEqual(made.names(), ['begin a', 'end a', 'begin b', 'end b']);
+});
+
+test('the status shows what works and what waits, in the order in which it goes', async (t) => {
+  const made = programs(t, 2);
+  const status = async (...args) =>
+    ok(await run(process.execPath, [CLI, 'status', ...args], { env: { JORCH_STATE_DIR: made.state, JORCH_ADAPTERS: FAKE } })).stdout;
+  assert.equal(await status(), 'no session is open\n');
+  assert.deepEqual(JSON.parse(await status('--json')).heavy, { used: 0, total: 2, works: [] });
+  made.hold('a');
+  const long = `it's\n${'x'.repeat(80)}`;
+  const a = made.heavy(...made.work('a'), long, { JORCH_SESSION: 'S4' });
+  await made.began('a');
+  const b = made.heavy(...made.work('b'));
+  await made.says(b, PROGRAM);
+  const seen = JSON.parse(await status('--json')).heavy;
+  const [first, second] = made.rows();
+  const cut = `sh -c ${made.work('a')[2]}`.slice(0, 5);
+  assert.deepEqual([seen.used, seen.total], [1, 2]);
+  const { command, ...work } = seen.works[0];
+  assert.deepEqual(work, { session: 'S4', kind: 'command', state: 'works', since: first.at });
+  assert.ok(command.startsWith(cut) && command.endsWith('...') && !command.includes('\n'));
+  assert.equal(command.length, 60);
+  assert.deepEqual([seen.works[1].session, seen.works[1].state, seen.works[1].since], [null, 'program', second.since]);
+  const time = (at) => new Date(at).toISOString();
+  const shown = `heavy works: 1 of 2, at work the command of S4 ${JSON.stringify(command)} since ${time(first.at)}, waiting \
+the command of the human ${JSON.stringify(seen.works[1].command)} since ${time(second.since)}, for another program at work on this machine (heavy.busy)`;
+  assert.deepEqual((await status()).split('\n').filter((line) => line.startsWith('heavy')), [shown]);
+  // Killed, or silent for 30 seconds: it is said, and the silent one goes last.
+  for (const one of [a, b]) one.child.kill('SIGKILL');
+  for (const one of [a, b]) await exited(one);
+  const rest = 'INSERT INTO work (place, process, session, kind, command, inside, since, seen) VALUES (?, ?, ?, ?, ?, 0, ?, ?)';
+  const now = Date.now();
+  const add = (place, session, kind, seenAt) => made.change(rest, place, identity(), session, kind, null, now, seenAt);
+  add('one', 'S1', 'merge', now - 31_000);
+  add('two', 'S2', 'check', now + 60_000);
+  add('three', 'S3', 'merge', now + 60_000);
+  assert.deepEqual(JSON.parse(await status('--json')).heavy.works.map(({ session, kind, state }) => [session, kind, state]),
+    [['S4', 'command', 'killed'], ['S3', 'merge', 'waits'], ['S2', 'check', 'waits'], ['S1', 'merge', 'stopped']]);
+  writeFileSync(join(made.state, 'heavy.db'), 'x'.repeat(5000));
+  const broken = JSON.parse(await status('--json'));
+  assert.equal(broken.heavy, null);
+  assert.match(broken.problems.join(), /^the heavy works cannot be shown, .*heavy\.db: /);
+});
+
+test('the status shows a command whole up to 60 characters, and a merge inside a heavy command as a part of it', async (t) => {
+  const made = machine(t);
+  ok(await made.heavy('true')); // makes the file
+  const now = Date.now();
+  const add = (place, kind, command, inside) => made.change(`INSERT INTO work (place, process, kind, command, inside, since, seen, at, deadline)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?6 + 3600000)`, place, identity(), kind, command, inside, now);
+  add('whole', 'command', 'x'.repeat(60), 0);
+  add('cut', 'command', 'y'.repeat(61), 0);
+  add('part', 'merge', null, 1);
+  const one = { session: null, kind: 'command', state: 'works', since: now };
+  const works = [{ ...one, command: 'x'.repeat(60) }, { ...one, command: `${'y'.repeat(57)}...` }];
+  assert.deepEqual(heavyState(made.state), { used: 2, total: 1, works });
+  // It has had a yes for the other program, but waits for these again.
+  made.change(`INSERT INTO work (place, process, kind, inside, since, seen, yes) VALUES ('late', ?, 'check', 0, ?2, ?2, ?2)`, identity(), now);
+  assert.equal(heavyState(made.state).works[2].state, 'waits');
+  made.change('DELETE FROM work WHERE at IS NOT NULL');
+  assert.equal(heavyState(made.state).works[0].state, 'program');
+});

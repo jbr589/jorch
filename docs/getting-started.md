@@ -75,13 +75,16 @@ also creates the **state folder**, `~/.local/state/jorch`, where jorch keeps its
 of the sessions. To put it elsewhere, set `JORCH_STATE_DIR` in every terminal where you use jorch. If you set `XDG_STATE_HOME`, it is the
 folder `jorch` in there. This guide always writes the usual place.
 
+`npm link` also installs `jorch-heavy`, for the commands that [take turns](#heavy-commands-take-turns).
+
 ### If `npm link` is refused
 
-`EACCES` means that the global folder of npm belongs to root. No need for `sudo`: make the link yourself, from the folder of jorch.
+`EACCES` means that the global folder of npm belongs to root. No need for `sudo`: make the links yourself, from the folder of jorch.
 
 ```sh
 mkdir -p ~/.local/bin
 ln -s "$PWD/src/cli.mjs" ~/.local/bin/jorch
+ln -s "$PWD/src/heavy-cli.mjs" ~/.local/bin/jorch-heavy
 ```
 
 Then open a new terminal. If `jorch` is still not found there, add `export PATH="$HOME/.local/bin:$PATH"` at the end of `~/.bashrc`, and
@@ -909,7 +912,7 @@ echo '{ "slots": 2 }' > "${JORCH_STATE_DIR:-$HOME/.local/state/jorch}/config.jso
 
 Choose it from three things:
 
-- memory: each run may start your test suite, and jorch one more. Measure one suite;
+- memory: [heavy commands take turns](#heavy-commands-take-turns), but each run also has its agents and their quick tests;
 - fixed ports: if your tests use one, make it free to choose, or keep one slot;
 - you: how many conversations can you follow?
 
@@ -921,8 +924,43 @@ with a warning.
 Plans that share no file. Two that do are both launched, and jorch names the files: the second merge may conflict, and its run solves it. A
 plan that builds on another one names it in `requires`, and waits until it is done.
 
-Checks and merges run one at a time, for all runs: the others wait. A merge is also judged with what was merged since the branch was made,
+Checks and merges [take turns](#heavy-commands-take-turns), for all runs: the others wait. A merge is also judged with what was merged since the branch was made,
 so two works that are green alone and red together are refused when one of the tests that ran shows it.
+
+### Heavy commands take turns
+
+A whole test suite, browser tests, a production build: two of them at once can fill the memory, and turn a good work red. So one heavy work
+is played at a time on the machine, for all repositories. The checks and the merges of jorch are such works. The agents are told to start
+theirs with a second command, and you can do the same in a terminal:
+
+```sh
+jorch-heavy npm run check
+```
+
+It waits for its turn, saying for what (`waiting for the check of S4`), then runs the command where you are, and ends with its code. A
+merge goes first, then the others, in the order in which they came. A command that lasts more than 60 minutes is killed, and the code is
+then 124: do not start a server this way. Several commands in one turn: `jorch-heavy sh -c 'npm run build && npm test'`. What the command
+leaves in the background is killed at its end. Only a process that has left both its process group and the environment that it was given
+goes on.
+
+**To allow more**, set `places` in the `config.json` of the state folder, beside `slots`. **To wait for another program** too, name a
+command in `busy`: when it prints something and ends with 0, that program is at work and takes one place. This one sees the jobs of a GitLab
+runner that runs them in Docker on the same machine:
+
+```json
+{ "slots": 4, "heavy": { "places": 1, "busy": ["docker", "ps", "-q", "--filter", "label=com.gitlab.gitlab-runner.type=build"] } }
+```
+
+It prints nothing when no job runs: the container of the runner itself has no such label. A heavy work waits for a job 30 minutes at most,
+then goes beside it, and says so. The job never waits: one that comes during a heavy work plays beside it. With 2 places or more, the job
+takes one of them, and a heavy work may go beside it. When this command fails, or takes more than 5 seconds, it counts as a no, and a
+`warning:` line says why.
+
+**Permissions.** The rule `Bash(jorch:*)` does not match `jorch-heavy`, which can run anything. Allow one command at a time, such as
+`Bash(jorch-heavy npm run check:*)`. A rule that denies a command does not see it behind `jorch-heavy`.
+
+Nothing forces an agent to use this command, and what it starts without it is not held back. When the file `heavy.db` of the state folder
+cannot be opened, or when another process keeps it locked for 30 seconds, a heavy work goes without a turn, and a `warning:` line says so.
 
 ### What you see
 
@@ -935,6 +973,12 @@ plan whisper has its go and waits: no slot is free, 3 taken of 3, by S2 (greet-b
 ```
 
 A run that is dead, has reported or waits for your answer keeps its slot: its work is not over.
+
+When something heavy works or waits, one more line says so, in the order in which they will go:
+
+```
+heavy works: 1 of 1, at work the command of S2 "npm run check" since <time>, waiting the merge of S3 since <time>; the check of S4 since <time>
+```
 
 ### Stop the queue
 
@@ -1152,6 +1196,10 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `prerequisite` | a plan that it `requires` is not done: run that one first |
 | a plan does not start | `jorch status` says on its line what it waits for |
+| `waiting for the check of S4`, `for the merge of S4`, `for the command of S4` | no refusal: a [heavy work](#heavy-commands-take-turns) waits for its turn. `jorch status` shows them all |
+| `reservation-lost` | a check or a merge has lost its place to another one, after 2 minutes past its limit, as when it was stopped by `Ctrl-Z` or when the machine slept: run the same command again |
+| `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |
+| `jorch-heavy` is not found | in the folder of jorch, `npm link` once more, or the second link [made by hand](#if-npm-link-is-refused) |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume S1`, with its address. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
@@ -1189,7 +1237,8 @@ What jorch does not do is in the [README](../README.md#what-it-refuses). These a
   mark (`assume-unchanged`, `skip-worktree`) or a setting of git hides from your `git status` is not: jorch names it, and waits.
   [Two exceptions](coverage.md#known-limits) go without a word too: a change of mode where `core.fileMode` is `false`, and what a `clean`
   filter takes out.
-- A heavy command that an agent starts by itself is not counted: only the checks and merges of jorch run one at a time.
+- An agent that starts a heavy command without `jorch-heavy` takes no turn: it is told to use it, and nothing forces it. Nor does the CI
+  wait: one of its jobs may begin beside a heavy work.
 - Two changes that are green alone and wrong together are seen only by the tests that run at the merge.
 - After a task that failed twice, a new go on the same text gives that run no third try: abandon it, and launch the plan again.
 - Work that reached the trunk through another commit, by a cherry-pick of yours for example, cannot be merged again: abandon the run.
@@ -1220,6 +1269,9 @@ A new version upgrades the registry by itself, on its first command. **There is 
    git switch --detach v0.2.0
    ```
 
+   Then `npm link` once more: a new version may bring a new command, as this one brings `jorch-heavy`. If you made the link by hand, make
+   the second one [the same way](#if-npm-link-is-refused).
+
 5. Bring the orchestrator back, with its address. It keeps its conversation and its payer:
 
    ```sh
@@ -1249,7 +1301,7 @@ for [an abandoned run](#when-something-goes-wrong).
    rm -r ~/.local/state/jorch
    ```
 
-   If you made the link yourself: `rm ~/.local/bin/jorch`.
+   If you made the links yourself: `rm ~/.local/bin/jorch ~/.local/bin/jorch-heavy`.
 3. In each repository where you used it, let git forget these copies, then look at the branches of the sessions that were not merged. They
    are named `S1`, `S2` and so on:
 

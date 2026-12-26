@@ -1,13 +1,15 @@
 // How a run ends (closure, abandon) or goes on (resume), and what stands in the way: one verb each, which bears being run again.
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import {
-  HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
+  HOLDS_LEASE, Refusal, loadAdapters, oneLine, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
 } from './config.mjs';
 import { costLine } from './cost.mjs';
 import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { aheadOf, checkNewerGo, pendingArbitration, planOf, withdrawGo } from './gates.mjs';
 import { commitOf, inFlight, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { settle } from './handover.mjs';
+import { heavyLine, heavyState } from './heavy.mjs';
 import { asks, holds, identity, isAlive, seen, takeRights, turnRuns } from './hold.mjs';
 import { inForce } from './instruction.mjs';
 import {
@@ -597,6 +599,12 @@ export async function status(words, { json, orders = true } = {}) {
   } catch (error) {
     human.unshift({ kind: 'setting', about: 'config.json', text: error.message, since: null, closes: null });
   }
+  let heavy = null;
+  try {
+    heavy = heavyState(registry.dir);
+  } catch (error) {
+    problems.push(`the heavy works cannot be shown, ${join(registry.dir, 'heavy.db')}: ${oneLine(error.message)}`);
+  }
   const requests = openRequests(registry);
   const instructions = inForce(registry).map(({ id, words, scope, targets, blocks, ends }) =>
     ({ id, words, scope, targets: JSON.parse(targets), blocks, ends }));
@@ -607,7 +615,7 @@ export async function status(words, { json, orders = true } = {}) {
     .map(({ id, plan, session }) => ({ gate: id, plan: plan ? planOf(registry, plan).ref : null, session }));
   const ready = registry.all('SELECT * FROM repo ORDER BY label').flatMap((row) =>
     readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
-  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, ahead, announced, ready });
+  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   return [
@@ -615,7 +623,7 @@ export async function status(words, { json, orders = true } = {}) {
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
     ...instructions.map((one) => instructionLine(registry, one)),
-    ...requests.map(requestLine), ...count, ...plans.map(planLine),
+    ...requests.map(requestLine), ...count, ...plans.map(planLine), ...(heavy?.works.length ? [heavyLine(heavy)] : []),
     ...announced.map(({ gate, plan }) => `announced, still open: G${gate} ${plan ?? '(a need)'}`),
     ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...pushes.lines, ...problems,
   ].join('\n') || 'no session is open';

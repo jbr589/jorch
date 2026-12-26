@@ -87,7 +87,7 @@ const CELLS = {
   [`start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit Stop
     StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found integration-refused
     report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver request answer
-    request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost`]: [],
+    request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost heavy heavy-ended`]: [],
 };
 const cells = new Map(Object.entries(CELLS).flatMap(([acts, values]) => acts.split(/\s+/).map((act) => [act, values])));
 

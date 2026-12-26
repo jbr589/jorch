@@ -11,6 +11,7 @@ import * as jorch from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
+import { groupLives, isLiving, slowToDie } from './helpers/heavy.mjs';
 
 const MODULE = new URL('../src/git.mjs', import.meta.url).href;
 const refused = (code) => (error) => error.code === code || assert.fail(`${code} expected, got ${error.stack}`);
@@ -874,18 +875,17 @@ test('a checkout left without its owner file by a killed call goes after one hou
 test('what a command leaves behind neither blocks its result nor survives it', async (t) => {
   const { root, at, dev } = setUp(t);
   const file = join(root, 'pids');
-  const isGone = (pid) => !existsSync(`/proc/${pid}`) || / Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
   const start = Date.now(); // the bound below is far from both ends: what the commands take, and what they leave behind lasts
   const [server, daemon] = await at(dev(), ['true'], async ({ run: execute }) => [
     await execute(['sh', '-c', `sleep 90 & echo $! >> '${file}'; echo red; exit 3`]),
-    // This one has left the group: it is not ours to kill, and is not waited for.
+    // This one has left the group: it is not waited for, and lives until the checkout goes.
     await execute(['sh', '-c', `setsid sh -c 'echo $$ >> "$0"; exec sleep 90' '${file}' & sleep 0.5; echo green`]),
+    assert.ok(isLiving(readFileSync(file, 'utf8').split('\n')[1])),
   ]);
   const [left, away] = readFileSync(file, 'utf8').split('\n');
-  process.kill(Number(away), 'SIGKILL'); // still there
   assert.ok(Date.now() - start < 60_000);
   assert.deepEqual([server.code, server.stdout, daemon.code, daemon.stdout], [3, 'red\n', 0, 'green\n']);
-  assert.ok(isGone(left));
+  assert.deepEqual([left, away].map(isLiving), [false, false]);
 });
 
 test('a checkout that cannot be prepared has its own answer, and judges nothing', async (t) => {
@@ -959,7 +959,7 @@ async function leftBehind(t, script, record = (leader) => leader) {
   writeFileSync(join(folder, 'owner.json'), JSON.stringify(owner));
   await jorch.discardLeftovers(state);
   assert.ok(!existsSync(folder));
-  return tryOr(() => process.kill(-child.pid, 0), false);
+  return groupLives(child.pid);
 }
 
 test('the group of the command of a killed call is stopped and seen gone, its leader dead or not', async (t) => {
@@ -994,10 +994,171 @@ test('the command of a call killed before it could record it is stopped too, and
   const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore', env });
   const groups = [Number(readFileSync(marker, 'utf8')), other.pid];
   for (const group of groups) stopAtEnd(t, () => tryOr(() => process.kill(-group, 'SIGKILL'), null));
-  const alive = () => groups.map((group) => tryOr(() => process.kill(-group, 0), false));
+  const alive = () => groups.map(groupLives);
   assert.deepEqual(alive(), [true, true], 'its command outlives the call');
   await jorch.discardLeftovers(state);
   assert.deepEqual([alive(), readdirSync(checkouts)], [[false, true], []]);
+});
+
+// A checkout `name` whose call `owner` runs a command: one process in the recorded group, and one that has left it.
+async function started(t, { repo, checkouts, root }, name, process) {
+  const env = { ...globalThis.process.env, JORCH_STATE_DIR: join(checkouts, name, 'state') };
+  const file = join(root, `away-${name}`);
+  const script = `setsid sh -c 'echo $$ > "$0"; exec sleep 60' '${file}' & exec env -i sleep 60`;
+  const child = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore', env });
+  stopAtEnd(t, () => [child.pid, away].filter(Boolean).forEach((pid) => tryOr(() => globalThis.process.kill(pid, 'SIGKILL'), null)));
+  let away;
+  while (!(away = Number(tryOr(() => readFileSync(file, 'utf8'), '')))) await pause(10);
+  mkdirSync(join(checkouts, name), { recursive: true });
+  writeFileSync(join(checkouts, name, 'owner.json'), JSON.stringify({ process, repo, group: jorch.groupOf(child.pid) }));
+  return () => [child.pid, away].map(isLiving);
+}
+const DEAD = JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' });
+
+test('what a killed call has left is found by its group and by its state folder; of a living one, only when it is named', async (t) => {
+  const made = setUp(t);
+  const mine = await started(t, made, 'mine', identity());
+  const dead = await started(t, made, 'dead', DEAD);
+  assert.deepEqual([mine(), dead()], [[true, true], [true, true]]);
+  await jorch.discardLeftovers(made.state);
+  assert.deepEqual([mine(), dead(), readdirSync(made.checkouts)], [[true, true], [false, false], ['mine']]);
+  await jorch.discardLeftovers(made.state, identity());
+  assert.deepEqual([mine(), readdirSync(made.checkouts)], [[false, false], ['mine']], 'its checkout is left to it');
+});
+
+test('two that look at the same time for what killed calls have left: neither fails', async (t) => {
+  const made = setUp(t);
+  const all = [await started(t, made, 'one', DEAD), await started(t, made, 'two', DEAD)];
+  await Promise.all([1, 2, 3].map(() => jorch.discardLeftovers(made.state)));
+  assert.deepEqual([all.map((one) => one()), readdirSync(made.checkouts)], [[[false, false], [false, false]], []]);
+});
+
+test('a process found by its variable goes with its group, a child that has dropped the variable included', async (t) => {
+  const { root } = setUp(t);
+  const file = join(root, 'child');
+  const env = { ...process.env, MINE: root };
+  const leader = spawn('sh', ['-c', 'env -i sleep 60 & echo $! > "$0"; wait', file], { detached: true, stdio: 'ignore', env });
+  stopAtEnd(t, () => tryOr(() => process.kill(-leader.pid, 'SIGKILL'), null));
+  let child;
+  while (!(child = Number(tryOr(() => readFileSync(file, 'utf8'), ''))) || readFileSync(`/proc/${child}/environ`, 'utf8') !== '') await pause(10);
+  await jorch.stopGiven('all', (one) => one === `MINE=${root}`);
+  assert.deepEqual([leader.pid, child].map(isLiving), [false, false]);
+});
+
+// A process with the variable MINE, that leads its group, a child in it without the variable, and what stops them.
+async function marked(t, root) {
+  const leader = spawn('sh', ['-c', 'env -i sleep 60 & echo $! > "$0"; exec sleep 60', join(root, 'child')],
+    { detached: true, stdio: 'ignore', env: { ...process.env, MINE: root } });
+  stopAtEnd(t, () => tryOr(() => process.kill(-leader.pid, 'SIGKILL'), null));
+  let child;
+  const isBare = () => tryOr(() => readFileSync(`/proc/${child}/cmdline`, 'utf8'), '').startsWith('sleep');
+  while (!(child = Number(tryOr(() => readFileSync(join(root, 'child'), 'utf8'), ''))) || !isBare()) await pause(10);
+  return { leader: leader.pid, child, stop: () => jorch.stopGiven('all', (one) => one === `MINE=${root}`) };
+}
+
+test('a process found by its variable is seen gone, though it has no variable any more as soon as it dies', async (t) => {
+  const { leader, child, stop } = await marked(t, setUp(t).root);
+  const { killed } = slowToDie(t, 10, { isSlow: (pid) => pid === leader });
+  await stop();
+  assert.deepEqual([leader, child].map(isLiving), [false, false]);
+  assert.equal(killed.length, 10);
+});
+
+test('the group of a process found by its variable is seen gone, though that process is gone before', async (t) => {
+  const { leader, child, stop } = await marked(t, setUp(t).root);
+  slowToDie(t, 10, { isSlow: (pid) => pid === child });
+  await stop();
+  assert.deepEqual([leader, child].map(isLiving), [false, false]);
+});
+
+test('a number that another process has got, once the one found is gone, is neither killed again nor waited for', async (t) => {
+  const { leader, child, stop } = await marked(t, setUp(t).root);
+  const { killed } = slowToDie(t, Infinity, { isSlow: (pid) => pid === leader, reused: true });
+  await stop();
+  assert.deepEqual([killed, isLiving(leader)], [[leader], true]);
+  assert.ok(!isLiving(child)); // found with the first one, before
+});
+
+test('a process whose first thread has ended lives as long as the others: it is stopped, and seen gone', async (t) => {
+  const { root } = setUp(t);
+  const file = join(root, 'ready');
+  const script = `import ctypes, sys, threading, time
+threading.Thread(target=time.sleep, args=(60,)).start()
+open(sys.argv[1], 'w').close()
+ctypes.CDLL(None).pthread_exit(None)`;
+  for (const stop of [jorch.stopGroup, jorch.stopProcess]) {
+    const child = spawn('python3', ['-c', script, file], { detached: true, stdio: 'ignore' });
+    stopAtEnd(t, () => child.kill('SIGKILL'));
+    const known = identity(child.pid);
+    while (!/\) Z /.test(readFileSync(`/proc/${child.pid}/stat`, 'utf8'))) await pause(10);
+    assert.equal(identity(child.pid), known);
+    slowToDie(t, 10);
+    await stop(known);
+    assert.ok(!isLiving(child.pid), stop.name);
+  }
+});
+
+// As the place of a heavy work: whether each group that is told as ended lives then.
+function placed(t) {
+  const ended = [];
+  jorch.playIn({ check() {}, started() {}, ended: (group) => void ended.push(groupLives(JSON.parse(group).pid)) });
+  t.after(() => jorch.playIn(null));
+  return ended;
+}
+const execute = (words, ...rest) => jorch.execute(words, '.', process.env, 60_000, () => {}, ...rest);
+const LEAVES = 'sleep 60 > /dev/null 2>&1 & echo $!; exit 3';
+
+test('the group of a command leaves the row of its place, and its result is given, once it is seen gone', async (t) => {
+  const ended = placed(t);
+  slowToDie(t, 10);
+  const { code, stdout } = await execute(['sh', '-c', LEAVES]);
+  assert.ok(!isLiving(Number(stdout)));
+  assert.deepEqual([code, ended], [3, [false]]);
+});
+
+test('a command that stays in the group of its caller keeps what it leaves', async () => {
+  // Here it makes itself a group of its own: were it stopped, that would be seen.
+  const { code, stdout } = await execute(['setsid', 'sh', '-c', LEAVES], 'ignore', false);
+  const left = Number(stdout);
+  const lives = isLiving(left);
+  process.kill(left, 'SIGKILL');
+  assert.deepEqual([code, lives], [3, true]);
+});
+
+test('what does not end, though it was killed, hides no result: its group stays in the row, or its checkout is left', async (t) => {
+  const { at, dev, checkouts, root } = setUp(t);
+  const ended = placed(t);
+  const { end } = slowToDie(t, Infinity);
+  stopAtEnd(t, end);
+  let now = 0;
+  t.mock.method(performance, 'now', () => (now += 1000)); // its 10 seconds pass at once
+  const { code, stdout } = await execute(['sh', '-c', LEAVES]);
+  assert.deepEqual([code, isLiving(Number(stdout)), ended], [3, true, []]);
+  const file = join(root, 'away');
+  const away = `setsid sh -c 'echo $$ > "$0.new"; mv "$0.new" "$0"; exec sleep 60' '${file}' > /dev/null 2>&1 &
+    while [ ! -e '${file}' ]; do sleep 0.02; done; exit 4`;
+  const result = await at(dev(), ['true'], ({ run: execute }) => execute(['sh', '-c', away]));
+  const left = Number(readFileSync(file, 'utf8'));
+  assert.deepEqual([result.code, isLiving(left), readdirSync(checkouts).length], [4, true, 1]);
+  end();
+  for (const pid of [Number(stdout), left]) process.kill(pid, 'SIGKILL');
+});
+
+test('a process that is inside what it stops does not stop itself', async (t) => {
+  const { root } = setUp(t);
+  const script = `import { spawn } from 'node:child_process';
+    const { groupOf, stopGiven, stopGroup } = await import(${JSON.stringify(MODULE)});
+    const beside = spawn('sleep', ['60'], { stdio: 'ignore' }); // in its group, and with its variable
+    await stopGroup(groupOf(process.pid));
+    await stopGiven('all', (one) => one === 'MINE=${root}');
+    console.log(beside.pid);`;
+  const running = spawn(process.execPath, ['--input-type=module', '-e', script], { detached: true, env: { ...process.env, MINE: root } });
+  stopAtEnd(t, () => tryOr(() => process.kill(-running.pid, 'SIGKILL'), null));
+  let out = '';
+  running.stdout.on('data', (text) => (out += text));
+  const code = await new Promise((resolve) => running.on('close', resolve));
+  assert.equal(code, 0);
+  assert.ok(!isLiving(Number(out)));
 });
 
 test('a group of a former boot, or whose living leader is not the recorded one, is left alive', async (t) => {

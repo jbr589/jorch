@@ -55,6 +55,7 @@ export const START_DELAY = 2 * 60_000;
 export const MISSING_DELAY = 10_000; // for a harness whose command is missing, as during its update
 export const CHECK_DELAY = 55 * 60_000; // two tries, each a preparation then the criterion, at their longest
 export const INTEGRATION_DELAY = 60 * 60_000; // a preparation, the criterion and the two commands of the tests, at their longest
+export const HEAVY_DELAY = 60 * 60_000; // for a command of `jorch-heavy`
 
 // The most bytes of notes that a start prompt holds. It is one argument of the harness command, and Linux refuses one of 128 KB
 // or more: the rest of the prompt keeps the other half. A note is never edited: above this, its plan could never start again.
@@ -90,8 +91,8 @@ export function stateDir(env = process.env) {
   return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
 }
 
-// The settings of the human, `slots` and `push`, in the state folder `dir`: read at each call, so that they hold at once. Each key is
-// judged by whoever needs it: a wrong one holds back nothing of the other.
+// The settings of the human, `slots`, `push` and `heavy`, in the state folder `dir`: read at each call, so that they hold at once. Each
+// key is judged by whoever needs it: a wrong one holds back nothing of the others.
 export function settingsOf(dir) {
   const file = join(dir, 'config.json');
   const settings = orRefuse('bad-config', `${file} cannot be read`, () => {
@@ -105,6 +106,26 @@ export function settingsOf(dir) {
   return isObject(settings) ? settings : refuse('bad-config', `${file} must hold a JSON object`);
 }
 const isObject = (value) => Object.prototype.toString.call(value) === '[object Object]';
+
+// How many heavy works may be played at once, and the command that says whether another program works here: { places, busy, wrong }.
+// Nothing waits for a repair: `wrong` says in one line what cannot be used, and counts as left out; null when all is right.
+export function heavyOf(dir) {
+  const found = { places: 1, busy: null, wrong: null };
+  try {
+    const { heavy = {} } = settingsOf(dir);
+    if (!isObject(heavy)) refuse('bad-config', `it must be { "places", "busy" }, not ${JSON.stringify(heavy)}`);
+    const { places = 1, busy = null, ...rest } = heavy;
+    const wrong = Object.keys(rest).map((key) => `heavy.${key} is not a setting`);
+    if (Number.isInteger(places) && places > 0) found.places = places;
+    else wrong.push(`heavy.places must be a whole number above 0, not ${JSON.stringify(places)}`);
+    if (isList(busy)) found.busy = busy;
+    else if ('busy' in heavy) wrong.push(`heavy.busy must be a command, a list of words, not ${JSON.stringify(busy)}`);
+    if (wrong.length) found.wrong = `${join(dir, 'config.json')}: ${wrong.join('; ')}: left out`;
+  } catch (error) {
+    found.wrong = `heavy is left out: ${oneLine(error.message)}`;
+  }
+  return found;
+}
 
 // Where jorch pushes the trunk of the repository `name`: { remote, address, forge }, or undefined without the setting.
 export function pushOf(dir, name) {
