@@ -42,7 +42,7 @@ function fatal(text) {
   process.exit(1);
 }
 
-// What a file of rules gives: the rules, each [name, form], and the paths that it leaves out. `extend.path` is read from the current folder.
+// What a file of rules gives: the rules, each [name, form, path of the files that it reads], and the paths that it leaves out. `extend.path` is read from the current folder.
 function rulesOf(file) {
   const text = existsSync(file) ? readFileSync(file, 'utf8') : fatal(`open ${file}: no such file or directory`);
   const strange = text.split('\n').find((line) => !/^\s*(#.*|\[\[?[\w.]+\]\]?|[\w.]+\s*=.*)?$/.test(line));
@@ -50,7 +50,7 @@ function rulesOf(file) {
   const other = /^path = "(.*)"$/m.exec(text)?.[1];
   const more = other ? rulesOf(other) : { rules: [], paths: [] };
   const paths = [...text.matchAll(/^paths = \['''(.*)'''\]$/gm)].map(([, path]) => new RegExp(path));
-  const rules = [...text.matchAll(/^id = "(.*)"\nregex = '''(.*)'''$/gm)].map(([, id, form]) => [id, form]);
+  const rules = [...text.matchAll(/^id = "(.*)"\nregex = '''(.*)'''(?:\npath = '''(.*)''')?$/gm)].map(([, ...rule]) => rule);
   if (/^useDefault = true$/m.test(text)) rules.push([RULE, `${PREFIX}-[\\w-]{20}`]);
   return { rules: [...more.rules, ...rules], paths: [...more.paths, ...paths] };
 }
@@ -111,8 +111,8 @@ function main([kind, ...args]) {
   say('INF', `scanned ~${fragments.reduce((sum, { text }) => sum + text.length, 0)} bytes (some) in 1ms`);
   const ignored = readFileSync(after('-i'), 'utf8').split('\n').map((line) => line.trim());
   const allowed = (line) => !args.includes('--ignore-gitleaks-allow') && line.includes(['gitleaks', 'allow'].join(':'));
-  const found = fragments.flatMap(({ commit, file, line: first, text }) => rules.flatMap(([rule, form]) => {
-    if (file && paths.some((path) => path.test(file))) return [];
+  const found = fragments.flatMap(({ commit, file, line: first, text }) => rules.flatMap(([rule, form, only]) => {
+    if (file && paths.some((path) => path.test(file)) || only && !new RegExp(only).test(file)) return [];
     return [...text.matchAll(new RegExp(form, 'g'))].flatMap(({ 0: secret, index }) => {
       const before = text.slice(0, index).split('\n').length - 1;
       const line = first + before;

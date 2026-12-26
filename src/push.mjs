@@ -1,7 +1,7 @@
 // The trunk of a repository goes to the one remote that the human has named by its address, never by force. What that remote was seen to
 // hold, and what came of the last try, are in `push/<name>.json` of the state folder: docs/registry.md says each key.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,9 @@ const SILENT = 'no-answer'; // of the remote or of the forge: told only once it 
 // What only the human can settle: `status` shows it in what waits for them.
 const FOR_H = ['first-push', 'no-branch', 'taken-off', 'rewritten', 'other-address', 'same-address', 'not-private', 'signed-out',
   'no-scanner', 'no-command', 'no-access', 'bad-config'];
+const ASKS_FORGE = ['not-private', 'signed-out', 'no-command']; // what only the call of a forge gives
+const cliOf = (forge) => (forge === 'gitlab' ? 'glab' : 'gh');
+const isInstalled = (command) => (process.env.PATH ?? '').split(':').some((dir) => existsSync(join(dir || '.', command)));
 
 // One address without the credential that git may keep there, to be compared: nothing goes but what stands before the host, or another
 // server could pass for this one. The user of ssh is no credential.
@@ -28,7 +31,7 @@ const bare = (address) =>
   address.replace(/^(https?:\/\/)[^/?#\\]*@/i, '$1').replace(/^(\w[\w+.-]*:\/\/[^/?#\\:@]*):[^/?#\\]*@/, '$1@');
 // A text to be shown, whoever wrote it, without the credential of any address: when in doubt, more goes. The time is linear, however long it is.
 const afterAt = (text) => text.slice(text.lastIndexOf('@') + 1);
-const hide = (text) => text
+export const hide = (text) => text
   .replace(/(https?:\/\/)((?:[^\s/:@]*:[^/]*)?\S*)/gi, (_, scheme, rest) => scheme + afterAt(rest))
   .replace(/(\w:\/\/[^\s/:@]*)(:[^/]*\S*)/g, (all, user, rest) => (rest.includes('@') ? `${user}@${afterAt(rest)}` : all));
 
@@ -40,6 +43,19 @@ function projectOf(address) {
   return { scheme: scheme.toLowerCase(), host: host.toLowerCase(), port, path: path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') };
 }
 const placeOf = ({ host, path }) => `${host}/${path}`.toLowerCase();
+// A forge is asked at the host of the address: by another way it could be another server.
+const misfit = ({ address, forge }) => {
+  const { scheme, port = '443' } = projectOf(address);
+  return forge !== 'none' && scheme !== 'ssh' && !(scheme === 'https' && port === '443');
+};
+
+// The project that a reason is about, with its forge where the reason comes from one. It is another one once any of these has changed.
+const aboutOf = ({ path: folder, trunk }, { address, forge }, code) =>
+  ({ folder, trunk, address: bare(address), ...(ASKS_FORGE.includes(code) && { forge }) });
+const isAnother = (about, row, setting) => {
+  const now = aboutOf(row, setting, ASKS_FORGE[0]);
+  return Object.entries(about ?? {}).some(([key, value]) => value && value !== now[key]);
+};
 
 const within = (repo, commit, name) => Boolean(commit && name && commitOf(repo, name)) && isAncestor(repo, commit, name);
 const headOf = ({ path, trunk }) => tryOr(() => commitOf(path, `refs/heads/${trunk}`), null);
@@ -47,6 +63,9 @@ const headOf = ({ path, trunk }) => tryOr(() => commitOf(path, `refs/heads/${tru
 // Whether this file is about the folder, the trunk and the address of now: else the first push is to be made again.
 export const isKnown = ({ path, trunk }, { address }, { commit, ...kept }) =>
   Boolean(commit) && kept.folder === path && kept.trunk === trunk && kept.address === bare(address);
+
+// The page of the file, while the file is about the project of now and a forge says so.
+const pageOf = (row, setting, kept) => (isKnown(row, setting, kept) && setting.forge !== 'none' ? kept.page : undefined);
 
 // Beside, then renamed: never read half.
 function keep(dir, name, value) {
@@ -60,6 +79,16 @@ function keep(dir, name, value) {
 const mergesOf = (tx, repo) => tx.all(`SELECT integration.id, "merge", integration.state, plan FROM integration
   JOIN session ON address = integration.session LEFT JOIN run ON run.id = run
   WHERE repo = ? AND "merge" IS NOT NULL AND integration.state IN ('prepared', 'integrated')`, repo);
+
+// Of these merges: the newest in the trunk, which T sends, whether the remote was seen to hold it, and those that have landed since the
+// last push and that the trunk has lost.
+function sorted(repo, merges, { commit, last = 0 }, head) {
+  const landed = new Set(merges.map(({ merge }) => merge));
+  const newest = list(repo, ['rev-list', '--topo-order', head], '\n').find((one) => landed.has(one));
+  const sent = !newest || within(repo, newest, commit);
+  const lost = merges.filter(({ id, state, merge }) => state === 'integrated' && id > last && !within(repo, merge, head));
+  return { newest, sent, lost };
+}
 
 // ---- When: a live `wait` starts what is due, and awaits nothing ----
 
@@ -92,8 +121,9 @@ const OPEN = "FROM notice WHERE kind = 'push-blocked' AND object = ? AND handled
 const close = (tx, label) => tx.run("UPDATE notice SET handled = 1 WHERE kind = 'push-blocked' AND object = ?", label);
 
 // Writes why nothing has left, and tells the orchestrator, once for each text: at once, or when a silence has lasted. A silence ends no
-// other reason: `told` stays the last one told, with its notice, and `silent` says that the silence is told too. Returns the refusal.
-export function failed(registry, row, kept, { code = 'push-failed', message }, head = headOf(row)) {
+// other reason: `told` stays the last one told, with its notice, and `silent` says that the silence is told too. `settled` holds the codes
+// that the try has seen to be over, by what only a try can ask, before it met a silence. Returns the refusal.
+export function failed(registry, row, kept, { code = 'push-failed', message }, head = headOf(row), settled = new Set()) {
   const { dir } = registry;
   const { label, trunk } = row;
   const [now, text, silent, former] = [Date.now(), hide(oneLine(message)), code === SILENT, kept.why ?? {}];
@@ -113,13 +143,21 @@ export function failed(registry, row, kept, { code = 'push-failed', message }, h
       tx.run("UPDATE notice SET handled = 1 WHERE id = (SELECT max(id) FROM notice WHERE kind = 'push-blocked' AND object = ?)", label);
     });
   }
-  const why = { code, text, since, told: silent ? former.told : text, silent: silent && (news || former.silent) };
+  // A silence leaves the last told reason in `told`: for `status`, its code stays beside it, with the project that it is about, until a
+  // try sees there that it is over.
+  const setting = tryOr(() => pushOf(dir, label), null);
+  const cause = former.code === SILENT ? former.toldCode : former.code;
+  const file = { folder: kept.folder, trunk: kept.trunk, address: kept.address };
+  const toldFor = silent ? former.toldFor ?? file : tryOr(() => aboutOf(row, setting, code), undefined);
+  const over = settled.has(cause) && !tryOr(() => isAnother(toldFor, row, setting), false);
+  const toldCode = !silent ? code : over ? undefined : cause;
+  const why = { code, text, since, told: silent ? former.told : text, toldCode, toldFor, silent: silent && (news || former.silent) };
   keep(dir, label, { ...kept, began: undefined, ends: undefined, head, failed: now, why });
   return new Refusal(code, text);
 }
 
 // The remote is seen to hold `commit`: only this says that a merge is pushed.
-function succeeded(registry, row, setting, kept, { commit, page = kept.page }, { head, last }) {
+function succeeded(registry, row, setting, kept, { commit, page = pageOf(row, setting, kept) }, { head, last }) {
   const { path: folder, label, trunk } = row;
   if (commit !== kept.commit || registry.get(`SELECT 1 ${OPEN}`, label)) {
     registry.write(TOOL, 'pushed', (tx, event) => {
@@ -238,7 +276,7 @@ function serverOf({ path, label }, address, terminal) {
 // Asks the forge, at the host of the address, whether the project is private. Its content alone says what an answer is. Returns the page.
 async function checkPrivate(dir, forge, project) {
   const { host, path } = project;
-  const [command, place] = forge === 'gitlab' ? ['glab', `projects/${path.replaceAll('/', '%2F')}`] : ['gh', `repos/${path}`];
+  const [command, place] = [cliOf(forge), forge === 'gitlab' ? `projects/${path.replaceAll('/', '%2F')}` : `repos/${path}`];
   const ended = await execute([command, 'api', '--hostname', host, place], dir, cleanEnv(), ANSWER, () => {});
   const { code, signal, stdout, stderr } = ended;
   if (code === null && stderr.endsWith('ENOENT')) refuse('no-command', `${command} is not on this machine, and ${forge} is asked by it: install it`);
@@ -284,7 +322,7 @@ Nothing was sent. If this is the right project, and all of it may leave: jorch p
 
 // Every check in its order, each a refusal, then the sending. Returns { commit, page }, what the remote is seen to hold, { text }, what a
 // first push would send, or nothing: T has nothing to send, and has looked nowhere.
-async function send(registry, actor, row, setting, kept, { first, due, limit, terminal }, { head, merges }) {
+async function send(registry, actor, row, setting, kept, { first, due, limit, terminal }, { head, merges, settled }) {
   const { path: repo, label, trunk } = row;
   const [human, known] = [!due && !actor.session, isKnown(row, setting, kept)];
   const has = (commit, name) => within(repo, commit, name);
@@ -298,30 +336,31 @@ async function send(registry, actor, row, setting, kept, { first, due, limit, te
   checkTrunk(row);
   const address = checkAddress(row, setting);
   const project = projectOf(address);
-  const { scheme, port = '443' } = project;
-  if (setting.forge !== 'none' && scheme !== 'ssh' && !(scheme === 'https' && port === '443')) {
+  if (misfit({ ...setting, address })) {
     refuse('bad-config', `${hide(address)}, for ${label} in config.json, is neither ssh nor https on port 443: ${setting.forge} could be another server`);
   }
   checkAlone(registry, row, address);
   const way = `jorch push ${label} shows what would leave, then jorch push ${label} --first sends it`;
   if (!known && !human) refuse('first-push', `the first push of ${label} to ${hide(address)} is for the human: ${way}`);
 
-  const landed = new Set(merges.map(({ merge }) => merge));
-  const newest = list(repo, ['rev-list', '--topo-order', head], '\n').find((one) => landed.has(one));
-  const sent = !newest || has(newest, kept.commit);
-  const lost = merges.filter(({ id, state, merge }) => state === 'integrated' && id > (kept.last ?? 0) && !has(merge, head));
+  const { newest, sent, lost } = sorted(repo, merges, kept, head);
   if (!human && sent && lost.length) {
     refuse('rewritten', `${trunk} of ${label} no longer has ${some(lost.map(({ merge }) => merge), 5)}, landed since the last push: \
 the human reads it, then sends it with jorch push ${label}`);
   }
+  // For `failed`, should a silence come: what only a try can tell to be over. `status` sees the rest by itself, in `isOver`.
+  if (isInstalled('gitleaks')) settled.add('no-scanner');
+  if (setting.forge !== 'none' && isInstalled(cliOf(setting.forge))) settled.add('no-command');
   if (due && sent && !kept.why) return {}; // after a failure, only the remote says whether it is over
 
   const server = serverOf(row, address, terminal);
   const there = await server.look();
   const at = there.branches.get(trunk);
+  if (at) settled.add('no-branch');
   let to = human ? head : newest;
   if (at) {
     await server.bring(trunk, at);
+    if (has(kept.commit, at)) settled.add('taken-off');
     if (!has(at, head)) {
       const more = list(repo, ['rev-list', `${head}..${at}`], '\n');
       refuse('remote-moved', `${trunk} of ${label} lacks ${more.length} commits of its remote, ${some(more, 5)}: they are merged into it by \
@@ -340,6 +379,7 @@ gives it again with jorch push ${label}`);
 
   const main = there.branches.get(there.main);
   if (!at && main) await server.bring(there.main, main);
+  settled.add('no-access');
   const bases = at ? [at] : [...new Set([known && kept.commit, main])].filter((one) => one && commitOf(repo, one));
   const from = joined(repo, bases);
   const going = new Set(list(repo, ['rev-list', `${from}..${to}`], '\n'));
@@ -354,6 +394,7 @@ gives it again with jorch push ${label}`);
 If it is none: jorch gate ask secret ${findings.map((one) => shellQuote(oneLine(one))).join(' ')} --repo ${label}`);
   }
   const page = setting.forge === 'none' ? undefined : await checkPrivate(registry.dir, setting.forge, project);
+  settled.add('signed-out').add('not-private');
   if (trial) return { text: preview(row, setting, { from, to, there, page }) };
 
   checkAddress(row, setting); // all this took time
@@ -401,20 +442,48 @@ export async function push(registry, actor, row, options) {
   }
   const now = Date.now();
   keep(dir, label, { ...kept, began: now, ends: now + options.limit });
+  const settled = new Set();
   try {
-    const done = await send(registry, actor, row, setting ?? pushOf(dir, label), kept, options, { head, merges });
+    const done = await send(registry, actor, row, setting ?? pushOf(dir, label), kept, options, { head, merges, settled });
     if (done.text) return keep(dir, label, kept) ?? done.text;
     if (!done.commit) return keep(dir, label, { ...kept, head, last }) ?? `${label}: nothing to send`;
     succeeded(registry, row, setting, kept, done, { head, last });
     return `${label}: the remote holds ${done.commit}${done.count ? `, ${done.count} commits were sent` : ', nothing was left to send'}`;
   } catch (error) {
-    if (!trial && !error.personal) throw failed(registry, row, kept, error instanceof Refusal ? error : { message: error.message }, head);
+    const why = error instanceof Refusal ? error : { message: error.message };
+    if (!trial && !error.personal) throw failed(registry, row, kept, why, head, settled);
     keep(dir, label, kept);
-    throw error instanceof Refusal ? new Refusal(error.code, hide(error.message)) : new Error(hide(error.message));
+    // A refusal for any error: the outer half of the command records nothing of it.
+    throw new Refusal(error instanceof Refusal ? error.code : 'push-failed', hide(error.message));
   }
 }
 
 // ---- What the status says, from the files and from git alone ----
+
+// Whether this machine sees, without the network, that the cause of `code` is over in the project that it is about. What it cannot
+// see, or cannot read, stays.
+function isOver(registry, row, setting, kept, code) {
+  const head = headOf(row);
+  const merges = () => sorted(row.path, mergesOf(registry, row.path), kept, head);
+  const unasked = () => setting.forge === 'none';
+  const checks = {
+    'bad-config': () => !misfit(setting),
+    'same-address': () => checkAlone(registry, row, setting.address) ?? true,
+    'first-push': () => isKnown(row, setting, kept),
+    'taken-off': () => head && !within(row.path, kept.commit, head),
+    rewritten: () => {
+      const { sent, lost } = merges();
+      return !(sent && lost.length);
+    },
+    'other-address': () => {
+      const address = checkAddress(row, setting);
+      [head, merges().newest].filter(Boolean).forEach((commit) => checkLfs(row, address, commit));
+      return true;
+    },
+    ...Object.fromEntries(ASKS_FORGE.map((one) => [one, unasked])),
+  };
+  return tryOr(() => Boolean(checks[code]?.()), false);
+}
 
 export function standing(registry) {
   const { dir } = registry;
@@ -441,8 +510,11 @@ export function standing(registry) {
     const left = tryOr(() => list(row.path, ['rev-list', ...range], '\n'), null);
     const merges = new Set(mergesOf(registry, row.path).map(({ merge }) => merge));
     const landed = left?.filter((one) => merges.has(one)).length;
-    const { code, text, since } = kept.why ?? {};
-    if (FOR_H.includes(code)) wait(name, `${code}: ${text}`, since);
+    const { code, text, since, told, toldCode, toldFor } = kept.why ?? {};
+    // A silence ends no other reason: what only the human can settle waits for them until its cause is over, or the project is another.
+    const over = code === SILENT && (isAnother(toldFor, row, setting) || isOver(registry, row, setting, kept, toldCode));
+    const [cause, words, from] = code === SILENT ? [over ? undefined : toldCode, told, null] : [code, text, since];
+    if (FOR_H.includes(cause)) wait(name, `${cause}: ${words}`, from);
     else if (!known) wait(name, `first-push: jorch push ${name} shows what would leave, then jorch push ${name} --first sends it`);
     const idle = landed ? 'the next live session sends them, or jorch push' : 'they leave with the next merge, or with jorch push';
     const reason = code && `${code}: ${text}, since ${new Date(since).toISOString()}`;
@@ -450,7 +522,8 @@ export function standing(registry) {
       || (known ? idle : 'the first push is not made');
     const state = left?.length === 0 ? (reason ? `nothing new to send, ${why}` : 'pushed, nothing is left here only')
       : `${left?.length ?? 'unknown'} commits have not left, with ${landed ?? 'unknown'} merges: ${why}`;
-    lines.push(`push ${name}: ${state}; CI not read${kept.page ? `: ${kept.page}` : ''}`);
+    const page = pageOf(row, setting, kept);
+    lines.push(`push ${name}: ${state}; CI not read${page ? `: ${page}` : ''}`);
   }
   return { human, lines };
 }

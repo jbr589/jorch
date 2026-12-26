@@ -13,6 +13,8 @@ const MESSAGE = '(message)'; // stands for the file of a finding in the message 
 // first, and skips a binary one: it sees these alone, then the message alone, so that no rule matches across the two.
 const BLANK = '\n'.repeat(100_000);
 const NO_WRAPPER = 'the temporary folder runs no script: after a conflict, a file may be named b/<file>, and an exception on it not count';
+const UNPROVED = 'the temporary folder runs no script, and after a conflict a rule or an exception on a path would judge b/<file> instead of \
+the file: finding nothing proves nothing. Set TMPDIR to a folder that runs scripts';
 
 // Whether these rules take others from a file: `extend.path`, in any form of TOML, whose keys the scanner reads in any case. The key
 // `path` of a rule is something else.
@@ -25,7 +27,8 @@ function namesAnother(rules) {
 
 // The findings in the commits of `to` that `from` lacks, both commit identifiers, and in their messages: { findings, said }, each finding
 // `<commit>:<file>:<rule>:<line>`. What the commit `rules` excuses is left out, and so are the findings `freed`. `said`: why the rules of
-// that commit are not used, or may not all count, if so. It throws when the scan fails, or takes more than `limit` ms.
+// that commit are not used, or may not all count, if so. It throws when the scan fails, or takes more than `limit` ms, and when nothing is
+// found where the names of the files cannot be trusted.
 export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000) {
   const end = Date.now() + limit;
   const folder = mkdtempSync(join(tmpdir(), 'jorch-scan-'));
@@ -102,7 +105,15 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
     };
     await Promise.all(Array.from({ length: 8 }, reader)); // one start of the scanner for each: a long branch would take too long
     const free = new Set([...freed, ...excused.split('\n').map((line) => line.trim())]);
-    return { findings: [...new Set(findings)].filter((one) => !free.has(one)), said: [said, unfit].filter(Boolean).join('; ') || undefined };
+    const kept = [...new Set(findings)].filter((one) => !free.has(one));
+    // Without the wrapper, the file of a merge that had a conflict is read as `b/<file>`, and a secret on it can be missed. git writes a
+    // `remerge` line for each conflict. What has been found is still given: a failed scan would let a branch land with it.
+    if (unfit && !kept.length) {
+      const which = ['--remerge-diff', '--diff-filter=U', '--min-parents=2', '--max-parents=2', '--format='];
+      const { stdout: conflicts } = await run(['git', 'log', ...which, range]);
+      if (/^remerge /m.test(conflicts)) throw new Error(UNPROVED);
+    }
+    return { findings: kept, said: [said, unfit].filter(Boolean).join('; ') || undefined };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

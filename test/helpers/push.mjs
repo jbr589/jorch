@@ -130,7 +130,7 @@ new DatabaseSync(${JSON.stringify(join(state, 'registry.db'))}, { timeout: 5000 
       git('config', 'core.hooksPath', folder);
     },
     // Commits made on the server by somebody else, on top of `from`.
-    onRemote(from = 'origin/dev', name = 'theirs.txt') {
+    onRemote(from = 'origin/dev', name = 'theirs.txt', branch = 'dev') {
       const clone = join(made.root, `clone-${++count}`);
       const run = (...args) => execFileSync(forge.real, ['-C', clone, '-c', 'user.name=x', '-c', 'user.email=x', ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim();
       execFileSync(forge.real, ['clone', '-q', forge.bare, clone], { env: cleanEnv(), stdio: 'pipe' });
@@ -138,7 +138,7 @@ new DatabaseSync(${JSON.stringify(join(state, 'registry.db'))}, { timeout: 5000 
       writeFileSync(join(clone, name), 'theirs\n');
       run('add', name);
       run('commit', '-q', '-m', 'theirs');
-      run('push', '-q', '-f', 'origin', 'HEAD:refs/heads/dev');
+      run('push', '-q', '-f', 'origin', `HEAD:refs/heads/${branch}`);
       return run('rev-parse', 'HEAD');
     },
   };

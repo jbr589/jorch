@@ -262,8 +262,10 @@ or after 2 minutes: the merge then goes on.
 
 Two limits. The scanner reads a long message in pieces: each ends at the first blank line after 100,000 bytes, or after 125,000 bytes when
 there is none before. A secret that such an end without a blank line cuts in two is not found, and nothing says so. Where the temporary
-folder (`TMPDIR`) runs no script, as when it is mounted `noexec`, a `warning:` line says it: secrets are still found, but a file of a merge
-that had a conflict may be named `b/<file>`, and an exception on its path may then not count.
+folder (`TMPDIR`) runs no script, as when it is mounted `noexec`, a file of a merge that had a conflict is read as `b/<file>`, and a rule or
+an exception on its path judges that name. A scan that finds nothing, where the range holds such a merge, is then a failed scan, which names
+`TMPDIR`: the merge goes on with `not scanned`, and the push is refused with `scan-failed`. A scan that finds something gives its findings,
+and a `warning:` line says that the folder runs no script, as it does without such a merge.
 
 `jorch gate ask secret <finding>... [--repo <name>]` asks the human whether these findings are secrets. It is a gate of type
 `arbitration`, of no plan, whose `subject` is `secret` and whose `target` is the findings, one for each line. "It is none" has the
@@ -286,12 +288,25 @@ nothing to send, the push of `wait` calls no network, unless the last try has fa
 The work is done in a process group of its own, under the lock `push/<name>.lock`, within 10 minutes, one hour for a first push. In
 `push/<name>.json`, `began` and `ends` are there as long as it lasts: found there past `ends`, that try was killed. `head` is the
 trunk at the last try, `failed` the time of its failure, and `why` its reason: `code`, `text`, `since`, `told`, the text told last, which
-a silence of the remote or of the forge leaves there, and `silent`, whether that silence is told.
+a silence of the remote or of the forge leaves there, `toldCode`, the code of `told`, `toldFor`, the project that it is about (`folder`,
+`trunk`, `address`, and `forge` for a code that a forge gives), and `silent`, whether that silence is told. While the silence lasts, `status`
+keeps in `human` what `toldCode` says is for the human, without a time, as long as its cause is not seen to be over:
+
+- `toldFor` is no longer the project of the setting;
+- `status` sees it in the setting, in git and in the local commits: the address now suits the forge (`bad-config`), no repository known for
+  longer names the project and the trunk (`same-address`), the first push is made (`first-push`), the trunk has its merges again, or has one
+  that is not sent yet (`rewritten`), git pushes to the address again (`other-address`), the trunk no longer has the commit seen on the
+  remote (`taken-off`), no forge is asked (`not-private`, `signed-out`, `no-command`);
+- a try has seen it before it met the silence, and takes `toldCode` out: the command is installed (`no-scanner`, `no-command`), the remote
+  has let it in (`no-access`), holds the branch (`no-branch`) or the commit (`taken-off`), or the forge has shown a private project
+  (`signed-out`, `not-private`).
+
+What nobody can see during the silence stays. A file without `toldFor` is about the project that the file names.
 `last` is the number of the last `integration` landed at the last success, and `page` the one of the project.
 
 A refusal about the session that calls, such as `not-orchestrator` or `unacknowledged`, is for that session alone: it is neither told nor
-written there. What a push needs is checked in this order. Each refusal is a code; those with a star are for the human alone, and `jorch
-status` shows them in `human`.
+written there. Nor is any error of the call of the human that only shows: it is said to them alone. What a push needs is checked in this
+order. Each refusal is a code; those with a star are for the human alone, and `jorch status` shows them in `human`.
 
 | Code | Why |
 | --- | --- |
@@ -301,6 +316,7 @@ status` shows them in `human`.
 | `no-start` | the process group or the lock cannot be made |
 | `stopped` | the last try was stopped before its end, at its limit or by somebody |
 | `instructed` | an instruction holds the push |
+| `moved`, `no-trunk` | the repository is no longer in its folder, or its trunk is no branch there |
 | `other-address` * | git would push elsewhere than to the one address of the setting, or would send the files of Git LFS elsewhere |
 | `same-address` * | a repository known for longer pushes to the same project and trunk |
 | `first-push` * | the human has not made the first push |

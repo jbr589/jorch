@@ -72,12 +72,14 @@ export const changedFiles = (repo, from, to) => list(repo, [...DIFF, '--name-onl
 
 // The files that any commit of a range changes, one that a later commit takes out again included. Of a merge, only what it brings itself:
 // of three parents or more, which `--remerge-diff` cannot read, the files that are those of none of them. A file in the way of a folder
-// has a name in the trial merge of git, `<file>~<commit> (<subject>)`, that no commit holds: its own one is given.
+// has a name in the trial merge of git, `<file>~<commit> (<subject>)`, that no commit holds: its own one is given. The name of a file or a
+// subject may hold `~<hex> (` too: each cut is tried, the longest name first.
 export const touchedFiles = (repo, from, to) => {
   const plain = ['--format=', '--no-show-signature', '--no-color', '--root', '--no-renames', '--ignore-submodules=none'];
   const read = (...which) => list(repo, ['log', ...plain, ...which, '--name-only', '-z', `${from}..${to}`]);
   const held = new Set(read('--diff-merges=separate'));
-  const own = (name) => (held.has(name) ? name : name.replace(/~[0-9a-f]+ \([^]*$/, ''));
+  const cuts = (name) => [...name.matchAll(/~(?=[0-9a-f]+ \()/g)].reverse().map(({ index }) => name.slice(0, index));
+  const own = (name) => (held.has(name) ? name : cuts(name).find((one) => held.has(one)) ?? name);
   const names = [...read('--remerge-diff', '--max-parents=2').map(own), ...read('-c', '--min-parents=3')];
   return [...new Set(names)].filter((name) => held.has(name));
 };

@@ -2,11 +2,11 @@
 import { makeRepo } from './repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import fs, { mkdirSync, writeFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanEnv } from '../../src/config.mjs';
 import { scan } from '../../src/scan.mjs';
+import { noScripts } from './noexec.mjs';
 import { BINARY, OWN, RULE, excusing, planted, without } from './scanner.mjs';
 
 const refs = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -113,20 +113,60 @@ export function playCases(test) {
     }
   });
 
+  const UNPROVED = /^Error: the temporary folder runs no script, .* Set TMPDIR to a folder that runs scripts$/;
+
   test('a temporary folder that runs no script: a secret of a merge after a conflict is still found, and it is said', async (t) => {
     const { of, commit, merge, beside } = setUp(t);
     const theirs = beside({ 'a.txt': 'theirs\n' });
     const head = merge([commit({ 'a.txt': 'mine\n' }), theirs], { 'a.txt': `${planted()}\n` });
-    const write = fs.writeFileSync;
-    t.after(() => {
-      fs.writeFileSync = write;
-      syncBuiltinESMExports();
-    });
-    fs.writeFileSync = (file, text) => write(file, text, { mode: 0o600 }); // as if the folder were mounted so
-    syncBuiltinESMExports();
+    t.after(noScripts());
     const { findings, said } = await of(head);
     assert.deepEqual(findings, [`${head}:b/a.txt:${RULE}:1`]);
     assert.match(said, /^the temporary folder runs no script: /);
+    // Freed, it leaves nothing to report: the scan proves nothing.
+    await assert.rejects(of(head, undefined, findings), UNPROVED);
+  });
+
+  test('a temporary folder that runs no script: where a rule or an exception judges the wrong name after a conflict, the scan fails', async (t) => {
+    const { of, commit, merge, beside } = setUp(t, { 'conf/a.txt': 'one\n' });
+    const theirs = beside({ 'conf/a.txt': 'theirs\n' });
+    const needle = ['nee', 'dle12345678'].join('');
+    const head = merge([commit({ 'conf/a.txt': 'mine\n' }), theirs], { 'conf/a.txt': `${planted()}\n${needle}\n` });
+    const rules = {
+      'an exception on b/': [without('^b/'), [`${RULE}:1`]],
+      'a rule of its own on a folder': [`[[rules]]\nid = "own"\nregex = '''needle[0-9]{8}'''\npath = '''^conf/'''\n`, ['own:2']],
+    };
+    for (const [name, [text, own]] of Object.entries(rules)) {
+      rules[name] = [commit({ '.gitleaks.toml': text }, name), own];
+      await found(of(head, rules[name][0]), ...own.map((one) => `${head}:conf/a.txt:${one}`));
+    }
+    t.after(noScripts());
+    for (const [name, [held]] of Object.entries(rules)) await assert.rejects(of(head, held), UNPROVED, name);
+  });
+
+  test('a temporary folder that runs no script: a conflict by a removal fails a scan that finds nothing, and it alone', async (t) => {
+    const { of, commit, merge, beside } = setUp(t);
+    const theirs = beside({ 'a.txt': 'theirs\n' });
+    const head = merge([commit({ 'a.txt': null }), theirs], { 'a.txt': 'kept\n' });
+    assert.deepEqual(await of(head), { findings: [], said: undefined }, 'with a folder that runs scripts');
+    t.after(noScripts());
+    await assert.rejects(of(head), UNPROVED);
+  });
+
+  test('a temporary folder that runs no script: without a merge that had a conflict in the range, nothing changes but what is said', async (t) => {
+    const { of, commit, merge, beside } = setUp(t);
+    const theirs = beside({ 'a.txt': 'theirs\n' });
+    const old = merge([commit({ 'a.txt': 'mine\n' }), theirs], { 'a.txt': 'both\n' });
+    const side = beside({ 'b.txt': 'b\n' });
+    const clean = merge([commit({ 'c.txt': 'c\n' }), side], { 'b.txt': 'b\n', 'd.txt': 'its own\n' });
+    const after = merge([old, side], { 'b.txt': 'b\n' });
+    t.after(noScripts());
+    for (const [name, to, from] of [['a merge without conflict', clean], ['a conflict before the range', after, old]]) {
+      const { findings, said } = await of(to, undefined, [], from);
+      assert.deepEqual(findings, [], name);
+      assert.match(said, /^the temporary folder runs no script: /, name);
+    }
+    await assert.rejects(of(after), UNPROVED, 'the same, its conflict in the range');
   });
 
   test('no exception on a path excuses a message, whatever the path', async (t) => {

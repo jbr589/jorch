@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
   writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { git as gitIn, tryOr } from '../src/config.mjs';
@@ -658,6 +658,49 @@ test('of a merge where a file was in the way of a folder, the files touched have
     assert.equal(gitIn(row.path, ['ls-tree', '-r', '--name-only', head]), 'jorch.json\np/q.txt\nprivate.txt');
     assert.deepEqual(jorch.touchedFiles(repo, dev(), head).sort(), touched);
   }
+});
+
+test('a file in the way of a folder keeps its whole name, one that holds what follows such a name too', async (t) => {
+  // In the second one, the trunk also has a file that bears the start of the name.
+  const cases = [['notes~2024 (final)'], ['a~1 (x)', 'a'], ['~1 (x)'], ['d~1 (x)/p']];
+  for (const [name, beside] of cases) {
+    await t.test(name, (t) => {
+      const { repo, row, work, commit, dev } = setUp(t);
+      mkdirSync(join(row.path, name), { recursive: true });
+      work({ [`${name}/q.txt`]: 'mine\n' });
+      commit({ [name]: 'theirs\n', ...(beside && { [beside]: 'theirs\n' }) });
+      assert.throws(() => gitIn(row.path, ['merge', '-q', 'dev']));
+      const folder = dirname(join(row.path, name));
+      for (const one of readdirSync(folder)) if (one.startsWith(`${basename(name)}~`)) rmSync(join(folder, one));
+      const head = work({}, 'merge');
+      const held = gitIn(row.path, ['ls-tree', '-r', '--name-only', head]).split('\n');
+      assert.deepEqual(held.sort(), ['jorch.json', `${name}/q.txt`, ...(beside ? [beside] : [])].sort());
+      assert.deepEqual(jorch.touchedFiles(repo, dev(), head).sort(), [name, `${name}/q.txt`].sort());
+    });
+  }
+});
+
+test('a name of the trial merge that no commit holds is not a file touched: a folder that the trunk has renamed', (t) => {
+  const { repo, row, work, commit, dev } = setUp(t, { 'old/a.txt': 'a\nb\nc\n' });
+  work({ 'old/n': 'mine\n' });
+  commit({ 'old/a.txt': null, 'new/a.txt': 'a\nb\nc\n' });
+  assert.throws(() => gitIn(row.path, ['merge', '-q', 'dev']));
+  mkdirSync(join(row.path, 'old'), { recursive: true });
+  writeFileSync(join(row.path, 'old/n'), 'mine\n');
+  rmSync(join(row.path, 'new/n'), { force: true });
+  const head = work({}, 'merge');
+  const trial = gitIn(repo, ['log', '--remerge-diff', '--format=', '--name-only', '--no-renames', '-1', head]);
+  assert.equal(trial, 'new/n\nold/n');
+  assert.deepEqual(jorch.touchedFiles(repo, dev(), head), ['old/n']);
+});
+
+test('a real file whose name reads as one of the trial merge keeps it, beside the file that bears the start of that name', (t) => {
+  const { repo, row, work, commit, dev } = setUp(t, { 'p~1 (x)': 'one\n' });
+  work({ 'p~1 (x)': 'mine\n', p: 'mine\n' });
+  commit({ 'p~1 (x)': 'theirs\n' });
+  assert.throws(() => gitIn(row.path, ['merge', '-q', 'dev']));
+  const head = work({ 'p~1 (x)': 'both\n' }, 'merge');
+  assert.deepEqual(jorch.touchedFiles(repo, dev(), head).sort(), ['p', 'p~1 (x)']);
 });
 
 test('a merge is prepared without moving anything, then landed once', async (t) => {

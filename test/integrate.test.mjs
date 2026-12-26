@@ -1,3 +1,4 @@
+import { NOEXEC } from './helpers/noexec.mjs';
 import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -1542,6 +1543,17 @@ test('an exception that the remote holds on a file counts for a merge of the bra
   const merge = merging.ready({ ...CODE, 'token.txt': `${planted()}\n` });
   assert.equal(gitIn(made.path, ['rev-list', '--merges', '--count', `${made.base}..${merge}`]), '1');
   assert.equal(ok(await merging.integrate()).stderr, '');
+  assert.equal(last(made).state, 'integrated');
+});
+
+test('a temporary folder that runs no script: a merge after a conflict where nothing is found is not scanned, and lands', async (t) => {
+  const made = setUp(t, { 'token.txt': 'one\n' });
+  const merging = pushing(t, { ...made, trunk: made.commit({ 'token.txt': 'theirs\n' }) });
+  made.work({ 'token.txt': 'mine\n' });
+  assert.throws(() => gitIn(made.path, ['merge', '-q', 'dev']));
+  merging.ready({ ...CODE, 'token.txt': 'both\n' });
+  const { stderr } = ok(await merging.integrate(NOEXEC));
+  assert.match(stderr, /^warning: not scanned for secrets: the temporary folder runs no script, [^\n]* Set TMPDIR [^\n]*\. The merge goes on, a push will not\n$/);
   assert.equal(last(made).state, 'integrated');
 });
 

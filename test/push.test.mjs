@@ -3,7 +3,7 @@
 import { CLI, makeRepo } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -12,6 +12,7 @@ import { identity } from '../src/hold.mjs';
 import { removeAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
 import { ends, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
 import { ANSWERS, HOSTS, REFUSALS, falseForge, pushFile } from './helpers/forge.mjs';
+import { NOEXEC } from './helpers/noexec.mjs';
 import { DURING, MINUTE, SSH, setUp } from './helpers/push.mjs';
 import { BLINDS } from './helpers/scan-cases.mjs';
 import { OWN, RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
@@ -1383,4 +1384,580 @@ test('nominal: runs land and leave by a live wait, however slow the remote; work
   assert.equal(merges.length, 3);
   for (const merge of merges) forge.inRemote('merge-base', '--is-ancestor', merge, 'dev');
   assert.match(ok(await H('status')).stdout, /^push repo: pushed, nothing is left here only; CI not read$/m);
+});
+
+// ---- What the reviews of the scan and of the push left open ----
+
+test('a temporary folder that runs no script: after a conflict where nothing is found, the push is refused scan-failed', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  await made.begin();
+  const { forge, git } = made;
+  const at = forge.tip();
+  git('checkout', '-q', '--detach', 'dev');
+  const tree = (text) => {
+    writeFileSync(join(made.repo, 'a.txt'), text);
+    git('add', '-A');
+    return git('write-tree');
+  };
+  const on = (text, ...parents) => git('commit-tree', tree(text), ...parents.flatMap((one) => ['-p', one]), '-m', text);
+  const [mine, theirs] = [on('mine\n', at), on('theirs\n', at)];
+  git('branch', '-f', 'dev', on('both\n', mine, theirs));
+  git('reset', '-q', '--hard');
+  git('checkout', '-q', 'main');
+  refused(await made.as()('push', 'repo', '--apart', NOEXEC), 'scan-failed', /runs no script, .* Set TMPDIR to a folder that runs scripts$/m);
+  assert.deepEqual([forge.tip(), made.pushes()], [at, []]);
+  assert.equal(made.file.read().why.code, 'scan-failed');
+});
+
+test('the page of the former project is not given once the folder, the trunk, the address or the forge has changed', async (t) => {
+  const page = `https://${HOSTS.gitlab}/acme/widget`;
+  const pushed = async () => {
+    const made = setUp(t, { forge: 'gitlab' });
+    made.merge();
+    await made.begin();
+    assert.match(await made.line(), new RegExp(`; CI not read: ${page}$`));
+    return made;
+  };
+  const gone = async (made) => assert.match(await made.line(), /; CI not read$/);
+  const other = SSH.gitlab.replace('widget', 'right');
+  const move = (made, address) => {
+    made.git('remote', 'set-url', 'origin', address);
+    made.configure({ repo: { ...made.setting, address } });
+  };
+  await t.test('the folder: the file is about the one that the repository has left', async () => {
+    const made = await pushed();
+    made.file.write({ ...made.file.read(), folder: join(made.root, 'former') });
+    await gone(made);
+  });
+  await t.test('the trunk', async () => {
+    const made = await pushed();
+    made.git('branch', 'next', 'dev');
+    made.fixture("UPDATE repo SET trunk = 'next'");
+    await gone(made);
+  });
+  await t.test('the address, nothing pushed yet', async () => {
+    const made = await pushed();
+    move(made, other);
+    await gone(made);
+  });
+  await t.test('the address of a project whose trunk is up to date: the forge is not asked', async () => {
+    const made = await pushed();
+    move(made, other);
+    made.forge.forget();
+    ok(await made.H('push', 'repo', '--first'));
+    assert.deepEqual([made.pushes(), made.forge.calls('forge')], [[], []]);
+    assert.equal(made.file.read().page, undefined);
+    await gone(made);
+  });
+  await t.test('the forge, changed to none', async () => {
+    const made = await pushed();
+    made.configure({ repo: { ...made.setting, forge: 'none' } });
+    await gone(made);
+    ok(await made.due());
+    await gone(made);
+    ok(await made.H('push', 'repo'));
+    assert.equal(made.file.read().page, undefined, 'nor kept by a success');
+    await gone(made);
+  });
+});
+
+test('what only the human can settle stays theirs while the remote is silent, acknowledged or not, until its cause is over', async (t) => {
+  const made = setUp(t);
+  const { forge, file, due, notices } = made;
+  made.merge();
+  await made.begin();
+  const { commit } = file.read();
+  made.merge();
+  ok(await due());
+  forge.inRemote('update-ref', 'refs/heads/dev', commit);
+  made.merge();
+  refused(await due(), 'taken-off');
+  const [before] = await made.human();
+  assert.match(before.text, /^taken-off: /);
+  forge.away();
+  const silent = async () => {
+    refused(await due(), 'no-answer');
+    assert.deepEqual((await made.human()).map(({ text, since }) => [text, since]), [[before.text, null]]);
+  };
+  await silent();
+  assert.deepEqual(notices().map(({ handled }) => handled), [0]);
+  ok(await made.O('ack', String(notices()[0].id)));
+  await silent();
+  // A silence that has lasted is told, and takes nothing from the human.
+  file.later(31 * MINUTE);
+  await silent();
+  assert.equal(notices().length, 2);
+  // A file of a former version, where no code stands beside the reason told: read as it was, and completed by the next silence.
+  const { why: { toldCode, ...why }, ...kept } = file.read();
+  assert.equal(toldCode, 'taken-off');
+  file.write({ ...kept, why: { ...why, code: 'taken-off', text: why.told, silent: false } });
+  await silent();
+  file.write({ ...kept, why });
+  assert.deepEqual(await made.human(), []);
+  forge.back();
+  ok(await made.H('push', 'repo'));
+  assert.deepEqual(await made.human(), []);
+});
+
+test('an unexpected error of the call of the human that only shows is for them alone; the same in another push is kept and told', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  // The empty tree, which a range with nothing on the remote begins at, cannot be written.
+  const words = `fatal: unable to reach https://someone:sesame@example.com/acme`;
+  writeFileSync(join(made.root, 'words'), `${words}\n`);
+  made.forge.on('git', `case " $* " in *' hash-object '*) cat '${join(made.root, 'words')}' >&2; exit 128;; esac`);
+  const shown = await made.H('push', 'repo');
+  refused(shown, 'push-failed', /unable to reach https:\/\/example\.com\/acme/);
+  assert.equal(shown.stderr.trim().split('\n').length, 1, `no stack: ${shown.stderr}`);
+  assert.doesNotMatch(shown.stderr, /sesame|someone/);
+  assert.deepEqual([made.file.read(), made.notices()], [{}, []]);
+
+  refused(await made.H('push', 'repo', '--first'), 'push-failed', /unable to reach/);
+  assert.equal(made.file.read().why.code, 'push-failed');
+  assert.equal(made.notices().length, 1);
+});
+
+test('the call that only shows, when it cannot start, records nothing either', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  const adapters = join(made.root, 'adapters.mjs');
+  const fakeModule = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
+  const script = 'echo "no bus at https://someone:sesame@example.com" >&2; exit 1';
+  writeFileSync(adapters, `export * from ${JSON.stringify(fakeModule)};\nexport const apart = () => ['sh', '-c', ${JSON.stringify(script)}];\n`);
+  const { code, stderr } = await made.H('push', 'repo', { JORCH_ADAPTERS: adapters });
+  assert.equal(code, 3, stderr);
+  assert.match(stderr, /^refused: no-start: the push of repo could not start: no bus at https:\/\/example\.com$/m);
+  assert.doesNotMatch(stderr, /sesame|someone/, 'nor in the words as they come');
+  assert.deepEqual([made.file.read(), made.notices()], [null, []]);
+
+  // Each line is cleaned by itself: a port is no beginning of a credential that ends on the next line.
+  const two = 'echo "no bus at https://a.example.com:1" >&2; echo "ask root@host" >&2; exit 1';
+  writeFileSync(adapters, `export * from ${JSON.stringify(fakeModule)};\nexport const apart = () => ['sh', '-c', ${JSON.stringify(two)}];\n`);
+  assert.match((await made.H('push', 'repo', { JORCH_ADAPTERS: adapters })).stderr, /^no bus at https:\/\/a\.example\.com:1\nask root@host\n/);
+  writeFileSync(adapters, `export * from ${JSON.stringify(fakeModule)};\nexport const apart = () => ['sh', '-c', ${JSON.stringify(script)}];\n`);
+
+  // Any other call records it, before the first push and after.
+  const env = { JORCH_ADAPTERS: adapters };
+  const recorded = async (who, call) => {
+    assert.match((await call()).stderr, /^refused: no-start: /m, who);
+    assert.equal(made.file.read()?.why?.code, 'no-start', who);
+    rmSync(made.file.file);
+  };
+  await recorded('--first', () => made.H('push', 'repo', '--first', env));
+  await recorded('--due', () => made.due(env));
+  await recorded('the orchestrator', () => made.O('push', 'repo', env));
+  await made.begin();
+  assert.match((await made.H('push', 'repo', env)).stderr, /^refused: no-start: /m);
+  assert.equal(made.file.read().why.code, 'no-start', 'the human, once the first push is made');
+});
+
+test('the call that only shows gives no stack for an error of either half, outside the work itself', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  const only = async (words, more = {}) => {
+    const { code, stderr } = await made.H('push', 'repo', more);
+    assert.equal(code, 3, stderr);
+    assert.match(stderr, words);
+    assert.equal(stderr.trim().split('\n').length, 1, `no stack: ${stderr}`);
+    assert.deepEqual(made.notices(), []);
+  };
+  ok(await made.H('push', 'repo'));
+  const folder = join(made.state, 'push');
+  // A folder stands where the file of the push goes: not even root can write it.
+  const blocked = () => {
+    rmSync(made.file.file, { recursive: true, force: true });
+    mkdirSync(made.file.file, { recursive: true });
+  };
+  blocked();
+  await only(/^refused: push-failed: EISDIR/);
+  rmSync(folder, { recursive: true });
+  writeFileSync(folder, '');
+  await only(/^refused: push-failed: EEXIST/); // nor the folder be made
+  rmSync(folder);
+  const adapters = join(made.root, 'adapters.mjs');
+  const fakeModule = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
+  const thrown = "() => { throw new Error('no bus at https://someone:sesame@example.com'); }";
+  writeFileSync(adapters, `export * from ${JSON.stringify(fakeModule)};\nexport const apart = ${thrown};\n`);
+  await only(/^refused: push-failed: no bus at https:\/\/example\.com$/m, { JORCH_ADAPTERS: adapters });
+
+  // Any other call is not made a refusal: it fails as before.
+  blocked();
+  const { code, stderr } = await made.H('push', 'repo', '--first');
+  assert.equal(code, 1, stderr);
+  assert.match(stderr, /EISDIR[^]*\n +at /);
+});
+
+// What a former try has told, as it stands in the file when the next one meets a silence.
+const toldBefore = (file, code, kept = file.read()) =>
+  file.write({ ...kept, why: { code, text: 'x', since: Date.now(), told: 'x', toldCode: code, silent: false } });
+
+test('a silence ends what its own try has checked again, and keeps the rest', async (t) => {
+  const made = setUp(t, { forge: 'gitlab' });
+  const { forge, file, git } = made;
+  made.merge();
+  await made.begin();
+  const first = made.dev();
+  made.merge();
+  ok(await made.due());
+  made.merge();
+  const good = file.read();
+  const stays = async (codes, call, kept = good) => {
+    const found = [];
+    for (const code of codes) {
+      toldBefore(file, code, kept);
+      refused(await call(), 'no-answer');
+      found.push([code, (await made.human()).some(({ text }) => text === `${code}: x`)]);
+    }
+    return found;
+  };
+  const all = ['bad-config', 'same-address', 'first-push', 'rewritten', 'other-address', 'no-branch', 'taken-off', 'no-access',
+    'no-scanner', 'no-command', 'signed-out', 'not-private'];
+  const but = (...kept) => all.map((code) => [code, kept.includes(code)]);
+
+  forge.away();
+  assert.deepEqual(await stays(all, made.due), but('no-branch', 'taken-off', 'no-access', 'signed-out', 'not-private'));
+  // Without the scanner and the command of the forge, on a machine that has only what a push runs besides them.
+  const bin = join(made.root, 'bare-bin');
+  mkdirSync(bin);
+  for (const name of ['sh', 'env', 'tr', 'setsid', 'flock', 'git-upload-pack']) {
+    symlinkSync(execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim(), join(bin, name));
+  }
+  for (const name of ['git', 'ssh']) symlinkSync(join(forge.bin, name), join(bin, name));
+  assert.deepEqual(await stays(['no-scanner', 'no-command'], () => made.due({ PATH: bin })), [['no-scanner', true], ['no-command', true]]);
+  forge.back();
+  forge.answers('offline');
+  assert.deepEqual(await stays(all, made.due), but('signed-out', 'not-private'));
+  forge.answers('private');
+  made.hook(`mv '${forge.bare}' '${forge.bare}.away'; exit 1`); // the push goes, and what became of it is not seen
+  for (const code of ['signed-out', 'not-private', 'no-command']) {
+    assert.deepEqual(await stays([code], made.due), [[code, false]]);
+    forge.back();
+  }
+  git('config', '--unset', 'core.hooksPath');
+
+  // Where the check was not passed, the reason stays.
+  forge.answers('offline');
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  assert.deepEqual(await stays(['no-branch'], () => made.H('push', 'repo', '--first')), [['no-branch', true]]);
+  forge.inRemote('update-ref', 'refs/heads/dev', first);
+  assert.deepEqual(await stays(['taken-off'], () => made.H('push', 'repo')), [['taken-off', true]]);
+  // The trunk no longer has what was seen there: nothing is taken off any more.
+  const dev = made.dev();
+  made.merge({ on: first });
+  assert.deepEqual(await stays(['taken-off'], () => made.H('push', 'repo')), [['taken-off', false]]);
+  git('branch', '-f', 'dev', dev);
+  forge.away();
+  const { commit, address, ...never } = good;
+  assert.deepEqual(await stays(['first-push'], () => made.H('push', 'repo', '--first'), never), [['first-push', true]]);
+  // A landed merge that the trunk has lost, the older ones being sent; then one that is not sent yet, which T sends.
+  git('branch', '-f', 'dev', good.head);
+  assert.deepEqual(await stays(['rewritten'], () => made.H('push', 'repo')), [['rewritten', true]]);
+  made.merge({ on: good.head });
+  assert.deepEqual(await stays(['rewritten'], made.due), [['rewritten', false]]);
+});
+
+test('a wrong address, a missing branch and a changed address: a silence that follows gives none of them back', async (t) => {
+  const made = setUp(t, { forge: 'gitlab' });
+  const { forge, file, git, due, setting } = made;
+  made.merge();
+  await made.begin();
+  const { commit } = file.read();
+  made.merge();
+
+  git('remote', 'set-url', 'origin', '/elsewhere.git');
+  refused(await due(), 'other-address');
+  git('remote', 'set-url', 'origin', setting.address);
+  forge.away();
+  refused(await due(), 'no-answer');
+  assert.deepEqual(await made.human(), []);
+  forge.back();
+
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  refused(await due(), 'no-branch');
+  forge.inRemote('update-ref', 'refs/heads/dev', commit);
+  forge.answers('offline');
+  refused(await due(), 'no-answer');
+  assert.deepEqual(await made.human(), []);
+  forge.answers('private');
+
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  refused(await due(), 'no-branch');
+  forge.away();
+  refused(await due(), 'no-answer');
+  const human = async () => (await made.human()).map(({ text }) => text.split(':')[0]);
+  assert.deepEqual(await human(), ['no-branch']);
+  const kept = file.read();
+  const other = SSH.gitlab.replace('widget', 'right');
+  git('remote', 'set-url', 'origin', other);
+  made.configure({ repo: { ...setting, address: other } });
+  assert.deepEqual(await human(), ['first-push']);
+  refused(await made.H('push', 'repo', '--first'), 'no-answer');
+  assert.deepEqual(await human(), ['first-push']);
+  // What is told at the new address, before its first push, is its own: the file is still about the former one.
+  forge.back();
+  forge.answers('signed-out', ANSWERS.gitlab['signed-out']); // nothing is recorded of that project
+  assert.match((await made.H('push', 'repo', '--first')).stderr, /^refused: signed-out: /m); // after a warning on the rules
+  forge.answers('offline');
+  assert.match((await made.H('push', 'repo', '--first')).stderr, /^refused: no-answer: /m); // after a warning on the rules
+  assert.deepEqual(await human(), ['signed-out']);
+  forge.answers('private');
+  forge.away();
+  // A file of a former version says nothing of the address of its reason: it is the one of the file.
+  const { toldFor, ...why } = kept.why;
+  assert.equal(toldFor.address, setting.address);
+  file.write({ ...kept, why: { ...why, code: 'no-branch', silent: false } });
+  refused(await made.H('push', 'repo', '--first'), 'no-answer');
+  assert.deepEqual(await human(), ['first-push']);
+});
+
+test('signed out of the forge stays while it is silent, at an address that holds a credential, which no file repeats', async (t) => {
+  const address = 'https://someone:sesame@gitlab.example.com/acme/widget.git';
+  const made = setUp(t, { forge: 'gitlab', address });
+  made.forge.https(address);
+  made.merge();
+  await made.begin();
+  made.merge();
+  made.forge.answers('signed-out');
+  refused(await made.due(), 'signed-out');
+  made.forge.answers('offline');
+  refused(await made.due(), 'no-answer');
+  assert.match((await made.human())[0]?.text ?? '', /^signed-out: /);
+  assert.doesNotMatch(JSON.stringify(made.file.read()), /sesame/);
+});
+
+test('a rewriting that would send the files of Git LFS elsewhere stays while the remote is silent', async (t) => {
+  const address = 'https://gitlab.example.com/acme/widget.git';
+  const lfs = { '.gitattributes': '*.png filter=lfs\n' };
+  for (const [name, who] of [['the newest merge alone, which T would send', 'due'], ['the head alone, which the human would send', 'H']]) {
+    await t.test(name, async (t) => {
+      const made = setUp(t, { forge: 'gitlab', address });
+      const { forge, git } = made;
+      forge.https(address);
+      made.merge();
+      await made.begin();
+      git('config', 'url.https://files.example.org/.insteadOf', `${address}/info`);
+      const call = () => (who === 'due' ? made.due() : made.H('push', 'repo'));
+      if (who === 'due') {
+        made.merge({ files: lfs });
+        git('checkout', '-q', 'dev');
+        git('rm', '-q', '.gitattributes');
+        git('commit', '-q', '-m', 'without');
+        git('checkout', '-q', 'main');
+      } else {
+        made.merge();
+        git('checkout', '-q', 'dev');
+        made.commit(lfs, 'with');
+        git('checkout', '-q', 'main');
+      }
+      refused(await call(), 'other-address', /Git LFS/);
+      forge.away();
+      refused(await call(), 'no-answer');
+      assert.match((await made.human())[0]?.text ?? '', /^other-address: .*Git LFS/);
+    });
+  }
+});
+
+test('a live wait goes on with a config.json that is not JSON, and still delivers an item', async (t) => {
+  const made = setUp(t);
+  writeFileSync(join(made.state, 'config.json'), '{ "push": ');
+  const waiting = made.O('wait');
+  await until('the wait', () => made.registry.get("SELECT listener FROM session WHERE address = 'S1'").listener);
+  await pause(2500); // two looks
+  assert.equal(waiting.child.exitCode, null, 'it goes on');
+  const { lastInsertRowid: id } = made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('S0', 'sent-back', 'S2', 'do it')");
+  assert.match(ok(await waiting).stdout, new RegExp(`notice ${id}: `));
+});
+
+test('a trunk that is not on the remote: the exceptions are those of the commit last seen, and the main branch is brought', async (t) => {
+  const made = setUp(t);
+  const { forge, git } = made;
+  made.merge();
+  await made.begin();
+  made.commit({ '.gitleaks.toml': excusing('token.txt') }, 'except');
+  ok(await made.H('push', 'repo'));
+  // The main branch of the remote: it holds a secret of this repository, not the exception, and ends on a commit that is not here.
+  git('checkout', '-q', '--detach', 'main');
+  git('checkout', '-q', 'dev', '--', 'a.txt', '.gitleaks.toml');
+  writeFileSync(join(made.repo, '.gitleaks.toml'), OWN);
+  writeFileSync(join(made.repo, 'other.txt'), `${planted()}\n`);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'aside');
+  const aside = git('rev-parse', 'HEAD');
+  git('checkout', '-q', 'main');
+  execFileSync(forge.real, ['-C', made.repo, 'push', '-q', forge.bare, `${aside}:refs/heads/main`], { env: cleanEnv() });
+  const main = made.onRemote(aside, 'theirs.txt', 'main');
+  git('checkout', '-q', 'dev');
+  git('merge', '-q', '--no-ff', '-X', 'ours', '-m', 'aside', aside);
+  git('checkout', '-q', 'main');
+  const head = made.commit({ 'token.txt': `${planted()}\n` }, 'token');
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  assert.throws(() => git('cat-file', '-e', main));
+  ok(await made.H('push', 'repo', '--first'));
+  assert.equal(forge.tip(), head);
+  git('cat-file', '-e', main);
+});
+
+// What `human` of the status says, each by its code alone.
+const codes = async (made) => (await made.human()).filter(({ about }) => about === 'repo').map(({ text }) => text.split(':')[0]);
+// A reason that only the human can settle, then a silence of the remote: it is still theirs.
+const silenced = async (made, code, call = made.due, next = call) => {
+  refused(await call(), code);
+  made.forge.away();
+  refused(await next(), 'no-answer');
+  assert.deepEqual(await codes(made), [code]);
+};
+
+test('a commit taken off here too ends taken-off during a silence, before any try and after one', async (t) => {
+  const made = setUp(t);
+  const { forge, file, git, due } = made;
+  made.merge();
+  await made.begin();
+  const { commit } = file.read();
+  made.merge();
+  ok(await due());
+  forge.inRemote('update-ref', 'refs/heads/dev', commit);
+  const dev = made.merge();
+  await silenced(made, 'taken-off');
+  git('branch', '-f', 'dev', commit);
+  assert.deepEqual(await codes(made), []);
+  refused(await made.H('push', 'repo'), 'no-answer');
+  assert.deepEqual(await codes(made), []);
+  git('branch', '-f', 'dev', dev);
+  assert.deepEqual(await codes(made), ['taken-off'], 'given back to the trunk');
+  git('branch', '-D', 'dev');
+  assert.deepEqual(await codes(made), ['taken-off'], 'what a trunk that cannot be read has, nothing says');
+});
+
+test('a forge that is no longer asked, or another one, ends what the former one said, during a silence', async (t) => {
+  const made = setUp(t, { forge: 'gitlab' });
+  const { forge, file, setting } = made;
+  made.merge();
+  await made.begin();
+  made.merge();
+  const ask = (name) => made.configure({ repo: { ...setting, forge: name } });
+  forge.answers('signed-out');
+  await silenced(made, 'signed-out');
+  const kept = file.read();
+  ask('github');
+  assert.deepEqual(await codes(made), []);
+  ask('none');
+  assert.deepEqual(await codes(made), []);
+  // A file of a former version names no forge: none that is asked says enough.
+  const { toldCode, toldFor, ...why } = kept.why;
+  assert.equal(toldFor.forge, 'gitlab');
+  for (const code of ['signed-out', 'not-private', 'no-command']) {
+    ask('gitlab');
+    file.write({ ...kept, why: { ...why, toldCode: code, silent: false } });
+    assert.deepEqual(await codes(made), [code]);
+    ask('none');
+    assert.deepEqual(await codes(made), [], code);
+  }
+});
+
+test('a changed trunk or folder ends what was said of the former one, during a silence and the tries that follow', async (t) => {
+  const made = setUp(t);
+  const { forge, file, git } = made;
+  made.merge();
+  await made.begin();
+  made.merge();
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  await silenced(made, 'no-branch');
+  made.configure({ repo: { ...made.setting, forge: 'github' } });
+  assert.deepEqual(await codes(made), ['no-branch'], 'a forge has no part in it');
+  made.configure();
+  const kept = file.read();
+  const folder = join(made.root, 'former'); // as after a move of the repository
+  file.write({ ...kept, folder, why: { ...kept.why, toldFor: { ...kept.why.toldFor, folder } } });
+  assert.deepEqual(await codes(made), ['first-push']);
+  file.write(kept);
+  git('branch', 'next', 'dev');
+  made.fixture("UPDATE repo SET trunk = 'next'");
+  assert.deepEqual(await codes(made), ['first-push']);
+  refused(await made.H('push', 'repo', '--first'), 'no-answer');
+  assert.deepEqual(await codes(made), ['first-push']);
+});
+
+test('a setting of git put right ends other-address during a silence, before any try', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  await made.begin();
+  made.merge();
+  made.git('remote', 'set-url', 'origin', '/elsewhere.git');
+  refused(await made.due(), 'other-address');
+  // A file of a former version, completed by a silence that no try of this version can give with the wrong address.
+  const kept = made.file.read();
+  made.file.write({ ...kept, why: { ...kept.why, code: 'no-answer', toldCode: 'other-address' } });
+  assert.deepEqual(await codes(made), ['other-address']);
+  made.git('remote', 'set-url', 'origin', made.setting.address);
+  assert.deepEqual(await codes(made), []);
+});
+
+test('a trunk that has its merges again ends rewritten during a silence, before any try', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  await made.begin();
+  const { commit } = made.file.read();
+  made.merge();
+  ok(await made.due());
+  made.merge();
+  const dev = made.dev();
+  made.git('branch', '-f', 'dev', commit);
+  await silenced(made, 'rewritten', made.due, () => made.H('push', 'repo'));
+  made.git('branch', '-f', 'dev', dev);
+  assert.deepEqual(await codes(made), []);
+  // A merge that was recorded and never landed is not one that the trunk has lost.
+  made.forge.back();
+  ok(await made.H('push', 'repo'));
+  made.merge({ plan: 2, state: 'prepared' });
+  made.git('branch', '-f', 'dev', dev);
+  ok(await made.due());
+});
+
+test('the repository that had the project first, out of the setting, ends same-address during a silence', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  await made.begin();
+  made.merge();
+  made.fixture("INSERT INTO repo (rowid, path, trunk, label) VALUES (0, ?, 'dev', 'older')", join(made.root, 'older'));
+  made.configure({ repo: made.setting, older: made.setting });
+  refused(await made.due(), 'same-address');
+  const kept = made.file.read();
+  made.file.write({ ...kept, why: { ...kept.why, code: 'no-answer', toldCode: 'same-address' } });
+  assert.deepEqual(await codes(made), ['same-address']);
+  made.configure();
+  assert.deepEqual(await codes(made), []);
+});
+
+test('an address that suits, or no forge to suit, ends bad-config during a silence', async (t) => {
+  const address = 'http://gitlab.example.com/acme/widget.git';
+  const made = setUp(t, { forge: 'gitlab', address });
+  made.merge();
+  refused(await made.H('push', 'repo', '--first'), 'bad-config');
+  const kept = made.file.read();
+  made.file.write({ ...kept, why: { ...kept.why, code: 'no-answer', toldCode: 'bad-config' } });
+  assert.deepEqual(await codes(made), ['bad-config']);
+  made.configure({ repo: { ...made.setting, forge: 'none' } });
+  assert.deepEqual(await codes(made), ['first-push']);
+});
+
+test('what a silent try sees at another project ends nothing of this one', async (t) => {
+  const made = setUp(t, { forge: 'gitlab' });
+  const { forge, file, git, setting } = made;
+  made.merge();
+  await made.begin();
+  const { commit } = file.read();
+  made.merge();
+  forge.inRemote('update-ref', '-d', 'refs/heads/dev');
+  await silenced(made, 'no-branch');
+  forge.back();
+  forge.inRemote('update-ref', 'refs/heads/dev', commit);
+  const other = SSH.gitlab.replace('widget', 'right');
+  git('remote', 'set-url', 'origin', other);
+  made.configure({ repo: { ...setting, address: other } });
+  forge.answers('offline'); // the branch is seen there, then the forge is silent
+  assert.match((await made.H('push', 'repo', '--first')).stderr, /^refused: no-answer: /m);
+  git('remote', 'set-url', 'origin', setting.address);
+  made.configure();
+  assert.deepEqual(await codes(made), ['no-branch']);
 });
