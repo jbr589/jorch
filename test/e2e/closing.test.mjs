@@ -187,7 +187,7 @@ export const contextSize = () => {
 };
 `);
   const { stdout } = ok(await project.H('status', { JORCH_ADAPTERS: file }));
-  assert.match(stdout, /^S1 MAIN: relieved by S2\n.*\n.*\n {2}next, for the orchestrator: it is closed, nothing to do$/m);
+  assert.match(stdout, /^S1 JORCH: relieved by S2\n.*\n.*\n {2}next, for the orchestrator: it is closed, nothing to do$/m);
   assert.equal(await project.stateOf('S1'), 'closed');
 });
 

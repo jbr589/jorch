@@ -46,10 +46,10 @@ export function obstructed(tx, actor, act, target, now = Date.now()) {
   if (!rows.length) return null;
   const me = actor.session && placeOf(tx, actor.session);
   const aim = target?.session ? placeOf(tx, target.session) : target ?? me;
-  // MAIN can always start, and be relieved; what the human has started, they have started over the instruction.
+  // JORCH can always start, and be relieved; what the human has started, they have started over the instruction.
   if (aim?.type === 'orchestrator' && ['resume', 'claim', 'handover'].includes(act)) return null;
   if (act === 'claim' && me?.started_by === 'H') return null;
-  // The folder of MAIN gives it no right: an instruction on one repository judges what it does by its target alone.
+  // The folder of JORCH gives it no right: an instruction on one repository judges what it does by its target alone.
   const ends = ({ scope }) => (scope === 'repo' && me?.type === 'orchestrator' ? [aim] : [me, aim]);
   const held = rows.find((row) => [kind, 'all'].includes(row.blocks) && ends(row).some((one) => one && covers(row, one)));
   if (held) return ['instructed', held];
@@ -73,7 +73,7 @@ export const refused = (tx, instruction, session) =>
     ON CONFLICT DO UPDATE SET refused_at = excluded.refused_at`, instruction, session, Date.now());
 
 const scopeOf = (tx, { scope, targets }) => {
-  if (scope === 'all') return 'every session, MAIN included';
+  if (scope === 'all') return 'every session, JORCH included';
   const [first, ...more] = JSON.parse(targets);
   if (scope === 'repo') return `every session of ${labelOf(tx, first) ?? first}`;
   const ref = (id) => refOf(tx, tx.get('SELECT repo, name FROM plan WHERE id = ?', id));
@@ -110,7 +110,7 @@ export function uninformed(tx, now = Date.now()) {
     owes(tx, address, now).filter((row) => !tx.get(told, address, `I${row.id}`)).map((row) => (own) => give(own, address, row)));
 }
 
-// Lifted or expired, it owes nothing more. MAIN, which may be waiting to launch, is told, and who acknowledged or was refused.
+// Lifted or expired, it owes nothing more. JORCH, which may be waiting to launch, is told, and who acknowledged or was refused.
 function end(tx, { id, words }, state) {
   tx.run('UPDATE instruction SET state = ? WHERE id = ?', state, id);
   tx.run("UPDATE notice SET handled = 1 WHERE kind IN ('instruction', 'instruction-again') AND object = ?", `I${id}`);

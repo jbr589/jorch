@@ -111,8 +111,8 @@ test('refused in every kind of text, from a file or an option, and nothing of it
   const rule = (more) => file(JSON.stringify({ words: 'nothing starts', scope: 'all', blocks: 'all', ...more }));
   const escaped = file(`{"words": "use ${url('hunter2').replaceAll('/', '\\/')}", "scope": "all", "blocks": "all"}`);
   const cases = [
-    [() => K('request', 'MAIN', 'question', '--file', text()), /line 4 of .*text-\d+ looks like a GitLab token/],
-    [() => K('request', 'MAIN', 'question', '--file', file('q'), '--object', TOKEN), /line 1 of --object/],
+    [() => K('request', 'JORCH', 'question', '--file', text()), /line 4 of .*text-\d+ looks like a GitLab token/],
+    [() => K('request', 'JORCH', 'question', '--file', file('q'), '--object', TOKEN), /line 1 of --object/],
     [() => O('request', '--lapse', '1', `too late ${TOKEN}`), /an argument/],
     [() => K('answer', '1', '--file', text()), /line 4/],
     [() => H('note', 'hello', '--file', text()), /line 4/],

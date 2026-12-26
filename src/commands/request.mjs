@@ -3,7 +3,7 @@ import { observe } from '../pending.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { giveUp, list, send, withdraw } from '../request.mjs';
 
-export const usage = `jorch request <MAIN|plan|address> <question|act> --file <text> [--follows <id>]
+export const usage = `jorch request <JORCH|plan|address> <question|act> --file <text> [--follows <id>]
     [--object <o> [--revision <r>]]
   | request --withdraw <id> | request --lapse <id> <reason> | request --list`;
 const text = ['file', 'object', 'revision', 'follows', 'withdraw', 'lapse'];

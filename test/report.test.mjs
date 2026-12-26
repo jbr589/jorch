@@ -51,7 +51,7 @@ function setUp(t) {
   createWorktree(repo, { path, branch: 'S2', base });
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
   const session = "INSERT INTO session (address, name, repo, type, state, attempt, process) VALUES (?, ?, ?, ?, 'active', 1, ?)";
-  fixture(session, 'S1', 'MAIN', repo, 'orchestrator', identity());
+  fixture(session, 'S1', 'JORCH', repo, 'orchestrator', identity());
   fixture(session, 'S2', 'HELLO', repo, 'run', identity());
   fixture("INSERT INTO lease (session) VALUES ('S1')");
   fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'hello', 'p.md', ?, 'running')", repo, revision);
@@ -511,7 +511,7 @@ test('a notice is given once, each to its recipient, and again to the new holder
 
   tell(made, 'S0', 'gate-decided', 'G3', 'third', 'x');
   made.fixture("UPDATE session SET state = 'closed' WHERE address = 'S1'");
-  const main = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'MAIN', ?, 'orchestrator', 'active', 2)";
+  const main = "INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'JORCH', ?, 'orchestrator', 'active', 2)";
   made.fixture(main, made.repo);
   made.fixture("INSERT INTO lease (session) VALUES ('S3')");
   refused(await ends(made.O('wait')), 'old-attempt');

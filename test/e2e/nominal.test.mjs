@@ -59,7 +59,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   assert.deepEqual(project.left(), NOTHING);
   assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
   assert.deepEqual(project.fake.groups(), ['S1-1']);
-  assert.equal(ok(await O.jorch('status')).stdout, 'S1 MAIN: active\n  context: unknown\n');
+  assert.equal(ok(await O.jorch('status')).stdout, 'S1 JORCH: active\n  context: unknown\n');
 
   // The registry. What git, the harness and this test know is replaced by its name, times and processes by what they are.
   const revision = git('rev-parse', 'dev:p.md');
@@ -105,7 +105,7 @@ const expected = {
   repo: [{ path: 'REPO', trunk: 'dev', label: 'repo', root: 'ROOT' }],
   plan: [{ id: 1, repo: 'REPO', name: 'hello', path: 'p.md', revision: 'PLAN', state: 'done', attempts: 1, ceiling: 5 }],
   session: [
-    { ...session, address: 'S1', name: 'MAIN', type: 'orchestrator', state: 'active', started_by: 'H',
+    { ...session, address: 'S1', name: 'JORCH', type: 'orchestrator', state: 'active', started_by: 'H',
       harness_id: 'TALK-S1', turn: 1, background: null, closed_at: null, cost: null, listener: 'pid starttime boot_id' },
     { ...session, address: 'S2', name: 'HELLO', type: 'run', state: 'closed', started_by: 'S1',
       harness_id: 'TALK-S2', turn: 0, background: '[]', closed_at: 'TIME', listener: null,

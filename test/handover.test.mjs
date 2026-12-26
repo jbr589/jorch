@@ -69,7 +69,7 @@ test('the whole way, two runs alive: they report to the new holder, which closes
   assert.doesNotMatch(stdout + stderr, /warning/);
   const [run] = project.startedIn('S4');
   assert.equal(run.cwd, project.startedIn('S1')[0].cwd);
-  assert.match(run.prompt, /^You are session S4 of jorch, named MAIN\. You relieve S1.*\nRun jorch takeover, again .*outgoing-busy/);
+  assert.match(run.prompt, /^You are session S4 of jorch, named JORCH\. You relieve S1.*\nRun jorch takeover, again .*outgoing-busy/);
   assert.deepEqual(await held(), ['S1 handing-over']);
   await project.finish('S3');
   assert.deepEqual(fake.groups(), ['S1-1', 'S2-1', 'S3-1', 'S4-2']);
@@ -77,7 +77,7 @@ test('the whole way, two runs alive: they report to the new holder, which closes
   const N = project.harness('S4');
   const given = ok(await N.jorch('takeover'));
   assert.deepEqual((await project.rows('lease')).map(({ session, state }) => `${session} ${state}`), ['S1 relieved', 'S4 active']);
-  inOrder(given.stdout, /^S3 OTHER: reported/m, /^S4 MAIN: active$/m, /^S1 MAIN: relieved by S4$/m,
+  inOrder(given.stdout, /^S3 OTHER: reported/m, /^S4 JORCH: active$/m, /^S1 JORCH: relieved by S4$/m,
     /^decided by the human in S1/m, /jorch gate list/, /^files of S1: .*\/out\/S1$/m,
     /^note of S1, written at \d{4}-.*Z, 0 minutes ago:\n {2}> Then the parser: S3 found it slow\.$/m);
   assert.doesNotMatch(given.stdout, /warning|lapsed at|written in S1/);
@@ -99,6 +99,16 @@ test('the whole way, two runs alive: they report to the new holder, which closes
   assert.deepEqual(fake.groups(), ['S4-2', 'S5-3']);
 });
 
+test('an orchestrator named MAIN by an older version is relieved by a JORCH, and keeps its own name', async (t) => {
+  const project = await setUp(t);
+  seed(project.registry(), (tx) => tx.run("UPDATE session SET name = 'MAIN' WHERE address = 'S1'"));
+  await project.relieve('S1', 'S2');
+  const [{ prompt, args }] = project.startedIn('S2');
+  assert.match(prompt, /^You are session S2 of jorch, named JORCH\. You relieve S1,/);
+  assert.equal(args[args.indexOf('--name') + 1], 'S2 JORCH');
+  assert.deepEqual((await project.rows('session')).map(({ address, name }) => `${address} ${name}`), ['S1 MAIN', 'S2 JORCH']);
+});
+
 test('before the transfer the incoming session only takes over; after it the outgoing one does nothing, not even a turn', async (t) => {
   const project = await setUp(t, TWO);
   const { O, H, fake, states } = project;
@@ -109,7 +119,7 @@ test('before the transfer the incoming session only takes over; after it the out
   const N = project.harness('S2');
   const note = project.text('x');
   const acts = [['launch', 'hello'], ['gate', 'ask', 'go', 'q.md'], ['note', 'hello', '--file', note], ['close', 'S1'],
-    ['request', 'MAIN', 'act', '--file', note], ['handover', '--note', note]];
+    ['request', 'JORCH', 'act', '--file', note], ['handover', '--note', note]];
   for (const act of acts) refused(await N.jorch(...act), 'not-yet', /S1 holds the job/);
   // Its own wait lives, and gives nothing: neither what is for the role, nor what is for itself.
   seed(project.registry(), (tx) => ['S0', 'S2'].forEach((to) =>
@@ -118,7 +128,7 @@ test('before the transfer the incoming session only takes over; after it the out
   await until('the wait of S2', async () => (await project.session('S2')).listener);
   const shown = ok(await N.jorch('status'));
   assert.equal(shown.stderr, '');
-  assert.match(shown.stdout, /^S1 MAIN: active[^]*^S2 MAIN: active, relieves S1$/m);
+  assert.match(shown.stdout, /^S1 JORCH: active[^]*^S2 JORCH: active, relieves S1$/m);
   const { sessions } = JSON.parse(ok(await H('status', '--json')).stdout);
   assert.deepEqual(sessions.map(({ address, relieves }) => [address, relieves]), [['S1', undefined], ['S2', 'S1']]);
   // The outgoing one keeps every right.
@@ -143,7 +153,7 @@ test('before the transfer the incoming session only takes over; after it the out
   await O.endTurn();
   assert.deepEqual({ ...await project.as(ID('S1', 1))('wait', '--hook', '86400') }, { code: 0, signal: null, stdout: '', stderr: '' });
   assert.deepEqual(await states(), ['S1 relieved', 'S2 active', 'S3 active']);
-  assert.match(ok(await H('status')).stdout, /^S1 MAIN: relieved by S2$/m);
+  assert.match(ok(await H('status')).stdout, /^S1 JORCH: relieved by S2$/m);
   assert.deepEqual(fake.groups(), ['S1-1', 'S2-2', 'S3-1']);
 });
 
@@ -388,7 +398,7 @@ test('with several repositories, whoever relieves a run is told its plan in full
   for (const address of ['S2', 'S1']) ok(await project.hand(address));
   const [run, main] = ['S3', 'S4'].map((address) => project.startedIn(address)[0].prompt);
   assert.match(run, /^You are session S3 of jorch\. You relieve S2, which runs the plan web:hello \(p\.md, /);
-  assert.ok(main.startsWith(`You are session S4 of jorch, named MAIN. You relieve S1, the orchestrator of every repository that \
+  assert.ok(main.startsWith(`You are session S4 of jorch, named JORCH. You relieve S1, the orchestrator of every repository that \
 jorch repo list gives. ${project.repo}, whose trunk is dev, is only where you run.\n`), main);
 });
 
@@ -454,7 +464,7 @@ test('what waits for the job goes to the new holder, given or not; what was for 
   const { O, S, kinds, text } = project;
   await project.launch();
   ok(await O.jorch('ack', '1')); // the go is carried out
-  ok(await S.jorch('request', 'MAIN', 'question', '--file', text('Which port?')));
+  ok(await S.jorch('request', 'JORCH', 'question', '--file', text('Which port?')));
   assert.match(ok(await O.jorch('status')).stderr, /request Q1/);
   await O.think(212_345);
   assert.match(ok(await O.jorch('status')).stderr, /context 200000/);
@@ -476,13 +486,13 @@ test('what waits for the job goes to the new holder, given or not; what was for 
   assert.equal(item.signalled, 0, 'the delays of the new one are its own');
   refused(await O.jorch('answer', '1', '--file', text('1')), 'relieved');
   ok(await project.harness('S3').jorch('answer', '1', '--file', text('8080')));
-  assert.match(ok(await S.jorch('status')).stderr, /MAIN answers Q1[^]*> 8080/);
+  assert.match(ok(await S.jorch('status')).stderr, /JORCH answers Q1[^]*> 8080/);
 });
 
-test('under an instruction that blocks launches MAIN is relieved: the new one owes it, and the former one is never late', async (t) => {
+test('under an instruction that blocks launches JORCH is relieved: the new one owes it, and the former one is never late', async (t) => {
   const project = await setUp(t);
   const { O, H, fake } = project;
-  await project.instruct({ words: 'nothing starts tonight', blocks: 'launch' }); // not acknowledged: MAIN hands over all the same
+  await project.instruct({ words: 'nothing starts tonight', blocks: 'launch' }); // not acknowledged: JORCH hands over all the same
   fake.set({ claimDelay: 500 }); // whoever starts it looks several times before the window claims
   const { stderr } = await project.relieve('S1', 'S2');
   assert.match(stderr, /^notice \d+: instruction I1$[^]*> nothing starts tonight/m);
@@ -590,7 +600,7 @@ test('the payer and the permission mode are those of the outgoing session, and s
   // A later orchestrator than the outgoing one, paid otherwise: only its own row says who pays.
   seed(project.registry(), (tx) => {
     tx.run(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode, harness_id)
-      VALUES ('S3', 'MAIN', ?, 'orchestrator', 'closed', 1, 'manual', 'x')`, project.repo);
+      VALUES ('S3', 'JORCH', ?, 'orchestrator', 'closed', 1, 'manual', 'x')`, project.repo);
     tx.run("INSERT INTO lease (session, state) VALUES ('S3', 'closed')");
   });
   // Its key is looked at before anything starts, as at every start.

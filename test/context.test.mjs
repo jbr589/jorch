@@ -227,5 +227,5 @@ test('a command of the session gives it the item, its own wait wakes it at the n
   await O.endTurn();
   await O.think(250_000);
   await until('the session is woken', async () => (await O.woken()).some((text) => /^notice 2: context 250000\n/.test(text)));
-  assert.match(ok(await H('status')).stdout, /^S1 MAIN: active.*\n {2}context: 250000$/m);
+  assert.match(ok(await H('status')).stdout, /^S1 JORCH: active.*\n {2}context: 250000$/m);
 });

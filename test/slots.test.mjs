@@ -54,7 +54,7 @@ function seeded(t, files) {
   const registry = made.registry();
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
-  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', ?, 'orchestrator')", made.repo);
+  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'JORCH', ?, 'orchestrator')", made.repo);
   const plan = (name) => registry.get('SELECT plan.*, trunk FROM plan JOIN repo ON repo.path = repo WHERE name = ?', name);
   function add(name, state = 'queued', repo = made.repo) {
     const file = `${name}.md`;

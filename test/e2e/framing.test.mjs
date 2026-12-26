@@ -86,7 +86,7 @@ test('a need is framed, its plan landed, run and closed, while a talk lives besi
   ok(await O.jorch('close', 'S2'));
   assert.deepEqual(project.left('S2'), NOTHING);
   assert.deepEqual(fake.groups(), ['S1-1']);
-  assert.equal(ok(await H('status')).stdout.split('\n').filter((line) => /^S\d/.test(line)).join(), 'S1 MAIN: active');
+  assert.equal(ok(await H('status')).stdout.split('\n').filter((line) => /^S\d/.test(line)).join(), 'S1 JORCH: active');
 });
 
 test('a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both', async (t) => {

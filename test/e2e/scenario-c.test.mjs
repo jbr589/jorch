@@ -25,10 +25,10 @@ test('scenario C: cut before the transfer the job stays, cut after it only the n
     await project.instruct({ words: 'no push today', blocks: 'push' });
     // The orchestrator has not acknowledged it: once relieved, it owes it no more.
     for (const one of [S, T]) ok(await one.jorch('ack', 'I1'));
-    // One request in each direction, between MAIN and a run and between the two runs, each handed to its addressee.
+    // One request in each direction, between JORCH and a run and between the two runs, each handed to its addressee.
     const ask = async (from, to, words) => ok(await from.jorch('request', to, 'question', '--file', text(words)));
     await ask(O, 'hello', 'Is it slow?');
-    await ask(S, 'MAIN', 'Which port?');
+    await ask(S, 'JORCH', 'Which port?');
     await ask(S, 'other', 'Which file is yours?');
     await ask(T, 'hello', 'Which name?');
     for (const one of [O, S, T]) ok(await one.jorch('status'));
@@ -87,7 +87,7 @@ test('scenario C: cut before the transfer the job stays, cut after it only the n
     for (const [one, request] of [[R, 1], [N, 2], [T, 3], [R, 4]]) {
       await run(one, 'answer', String(request), '--file', text(`Answer ${request}.`));
     }
-    for (const [one, words] of [[N, /answers Q1[^]*> Answer 1\./], [R, /MAIN answers Q2[^]*> Answer 2\./],
+    for (const [one, words] of [[N, /answers Q1[^]*> Answer 1\./], [R, /JORCH answers Q2[^]*> Answer 2\./],
       [R, /answers Q3[^]*> Answer 3\./], [T, /answers Q4[^]*> Answer 4\./]]) {
       await until(`${words}`, async () => words.test(await run(one, 'status')));
     }
@@ -101,7 +101,7 @@ test('scenario C: cut before the transfer the job stays, cut after it only the n
     assert.deepEqual(fake.groups(), ['S3-1', 'S5-3', 'S6-2']);
   });
 
-test('a turn that never ends gives the handover up at the deadline, and MAIN is told of a run whose two sessions are dead',
+test('a turn that never ends gives the handover up at the deadline, and JORCH is told of a run whose two sessions are dead',
   async (t) => {
     const project = await startProject(t);
     const { H, O, S, fake } = project;

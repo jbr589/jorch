@@ -70,7 +70,7 @@ test('the orchestrator hands over at its threshold with two runs alive: nothing 
     const item = (await project.rows('notice')).find(({ object }) => object === done);
     ok(await O.jorch('ack', String(item.id)));
     await finish(project, 'S2');
-    ok(await T.jorch('request', 'MAIN', 'act', '--file', text('Tag the trunk.')));
+    ok(await T.jorch('request', 'JORCH', 'act', '--file', text('Tag the trunk.')));
     const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', 's.md')).stdout);
 
     const written = ok(await hand(project, O, 'Then the parser: S3 found it slow.\nother is active.'));
@@ -131,7 +131,7 @@ test('a relieved orchestrator stays open until the human says yes, through anoth
     await N.type('Are you there?');
     const open = async (...former) => {
       const { stdout } = ok(await H('status'));
-      for (const [address, by] of former) assert.match(stdout, new RegExp(`^${address} MAIN: relieved by ${by}$`, 'm'));
+      for (const [address, by] of former) assert.match(stdout, new RegExp(`^${address} JORCH: relieved by ${by}$`, 'm'));
     };
     await open(['S1', 'S2']);
     refused(await N.jorch('close', 'S1'), 'closure-needed');

@@ -22,7 +22,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `integration` | a request to merge the work of a session into the trunk; `accepted`, in its `evidence`, is the `acceptance` gate of that commit, when the plan asks for one |
 | `report` | a version of the report of a session; `anomalies` lists what jorch found, not what the session declares in it |
 | `notice` | something that a session has to be told |
-| `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `MAIN`, or the address of a session. With a `revision`, `object` is a file and `repo` the repository whose trunk has it; else `object` is any text, and `repo` the one of the session that asks |
+| `request` | what one agent asks of another, `open` until it is `answered`, `withdrawn` or `lapsed`. `sender` and `addressee` are `S0`, the role `JORCH`, or the address of a session. With a `revision`, `object` is a file and `repo` the repository whose trunk has it; else `object` is any text, and `repo` the one of the session that asks |
 | `note` | a fact that a session, or the human, attaches to plans; never edited |
 | `note_plan` | a plan that a note is attached to |
 | `instruction` | a restriction that the human has confirmed for several sessions: `scope` is `all`, `repo` or `plans`, whose `targets` are the path of the repository, or the numbers of the plans; `state` is `active`, `lifted` or `expired` |

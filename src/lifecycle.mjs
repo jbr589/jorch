@@ -362,7 +362,7 @@ function resumeMain(tx, session, place) {
     const next = holder ? `if it is gone, jorch resume ${holder}` : restartCommand(session);
     refuse(code, `${address} ${what}, and ${holder ?? 'nobody'} holds the job now: ${next}`);
   }
-  const prompt = `You are session ${address} of jorch, named MAIN, resumed: ${leads(place)}
+  const prompt = `You are session ${address} of jorch, named ${session.name}, resumed: ${leads(place)}
 ${RESUMED}\n${noteFor(tx, address)}You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then go on from there.`;
   return { address, prompt };

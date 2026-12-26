@@ -1037,7 +1037,7 @@ test('the closure of another session is asked by the holder, of a relieved orche
   launch();
   const of = (address, by = as('S3')) => ask(registry, by, 'closure', undefined, { of: address });
   const session = `INSERT INTO session (address, name, repo, type, state, attempt)
-    VALUES ('S3', 'MAIN', ?, 'orchestrator', 'active', 1)`;
+    VALUES ('S3', 'JORCH', ?, 'orchestrator', 'active', 1)`;
   fixture("UPDATE lease SET state = 'relieved'");
   fixture(session, repo);
   fixture("INSERT INTO lease (session) VALUES ('S3')");

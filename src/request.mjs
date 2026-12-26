@@ -1,5 +1,5 @@
 // What one agent asks of another, which somebody must close. The state of a request lives in its row; what a session has to read
-// of it is an item like any other. Its two ends are `S0`, the role MAIN, or the address of a session, shown by its plan.
+// of it is an item like any other. Its two ends are `S0`, the role JORCH, or the address of a session, shown by its plan.
 import { HOLDS_LEASE, REQUEST_DEADLINE, quoted, refuse, tryOr } from './config.mjs';
 import { commitOf } from './git.mjs';
 import { owes } from './instruction.mjs';
@@ -20,7 +20,7 @@ const endOf = (tx, { session }) => (holds(tx, session) ? 'S0' : session);
 const needSession = ({ session }) => session ?? refuse('no-session', 'only a session asks or answers: jorch request --list');
 
 export function nameOf(tx, end) {
-  if (end === 'S0' || sessionOf(tx, end)?.type === 'orchestrator') return 'MAIN';
+  if (end === 'S0' || sessionOf(tx, end)?.type === 'orchestrator') return 'JORCH';
   const run = planRun(tx, end);
   return run ? `${refOf(tx, run)} (${end})` : end;
 }
@@ -29,29 +29,29 @@ export function nameOf(tx, end) {
 function addresseeOf(tx, word) {
   // A plan may be named like the role or a session: while it runs, that word alone does not say who is asked.
   const named = 'SELECT 1 FROM plan JOIN run ON run.plan = plan.id AND live = 1 WHERE name = ?';
-  if (/^(MAIN|S\d+)$/.test(word) && tx.get(named, word)) {
-    const role = word === 'MAIN' ? 'S0' : 'MAIN';
+  if (/^(JORCH|MAIN|S\d+)$/.test(word) && tx.get(named, word)) {
+    const role = word.startsWith('S') ? 'JORCH' : 'S0';
     const { repo, path } = findPlan(tx, word);
     const file = refOf(tx, { repo, name: path });
     refuse('ambiguous-addressee', `${word} is a plan that runs: ask ${file} for its run, or ${role} for anything else`);
   }
-  if (['MAIN', 'S0'].includes(word)) return 'S0';
+  if (['JORCH', 'MAIN', 'S0'].includes(word)) return 'S0';
   let address = word;
   if (!/^S\d+$/.test(word)) {
     const plan = findPlan(tx, word, (unknown) => refuse('unknown-addressee',
-      `${word} is no plan: ask MAIN, a plan, or the address of a session without a run${unknown}`));
+      `${word} is no plan: ask JORCH, a plan, or the address of a session without a run${unknown}`));
     const run = tx.get('SELECT session FROM run WHERE plan = ? AND live = 1', plan.id);
     const ref = refOf(tx, plan);
-    if (!run) refuse('no-live-run', `plan ${ref} has no live run: ask MAIN; a fact goes in jorch note ${ref} --file <text>`);
+    if (!run) refuse('no-live-run', `plan ${ref} has no live run: ask JORCH; a fact goes in jorch note ${ref} --file <text>`);
     address = run.session;
   }
-  const session = sessionOf(tx, address) ?? refuse('unknown-addressee', `there is no session ${address}: ask MAIN`);
-  if (session.state === 'closed') refuse('addressee-closed', `${address} is closed: ask MAIN`);
-  if (session.type === 'orchestrator') refuse('by-role', `${address} is the orchestrator: address it as MAIN`);
+  const session = sessionOf(tx, address) ?? refuse('unknown-addressee', `there is no session ${address}: ask JORCH`);
+  if (session.state === 'closed') refuse('addressee-closed', `${address} is closed: ask JORCH`);
+  if (session.type === 'orchestrator') refuse('by-role', `${address} is the orchestrator: address it as JORCH`);
   const run = planRun(tx, address);
   const ref = run && refOf(tx, run);
   if (run?.live && address === word) refuse('by-plan', `${address} is the run of plan ${ref}: address it as ${ref}`);
-  if (session.state === 'reported') refuse('addressee-reported', `${nameOf(tx, address)} has reported: ask MAIN`);
+  if (session.state === 'reported') refuse('addressee-reported', `${nameOf(tx, address)} has reported: ask JORCH`);
   return address;
 }
 
@@ -64,7 +64,7 @@ function end(tx, id, state, column = null, text = null) {
   return Boolean(changes);
 }
 
-// Whoever asked is told. An `act` outlives a sender that is closed or has reported done: MAIN reads what comes of it.
+// Whoever asked is told. An `act` outlives a sender that is closed or has reported done: JORCH reads what comes of it.
 function tell(tx, { id, type, sender, addressee }, kind, what, text) {
   const over = `SELECT 1 FROM session WHERE address = ?1 AND (state = 'closed'
     OR EXISTS (SELECT 1 FROM report WHERE session = ?1 AND stale = 0 AND verdict = 'done'))`;
@@ -85,7 +85,7 @@ const changed = (tx, { repo, trunk, object, revision }) => revision !== null && 
 const gone = (tx, { repo, object, trunk }) => `${refOf(tx, { repo, name: object })} has changed on ${trunk}`;
 
 // What the closure of a session makes void, called before its row says `closed`: its questions are withdrawn, what was addressed
-// to it lapses, and the answers to its acts that it has not read go to MAIN. The role, `S0`, is never closed.
+// to it lapses, and the answers to its acts that it has not read go to JORCH. The role, `S0`, is never closed.
 export function voidRequests(tx, address) {
   const mine = "SELECT id FROM request WHERE state = 'open' AND type = 'question' AND sender = ?";
   for (const { id } of tx.all(mine, address)) end(tx, id, 'withdrawn');
@@ -114,7 +114,7 @@ export function overdue(tx, now) {
     own.run('UPDATE request SET signalled = 1 WHERE id = ?', id);
     const main = addressee === 'S0';
     const what = `Q${id}, a ${type} from ${nameOf(own, sender)} to ${nameOf(own, addressee)}, is past its deadline and stays open`;
-    const next = main ? 'tell MAIN, in its window, to answer it: jorch request --list'
+    const next = main ? 'tell JORCH, in its window, to answer it: jorch request --list'
       : `see jorch status; to give it up: jorch request --lapse ${id} <reason>`;
     notify(own, main ? 'H' : 'S0', 'request-overdue', `Q${id}`, what, next);
   });
@@ -231,7 +231,7 @@ export const openRequests = (tx) =>
     overdue: late(row),
   }));
 
-// What is pending for a session without a run of MAIN, each with what closes it. Signals are for MAIN, which files no report.
+// What is pending for a session without a run of JORCH, each with what closes it. Signals are for JORCH, which files no report.
 export function pendingFor(tx, address) {
   const items = tx.all(`SELECT id, kind FROM notice WHERE handled = 0 AND recipient = ?
     AND kind IN ('sent-back', 'answer', 'request-lapsed', 'instruction-over') ORDER BY id`, address);

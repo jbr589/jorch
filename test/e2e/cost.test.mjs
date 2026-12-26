@@ -87,13 +87,13 @@ test('a session that lives is not read, nor is one recorded as closed whose proc
   const starting = project.replace({ POINT: 'stop:SIGSTOP' });
   await paused(starting);
   assert.equal((await project.session('S1')).state, 'closed');
-  assert.match(ok(await H('cost')).stdout, /^S1 MAIN: used: \d+ min, amount not read yet\n$/);
+  assert.match(ok(await H('cost')).stdout, /^S1 JORCH: used: \d+ min, amount not read yet\n$/);
   assert.match(used(ok(await H('abandon', 'S2'))), /^1\.00 \$$/);
   assert.equal((await project.session('S1')).cost, null);
   const goesOn = setInterval(() => starting.child.kill('SIGCONT'), 50); // it stops itself before each stop
   ok(await starting.finally(() => clearInterval(goesOn)));
   assert.deepEqual((await project.costs()).slice(0, 2), [null, 1], 'a start reads none');
-  assert.match(ok(await H('cost')).stdout, /\nS1 MAIN: used: \d+ min, 2\.00 \$\n$/);
+  assert.match(ok(await H('cost')).stdout, /\nS1 JORCH: used: \d+ min, 2\.00 \$\n$/);
 });
 
 test('a closure killed before it keeps the cost has ended all the same; the next closure, or jorch cost, keeps it', async (t) => {

@@ -361,7 +361,7 @@ jorch status
 ```
 
 ```
-S1 MAIN: active
+S1 JORCH: active
   context: 24310
 S2 GREET-BY-NAME: active
   context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 1 min ago; interactive: no
@@ -867,7 +867,7 @@ The run keeps its [slot](#slots) while it waits, since it corrects at once after
 
 ```
 waits for you, S1: G5 (closure) waits for your answer since <time>
-S1 MAIN: active, waiting since <time>
+S1 JORCH: active, waiting since <time>
   context: 58020
 S4 GROUPS: reported
   context: 40115; interactive: no
@@ -898,10 +898,10 @@ Sessions ask each other for things by themselves, and you have nothing to do. Su
 `jorch status` shows each open one, and `jorch request --list` prints them all, with their texts and answers:
 
 ```
-request Q1 (question) from greet-by-name (S2) to MAIN: open since <time>
+request Q1 (question) from greet-by-name (S2) to JORCH: open since <time>
 ```
 
-`MAIN` is the orchestrator. After 60 minutes, a request says `overdue`. If it was for the orchestrator, `jorch status` tells you: ask it, in
+`JORCH` is the orchestrator. After 60 minutes, a request says `overdue`. If it was for the orchestrator, `jorch status` tells you: ask it, in
 its window, to answer. A request never gives anybody a right: what only you can decide is still a question to you.
 
 ## Restrict several sessions
@@ -1396,9 +1396,9 @@ S2 GREET-BY-NAME: active
   context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 40 min ago; interactive: no
   in flight: turn running, background 0, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
-S3 MAIN: active
+S3 JORCH: active
   context: 24800
-S1 MAIN: relieved by S3
+S1 JORCH: relieved by S3
   context: 212345
   closure: jorch close S1
   next, for the orchestrator: announce its closure. Why: the human has not agreed to close S1: jorch gate ask closure --session S1 --announce, or the human runs jorch close S1
@@ -1513,7 +1513,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
-| `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`) or `MAIN`: the reason says what to type instead |
+| `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`), `JORCH` or `MAIN`: the reason says what to type instead |
 
 `jorch start`, `jorch talk`, `jorch frame`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry

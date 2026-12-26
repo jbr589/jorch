@@ -258,7 +258,7 @@ test('past the deadline no transfer is made: the incoming session gives itself u
   assert.notEqual(taken?.code, 0);
   assert.deepEqual([await project.given(), await project.held()], [['given-up'], ['S1 active']]);
   assert.equal((await project.session('S2')).state, 'active', 'nobody was left to close it');
-  assert.match(ok(await H('status')).stdout, /^S1 MAIN: active, no wait\n {2}context: unknown\nready, no go: hello \(p\.md\)\n$/);
+  assert.match(ok(await H('status')).stdout, /^S1 JORCH: active, no wait\n {2}context: unknown\nready, no go: hello \(p\.md\)\n$/);
   await project.leads('S1');
 });
 
@@ -525,7 +525,7 @@ async function setUpRun(t) {
     async carries(address, attempts = 1) {
       const sessions = (await project.rows('session')).slice(1);
       for (const { address: it, attempt, state } of sessions) {
-        const act = await project.as(ID(it, attempt))('request', 'MAIN', 'act', '--file', project.text('x'));
+        const act = await project.as(ID(it, attempt))('request', 'JORCH', 'act', '--file', project.text('x'));
         if (it === address) assert.deepEqual([ok(act).code, state], [0, 'active']);
         else refused(act, 'session-closed');
       }
@@ -665,7 +665,7 @@ test('a run: no transfer while the former session cannot be stopped; two takeove
   await project.carries('S3');
 });
 
-test('a run whose two sessions are dead: past the deadline, MAIN is told of both by its own wait, and only the former one is resumed', async (t) => {
+test('a run whose two sessions are dead: past the deadline, JORCH is told of both by its own wait, and only the former one is resumed', async (t) => {
   const project = await setUpRun(t);
   const { O } = project;
   ok(await project.hand());

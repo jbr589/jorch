@@ -37,7 +37,7 @@ test('a request stays open whatever was delivered, its answer reaches the sender
     await project.launch();
     await atWork(project);
     ok(await ask(project, O, 'hello', 'question', 'where are you?'));
-    assert.match(await handed(S), /request Q1\n[^]*Q1, a question from MAIN[^]*> where are you\?/);
+    assert.match(await handed(S), /request Q1\n[^]*Q1, a question from JORCH[^]*> where are you\?/);
     // Handed, handed again after the turn, and compacted: still open, and the answer is still expected.
     await S.endTurn();
     project.later(D);
@@ -47,17 +47,17 @@ test('a request stays open whatever was delivered, its answer reaches the sender
     assert.deepEqual(await states(project), ['Q1 open']);
     refused(await S.jorch('ack', String((await items(project, 'S2', 'request'))[0].id)), 'request-open', /jorch answer 1/);
 
-    ok(await ask(project, S, 'MAIN', 'question', 'which port?'));
+    ok(await ask(project, S, 'JORCH', 'question', 'which port?'));
     ok(await answer(project, O, 2, 'use 8080'));
-    assert.match(await handed(S), /MAIN answers Q2, [^\n]+:\n {2}> use 8080\n/);
+    assert.match(await handed(S), /JORCH answers Q2, [^\n]+:\n {2}> use 8080\n/);
     assert.equal((await project.session()).turn, 1, 'given while it works');
 
     // Past the deadline it stays open: to the orchestrator for a run, to the human for the orchestrator.
-    ok(await ask(project, S, 'MAIN', 'question', 'and the host?'));
+    ok(await ask(project, S, 'JORCH', 'question', 'and the host?'));
     project.later(REQUEST_DEADLINE);
     const shown = ok(await H('status')).stdout;
-    assert.match(shown, /^request Q1 \(question\) from MAIN to hello \(S2\): open since [^\n]+, overdue$/m);
-    assert.match(shown, /^waits for you, Q3: notice \d+: Q3, a question from hello \(S2\) to MAIN, is past its deadline/m);
+    assert.match(shown, /^request Q1 \(question\) from JORCH to hello \(S2\): open since [^\n]+, overdue$/m);
+    assert.match(shown, /^waits for you, Q3: notice \d+: Q3, a question from hello \(S2\) to JORCH, is past its deadline/m);
     assert.match(await handed(O), /request-overdue Q1\n[^]*--lapse 1 <reason>/);
     assert.deepEqual((await items(project, 'S0', 'request-overdue')).map(({ object }) => object), ['Q1']);
     assert.deepEqual(await states(project), ['Q1 open', 'Q2 answered', 'Q3 open']);
@@ -112,7 +112,7 @@ test('a finished run that never reported is signalled, asked for its report by a
   assert.deepEqual([(await project.session()).state, await project.rows('report')], ['active', []]);
 
   ok(await ask(project, O, 'hello', 'act', 'file your report'));
-  assert.match(ok(await H('status')).stdout, /^request Q1 \(act\) from MAIN to hello \(S2\): open since /m);
+  assert.match(ok(await H('status')).stdout, /^request Q1 \(act\) from JORCH to hello \(S2\): open since /m);
   project.later(D);
   assert.match(await handed(S), /> file your report\n/);
   assert.deepEqual(await states(project), ['Q1 open']);
@@ -217,12 +217,12 @@ test('a reopened run can ask again under its new attempt, and a talk asked to cl
   ok(await O.jorch('close', 'S2'));
   ok(await H('reopen', 'S2'));
   await S.endTurn();
-  refused(await project.as({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' })('request', 'MAIN', 'question', '--file',
+  refused(await project.as({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' })('request', 'JORCH', 'question', '--file',
     project.text('from the old one')), 'old-attempt');
-  ok(await ask(project, S, 'MAIN', 'question', 'is it still wanted?'));
+  ok(await ask(project, S, 'JORCH', 'question', 'is it still wanted?'));
   assert.match(await handed(O), /a question from hello \(S2\)[^]*> is it still wanted\?/);
   ok(await answer(project, O, 1, 'it is'));
-  assert.match(await handed(S), /MAIN answers Q1, [^\n]+:\n {2}> it is\n/);
+  assert.match(await handed(S), /JORCH answers Q1, [^\n]+:\n {2}> it is\n/);
 
   ok(await H('talk', 'CHAT'));
   const talk = project.harness('S3');
@@ -356,9 +356,9 @@ test('the orchestrator dies before answering: the human sees what waits, and the
     await project.launch();
     ok(await H('talk', 'CHAT'));
     const talk = project.harness('S3');
-    ok(await ask(project, S, 'MAIN', 'act', 'tag the trunk'));
-    ok(await ask(project, talk, 'MAIN', 'question', 'which day?'));
-    ok(await ask(project, talk, 'MAIN', 'question', 'answered already?'));
+    ok(await ask(project, S, 'JORCH', 'act', 'tag the trunk'));
+    ok(await ask(project, talk, 'JORCH', 'question', 'which day?'));
+    ok(await ask(project, talk, 'JORCH', 'question', 'answered already?'));
     assert.match(await handed(O), /request Q1\n[^]*request Q2\n[^]*request Q3\n/);
     ok(await answer(project, O, 3, 'yes, already'));
     await project.finish();
@@ -379,9 +379,9 @@ test('the orchestrator dies before answering: the human sees what waits, and the
     const given = await handed(next) + project.startedIn('S4')[0].prompt;
     assert.match(given, /S2 reports done/);
     const list = ok(await next.jorch('request', '--list')).stdout;
-    assert.match(list, /^Q1 act open, from hello \(S2\) to MAIN[^]*^Q2 question open[^]*^Q3 question answered/m);
+    assert.match(list, /^Q1 act open, from hello \(S2\) to JORCH[^]*^Q2 question open[^]*^Q3 question answered/m);
     assert.doesNotMatch(given, /Q3, a question/, 'an answered one is not asked again');
     ok(await answer(project, next, 2, 'monday'));
     refused(await answer(project, next, 3, 'again'), 'request-closed');
-    assert.match(await handed(talk), /MAIN answers Q2, [^\n]+:\n {2}> monday\n/);
+    assert.match(await handed(talk), /JORCH answers Q2, [^\n]+:\n {2}> monday\n/);
   });

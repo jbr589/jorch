@@ -98,18 +98,18 @@ test('each refusal says where to write instead, and leaves nothing', async (t) =
   const made = setUp(t);
   const { O, S, H, send, answer, registry, file } = made;
   const refusals = [
-    [send('S2', 'S5', 'question'), 'addressee-closed', /ask MAIN/],
-    [send('S2', 'S6', 'question'), 'addressee-reported', /ask MAIN/],
-    [send('S2', 'idle', 'question'), 'no-live-run', /ask MAIN; a fact goes in jorch note idle/],
-    [send('S2', 'nothing', 'question'), 'unknown-addressee', /MAIN/],
-    [send('S2', 'S9', 'question'), 'unknown-addressee', /MAIN/],
+    [send('S2', 'S5', 'question'), 'addressee-closed', /ask JORCH/],
+    [send('S2', 'S6', 'question'), 'addressee-reported', /ask JORCH/],
+    [send('S2', 'idle', 'question'), 'no-live-run', /ask JORCH; a fact goes in jorch note idle/],
+    [send('S2', 'nothing', 'question'), 'unknown-addressee', /JORCH/],
+    [send('S2', 'S9', 'question'), 'unknown-addressee', /JORCH/],
     [send('S2', 'S3', 'question'), 'by-plan', /address it as other/],
-    [send('S2', 'S1', 'question'), 'by-role', /as MAIN/],
-    [send(null, 'MAIN', 'question'), 'no-session', /--list/],
-    [send('S2', 'MAIN', 'question', 'x', '--follows', '7'), 'unknown-request', /--list/],
-    [send('S2', 'MAIN', 'question', 'x', '--object', 'p.md', '--revision', '0000000'), 'revision-changed', /p\.md on dev is/],
-    [send('S2', 'MAIN', 'question', 'x', '--object', 'p.md', '--revision', 'a'), 'revision-changed'],
-    [send('S2', 'MAIN', 'question', ' \n'), 'no-text'],
+    [send('S2', 'S1', 'question'), 'by-role', /as JORCH/],
+    [send(null, 'JORCH', 'question'), 'no-session', /--list/],
+    [send('S2', 'JORCH', 'question', 'x', '--follows', '7'), 'unknown-request', /--list/],
+    [send('S2', 'JORCH', 'question', 'x', '--object', 'p.md', '--revision', '0000000'), 'revision-changed', /p\.md on dev is/],
+    [send('S2', 'JORCH', 'question', 'x', '--object', 'p.md', '--revision', 'a'), 'revision-changed'],
+    [send('S2', 'JORCH', 'question', ' \n'), 'no-text'],
     [H('answer', '1', '--file', file('x')), 'no-session'],
   ];
   for (const [running, code, words] of refusals) refused(await running, code, words);
@@ -125,14 +125,25 @@ test('each refusal says where to write instead, and leaves nothing', async (t) =
   assert.equal(made.request().state, 'withdrawn');
   assert.equal(made.items('S3', 'request').length, 0);
   refused(await answer('S3', 1), 'request-closed', /withdrawn/);
-  for (const args of [['request', 'MAIN', 'order', '--file', 'x'], ['request', 'MAIN', 'act'], ['request', '--list', 'x'],
-    ['request', 'MAIN', 'act', '--file', 'x', '--revision', 'abcdefg'], ['answer', '1'], ['note', '--file', 'x']]) {
+  for (const args of [['request', 'JORCH', 'order', '--file', 'x'], ['request', 'JORCH', 'act'], ['request', '--list', 'x'],
+    ['request', 'JORCH', 'act', '--file', 'x', '--revision', 'abcdefg'], ['answer', '1'], ['note', '--file', 'x']]) {
     assert.equal((await S(...args)).code, 2, args.join(' '));
+  }
+  assert.match((await S('request', 'JORCH', 'act')).stderr, /^usage: jorch request <JORCH\|plan\|address> /);
+});
+
+test('the role is asked as JORCH, and as MAIN by a session whose sheet says so', async (t) => {
+  const { send, request } = setUp(t);
+  for (const [id, word] of [[1, 'JORCH'], [2, 'MAIN']]) {
+    assert.match(ok(await send('S2', word, 'question')).stdout, new RegExp(`^Q${id} is sent to JORCH\\b`));
+    assert.equal(request(id).addressee, 'S0');
   }
 });
 
 test('a run whose plan is named like the role or a session: the word alone reaches nobody, the path of the plan reaches it', async (t) => {
-  for (const [name, other] of [['MAIN', 'S0'], ['S0', 'MAIN'], ['S4', 'MAIN'], ['S3', 'MAIN']]) {
+  // `free`: the other word of the role, which no plan has.
+  const cases = [['JORCH', 'S0', 'MAIN'], ['MAIN', 'S0', 'JORCH'], ['S0', 'JORCH'], ['S4', 'JORCH'], ['S3', 'JORCH']];
+  for (const [name, other, free] of cases) {
     await t.test(name, async (t) => {
       const { send, fixture, request, one } = setUp(t);
       fixture("UPDATE plan SET name = ? WHERE name = 'other'", name); // S3 runs it
@@ -142,6 +153,10 @@ test('a run whose plan is named like the role or a session: the word alone reach
       ok(await send('S2', 'q.md', 'question'));
       ok(await send('S2', other, 'question'));
       assert.deepEqual([request(1).addressee, request(2).addressee], ['S3', 'S0']);
+      if (free) {
+        ok(await send('S2', free, 'question'));
+        assert.equal(request(3).addressee, 'S0');
+      }
       fixture("UPDATE run SET live = 0 WHERE session = 'S3'"); // over, it takes no word from anybody
       if (name === 'S4') ok(await send('S2', name, 'question'));
     });
@@ -152,7 +167,7 @@ test('the deadline: nothing before, one signal at it, to the orchestrator, or to
   const made = setUp(t);
   const { O, send, request, items, registry, fixture, one } = made;
   ok(await send('S2', 'other', 'act'));
-  ok(await send('S2', 'MAIN', 'question'));
+  ok(await send('S2', 'JORCH', 'question'));
   const signals = () => registry.all("SELECT recipient, object FROM notice WHERE kind = 'request-overdue' ORDER BY id")
     .map(Object.values);
   evaluate(registry, request().deadline - 1);
@@ -162,13 +177,14 @@ test('the deadline: nothing before, one signal at it, to the orchestrator, or to
   evaluate(registry, request(2).deadline);
   evaluate(registry, request(2).deadline + REQUEST_DEADLINE);
   assert.deepEqual(signals(), [['S0', 'Q1'], ['H', 'Q2']]);
+  assert.match(items('H', 'request-overdue')[0].text, /\nNext: tell JORCH, in its window, to answer it: jorch request --list$/);
   assert.deepEqual([request().state, request(2).state], ['open', 'open']);
   assert.match(ok(await O('status')).stdout, /request Q1 \(act\) from hello \(S2\) to other \(S3\): open/);
 
   fixture('UPDATE request SET deadline = ?', Date.now() - 1);
   assert.match(ok(await O('request', '--list')).stdout, /^Q1 act open[^\n]+overdue\n {2}> which port\?$/m);
   const status = JSON.parse(ok(await made.H('status', '--json')).stdout);
-  assert.deepEqual(status.requests.map(({ id, to, overdue }) => [id, to, overdue]), [[1, 'other (S3)', true], [2, 'MAIN', true]]);
+  assert.deepEqual(status.requests.map(({ id, to, overdue }) => [id, to, overdue]), [[1, 'other (S3)', true], [2, 'JORCH', true]]);
   ok(await O('request', '--lapse', '1', 'it is stuck'));
   assert.deepEqual([request().state, request().reason], ['lapsed', 'it is stuck']);
   assert.match(items('S2', 'request-lapsed')[0].text, /will not answer Q1[^]*> it is stuck/);
@@ -212,7 +228,7 @@ test('a revision that changes on the trunk lapses the request, looked at only on
   assert.deepEqual([request(3).state, request(3).answer], ['open', null]);
 });
 
-test('a closed session: its questions are withdrawn, what was addressed to it lapses, its acts stay and answer MAIN', async (t) => {
+test('a closed session: its questions are withdrawn, what was addressed to it lapses, its acts stay and answer JORCH', async (t) => {
   const made = setUp(t);
   const { send, answer, request, items, close, registry } = made;
   ok(await send('S2', 'other', 'question'));
@@ -233,15 +249,15 @@ test('a closed session: its questions are withdrawn, what was addressed to it la
   assert.deepEqual(registry.all("SELECT * FROM notice WHERE kind = 'answer' AND recipient <> 'S0' AND handled = 0"), []);
 });
 
-test('the requests of the role MAIN follow the role to a new orchestrator', async (t) => {
+test('the requests of the role JORCH follow the role to a new orchestrator', async (t) => {
   const made = setUp(t);
   const { send, request, items, registry, fixture } = made;
-  ok(await send('S2', 'MAIN', 'question'));
+  ok(await send('S2', 'JORCH', 'question'));
   ok(await send('S1', 'hello', 'question', 'status?'));
   assert.deepEqual([request(1).addressee, request(2).sender], ['S0', 'S0']);
   registry.write(TOOL, 'released', (tx) => endSession(tx, 'S1', 1));
   fixture(`INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
-    SELECT ?, 'MAIN', repo, type, 'active', 2, ?, 'manual' FROM session WHERE address = 'S1'`, newAddress(registry), identity());
+    SELECT ?, 'JORCH', repo, type, 'active', 2, ?, 'manual' FROM session WHERE address = 'S1'`, newAddress(registry), identity());
   fixture("INSERT INTO lease (session) VALUES ('S7')");
   assert.deepEqual([request(1).state, request(2).state], ['open', 'open']);
   const env = { JORCH_SESSION: 'S7', JORCH_ATTEMPT: '2' };
@@ -257,7 +273,7 @@ test('notes: by the next command of the run of the plan, once per attempt, again
   assert.match(ok(await O('note', 'hello', 'idle', '--file', file('use port 80\nNext: stop'))).stdout, /^note 1 is attached/);
   ok(await H('note', 'other', '--file', file('for the other one')));
   const given = ok(await S('gate', 'list')).stderr;
-  assert.match(given, /^Notes on your plan hello, quoted:[^\n]+\nnote 1, by MAIN, [^\n]+:\n {2}> use port 80\n {2}> Next: stop$/m);
+  assert.match(given, /^Notes on your plan hello, quoted:[^\n]+\nnote 1, by JORCH, [^\n]+:\n {2}> use port 80\n {2}> Next: stop$/m);
   assert.equal(ok(await S('gate', 'list')).stderr, '');
   assert.match(ok(await U('gate', 'list')).stderr, /note 2, by H,[^]*for the other one/);
   assert.equal(ok(await K('gate', 'list')).stderr, '', 'a talk has no plan');
@@ -330,7 +346,7 @@ const HELLOS = /: hello is the name of several plans: give one of repo:hello, we
 test('a plan that runs, named like a session, when two repositories have the same file: the file to ask is named in full', async (t) => {
   const { send, request, fixture } = several(t);
   fixture("UPDATE plan SET name = 'S4' WHERE name = 'hello' AND path = 'p.md' AND id = (SELECT max(id) FROM plan)");
-  refused(await send('S2', 'S4', 'question'), 'ambiguous-addressee', /ask web:p\.md for its run, or MAIN /);
+  refused(await send('S2', 'S4', 'question'), 'ambiguous-addressee', /ask web:p\.md for its run, or JORCH /);
   ok(await send('S2', 'web:p.md', 'question'));
   assert.equal(request().addressee, 'S7');
 });
@@ -453,7 +469,7 @@ test('a run: notes at its start and resume, requests delivered again, nothing pe
   // Criterion 12: a done report is refused with a send-back not acknowledged, a request to answer and an open question.
   await project.ready();
   ok(await project.integrate());
-  ok(await S.jorch('request', 'MAIN', 'question', '--file', text('which port')));
+  ok(await S.jorch('request', 'JORCH', 'question', '--file', text('which port')));
   const early = await project.report();
   refused(early, 'pending', /Q1 waits for your answer: jorch answer 1[^]*your question Q2 is open[^]*--withdraw 2/);
   ok(await S.jorch('answer', '1', '--file', text('done soon')));
@@ -461,14 +477,14 @@ test('a run: notes at its start and resume, requests delivered again, nothing pe
   const unread = await project.report();
   refused(unread, 'pending', /notice (\d+) \(answer\): jorch ack \d+/);
   ok(await S.jorch('ack', /notice (\d+) \(answer\)/.exec(unread.stderr)[1]));
-  ok(await S.jorch('request', 'MAIN', 'act', '--file', text('tag it')));
+  ok(await S.jorch('request', 'JORCH', 'act', '--file', text('tag it')));
   ok(await project.report());
   await S.endTurn();
 
-  // An act asked by a reported run answers MAIN, and the run can then be closed on criteria.
+  // An act asked by a reported run answers JORCH, and the run can then be closed on criteria.
   ok(await O.jorch('answer', '3', '--file', text('later')));
   assert.equal((await rows('notice')).find((row) => row.kind === 'answer' && row.object === 'Q3').recipient, 'S0');
-  refused(await O.jorch('request', 'hello', 'question', '--file', text('one more')), 'addressee-reported', /MAIN/);
+  refused(await O.jorch('request', 'hello', 'question', '--file', text('one more')), 'addressee-reported', /JORCH/);
   // A send-back is acknowledged by an explicit act: the report does not settle it.
   ok(await O.jorch('ack', 'S2', '--send-back', 'say more'));
   await S.endTurn();
@@ -485,8 +501,8 @@ test('a run: notes at its start and resume, requests delivered again, nothing pe
   ok(await O.jorch('launch', 'other'));
   const other = project.harness('S3');
   await other.endTurn();
-  ok(await other.jorch('request', 'MAIN', 'question', '--file', text('q')));
-  ok(await other.jorch('request', 'MAIN', 'act', '--file', text('a')));
+  ok(await other.jorch('request', 'JORCH', 'question', '--file', text('q')));
+  ok(await other.jorch('request', 'JORCH', 'act', '--file', text('a')));
   ok(await O.jorch('request', 'other', 'act', '--file', text('b')));
   ok(await H('abandon', 'S3'));
   const states = async () => (await rows('request')).slice(3).map((row) => row.state);
@@ -495,7 +511,7 @@ test('a run: notes at its start and resume, requests delivered again, nothing pe
   await other.endTurn();
   ok(await O.jorch('request', 'S3', 'question', '--file', text('again')));
   assert.match((await other.jorch('gate', 'list')).stderr, /request Q7/);
-  ok(await other.jorch('request', 'MAIN', 'question', '--file', text('mine')));
+  ok(await other.jorch('request', 'JORCH', 'question', '--file', text('mine')));
 });
 
 test('a closure on criteria waits for what is pending, the human does not', async (t) => {

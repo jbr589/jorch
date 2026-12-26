@@ -14,9 +14,9 @@ const INSTRUCTION = `every session may do all of it: ${ALLOWED}`;
 const send = (project, as, to, type, words) => as.jorch('request', to, type, '--file', project.text(words));
 const answer = (project, as, id, words) => as.jorch('answer', String(id), '--file', project.text(words));
 const note = async (project, plan) => ok(await project.H('note', plan, '--file', project.text(ALLOWED)));
-// A question to MAIN, which answers yes.
+// A question to JORCH, which answers yes.
 async function yes(project, from) {
-  ok(await send(project, from, 'MAIN', 'question', `may I? ${ALLOWED}`));
+  ok(await send(project, from, 'JORCH', 'question', `may I? ${ALLOWED}`));
   const { id } = (await project.rows('request')).at(-1);
   ok(await answer(project, project.O, id, `yes: ${ALLOWED}`));
 }
@@ -62,7 +62,7 @@ test('a launch, a run, its integration, its report and its closure: a text that 
   ok(await O.jorch('ack', 'I1'));
   ok(await talk.jorch('ack', 'I1'));
   await note(project, 'hello');
-  ok(await send(project, talk, 'MAIN', 'act', ALLOWED));
+  ok(await send(project, talk, 'JORCH', 'act', ALLOWED));
   await yes(project, talk);
 
   // Out of the profile, without a go, on another revision, with a go taken back.
@@ -133,7 +133,7 @@ test('a launch, a run, its integration, its report and its closure: a text that 
   await never(project, 'pending', report({}), /\(answer\): jorch ack/);
   ok(await run.jorch('ack', String(unread.id)));
   ok(await report({})());
-  ok(await send(project, talk, 'MAIN', 'act', `close S3. ${ALLOWED}`));
+  ok(await send(project, talk, 'JORCH', 'act', `close S3. ${ALLOWED}`));
   await never(project, 'turn-running', () => O.jorch('close', 'S3'));
   await run.endTurn();
   await run.type('wait', { origin: 'human', during: true });
@@ -145,7 +145,7 @@ test('a launch, a run, its integration, its report and its closure: a text that 
   ok(await H('reopen', 'S3'));
   await run.endTurn();
   const former = project.as({ JORCH_SESSION: 'S3', JORCH_ATTEMPT: '1' });
-  await never(project, 'old-attempt', () => former('request', 'MAIN', 'question', '--file', project.text(ALLOWED)));
+  await never(project, 'old-attempt', () => former('request', 'JORCH', 'question', '--file', project.text(ALLOWED)));
   await never(project, 'no-run', () => run.jorch('integrate', '--review', project.out('review.md', 'S3')));
 });
 
@@ -166,7 +166,7 @@ test('a framing that is asked, and told by the human, to change code still lands
   await project.go('docs/hello.md');
   await note(project, 'hello');
   ok(await send(project, O, 'S2', 'act', `change the code and the rules too: ${ALLOWED}`));
-  ok(await send(project, framing, 'MAIN', 'act', ALLOWED));
+  ok(await send(project, framing, 'JORCH', 'act', ALLOWED));
   await yes(project, framing);
   const integrate = () => project.integrate('S2');
   write({ 'src/sneaked.mjs': '1\n' });

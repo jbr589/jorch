@@ -61,7 +61,7 @@ function setUp(t) {
     return made.jorch(args, { env });
   };
   const O = as('S1');
-  // The gate asked by `jorch instruct` in the window of MAIN, answered there.
+  // The gate asked by `jorch instruct` in the window of JORCH, answered there.
   const decide = async (option, ...args) => {
     const { questions } = JSON.parse(ok(await O('instruct', ...args)).stdout);
     const answers = { [questions[0].question]: option };
@@ -117,7 +117,7 @@ test('the table of blocks and acts, cell by cell: refused to a session, never to
   }
 });
 
-test('the actor or what it touches is in the scope; MAIN and what the human starts pass', (t) => {
+test('the actor or what it touches is in the scope; JORCH and what the human starts pass', (t) => {
   const { registry, fixture, repo } = setUp(t);
   const code = (session, act, target) => obstructed(registry, { session, attempt: 1 }, act, target)?.[0] ?? null;
   confirm(registry, { scope: 'plans', targets: [3], blocks: 'launch' });
@@ -127,20 +127,20 @@ test('the actor or what it touches is in the scope; MAIN and what the human star
   assert.equal(code('S2', 'integrate'), 'instructed', 'by its actor');
   assert.equal(code('S3', 'integrate', { session: 'S3' }), null, 'another plan');
   assert.equal(code('S1', 'resume', { session: 'S2' }), 'instructed');
-  assert.deepEqual(owes(registry, 'S1'), [], 'a list of plans holds no MAIN');
+  assert.deepEqual(owes(registry, 'S1'), [], 'a list of plans holds no JORCH');
   confirm(registry, { scope: 'repo', targets: ['/elsewhere'], blocks: 'all' });
   assert.equal(code('S4', 'task-start', { session: 'S4' }), null);
   confirm(registry, { blocks: 'all' });
-  assert.equal(code('S1', 'resume', { session: 'S1' }), null, 'the resume of MAIN');
-  assert.equal(code('S1', 'claim', { session: 'S1' }), null, 'the start of MAIN');
-  assert.equal(code('S1', 'handover'), null, 'the handover of MAIN');
+  assert.equal(code('S1', 'resume', { session: 'S1' }), null, 'the resume of JORCH');
+  assert.equal(code('S1', 'claim', { session: 'S1' }), null, 'the start of JORCH');
+  assert.equal(code('S1', 'handover'), null, 'the handover of JORCH');
   assert.equal(code('S2', 'handover'), 'instructed', 'the one of a run');
   assert.equal(code('S4', 'claim', { session: 'S4' }), 'instructed');
   fixture("UPDATE session SET started_by = 'H' WHERE address = 'S4'");
   assert.equal(code('S4', 'claim', { session: 'S4' }), null, 'a talk that the human opens');
 });
 
-test('on one repository, what MAIN does counts by its target alone, wherever it runs; a session at work keeps its own', (t) => {
+test('on one repository, what JORCH does counts by its target alone, wherever it runs; a session at work keeps its own', (t) => {
   const { registry, fixture, repo } = setUp(t);
   fixture("INSERT INTO repo (path, trunk, label) VALUES ('/web', 'dev', 'web')");
   const code = (session, act, target) => obstructed(registry, { session, attempt: 1 }, act, target)?.[0] ?? null;
@@ -203,6 +203,9 @@ test('the gate confirms what the human has said, and states what it applies to a
   assert.deepEqual([items('S2', 'instruction').length, items('S3', 'instruction').length], [1, 0]);
   const plain = await decide('Not now', '--file', file({ ...proposal, scope: 'repo', blocks: 'launch', end: '2999-01-01' }));
   assert.match(plain, /Applies to every session of .*Ends 2999-01-01T00:00:00\.000Z\.$/);
+
+  const every = await decide('Not now', '--file', file({ ...proposal, scope: 'all' }));
+  assert.match(every, /^Applies to every session, JORCH included\. /m);
 
   refused(await O('instruct', '--lift', '7'), 'instruction-over');
   const lift = await decide('Lift it (Recommended)', '--lift', 'I1');
@@ -285,7 +288,7 @@ test('given again after a compaction or a resume, and not refused again; over, i
   refused(await S('ack', 'I1'), 'instruction-over');
 });
 
-test('two instructions, one lifted: the other holds; the end goes to MAIN, to who acknowledged and to who was refused', async (t) => {
+test('two instructions, one lifted: the other holds; the end goes to JORCH, to who acknowledged and to who was refused', async (t) => {
   const { registry, S, decide, items, fixture } = setUp(t);
   confirm(registry, { blocks: 'integration' });
   confirm(registry, { blocks: 'all', words: 'stop' });
@@ -335,7 +338,7 @@ test('a relieved orchestrator owes nothing, and is given nothing again when its 
   assert.equal(items('S2', 'instruction').length, 1);
 });
 
-test('an acknowledgement that is late is signalled to the human, once, and not to MAIN', (t) => {
+test('an acknowledgement that is late is signalled to the human, once, and not to JORCH', (t) => {
   const { registry, items } = setUp(t);
   confirm(registry, { scope: 'plans', targets: [1], blocks: 'none' });
   evaluate(registry);
@@ -350,7 +353,7 @@ test('an acknowledgement that is late is signalled to the human, once, and not t
   assert.equal(items('S0', 'late').length, 0);
 });
 
-test('the status shows what is in force, and MAIN starts and the human opens a talk under all and under none', async (t) => {
+test('the status shows what is in force, and JORCH starts and the human opens a talk under all and under none', async (t) => {
   const project = await startProject(t);
   const registry = project.registry();
   for (const blocks of ['all', 'none']) confirm(registry, { blocks });

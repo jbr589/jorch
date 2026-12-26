@@ -74,7 +74,7 @@ function setUp(t, files = { 'p.md': planText() }) {
   };
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
   const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
-    VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
+    VALUES ('S1', 'JORCH', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
   fixture(main, made.repo, identity());
   fixture("INSERT INTO lease (session) VALUES ('S1')");
   if (files['p.md']) go('hello', 'p.md');
@@ -154,7 +154,7 @@ test('the whole way by the commands: start, go, launch by the orchestrator', asy
   assert.equal(registry.get('SELECT state FROM task').state, 'todo');
   const [first, second] = fake.runs();
   assert.equal(first.cwd, repo);
-  assert.match(first.prompt, /S1 .*MAIN.*dev[^]*jorch:orchestrate/);
+  assert.match(first.prompt, /S1 .*JORCH.*dev[^]*jorch:orchestrate/);
   assert.equal(second.cwd, path);
   for (const said of ['S2', 'hello', 'p.md', revision, path, 'the trunk dev', 'jorch:run']) assert.ok(second.prompt.includes(said), said);
   assert.ok(!second.prompt.startsWith('/')); // a command would leave a row that nobody signs
@@ -929,15 +929,18 @@ test('a repository where no orchestrator was ever started: its plans, its talks 
 
 test('the first message of the orchestrator gives every repository, and its folder as the place where it runs', async (t) => {
   const project = await startProject(t);
-  const [{ prompt }] = project.startedIn('S1');
-  assert.equal(prompt, `You are session S1 of jorch, named MAIN: the orchestrator of every repository that jorch repo list gives. \
+  const [{ prompt, args }] = project.startedIn('S1');
+  // The same name in the registry and in the list of Claude Code.
+  assert.equal((await project.session('S1')).name, 'JORCH');
+  assert.equal(args[args.indexOf('--name') + 1], 'S1 JORCH');
+  assert.equal(prompt, `You are session S1 of jorch, named JORCH: the orchestrator of every repository that jorch repo list gives. \
 ${project.repo}, whose trunk is dev, is only where you run.
 You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`);
   await project.O.die();
   ok(await project.H('resume', 'S1'));
   const again = project.startedIn('S1')[1].prompt.split('\n')[0];
-  assert.equal(again, prompt.split('\n')[0].replace('named MAIN:', 'named MAIN, resumed:'));
+  assert.equal(again, prompt.split('\n')[0].replace('named JORCH:', 'named JORCH, resumed:'));
 });
 
 test('a bare name that two repositories have starts nothing', async (t) => {

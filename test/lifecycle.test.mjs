@@ -70,7 +70,7 @@ function setUp(t) {
   const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
   const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
-    VALUES ('S1', 'MAIN', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
+    VALUES ('S1', 'JORCH', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
   fixture(main, repo, identity());
   fixture("INSERT INTO lease (session) VALUES ('S1')");
 
@@ -868,7 +868,7 @@ test('the worktree kept by a failed start is not removed by a closure, which nam
   refused(await launching, 'start-failed');
   assert.match(ok(await project.O('close', 'S2')).stdout, new RegExp(`^S2 is closed\\. Only the human .*${project.path()}`));
   project.closed({ kept: true });
-  assert.equal(ok(await project.O('status')).stdout, 'S1 MAIN: active, no wait\n  context: unknown\nslots: 0 of 3\nplan hello has its go and waits: jorch launch hello\nready, no go: other (q.md)\n');
+  assert.equal(ok(await project.O('status')).stdout, 'S1 JORCH: active, no wait\n  context: unknown\nslots: 0 of 3\nplan hello has its go and waits: jorch launch hello\nready, no go: other (q.md)\n');
 });
 
 test('killed with files not committed: interrupted, then resumed at the same place, and nothing old can act', async (t) => {
@@ -1016,6 +1016,18 @@ test('no resume without a go, or in a worktree that is no longer its own', async
 const dead = (project, address) =>
   until(`the end of ${address}`, async () => !isAlive((await project.session(address)).process));
 
+test('an orchestrator named MAIN by an older version is resumed under that name, which its message says', async (t) => {
+  const project = await startProject(t);
+  seed(project.registry(), (tx) => tx.run("UPDATE session SET name = 'MAIN' WHERE address = 'S1'"));
+  await project.O.die();
+  await dead(project, 'S1');
+  ok(await project.H('resume', 'S1'));
+  const { prompt, args } = project.startedIn('S1')[1];
+  assert.match(prompt, /^You are session S1 of jorch, named MAIN, resumed: /);
+  assert.equal(args[args.indexOf('--name') + 1], 'S1 MAIN');
+  assert.equal((await project.session('S1')).name, 'MAIN');
+});
+
 test('a dead orchestrator is resumed by the human: same address, conversation, payer and pending items, and the runs go on', async (t) => {
   const project = await startProject(t);
   const { H, O, S, fake } = project;
@@ -1023,7 +1035,7 @@ test('a dead orchestrator is resumed by the human: same address, conversation, p
   writeFileSync(key, 'false-key-of-the-resume-tests\n', { mode: 0o600 });
   seed(project.registry(), (tx) => tx.run("UPDATE session SET key_file = ? WHERE address = 'S1'", key));
   await project.launch();
-  ok(await S.jorch('request', 'MAIN', 'question', '--file', project.text('Which port?')));
+  ok(await S.jorch('request', 'JORCH', 'question', '--file', project.text('Which port?')));
   const given = /^notice \d+: request Q1$/m;
   assert.match(ok(await O.jorch('status')).stderr, given);
   const log = await O.detach();
@@ -1034,7 +1046,7 @@ test('a dead orchestrator is resumed by the human: same address, conversation, p
   assert.match(ok(await H('resume', address)).stdout, /^S1 goes on/);
   const [first, second] = project.startedIn('S1');
   assert.deepEqual([second.id, second.resumed, second.cwd, second.attempt], [first.id, true, first.cwd, 2]);
-  assert.match(second.prompt, /^You are session S1 of jorch, named MAIN, resumed: [^]*jorch status\.\nYou only read[^]*jorch:orchestrate/);
+  assert.match(second.prompt, /^You are session S1 of jorch, named JORCH, resumed: [^]*jorch status\.\nYou only read[^]*jorch:orchestrate/);
   assert.doesNotMatch(second.prompt, /takeover/, 'it has relieved nobody');
   assert.deepEqual(fake.groups(), ['S1-2', 'S2-1']);
   const size = readFileSync(log).length;
@@ -1610,8 +1622,8 @@ test('a yes to close the former orchestrator is carried out by whoever holds the
   const N = project.harness('S2');
   refused(await N.jorch('close', 'S1'), 'closure-needed', /jorch gate ask closure --session S1.*jorch close S1/);
   const lines = ok(await H('status')).stdout.split('\n');
-  const at = lines.indexOf('S1 MAIN: relieved by S2');
-  assert.ok(at > lines.findIndex((line) => line.startsWith('S2 MAIN: active')), lines.join('\n'));
+  const at = lines.indexOf('S1 JORCH: relieved by S2');
+  assert.ok(at > lines.findIndex((line) => line.startsWith('S2 JORCH: active')), lines.join('\n'));
   assert.equal(lines[at + 2], '  closure: jorch close S1');
   const listed = JSON.parse(ok(await H('status', '--json')).stdout).sessions.at(-1);
   assert.partialDeepStrictEqual(listed, { address: 'S1', relievedBy: 'S2', closure: 'jorch close S1' });

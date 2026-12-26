@@ -301,8 +301,8 @@ test('a yes given ahead shows as long as it is in force, and not once its end ha
 
   // Relieved without its handover, it has no note to read from: the yes does not cover it, and the status still shows.
   made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode)
-    VALUES ('S4', 'MAIN', ?, 'orchestrator', 'relieved', 1, 'manual')`, made.repo);
-  assert.match(await made.status(), /^S4 MAIN: relieved\n[^]*next, for the orchestrator: announce its closure\. Why: S4 has left no note, so G1 does not cover it: /m);
+    VALUES ('S4', 'JORCH', ?, 'orchestrator', 'relieved', 1, 'manual')`, made.repo);
+  assert.match(await made.status(), /^S4 JORCH: relieved\n[^]*next, for the orchestrator: announce its closure\. Why: S4 has left no note, so G1 does not cover it: /m);
   until(new Date().toISOString());
   assert.deepEqual([await line(), await ahead()], [undefined, null]);
 });
@@ -563,7 +563,7 @@ test('status: each session and plan with its repository, and a line for one with
   const { H, fake, repo } = project;
   const alone = JSON.parse(ok(await H('status', '--json')).stdout);
   assert.deepEqual([alone.repos, alone.sessions[0].repo], [[{ name: 'repo', path: repo, trunk: 'dev', lacks: [] }], 'repo']);
-  assert.match(ok(await H('status')).stdout, /^S1 MAIN: /);
+  assert.match(ok(await H('status')).stdout, /^S1 JORCH: /);
   const web = await addWeb(t, project);
   const idle = makeRepo(t);
   ok(await H('repo', 'add', idle.repo, '--name', 'idle'));
@@ -571,7 +571,7 @@ test('status: each session and plan with its repository, and a line for one with
   ok(await project.O.jorch('launch', 'web:hello'));
   const status = async () => ok(await H('status')).stdout;
   const shown = await status();
-  assert.match(shown, /^S1 MAIN \(repo\): [^]*^S2 HELLO \(web\): /m);
+  assert.match(shown, /^S1 JORCH \(repo\): [^]*^S2 HELLO \(web\): /m);
   assert.match(shown, /; plan web:hello: running, 1 of 5 attempts, launched 0 min ago; /);
   assert.ok(shown.endsWith('slots: 1 of 3, held by S2 (web:hello)\nplan repo:hello has its go and waits: jorch launch repo:hello\n'));
   assert.doesNotMatch(shown, /waits for you/);

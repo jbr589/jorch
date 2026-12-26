@@ -95,17 +95,18 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Definition.** A session of type `orchestrator`: holds the queue, launches sessions when the queue allows it, reads the
   reports (scope, evidence, never the code), closes according to the Session rules, answers the **system** questions of the
   sessions (resource, prerequisite, conflict). **Substantive** questions go to the human in the session that has them.
-- **Attributes.** `S0` is an alias of the lease holder; each holder keeps its own address `Sn`. The session is named `MAIN` by
-  default; `jorch` only ever names the tool. Slots belong to the Queue.
+- **Attributes.** `S0` is an alias of the lease holder; each holder keeps its own address `Sn`. The session is named `JORCH` by
+  default: in capitals it is the session, in small letters `jorch` is the tool. `MAIN` is its former name, still accepted by
+  `jorch request`, which the older plans and `docs/spec/increments.md` use. Slots belong to the Queue.
 - **Repositories.** One orchestrator looks after every repository that jorch leads, in one window, with one queue and common slots
   (decision N1).
   - Each has a **name**, unique, that **H** gives once by adding it (`jorch repo add`); the start of an orchestrator adds the one it is
     started in. Its trunk, its checks and its list of documents are its own, and are read there at each use.
   - A plan is named `<repository>:<plan>` as soon as there are several repositories. A bare name stands for the only plan that has it;
     when two have it, or when one with open work cannot be read and may have it, T refuses and says how to write it. It never guesses from
-    who asks or from the folder of `MAIN`. An item handed over names the repository of its session or gate, and the plan in its
+    who asks or from the folder of `JORCH`. An item handed over names the repository of its session or gate, and the plan in its
     command, as they are named now: its text may have been written before.
-  - The folder where `MAIN` runs gives it no right and no preference. An act that needs a repository and names none is refused, except in
+  - The folder where `JORCH` runs gives it no right and no preference. An act that needs a repository and names none is refused, except in
     a session at work, whose own one it is, and for H, who may type it inside the folder.
   - A repository that is absent, has no trunk or is not approved in the harness makes its own plans wait; the status shows it to H as long
     as work is open there, and O is told of the plans that wait, as of any wait. The others go on.
@@ -544,12 +545,12 @@ Instruction), not a message between agents.
 
 ### Request
 
-- **Attributes.** Id; sender and addressee, each the role `MAIN`, a plan (its current run), or the address of a session that is
+- **Attributes.** Id; sender and addressee, each the role `JORCH`, a plan (its current run), or the address of a session that is
   not a run; type (`question` | `act`); text, never truncated; object concerned, with its revision only when the answer holds for
   that revision alone; `follows` (an earlier request, optional); deadline (set by T from a published value); answer.
 - **States.** `open` → `answered` | `withdrawn` | `lapsed`.
   - `→ open`: **S** or **O**; **T** identifies the sender and refuses a closed or reported addressee and a plan without a live
-    run (the request goes to `MAIN`, a fact goes in a note).
+    run (the request goes to `JORCH`, a fact goes in a note).
   - `open → answered`: the **addressee**, by an answer that quotes the id. Being displayed or read closes nothing, and silence is
     never an agreement. A request that only the human can decide is answered by saying so; the sender asks the gate.
   - `open → withdrawn`: the **sender**; or **T**, for a `question` only, when the sending run ends. An `act` outlives the run,
@@ -573,7 +574,7 @@ Instruction), not a message between agents.
 them by an explicit act, the answers and lapses of its own requests, its send-backs, the end of an instruction that it
 acknowledged or that refused it and, for O, the signals of T. While its `done` report is current, a session owes no
 acknowledgement for an instruction or its end, nor for the answer or lapse of an `act`: that answer or lapse is then pending for
-`MAIN`, which asks the gate itself if one is needed.
+`JORCH`, which asks the gate itself if one is needed.
 
 A decision of the human that leaves nothing to carry out is no item: its notice is written closed, unless the session that asked has a
 current `done` report, whose closure may wait for that answer. An answer given in the window of the session that is to be told is not
@@ -623,7 +624,7 @@ in its scope, acknowledged or not.
 - **Definition.** A decision of the human that **restricts or stops** work beyond one session: "no delegation to that harness",
   "stop after the current task". It only adds refusals: its text never removes a check, a review, a test or a gate, and never
   authorizes a go, a publication, a closure or a wider scope.
-- **Attributes.** Id; exact words of the human; scope (every session, `MAIN` included; a repository, by its name; named plans); `blocks`,
+- **Attributes.** Id; exact words of the human; scope (every session, `JORCH` included; a repository, by its name; named plans); `blocks`,
   the acts T refuses (closed list: `launch` | `integration` | `push` | `all` | `none`); end (a date, or until lifted); session where it
   was confirmed; acknowledgements.
 - **States.** `active` → `lifted` | `expired`.
@@ -633,11 +634,11 @@ in its scope, acknowledged or not.
     instructions still apply, a go withdrawn meanwhile stays withdrawn.
   - `active → expired`: **T**, at the end date.
   - A free sentence never creates or lifts an instruction: the gate is asked, and T checks the human origin both times.
-- **What `blocks` refuses.** An act whose actor **or** target is in the scope; when the scope is a repository, an act of `MAIN` that
-  has a target counts by that target alone, wherever `MAIN` runs. `launch` covers a resume; `all` covers every act that starts,
+- **What `blocks` refuses.** An act whose actor **or** target is in the scope; when the scope is a repository, an act of `JORCH` that
+  has a target counts by that target alone, wherever `JORCH` runs. `launch` covers a resume; `all` covers every act that starts,
   changes or lands work, the start of a task included, but not the commit and the check of a task already running. T checks it in
   the transaction of each act, the claim of a start and the move of the trunk included. Never refused: an acknowledgement, a
-  request, an answer, a gate, a report, a closure, the start or resume of the role `MAIN`, and an act of H, whom T reminds of the
+  request, an answer, a gate, a report, a closure, the start or resume of the role `JORCH`, and an act of H, whom T reminds of the
   instruction.
 - **Who receives it.** Every session in the scope, whenever it is or becomes `active`, receives the text from T, not from another
   agent, and acknowledges it by an explicit act. Until then T refuses its new acts, except those that `blocks` never refuses.

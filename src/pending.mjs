@@ -187,7 +187,7 @@ function late(tx, now) {
   const reset = back.map(({ id }) => (own) => own.run('UPDATE notice SET signalled = 0 WHERE id = ?', id));
   return [...reset, ...overdue.map(({ id, recipient, address, kind, object: key }) => (own) => {
     own.run('UPDATE notice SET signalled = 1 WHERE id = ?', id);
-    const unsigned = kind === 'instruction'; // to the human, whoever has not acknowledged, and not to MAIN as well
+    const unsigned = kind === 'instruction'; // to the human, whoever has not acknowledged, and not to JORCH as well
     const main = unsigned || recipient === 'S0' || own.get(`SELECT 1 FROM lease WHERE ${HOLDS_LEASE} AND session = ?`, address);
     const to = main ? 'H' : 'S0';
     if (own.get("SELECT 1 FROM notice WHERE kind = 'late' AND object = ? AND recipient = ? AND handled = 0", address, to)) return;

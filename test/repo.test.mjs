@@ -716,7 +716,7 @@ test('after a move, the former path is in no column but the log and the texts al
   ok(await H('gate', 'withdraw', 'other'));
   await project.launch();
   ok(await S.jorch('ack', 'I1'));
-  ok(await S.jorch('request', 'MAIN', 'question', '--file', project.text('which port?'), '--object', 'hello'));
+  ok(await S.jorch('request', 'JORCH', 'question', '--file', project.text('which port?'), '--object', 'hello'));
   ok(await H('note', 'hello', '--file', project.text('the port is taken')));
   await project.ready();
   // Questions that wait: one that is to confirm an instruction on this repository, one with free words.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **The orchestrator is named `JORCH`**, no longer `MAIN`, the one that relieves a `MAIN` too. A session that exists keeps its name.
+  `jorch request MAIN` still asks the orchestrator, and while a plan named `JORCH` or `MAIN` runs, that word alone is refused.
 - **A sign in each tab.** Before the address, `●` says that the session works, `?` that it waits for you, `✓` that it has finished,
   whatever makes it work: a turn, a command or an agent in the background. It follows within about two seconds. See [the
   guide](docs/getting-started.md#4-start-the-orchestrator).

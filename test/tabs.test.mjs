@@ -64,7 +64,7 @@ function setup(t) {
 
 test('a sign before the address says that a session works, waits or has finished, and none before it is known', { skip }, async (t) => {
   const { registry, open, look, bar } = setup(t);
-  const [main, long, cut] = ['MAIN', 'ABCDEFGHIJKLMNOPQRS', 'ABCDEFGHIJKLMNOPQRST'];
+  const [main, long, cut] = ['JORCH', 'ABCDEFGHIJKLMNOPQRS', 'ABCDEFGHIJKLMNOPQRST'];
   const rows = [['S1', 'orchestrator', main], ['S2', 'run', long], ['S3', 'run', cut], ['S4', 'talk', 'X']]
     .map(([address, type, name]) => (open(address, type, name), { address, name }));
   const marked = (...states) => states.forEach((state, index) => state && assert.equal(markTab(registry, rows[index], state), 'done'));
@@ -72,34 +72,34 @@ test('a sign before the address says that a session works, waits or has finished
   const [whole, longer] = [`S2 ${long}`, `S3 ${cut}`.slice(0, 22) + '…'];
   assert.deepEqual([whole.length, `S3 ${cut}`.length], [22, 23]);
   const widths = ({ tabs }) => assert.deepEqual(tabs.slice(0, -1).map(({ text }) => text.length), [26, 26, 26]);
-  await bar('▶  S1 MAIN ', `   ${whole} `, `   ${longer}`, '   S4 X');
+  await bar('▶  S1 JORCH ', `   ${whole} `, `   ${longer}`, '   S4 X');
   marked('done', 'works', 'waits');
-  widths(await bar('▶✓ S1 MAIN ', ` ● ${whole} `, ` ? ${longer}`, '   S4 X'));
+  widths(await bar('▶✓ S1 JORCH ', ` ● ${whole} `, ` ? ${longer}`, '   S4 X'));
   look('S2');
-  widths(await bar('◆✓ S1 MAIN ', `▶● ${whole} `, ` ? ${longer}`, '   S4 X'));
+  widths(await bar('◆✓ S1 JORCH ', `▶● ${whole} `, ` ? ${longer}`, '   S4 X'));
   look('S3');
   marked('works', 'waits', 'done');
-  widths(await bar('◆● S1 MAIN ', ` ? ${whole} `, `▶✓ ${longer}`, '   S4 X'));
+  widths(await bar('◆● S1 JORCH ', ` ? ${whole} `, `▶✓ ${longer}`, '   S4 X'));
   marked('waits', 'done', 'works');
   look('S4');
-  widths(await bar('◆? S1 MAIN ', ` ✓ ${whole} `, ` ● ${longer}`, '▶  S4 X'));
+  widths(await bar('◆? S1 JORCH ', ` ✓ ${whole} `, ` ● ${longer}`, '▶  S4 X'));
   marked(null, null, null, 'waits');
-  await bar('◆? S1 MAIN ', ` ✓ ${whole} `, ` ● ${longer}`, '▶? S4 X');
+  await bar('◆? S1 JORCH ', ` ✓ ${whole} `, ` ● ${longer}`, '▶? S4 X');
   assert.equal(markTab(registry, { address: 'S9', name: 'GONE' }, 'waits'), 'refused', 'no such window');
   markTab(registry, { address: 'S4', name: 'X' }, 'nonsense');
-  await bar('◆? S1 MAIN ', ` ✓ ${whole} `, ` ● ${longer}`, '▶  S4 X');
+  await bar('◆? S1 JORCH ', ` ✓ ${whole} `, ` ● ${longer}`, '▶  S4 X');
 });
 
 test('a new server has the bar: two lines, an arrow and bold for the current tab, a diamond for the orchestrator', { skip }, async (t) => {
   const { tmux, open, look, bar, click } = setup(t);
-  open('S1', 'orchestrator', 'MAIN');
+  open('S1', 'orchestrator', 'JORCH');
   open('S2', 'run', 'A-NAME-OF-MORE-THAN-22-SIGNS');
-  const first = await bar('▶  S1 MAIN ', '   S2 A-NAME-OF-MORE-THAN');
+  const first = await bar('▶  S1 JORCH ', '   S2 A-NAME-OF-MORE-THAN');
   assert.deepEqual(first.tabs.map(({ bold, colour }) => [bold, colour]), [[true, VIOLET], [false, ORANGE]]);
   assert.match(first.tabs[1].text, /^   S2 A-NAME-OF-MORE-THAN…$/, 'cut at 22');
   assert.match(first.lines[1], /C-b: n\/p next\/prev · w list · d detach/);
   look('S2');
-  const { tabs } = await bar('◆  S1 MAIN ', '▶  S2 A-NAME-OF-MORE-THAN');
+  const { tabs } = await bar('◆  S1 JORCH ', '▶  S2 A-NAME-OF-MORE-THAN');
   assert.deepEqual(tabs.map(({ bold, colour }) => [bold, colour]), [[false, VIOLET], [true, ORANGE]]);
 
   // Opened again and again, the settings are the same, and the tabs past the first line go to the second.
@@ -119,46 +119,46 @@ test('a new server has the bar: two lines, an arrow and bold for the current tab
 
 test('a server that runs already gets the bar, and its orchestrator is known', { skip }, async (t) => {
   const { registry, tmux, add, open, bar } = setup(t);
-  const { address, name } = add('S1', 'orchestrator', 'MAIN');
+  const { address, name } = add('S1', 'orchestrator', 'JORCH');
   tmux('new-session', '-d', '-s', 'jorch', '-n', `${address} ${name}`, '--', 'sleep', '600'); // as a version without tabs did
   assert.equal(markTab(registry, { address, name }, 'works'), 'done'); // nothing shows it yet
   open('S2', 'run', 'P');
-  await bar('▶● S1 MAIN ', '   S2 P ');
+  await bar('▶● S1 JORCH ', '   S2 P ');
   tmux('next-window');
-  await bar('◆● S1 MAIN ', '▶  S2 P ');
+  await bar('◆● S1 JORCH ', '▶  S2 P ');
 });
 
 test('a new orchestrator is the first tab, whatever the others are called, and only who looks at the former one is moved', { skip }, async (t) => {
   const { tmux, open, look, bar } = setup(t);
-  open('S1', 'talk', 'MAIN');
-  open('S2', 'orchestrator', 'MAIN'); // the human looks at the first tab, which is no orchestrator
-  await bar('◆  S2 MAIN ', '▶  S1 MAIN ');
+  open('S1', 'talk', 'JORCH');
+  open('S2', 'orchestrator', 'JORCH'); // the human looks at the first tab, which is no orchestrator
+  await bar('◆  S2 JORCH ', '▶  S1 JORCH ');
   open('S3', 'run', 'MAIN'); // of a plan `main`
   look('S3');
-  open('S4', 'orchestrator', 'MAIN');
-  await bar('◆  S4 MAIN ', '◆  S2 MAIN ', '   S1 MAIN ', '▶  S3 MAIN ');
+  open('S4', 'orchestrator', 'JORCH');
+  await bar('◆  S4 JORCH ', '◆  S2 JORCH ', '   S1 JORCH ', '▶  S3 MAIN ');
   look('S4');
-  open('S5', 'orchestrator', 'MAIN');
-  await bar('▶  S5 MAIN ', '◆  S4 MAIN ', '◆  S2 MAIN ', '   S1 MAIN ', '   S3 MAIN ');
+  open('S5', 'orchestrator', 'JORCH');
+  await bar('▶  S5 JORCH ', '◆  S4 JORCH ', '◆  S2 JORCH ', '   S1 JORCH ', '   S3 MAIN ');
   // Its window gone, another may take the first place: the next orchestrator takes it back.
   tmux('kill-window', '-t', '=jorch:0');
   open('S6', 'run', 'P');
   look('S6');
-  open('S7', 'orchestrator', 'MAIN');
-  await bar('◆  S7 MAIN ', '▶  S6 P ', '◆  S4 MAIN ', '◆  S2 MAIN ', '   S1 MAIN ', '   S3 MAIN ');
+  open('S7', 'orchestrator', 'JORCH');
+  await bar('◆  S7 JORCH ', '▶  S6 P ', '◆  S4 JORCH ', '◆  S2 JORCH ', '   S1 JORCH ', '   S3 MAIN ');
 });
 
 test('a name is only text: it runs nothing, gives no style and breaks no tab', { skip }, async (t) => {
   const { repo, tmux, open, bar } = setup(t);
   const made = join(repo, 'made');
-  open('S1', 'orchestrator', 'MAIN');
+  open('S1', 'orchestrator', 'JORCH');
   // No plan nor session may have such names.
   const names = [`#(touch ${made})`, '#{pid},}', 'a,b}c', '#[fg=red]x'];
   names.forEach((name, index) => open(`S${index + 2}`, 'run', name));
   // A window that something else has renamed: `##` is what makes tmux keep a `#`.
   tmux('rename-window', '-t', '=jorch:=S4 a,b}c', `##(touch ${made})`);
   open('S6', 'run', 'LAST');
-  const { tabs } = await bar('▶  S1 MAIN ', '   S2 #(touch ', '   S3 #{pid},} ', '   #(touch ', '   S5 ##[fg=red]x ', '   S6 LAST ');
+  const { tabs } = await bar('▶  S1 JORCH ', '   S2 #(touch ', '   S3 #{pid},} ', '   #(touch ', '   S5 ##[fg=red]x ', '   S6 LAST ');
   assert.deepEqual(tabs.map(({ colour }) => colour), [VIOLET, ...Array(5).fill(ORANGE)]);
   await pause(1500); // tmux runs the command of a format at most once a second
   assert.equal(existsSync(made), false);

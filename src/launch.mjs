@@ -268,7 +268,7 @@ export async function startOrRelease(registry, ...start) {
   return started;
 }
 
-// What MAIN is told of its job, at each start: its folder, the one of this row, gives it no preference.
+// What JORCH is told of its job, at each start: its folder, the one of this row, gives it no preference.
 export const leads = ({ path, trunk }) =>
   `the orchestrator of every repository that jorch repo list gives. ${path}, whose trunk is ${trunk}, is only where you run.`;
 
@@ -294,9 +294,9 @@ export async function startOrchestrator(registry, actor, { path, trunk: asked, m
     if (former) endSession(tx, former.address, takeRights(tx, former.address));
     // The attempt number is the one of the role: it goes up from holder to holder.
     const { attempt } = tx.get(`SELECT ifnull(max(attempt), 0) AS attempt ${HOLDERS}`);
-    const { address } = newSession(tx, { repo, name: 'MAIN', type: 'orchestrator', mode, attempt, keyFile });
+    const { address } = newSession(tx, { repo, name: 'JORCH', type: 'orchestrator', mode, attempt, keyFile });
     tx.run('INSERT INTO lease (session) VALUES (?)', address);
-    const prompt = `You are session ${address} of jorch, named MAIN: ${leads(row)}
+    const prompt = `You are session ${address} of jorch, named JORCH: ${leads(row)}
 You only read this checkout, you never write in it.
 Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
     return { address, prompt, replaced: former?.address };

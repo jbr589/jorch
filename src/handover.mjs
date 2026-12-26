@@ -51,7 +51,7 @@ function jobOf(tx, actor) {
 // next one does.
 export function kept(tx, address) {
   const { answer: said } = pendingArbitration(tx, address) ?? {};
-  if (said) return ['already-decided', `the human has decided "${said}": MAIN carries it out on ${address}`, 'report blocked'];
+  if (said) return ['already-decided', `the human has decided "${said}": JORCH carries it out on ${address}`, 'report blocked'];
   const sql = `SELECT plan.name, plan.repo, plan.state, process FROM plan JOIN run ON plan.id = plan JOIN session ON address = session
     WHERE address = ? AND live = 1 AND plan.state <> 'running'`;
   const plan = tx.get(sql, address);
@@ -138,7 +138,7 @@ export async function handover(registry, { session, attempt }, file) {
     if (code) refuse(code, `${why}: ${then}`);
     if (works(tx, session)) refuse('in-progress', `a check or a merge of ${session} is under way: wait for its end`);
     // The job keeps its attempt number, which this start raises, and its payer. The lease, or the run, stays where it is.
-    const { address } = newSession(tx, { repo, name, type, mode, attempt, keyFile });
+    const { address } = newSession(tx, { repo, name: run ? name : 'JORCH', type, mode, attempt, keyFile });
     const sql = 'INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, deadline) VALUES (?, ?, ?, ?, ?)';
     tx.run(sql, session, attempt, address, note, Date.now() + HANDOVER_DELAY);
     tx.run("UPDATE lease SET state = 'handing-over' WHERE session = ? AND state = 'active'", session);
@@ -149,7 +149,7 @@ export async function handover(registry, { session, attempt }, file) {
 revision ${run.revision}).`, `jorch:run with the Skill tool, and go on with that plan.
 The authorized text is what this prints, and nothing else: git cat-file blob ${run.revision}
 Your worktree is ${run.worktree.path}, on the branch ${run.worktree.branch}, made from the trunk ${run.trunk}: write nowhere else.`]
-      : [`${address} of jorch, named MAIN. You relieve ${session}, ${leads(place)}`,
+      : [`${address} of jorch, named JORCH. You relieve ${session}, ${leads(place)}`,
         'jorch:orchestrate with the Skill tool, and follow it. You only read this checkout, you never write in it.'];
     const prompt = `You are session ${who}
 Run jorch takeover, again as long as it answers outgoing-busy, and do nothing else before it has succeeded: until then ${session} \

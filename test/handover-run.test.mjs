@@ -214,7 +214,7 @@ test('the status lists under a run what the human answered there, also during a 
   assert.deepEqual(own[0], { gate: 2, type: 'arbitration', subject: 'cut\nS9 it', answer: 'One' });
 });
 
-test('a merge that MAIN has to settle, and has not read, is given to it under the new address', async (t) => {
+test('a merge that JORCH has to settle, and has not read, is given to it under the new address', async (t) => {
   const project = await setUp(t);
   const { O, git } = project;
   git('branch', '-f', 'dev', await project.ready()); // landed by hand
@@ -227,7 +227,7 @@ test('a merge that MAIN has to settle, and has not read, is given to it under th
 test('a third session after a first failure: its red result is told, and one more failure asks the human, in its window', async (t) => {
   const project = await setUp(t, { 'p.md': planText('hello', { criterion: ['test', '-e', 'src/right.mjs'] }) });
   const { O, S } = project;
-  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'hear them'); // for MAIN alone
+  await project.gate(O, 'Give the go (Recommended)', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'hear them'); // for JORCH alone
   ok(await S.jorch('task', 'start'));
   const head = project.commit(WORK);
   assert.match(ok(await S.jorch('task', 'check')).stdout, /^red: /);
@@ -253,16 +253,16 @@ test('open requests, in both directions, take the new address; an answer not rea
   await project.ready();
   ok(await project.integrate());
   const send = async (from, to, type, words) => ok(await from.jorch('request', to, type, '--file', text(words)));
-  await send(S, 'MAIN', 'question', 'Which port?'); // Q1, answered before the handover
-  await send(S, 'MAIN', 'question', 'Which name?'); // Q2
-  await send(S, 'MAIN', 'act', 'Tell the other run.'); // Q3
+  await send(S, 'JORCH', 'question', 'Which port?'); // Q1, answered before the handover
+  await send(S, 'JORCH', 'question', 'Which name?'); // Q2
+  await send(S, 'JORCH', 'act', 'Tell the other run.'); // Q3
   await send(O, 'hello', 'question', 'Is it slow?'); // Q4
   await send(O, 'hello', 'act', 'Write it down.'); // Q5
   ok(await O.jorch('answer', '1', '--file', text('8080')));
   assert.match(ok(await S.jorch('status')).stderr, /request Q4[^]*request Q5[^]*answer Q1/, 'given to the former one');
   const { stdout, stderr } = await project.relieve();
-  inOrder(stdout, /^request Q2 \(question\) from hello \(S3\) to MAIN: open/m, /^request Q3 \(act\) from hello \(S3\)/m,
-    /^request Q4 \(question\) from MAIN to hello \(S3\)/m, /^request Q5 /m);
+  inOrder(stdout, /^request Q2 \(question\) from hello \(S3\) to JORCH: open/m, /^request Q3 \(act\) from hello \(S3\)/m,
+    /^request Q4 \(question\) from JORCH to hello \(S3\)/m, /^request Q5 /m);
   assert.deepEqual([...stderr.matchAll(/^notice \d+: (.*)$/gm)].map(([, what]) => what), ['request Q4', 'request Q5', 'answer Q1']);
   const ends = async () => (await project.rows('request')).map(({ sender, addressee, state }) => `${sender} ${addressee} ${state}`);
   assert.deepEqual(await ends(), ['S3 S0 answered', 'S3 S0 open', 'S3 S0 open', 'S0 S3 open', 'S0 S3 open']);
@@ -425,7 +425,7 @@ test('the go withdrawn while the takeover waits: given up, and S2 lives, commits
 
 test('the go withdrawn once the stop has begun, or once S2 is dead: the transfer goes on, and the new one is told', async (t) => {
   for (const dead of [false, true]) {
-    await t.test(dead ? 'S2 is dead' : 'S2 is dying, and MAIN looks', async (t) => {
+    await t.test(dead ? 'S2 is dead' : 'S2 is dying, and JORCH looks', async (t) => {
       const project = await setUp(t);
       const { H, O, S, N } = project;
       ok(await project.hand());
@@ -449,7 +449,7 @@ test('the go withdrawn once the stop has begun, or once S2 is dead: the transfer
   }
 });
 
-test('"Abandon the plan", answered while S2 is being relieved, alive or dead before it is judged: MAIN carries it out on S2', async (t) => {
+test('"Abandon the plan", answered while S2 is being relieved, alive or dead before it is judged: JORCH carries it out on S2', async (t) => {
   for (const dead of [false, true]) {
     await t.test(dead ? 'dead, not judged' : 'alive', async (t) => {
       const project = await setUp(t);
@@ -471,7 +471,7 @@ test('"Abandon the plan", answered while S2 is being relieved, alive or dead bef
       assert.deepEqual(await project.handovers(), ['S2 S3 given-up']);
       assert.match((await project.rows('handover'))[0].reason, /^the human has decided "Abandon the plan": .* on S2$/);
       assert.match((await project.open('handover-failed'))[0].text, /\nNext: report blocked$/);
-      if (!dead) refused(await project.hand(), 'already-decided');
+      if (!dead) refused(await project.hand(), 'already-decided', /JORCH carries it out on S2/);
       ok(await O.jorch('abandon', 'S2'));
       assert.equal((await project.plan()).state, 'abandoned');
       assert.deepEqual(project.fake.groups(), ['S1-1']);
@@ -479,7 +479,7 @@ test('"Abandon the plan", answered while S2 is being relieved, alive or dead bef
   }
 });
 
-test('"Abandon the plan", answered in S2 once a takeover had begun its stop: MAIN can still carry it out', async (t) => {
+test('"Abandon the plan", answered in S2 once a takeover had begun its stop: JORCH can still carry it out', async (t) => {
   // S2 lives and has another turn: its group did not stop, or the takeover was killed just before.
   const ways = [
     ['the stop has failed', { stuck: 'S2' }, {}, { code: 1, signal: null }],

@@ -212,7 +212,7 @@ only they close those, never you.
 ## Requests, notes, instructions, ideas
 
 - You need an answer or an act from another session: a request,
-  `jorch request <MAIN|plan|address> <question|act> --file <file>`. A run is named by its plan. It stays open until answered, withdrawn (`jorch request --withdraw <id>`) or lapsed. Add
+  `jorch request <JORCH|plan|address> <question|act> --file <file>`. A run is named by its plan. It stays open until answered, withdrawn (`jorch request --withdraw <id>`) or lapsed. Add
   `--follows <id>` after a former one, `--object <file or plan> --revision <id from git rev-parse <trunk>:<path>>` when the answer
   holds for that revision only. To wait, end your turn: the answer wakes you. `jorch request --list` shows all.
 - Nothing is owed, it is a fact about a plan: `jorch note <plan>... --file <file>`. Its run reads it when it starts, or at its next

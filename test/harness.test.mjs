@@ -467,7 +467,7 @@ exit 1
   process.env.PATH = `${dir}:${PATH}`;
   t.after(() => (process.env.PATH = PATH));
   const said = t.mock.method(console, 'error', () => {});
-  const session = { address: 'S1', name: 'MAIN', type: 'orchestrator', attempt: 1 };
+  const session = { address: 'S1', name: 'JORCH', type: 'orchestrator', attempt: 1 };
   assert.equal(tmux.openWindow({ id: 'ab', dir, all: () => [session] }, session, ['true']), 'tmux -L jorch-ab attach');
   const acts = readFileSync(log, 'utf8').trim().split('\n').map((line) => line.split(' ')[4]);
   assert.deepEqual(acts, ['new-window', 'set-option', 'if-shell', 'source-file']);

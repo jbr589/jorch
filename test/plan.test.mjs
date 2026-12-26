@@ -194,7 +194,7 @@ test('each thing outside the profile has its own refusal, and a mistake of forma
   const registry = open();
   seed(registry, (tx) => {
     tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
-    tx.run("INSERT INTO session (address, name, repo, type, attempt) VALUES ('S1', 'MAIN', ?, 'orchestrator', 1)", repo);
+    tx.run("INSERT INTO session (address, name, repo, type, attempt) VALUES ('S1', 'JORCH', ?, 'orchestrator', 1)", repo);
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
   });
   const main = caller({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
@@ -228,7 +228,7 @@ test('a plan of the registry is found by its id or by its path, with or without 
   assert.throws(() => findPlan(registry, 'Q'), both);
   // The repository of the orchestrator settles nothing.
   seed(registry, (tx) => {
-    tx.run("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', '/s', 'orchestrator')");
+    tx.run("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'JORCH', '/s', 'orchestrator')");
     tx.run("INSERT INTO lease (session) VALUES ('S1')");
   });
   assert.throws(() => findPlan(registry, 'Q'), both);
@@ -289,7 +289,7 @@ test('without a name, the repository is the one of the session at work, else the
   };
   assert.throws(() => from(one.repo, human), refused('unknown-repository'));
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'one')", one.repo);
-  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'MAIN', ?, 'orchestrator')", one.repo);
+  fixture("INSERT INTO session (address, name, repo, type) VALUES ('S1', 'JORCH', ?, 'orchestrator')", one.repo);
   assert.deepEqual([from('/', human), from('/', main)], ['one', 'one']);
   fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'two')", two.repo);
   fixture("INSERT INTO session (address, name, repo, type) VALUES ('S2', 'HELLO', ?, 'run')", two.repo);

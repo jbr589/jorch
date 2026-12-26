@@ -250,7 +250,7 @@ test('left undone, that yes is told once, after the turn and 5 seconds more; a r
   const project = await atWork(t, ['ONE', 'TWO']);
   const { O, ask, harness } = project;
   await ask();
-  ok(await harness('S3').jorch('request', 'MAIN', 'question', '--file', project.text('Which one?')));
+  ok(await harness('S3').jorch('request', 'JORCH', 'question', '--file', project.text('Which one?')));
   await until('the request', async () => (await O.woken()).some((text) => text.includes(': request ')));
   await none(project, 2.5);
   await O.endTurn();

@@ -390,8 +390,8 @@ test('an orchestrator whose handover is open keeps the role, with every right', 
   const { H, O, S, state, repo, text } = project;
   await project.launch();
   edit(state, "UPDATE lease SET state = 'handing-over'");
-  // It is asked as MAIN during its own turn, is given what is sent to the role, and answers it.
-  ok(await S.jorch('request', 'MAIN', 'question', '--file', text('which port?')));
+  // It is asked as JORCH during its own turn, is given what is sent to the role, and answers it.
+  ok(await S.jorch('request', 'JORCH', 'question', '--file', text('which port?')));
   const [{ since }] = (await project.rows('notice')).filter(({ kind }) => kind === 'request');
   assert.equal(since, null, 'the delays of an item start at the end of the turn of its reader');
   assert.match(ok(await O.jorch('status')).stderr, /^notice \d+: request Q1\n/);

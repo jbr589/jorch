@@ -558,7 +558,7 @@ test('the go withdrawn, or the plan changed, before or during the tests: nothing
 test('"Not now" during the run: its session is told, keeps its attempt, and lands nothing before a new go', async (t) => {
   const made = setUp(t);
   const { registry, fixture, repo } = made;
-  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S2', 'MAIN', ?, 'orchestrator', 'active', 1)", repo);
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S2', 'JORCH', ?, 'orchestrator', 'active', 1)", repo);
   fixture("INSERT INTO lease (session) VALUES ('S2')");
   const main = { session: 'S2', attempt: 1 };
   const reply = (rank) => {
@@ -1073,7 +1073,7 @@ const say = (made, rank) => void answer(made.registry, RUN, reply(question(made)
 // The go given again, by the orchestrator S2.
 function giveAgain({ registry, fixture, repo }) {
   const session = `INSERT INTO session (address, name, repo, type, state, attempt)
-    VALUES ('S2', 'MAIN', ?, 'orchestrator', 'active', 1) ON CONFLICT DO NOTHING`;
+    VALUES ('S2', 'JORCH', ?, 'orchestrator', 'active', 1) ON CONFLICT DO NOTHING`;
   fixture(session, repo);
   fixture("INSERT INTO lease (session) SELECT 'S2' WHERE NOT EXISTS (SELECT 1 FROM lease)");
   const main = { session: 'S2', attempt: 1 };
