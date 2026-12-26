@@ -19,8 +19,9 @@ and its agents. This is about the smallest change there is. One small real chang
 sessions of the example ran on the model that Claude Code took by default there, Opus 5.6. The agent that writes a change always runs on
 Sonnet, the one that reviews it on Opus.
 
-With a subscription, it counts in your usage instead. jorch does not show the cost. `/usage`, typed in the window of a session, shows its
-own; a run in which you type may then wait for your answer to close. A session that waits costs nothing, but for one short turn a day.
+With a subscription, it counts in your usage instead. Once a session is closed, jorch says [what it has cost](#what-it-takes-estimate-and-cost).
+While it lives, `/usage`, typed in its window, shows its own; a run in which you type may then wait for your answer to close. A session that
+waits costs nothing, but for one short turn a day.
 
 ## 1. What the machine needs
 
@@ -279,7 +280,7 @@ The orchestrator has **announced** the plan in its message. It gave it a number,
 `yes` starts, for example:
 
 ```
-Ready: G1 greet-by-name (implement, tier standard). "Yes" starts it.
+Ready: G1 greet-by-name (implement, tier standard, no estimate). "Yes" starts it.
 ```
 
 `jorch` has noted the version of the file that this announcement is about. Nothing shows as a dialog, and nothing starts by itself. To give
@@ -316,7 +317,9 @@ other question of jorch, such as the trial of a result or the closure of a sessi
 your place is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves
 it is yours.
 
-The announcement and the question also say who writes the work, and at which [level](#the-level-of-a-plan).
+The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
+[estimate](#what-it-takes-estimate-and-cost) the plan has. One kind of plan is apart: a [brief](#a-small-task) has its go by its question only,
+neither announced nor given by its name.
 
 The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`. What jorch tells a session shows in its window under
 `Stop hook feedback`: it is not an error, and you have nothing to do. Nor is a grey text in the input line, a suggestion of Claude Code that
@@ -335,7 +338,7 @@ jorch status
 S1 MAIN: active
   context: 24310
 S2 GREET-BY-NAME: active
-  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 1 min ago; interactive: no
   in flight: turn running, background unknown, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
 slots: 1 of 3, held by S2 (greet-by-name)
@@ -345,7 +348,7 @@ When a key pays, each session also says `paid by a key`. What waits for you come
 for example, takes two lines there: one for its number, such as `G2`, and one for `AskUserQuestion`, its dialog. The lines under `S2` say:
 
 - how full its conversation is, in tokens (`context`): see [When a conversation is full](#when-a-conversation-is-full);
-- where its plan is. An **attempt** is one start of the session: this one may be started again four times, after a crash for example;
+- where its plan is, how long ago it was launched, and its estimate when it has one. An **attempt** is one start of the session: this one may be started again four times, after a crash for example;
 - what is not finished yet (`in flight`). `turn over` with `background 1` is work too: the run waits for an agent, a check or a merge that it
   has started. `background unknown` is normal until the first turn of the session ends;
 - why it cannot be closed now. `refused` is normal here: it has not reported yet. After the report, this line may name a command,
@@ -368,7 +371,8 @@ to its closure question closes it. Approving an action does not count as writing
 
 ## 7. The end
 
-When the report holds, the orchestrator closes the run, without a question, and says so in its window. jorch removes the worktree and the
+When the report holds, the orchestrator closes the run, without a question, and says so in its window, with the line
+[`used:`](#what-it-takes-estimate-and-cost). jorch removes the worktree and the
 branch of the run, which are merged. The window of `S2` closes too, and `jorch status` no longer shows it. This can take a minute after the
 report: a closure asked before the run has quite ended its turn is refused, and the orchestrator tries again by itself.
 
@@ -380,7 +384,7 @@ git log --oneline dev
 git show dev:src/greet.mjs
 ```
 
-jorch never pushes, and leaves your other branches alone. To take the work into the branch that you are on:
+jorch pushes nothing unless you [set it up](#the-push-of-the-trunk), and leaves your other branches alone. To take the work into the branch that you are on:
 
 ```sh
 git merge dev
@@ -466,6 +470,97 @@ or write `I give you the go for <id>` in its window, with the `id` of the plan, 
 The orchestrator can also start a talk or a framing for you: say in its window what you need. It announces or asks a go of that need, which
 starts one session. It gives that session a short name, such as `READ-CI`, that the question or the announcement says. A `yes` to an
 announced need still goes by its number, or `yes` alone, not by this name.
+
+## A small task
+
+Some changes are too small for a framing: one result, no choice of design left to you, a few files. Say it to the orchestrator in a
+sentence, in its window:
+
+```text
+greet should trim the spaces around the name
+```
+
+The orchestrator does not read your code: a fresh agent looks, and you may be asked one question. Then it writes a **brief**, a plan of one
+task and about fifteen lines, and `jorch brief` adds it to the trunk in `docs/briefs/`, by one commit, without touching your checkout:
+
+```
+docs/briefs/trim-the-name.md is on dev of <repository>, commit <commit>
+Next: jorch gate ask go docs/briefs/trim-the-name.md
+```
+
+When the change is not small, it says why and proposes a [framing](#a-first-framing). You decide: ask for the brief all the same, and it
+writes it.
+
+Nobody but you has read the brief, so its go is a question that shows the whole file, and only this question gives it: a brief is never
+announced, and its name gives no go. It shows as soon as the brief is there. It begins like this, then goes on with the file:
+
+```
+Give the go to plan trim-the-name (docs/briefs/trim-the-name.md, revision c863957a5f5b)?
+Writes the work: implement, tier standard (sonnet today), usual effort.
+Estimate: 10 min, 1 $.
+
+---
+id: trim-the-name
+status: ready
+```
+
+**Not now** starts nothing, and the brief leaves the [ready plans](#see-what-waits-jorch-status) until its text changes.
+
+After your yes it runs as any plan: launched, checked, reviewed, merged, reported. `jorch status` shows, under the run:
+
+```
+  context: 31250; plan trim-the-name: running, 1 of 5 attempts, launched 3 min ago (estimate: 10 min, 1 $); interactive: no
+```
+
+Then the orchestrator closes it, says what was integrated, and gives you the line that the closure printed:
+
+```
+S2 is closed
+used: 6 min, 0.80 $; estimated 10 min, 1 $
+```
+
+A brief that no test can prove says so, and has `acceptance: yes`: you [try the work](#try-the-work-before-it-is-merged) before the merge.
+
+**If it proves larger** than the brief, the run reports `blocked`: nothing is merged, and its branch is kept. The orchestrator tells you, and
+proposes a framing or another brief. Either way, first end the run, in your own terminal: `jorch abandon S2`. Until then the brief cannot
+be written over.
+
+You can also write a brief yourself, in the [plan format](plan-format.md#briefs), and add it with `jorch brief --file <file>`.
+
+## What it takes: estimate and cost
+
+An **estimate** says what a plan should take, on a line under `## Task`: `- estimate: 40 min, 3 $`, whole minutes, then dollars. It covers the
+run alone, with its agents: not the framing, not the brief, not the orchestrator. The go says `Estimate: 40 min, 3 $.`, or `Estimate: none
+given.` Nothing is stopped by it: none, a wrong one or one that was far off holds back no go, no launch and no merge.
+
+At a closure, `jorch close` and `jorch abandon` print what the session used, beside the estimate:
+
+```
+used: 6 min, at least 3.10 $ (210k tokens read, 5k written), resumed once; estimated 40 min, 3 $
+```
+
+- **The time** goes from the first launch to the last `done` report, waits included, or to the closure without such a report. A run that was
+  handed over has one line, for all its sessions. A reopened session has `reopened` in the place of its time and of its estimate.
+- **The dollars** are those that Claude Code records, agents included, at its list prices. If you pay a subscription, this is not your bill:
+  it is a measure to compare one piece of work with another.
+- **`at least`** means that a part is missing, for example when the session was killed outright, since Claude Code writes the amount when its
+  process ends. The tokens read and written then follow. A conversation that the session did not begin, such as one of yours that you open in
+  its window with `/resume`, is not counted either: its amount would hold what others have spent.
+- **Tokens alone**, `at least 210k tokens read, 5k written`, mean that the conversations were read and hold no amount. **`amount unknown`**
+  means that none could be read.
+- A session that lives has no figure: it has not ended.
+
+A talk, a framing or an orchestrator has the first half of the line alone, and a plan without an estimate says `no estimate`. A plan that had
+other runs ends with the total, such as `9.80 $ with the 2 other runs of this plan`.
+
+`jorch cost` prints the line of the ten sessions closed last, of every repository, the latest first. Read it before you estimate:
+
+```
+S3 CHAT: used: 2 min, 0.40 $
+S2 TRIM-THE-NAME: used: 6 min, 0.80 $; estimated 10 min, 1 $
+```
+
+`jorch cost --json` gives the same facts to a program: see [the registry](registry.md).
 
 ## Your own project
 
@@ -755,7 +850,10 @@ A go that was announced and not answered waits for nobody. It has a line of its 
 
 A plan that is ready and has no go has a line too, after these: `ready, no go: farewells:bye-by-name (plans/bye-by-name.md)`, with its
 name and its file on the trunk, for every repository. It is ready when its file on the trunk says `status: ready`, its prerequisites are
-done, and jorch has it neither `queued`, `running`, `done` nor `abandoned`. A repository whose trunk cannot be read adds no such line.
+done, and jorch has it neither `queued`, `running`, `done` nor `abandoned`. A [brief](#a-small-task) to which you answered **Not now** has no
+such line. A repository whose trunk cannot be read adds no such line.
+
+With [the push](#the-push-of-the-trunk) set up, one line for each of these repositories says what has not left, and what the CI says.
 
 Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
 `jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
@@ -787,9 +885,10 @@ when it ends. Confirmed, it is an **instruction**. It only adds refusals: it nev
 | Blocks | What jorch then refuses in its scope |
 | --- | --- |
 | `launch` | every start and resume of a session |
-| `integration` | every merge into the trunk, ideas included |
-| `all` | both, and the start of a task |
-| `push`, `none` | nothing: jorch does not push anyway, and `none` is only to be read |
+| `integration` | every merge into the trunk, ideas and briefs included |
+| `push` | every push of the trunk by jorch: nothing leaves while it stands |
+| `all` | all of the above, and the start of a task |
+| `none` | nothing: it is only to be read |
 
 The orchestrator can always be started, and what you do yourself is never refused: you are reminded. Each session in the scope gets the
 words from jorch and acknowledges them. Until it does, jorch refuses its new work, and after 20 minutes `jorch status` tells you. In the
@@ -834,7 +933,8 @@ Each line gives the day, the name and the title. `by the human` marks those that
 the whole file, and `jorch idea --list --all` adds those set aside, with the state of each.
 
 To sort a long list, ask a session, in a talk or in the window of the orchestrator: `Let us sort the ideas`. It goes through them
-with you, a few at a time. An idea that deserves to be built needs a [framing](#a-first-framing), which makes it a plan. jorch
+with you, a few at a time. An idea that deserves to be built needs a [framing](#a-first-framing), which makes it a plan, or a [brief](#a-small-task)
+when it is small. jorch
 does not see that a plan has taken an idea up, so set that idea aside too. For those to set aside, the session gives you one line,
 and you type it in your own terminal:
 
@@ -985,6 +1085,191 @@ heavy works: 1 of 1, at work the command of S2 "npm run check" since <time>, wai
 Withdraw the go of each plan that waits, from your own terminal: `jorch gate withdraw <plan>`. The runs that work go on. `jorch abandon`
 ends one of them.
 
+## The push of the trunk
+
+jorch pushes nothing until you set it up for a repository. Then know what it means: **after a merge, the trunk leaves without asking you**, by
+the next live session. The push takes the trunk up to the last merge of jorch, with every commit under it: ideas, briefs, your own commits,
+and also a file that a later commit has removed. An idea alone makes no push. `jorch push <name>` by hand sends the whole trunk.
+
+So set it up for **a private project only, and not one that its forge copies to a public one**: jorch cannot see such a copy. To publish
+stays your act.
+
+### Before you set it up
+
+- Install [`gitleaks`](https://github.com/gitleaks/gitleaks), which reads what would leave: without it, nothing leaves.
+- Install `glab`, for GitLab, or `gh`, for GitHub, and sign in: jorch asks the forge by it whether the project is private. With the forge
+  `none`, no forge is asked.
+- Know what the scanner does not see. It knows a list of forms of secrets. It does not read a text in UTF-16, a file that its default rules
+  leave out by its name, such as a `.png` or a `package-lock.json`, nor what a file of Git LFS holds.
+- Protect the trunk branch on the forge, in a way that still lets you push it.
+
+### The setting
+
+The key `push` of `config.json`, in the state folder (`~/.local/state/jorch/config.json`), names each repository by the name that `jorch repo
+list` shows. Keep the other keys of the file.
+
+```json
+{
+  "push": {
+    "greetings": { "remote": "origin", "address": "git@gitlab.example.com:ada/greetings.git", "forge": "gitlab" }
+  }
+}
+```
+
+- `remote`: the name that git has for it;
+- `address`: what `git remote get-url --push origin` prints, with the name of your remote. With a forge, it is ssh, or https on port 443;
+- `forge`: `gitlab`, `github` or `none`.
+
+### The first push
+
+The first push is yours, in two calls, from your own terminal. The first one shows and sends nothing:
+
+```sh
+cd ~/greetings
+jorch push greetings
+```
+
+```
+project: https://gitlab.example.com/ada/greetings
+its branches: none
+would leave, to dev, which would be made: 2 commits, up to <commit>
+files: jorch.json, src/greet.mjs, test/greet.test.mjs
+Nothing was sent. If this is the right project, and all of it may leave: jorch push greetings --first
+```
+
+Read the three: is this the project, private and copied to no public one; are its branches the ones that you expect; may all these files and
+commits leave. What has left cannot be taken back. Then:
+
+```sh
+jorch push greetings --first
+```
+
+```
+greetings: the remote holds <commit>, 2 commits were sent
+```
+
+A line that starts with `warning: no rules in .gitleaks.toml` says that the project has no rules of its own for the scanner: its default rules
+are used. Another folder, trunk or address asks for a first push again.
+
+### What you see, and what waits for you
+
+`jorch status` has one line for the repository:
+
+```
+push greetings: pushed, nothing is left here only; CI green on ae7f921c since <time>
+push greetings: 2 commits have not left, with 1 merges: the next live session sends them, or jorch push; CI never read: config.json gives the forge "none"
+```
+
+When a push is refused, the line says why, with a code. jorch tries again at the next merge, and every 10 minutes; `jorch push greetings`
+tries at once. The orchestrator is told too, and tells you what is yours. These reasons are also in `waits for you`:
+
+| Reason | What to do |
+| --- | --- |
+| `first-push` | make the first push, as above |
+| `no-access` | a key or a password needs you: run `jorch push greetings` in a terminal, where git can ask |
+| `signed-out` | sign in: `glab auth login --hostname <host>`, or `gh auth login --hostname <host>` |
+| `no-scanner`, `no-command` | install `gitleaks`, `glab` or `gh` |
+| `not-private` | jorch pushes to a private project only: take the setting out |
+| `bad-config`, `other-address`, `same-address` | the setting and git do not agree, or two repositories push to one trunk: correct the one that is wrong |
+| `no-branch` | the branch is gone from the remote: `jorch push greetings --first` makes it again |
+| `rewritten` | the trunk has lost merges: read it, then `jorch push greetings` |
+| `taken-off` | the remote no longer holds a commit that your trunk still has: take it off the trunk too, or give it again with `jorch push greetings` |
+
+The [registry](registry.md#the-push-of-a-trunk) gives all the codes.
+
+### The remote has moved
+
+Somebody else has pushed to the branch. jorch never overwrites it, and says `remote-moved`:
+
+```
+push greetings: 2 commits have not left, with 1 merges: remote-moved: dev of greetings lacks 1 commits of its remote, <commit>: they are merged into it by hand or by a plan, never overwritten, since <time>; ...
+```
+
+Merge these commits into the trunk, from your own terminal, or let a plan do it:
+
+```sh
+git switch --detach dev
+git fetch origin
+git merge --no-ff origin/dev
+git push . HEAD:dev
+git switch main
+```
+
+Keep `--no-ff`, and **never a rebase**: jorch finds its merges by their commits, and a rebase makes other ones. This is not the case of [The
+next plan](#the-next-plan), where `git rebase dev` moves only the commits that you have made and the trunk of this machine lacks.
+
+### A secret
+
+The scanner reads what would leave, and each merge, of a run or of a framing. A refusal `secret` names each finding as
+`<commit>:<file>:<rule>:<line>`, never the text. At a merge, the session rewrites its own branch: the trunk has none of it yet.
+
+**A false one.** Say so in the window of the session that is stopped, or of the orchestrator for a push. It asks you `Is this a secret?`, with
+**It is a secret** or **It is none**. **It is none** lets these findings through in this repository, and the push or the merge goes on.
+
+**A true one on the trunk that has not left.** With no run at work, rewrite the trunk from that commit on:
+
+```sh
+git switch --detach dev
+old=$(git rev-parse HEAD)
+git rebase -i --rebase-merges <commit>^
+git update-ref refs/heads/dev HEAD "$old"
+git switch main
+```
+
+In the editor, on the line of that commit, change `pick` to `drop` to lose the commit, or to `edit` to take out the secret alone: then edit
+the file, `git add <file>`, `git commit --amend --no-edit` and `git rebase --continue`. A new commit on top does not do, since the former one
+would leave too. `git update-ref` refuses if the trunk has moved meanwhile: start again. When merges of jorch were rewritten, it says
+`rewritten` and waits: read the trunk, then `jorch push greetings`.
+
+**A true one that has left.** Change the secret itself first, where it was made: what has left cannot be taken back. To take it out of the
+history too, rewrite the trunk as above, then push it yourself, by force, which your forge may forbid on a protected branch:
+
+```sh
+git push --force-with-lease origin dev
+```
+
+Until then jorch says `remote-moved`, and it never forces. After it, `jorch push greetings` finds nothing left to send.
+
+### Hold the push, or stop it
+
+To hold it for a while, say it in a session, `Nothing leaves tonight`, as an [instruction](#restrict-several-sessions) that blocks `push`:
+
+```
+push greetings: 2 commits have not left, with 1 merges: instructed: instruction I1 blocks every push: "Nothing leaves tonight", since <time>; ...
+```
+
+Your own `jorch push` still goes, with a `reminder:`. To stop it, take the repository out of `push` in `config.json`.
+
+### The CI of the trunk
+
+With the forge `gitlab` or `github`, jorch also reads the CI of what the remote holds: the runs that a push of the trunk branch has started.
+With `none`, it reads nothing.
+
+```
+push greetings: pushed, nothing is left here only; CI green on ae7f921c since <time>
+push greetings: CI red on a342858d since <time>: <page of the run>, merges since the last green: greet-by-name (a342858d); pushed, nothing is left here only
+```
+
+- **green**: all that ran has passed; **red**: something failed; **running**: not over;
+- **none**: no run at all, 5 minutes after the push; **unknown**: canceled, skipped or waiting for somebody, or not over after 3 hours.
+  Neither is green nor red. The word of the forge follows `unknown`.
+
+A CI that jorch cannot read, signed out for example, is said on the same line, with the reason.
+
+A red is told once: the orchestrator tells you, with the page of the run and every merge since the last green, none of them blamed, and
+proposes a plan that repairs it. When no green was seen yet, the red may be older than all of them. It is not told again until a green.
+jorch does not play it a second time, names no owner, asks no question and reverts nothing; launches and merges go on.
+
+For jorch to read it, your CI:
+
+- runs at a push of the trunk branch, also while a request is open on that branch;
+- on GitLab, has `workflow:auto_cancel:on_new_commit: none` for that branch, since the default may cancel the pipeline of the push before;
+- on GitHub, has no `concurrency` group on that branch, which cancels a run that waits, nor one with `cancel-in-progress`;
+- is better light.
+
+When you want the work of the trunk in your main branch, ask the orchestrator: on a private project, it opens the request from the trunk to
+the main branch, and merges it on your yes once its CI is green.
+
 ## Pay with an API key
 
 With `--api-key-file`, an API key of Anthropic pays for every session that jorch starts from then on: the orchestrator, the runs, the talks,
@@ -1075,7 +1360,7 @@ window. It keeps the job until the successor has taken it over. You have nothing
 
 ```
 S2 GREET-BY-NAME: active
-  context: 31250; plan greet-by-name: running, 1 of 5 attempts; interactive: no
+  context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 40 min ago; interactive: no
   in flight: turn running, background 0, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
 S3 MAIN: active
@@ -1192,7 +1477,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
 | `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
 | `instructed` | an instruction of yours forbids it: lift it, or wait for its end. `jorch status` shows it |
-| `secret` | take the secret out of the text, or write a placeholder such as `<password>` in its place |
+| `secret` | of a text that you give to jorch: take the secret out, or write a placeholder such as `<password>` in its place. Of a merge or a push: see [a secret](#a-secret) |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `prerequisite` | a plan that it `requires` is not done: run that one first |
 | a plan does not start | `jorch status` says on its line what it waits for |
@@ -1215,7 +1500,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 | `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`) or `MAIN`: the reason says what to type instead |
 
-`jorch start`, `jorch talk`, `jorch frame`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
+`jorch start`, `jorch talk`, `jorch frame`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
 out what you have decided in a question.
 

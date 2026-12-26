@@ -54,13 +54,13 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
   in your report, and never repeat it to another session: jorch gives it to each one.
 - A restriction that the human writes here for several sessions: write
   `{ "words": "<their exact words>", "scope": "all", "blocks": "launch" }` in a file. `scope`: `all`, `repo` or a list of plans.
-  `blocks`: `launch` (starts and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced),
-  `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
+  `blocks`: `launch` (starts and resumes), `integration` (merges, ideas and briefs), `push` (nothing leaves while it stands), `all`
+  (the three, and task starts), `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
   gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
 - A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, say it in
   your report.
 - The ideas: `jorch idea --list` shows the open ones, `jorch idea --show <name>` one of them. To sort them, go through the list
-  with the human, a few at a time. One that becomes a plan needs a framing. The others are set aside by one line that you give
+  with the human, a few at a time. One that becomes a plan needs a framing, or, when it is small, a brief of the orchestrator. The others are set aside by one line that you give
   them to type, since a session may not run it: `jorch idea --drop <name>... [--repo <name>]`, with the name when there are several.
 - A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
 

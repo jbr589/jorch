@@ -46,7 +46,7 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 | --- | --- |
 | `sent-back` | go on with the work, or correct the report only, as it says. Then report again |
 | `closure-needed` | ask the closure gate |
-| `gate-decided` | the answer to your acceptance: `jorch ack <n>` at once, then go on as section 3 says |
+| `gate-decided` | the answer to your acceptance, or about a secret: `jorch ack <n>` at once, then go on as section 3 or 4 says |
 | `go-withdrawn` | start and integrate nothing more. Commit what you have, and report `blocked` if you have not reported |
 | `gate-lapsed` | ask again only if the question still stands |
 | `gate-unanswered` | ask that gate again, once |
@@ -72,8 +72,8 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
   in your report, and never repeat it to another session: jorch gives it to each one.
 - A restriction that the human writes here for several sessions: write
   `{ "words": "<their exact words>", "scope": "all", "blocks": "launch" }` in a file. `scope`: `all`, `repo` or a list of plans.
-  `blocks`: `launch` (starts and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced),
-  `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
+  `blocks`: `launch` (starts and resumes), `integration` (merges, ideas and briefs), `push` (nothing leaves while it stands), `all`
+  (the three, and task starts), `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
   gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
 - A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, say it in
   your report.
@@ -152,6 +152,7 @@ what you had started no longer runs: start it again before you ask. `jorch takeo
 | `not-accepted` | there is no yes of the human to this head since the last go: section 3. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
 | `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again. The tests run before the criterion, where only `prepare` of the project file has run: one that needs what the criterion builds is red |
 | `no-tests`, `tests-not-run` | have it corrected, then check and review again |
+| `secret` | it names `<commit>:<file>:<rule>:<line>`. Have your branch rewritten, in this worktree, until no commit of it holds the secret: a new commit on top is not enough. Then check and review again. A false one: `jorch gate ask secret <finding>...`, ask it, and on "It is none" run the same command again. Never quote the secret |
 | `dirty-worktree` | have the files it names committed or removed, then check and review the new head |
 | `prepare-failed`, `tests-unreadable`, `no-project-file`, `bad-project-file` | if your work is the cause, have it corrected. Else report `blocked`: the project file of the trunk judges, and your branch cannot change it |
 | `reported` | wait for a send-back |
@@ -189,7 +190,8 @@ Tests: <what jorch integrate ran, or the criterion>
   one and why.
 - `Verdict: blocked` when you cannot go on, `Verdict: question` when you need a fact from the orchestrator. `Open points` then says why,
   and what you expect. Write `n/a` where a label does not apply. Both are possible at any time.
-- A plan that is wrong or incomplete is `blocked`: neither you nor the orchestrator changes what was authorized.
+- A plan that is wrong or incomplete, or that did not foresee what you meet, is `blocked`: neither you nor the orchestrator changes
+  what was authorized. Say under `Open points` what a framing must know.
 - A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`
   and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 

@@ -54,8 +54,8 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
   in your report, and never repeat it to another session: jorch gives it to each one.
 - A restriction that the human writes here for several sessions: write
   `{ "words": "<their exact words>", "scope": "all", "blocks": "launch" }` in a file. `scope`: `all`, `repo` or a list of plans.
-  `blocks`: `launch` (starts and resumes), `integration` (merges and ideas), `all` (both, and task starts), `push` (not enforced),
-  `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
+  `blocks`: `launch` (starts and resumes), `integration` (merges, ideas and briefs), `push` (nothing leaves while it stands), `all`
+  (the three, and task starts), `none` (to be read only). `"end": "<date>"` ends it by itself. Then `jorch instruct --file <file>`, and ask what it prints like a
   gate. To lift one: `jorch instruct --lift <n>`, asked the same way.
 - A need heard in passing: `jorch idea "<title>" [--file <file>]`, without analysing it. If an instruction refuses it, say it in
   your report.
@@ -101,6 +101,7 @@ publication: no
 ## Task
 
 - role: <implement, test or edit>
+- estimate: <minutes and dollars, as 40 min, 3 $>
 - scope: ["<glob of the files that may change>"]
 - criterion: ["<command>", "<argument>"]
 
@@ -110,6 +111,8 @@ publication: no
 The header has these six keys and no other; `status`, `size` and `publication` have these values, and `acceptance` is `yes` or
 `no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
 Commit.
+
+Give an estimate: the time and the dollars of the run alone, not of this framing. Read `jorch cost` first.
 
 Most tasks need no level. For one clearly harder or simpler than usual, propose `- tier: fast|standard|deep` or `- effort:
 low|medium|high|xhigh|max` beside `role`, with one line to the human that says why. Never name a model.
@@ -141,6 +144,7 @@ Plans run side by side:
 | --- | --- |
 | `not-reviewed` | have the present head reviewed |
 | `dirty-worktree` | commit or remove the files it names, then review the new head |
+| `secret` | it names `<commit>:<file>:<rule>:<line>`. Rewrite your branch, in this worktree, until no commit of it holds the secret: a new commit on top is not enough. Then review again. A false one: `jorch gate ask secret <finding>...`, ask it, and on "It is none" run the same command again. Never quote the secret |
 | `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |
 | `plan-held` | that plan is not yours to change: tell the human what it says |
 | `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |

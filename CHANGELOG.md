@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- **A small task without a framing.** Say it to the orchestrator in a sentence: it writes a brief, `jorch brief` adds it to the trunk
+  in `docs/briefs/`, and you read it whole in the question of its go, which is the only way to give it. See [the
+  guide](docs/getting-started.md#a-small-task).
+- **An estimate at the go.** A task may say `- estimate: 40 min, 3 $`, and the go says it. Nothing is stopped by it. A version of jorch
+  before this one refuses a plan that has an estimate.
+- **What a session has cost.** A closure prints `used:`, the time and the dollars beside the estimate, and `jorch cost` shows the sessions
+  closed last. The registry changes: update the console before jorch. See [the
+  guide](docs/getting-started.md#what-it-takes-estimate-and-cost).
+- **The trunk leaves by itself.** Set `push` in `config.json` for a private project, make the first push with `jorch push <name>`, then
+  `--first`: after a merge, the trunk is pushed, never by force, once `gitleaks` has read it. A merge that holds a secret is refused. An
+  instruction that blocks `push` now holds it. See [the guide](docs/getting-started.md#the-push-of-the-trunk).
+- **The CI of the trunk is read,** on GitLab and GitHub. A red is told once, with every merge since the last green, and `jorch status`
+  says what the CI gives. Nothing is held back.
 - **One heavy work at a time on the machine.** A new command, `jorch-heavy <command>`, waits for its turn, then runs a whole test suite, a
   build or anything heavy. It shares its turns with the checks and merges of jorch, for all repositories; a merge goes first. The agents
   are told to use it, and so can you. It can also wait for a job of your CI on the same machine. New key `heavy` in `config.json`, a line
@@ -85,11 +98,11 @@
 - **Fixed: a closure cut in the middle that no longer ended.** Once a tracked `.gitignore` was gone, what it ignored passed for files not
   committed, and a reopened session had files missing. The next closure or reopening now ends the removal.
 - The page "Ideas" of the console, which is to show the same list, is made in the repository of the console. It is not there yet.
-- The core, `src/`, has 6,329 lines, comments included, and its mark is at that size: it only warns.
+- The core, `src/`, has 8,846 lines, comments included, for a mark of 8,038 that only warns.
 
 When you upgrade:
 
-- The schema of the registry is number 6. A program that reads the registry, such as the console, is adapted first.
+- The schema of the registry is number 7. A program that reads the registry, such as the console, is adapted first.
 - A bare name of a plan that two repositories have is now refused (`ambiguous-plan`): write it with its repository.
 - A plan whose `jorch.json` is missing or wrong now waits, instead of being refused at the launch.
 - An instruction on one repository no longer holds back a launch in another one.

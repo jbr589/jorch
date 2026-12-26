@@ -733,7 +733,7 @@ in its scope, acknowledged or not.
     deduced from the old `done` alone. For this, a `done` plan carries a registry attribute `validity` (`valid | suspended`,
     written by **T**); a `suspended` plan satisfies no prerequisite; on a red revalidation, **T** moves it `done → queued`
     under a valid go (a new attempt, as after a revert).
-- **Invariants.** The remote trunk is never rewritten. Sessions watch neither pipeline nor push.
+- **Invariants.** The remote trunk is never rewritten. Sessions watch neither pipeline nor push, with one exception: in a private project, **O** reads the CI of the request from the trunk to the main branch, and merges it at the commit that is green, on a yes of **H** to that very commit. The trunk is kept.
 
 ## Typed agent
 

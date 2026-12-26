@@ -66,13 +66,15 @@ and explore, or a **framing**, to turn a need into a plan.
 The decisions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an
 agent relays. A go you may also write in the window of the orchestrator: jorch then checks that you typed it there.
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
-by Claude Code itself.
+by Claude Code itself, and, for a repository that you set up for it, by [the push of its
+trunk](docs/getting-started.md#the-push-of-the-trunk) and by the calls to its forge.
 
 ## What it refuses
 
 - To start a plan without your go, or to merge code without a green check, a test that ran and a review of that very commit.
-- To push, open a merge request or make a release. It has no command for it, and tells its agents never to push: publishing the trunk stays
-  your act. Only your permission rules can stop an agent that would run `git push` all the same.
+- To publish. It pushes nothing until you set it up, then only the trunk of a private project, and never by force: a public push stays your
+  act. It makes no release. Its agents are told never to push; the one request that they open, when you want it, goes from the trunk to the
+  main branch of a private project. Only your permission rules can stop an agent that would run `git push` all the same.
 - The permission modes that decide in your place without asking: `bypassPermissions` allows everything, `dontAsk` denies what is not allowed
   beforehand.
 - To delete work that is not merged, committed or not, when it closes a session. Files that git ignores are the exception.
@@ -88,7 +90,7 @@ by Claude Code itself.
   whole suite.
 - **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
   is not held back.
-- **No ceiling on cost.** Nothing stops a session that spends a lot, and jorch does not show what a session has cost.
+- **No ceiling on cost.** Nothing stops a session that spends a lot: jorch says what it has cost once it is closed.
 - **No sandbox.** The agents run with your rights, as Claude Code does. jorch keeps their work apart, not their access: its refusals stop
   mistakes, not a malicious agent.
 

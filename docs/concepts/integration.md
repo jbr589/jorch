@@ -11,6 +11,10 @@ Several merges made carelessly can break the trunk, and then nobody knows which 
 checks the merged result before the trunk moves, with tests when it holds code, and keeps a note of what went in and
 what showed it was sound. When several sessions finish together, their work joins the trunk one after the other.
 
+Where you have set it up, jorch then sends the trunk to a server, and on GitLab or GitHub reads the **CI** of what is
+there, the checks that the server runs. A red one is told to you once, with every merge since the last green. jorch
+blames none of them, plays nothing again, reverts nothing and holds nothing back.
+
 ## Example
 
 A cycling club's website lists its Sunday rides. A session has added a map to each ride.
@@ -41,8 +45,8 @@ The work is now part of the trunk.
 
 ### `pushed`
 
-Not built yet: the trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project.
-Sending it is called a **push**, and today you do it yourself.
+The trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project, and is seen
+there. Sending it is called a **push**: jorch does it where you have set it up, and elsewhere you do.
 
 ### `reverted`
 

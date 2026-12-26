@@ -12,7 +12,8 @@ plan can also name **prerequisites**, other plans that it builds on. Each plan h
 single small job is simply a small plan with one task.
 
 For such a job you need no session to prepare the plan. You say it in a sentence to the [orchestrator](orchestrator.md),
-which writes a **brief**, a plan of about fifteen lines. You read it in the question that asks for your go.
+which writes a **brief**, a plan of one task and about fifteen lines, and jorch adds it to the shared code. You read it
+whole in the question that asks for your go, and only that question gives it.
 
 A plan belongs to one project. With several projects, its name is written after the project's, as in `garden:free-plots`.
 
