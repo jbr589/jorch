@@ -68,7 +68,8 @@ export function breakSubmodule(worktree) {
 }
 
 // A repository whose main checkout is on `main` while the trunk, `dev` unless named, is checked out nowhere, and a state folder outside it.
-export function makeRepo(t, files = {}, trunk = 'dev') {
+// `cli`: the jorch that it runs, when that is not the one of this checkout.
+export function makeRepo(t, files = {}, trunk = 'dev', cli = CLI) {
   const root = tempDir(t);
   const repo = join(root, 'repo');
   const state = join(root, 'state');
@@ -115,7 +116,7 @@ export function makeRepo(t, files = {}, trunk = 'dev') {
     },
     // The real command, from the main checkout. `env` adds variables (JORCH_SESSION, JORCH_ADAPTERS...).
     jorch: (args, { env = {}, ...options } = {}) =>
-      killAtEnd(t, run(process.execPath, [CLI, ...args], { cwd: place, ...options, env: { JORCH_STATE_DIR: state, ...env } })),
+      killAtEnd(t, run(process.execPath, [cli, ...args], { cwd: place, ...options, env: { JORCH_STATE_DIR: state, ...env } })),
     // An open registry on the state folder, closed at the end of the test.
     registry() {
       const registry = openRegistry({ dir: state });

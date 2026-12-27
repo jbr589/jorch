@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **An update while your sessions work.** `jorch update <tag or commit>` installs another version of jorch, and no session is stopped: each
+  goes on with the new code at its next command, and is told when its instructions have changed. It waits for the checks, merges and pushes
+  under way, and when anything fails all is as before. The orchestrator can do it on your yes to that commit: `jorch gate ask update <commit>`.
+  Taking this version from 0.1.0 still needs the runs ended first. See [the guide](docs/getting-started.md#update-jorch).
+- **A copy before each upgrade.** jorch copies the registry in the state folder, readable by you alone, before it changes its schema.
+- **A new schema alone stops no session.** Only a version that needs new hooks in Claude Code does, and it names the sessions to resume.
+  `jorch version` now prints the number of the hooks too, at the end of its line.
 - **The orchestrator is named `JORCH`**, no longer `MAIN`, the one that relieves a `MAIN` too. A session that exists keeps its name.
   `jorch request MAIN` still asks the orchestrator, and while a plan named `JORCH` or `MAIN` runs, that word alone is refused.
 - **A sign in each tab.** Before the address, `●` says that the session works, `?` that it waits for you, `✓` that it has finished,

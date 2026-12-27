@@ -110,6 +110,7 @@ refused.
 | `cost` | what a closed session has cost was read; `detail.kept` is false when nothing was written, since the session was reopened, or read by another command, meanwhile |
 | `heavy` | a command of `jorch-heavy` has its turn and starts; `detail` is `{ session, command, waited }`: the `session` that started it, `null` for the human, and how long it `waited`, in milliseconds |
 | `heavy-ended` | that command is over; `detail` has the same, with how long it `lasted` and the `code` that `jorch-heavy` ends with. A `jorch-heavy` that is killed leaves no such event |
+| `update` | another commit of jorch is installed; the object is its full id. `detail` gives the commits `from` and `to`, and `schemas`: the schema of the registry before, then after |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
 ### In a handover
@@ -297,6 +298,21 @@ One in a file whose name holds a control character, a tab for instance, cannot b
 `jorch task check` and the report name the files that any commit of the branch changes outside the scope of the plan, even if a later
 commit takes them out again, and those that change what the scanner excuses.
 
+## The update of jorch
+
+`jorch update <commit>` is one act, `update`, in one transaction that nobody reads beside: it copies the registry, upgrades it, writes the
+notices `updated`, then moves the folder that jorch runs from. It is an act of the human. A session needs their yes: `jorch gate ask update
+<commit>`, for the orchestrator alone, asks a gate of type `arbitration`, of no plan, whose `subject` is `update` and whose `target` is the
+full id of the commit. "Update it" has the decision `update`; the gate is `executed` once that commit is installed, by whoever it is. A later
+question about an update ends a yes that is not used.
+
+The copy, `registry-<schema>-<date>.db` in the state folder, holds the registry as it was, under its former `schema`, and its owner alone
+can read it. Every upgrade makes one, also the one that the first command of a new version makes when no run is live, and no copy is made of a new
+registry, nor when the schema stays the same. An upgrade whose copy fails is refused with `no-copy`.
+
+`jorch version` prints the version, the schema and the number of the hooks. A session started with a lower number of hooks is refused
+every act with `old-hooks`, but `update`, until it is resumed.
+
 ## The push of a trunk
 
 `jorch push [<name>]` sends the trunk of a repository of the setting to the branch of the same name of its remote, never by force, with
@@ -415,6 +431,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `push-blocked` | orchestrator | the trunk of a repository, the `object`, does not leave: the code, why, and what to do next. Told once for each text; a new one closes the former, and so does the next success. A silence, `no-answer`, closes none, and ends with the next answer |
 | `trunk-red` | orchestrator | the CI of a pushed commit of the trunk is red: see [the CI of a trunk](#the-ci-of-a-trunk) for its `object`, its text and what closes it |
+| `updated` | a session at work | jorch was updated and its session sheet has changed, or may have: its text says which file to read. The object is the first 12 characters of the id of the commit, and each session is told once of each. Of a session that has not acknowledged it, a `done` report is refused with `pending`. See [the update of jorch](#the-update-of-jorch) |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |
 | `interrupted` | orchestrator | the agent of a session is gone; when only its closure is left to do, it is told if none has come after the delivery delay. A talk or a framing that can be closed is not told at all, unless the human keeps it open |

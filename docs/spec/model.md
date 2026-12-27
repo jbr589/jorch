@@ -70,11 +70,14 @@ again. The number protects the registry and the trunk, not the files: for those,
 agreement expires when the human writes or the session files a new report (one given ahead, at its end too), and a late answer is
 refused when its target has changed.
 
-**Versions frozen during a run.** The registry records its schema version, and each run the version of the tool that started it. T
-refuses a registry or a run written by a newer version than itself, and refuses to upgrade the schema while a run is live. A live
-session whose harness was given older hooks can no longer act: it is replaced or resumed first. What judges a run is read where the
-run cannot change it: the end criterion in the **authorized revision** of the plan, the test configuration in the trunk commit the
-merge starts from, never in the worktree.
+**Versions frozen during a run.** What judges a run is read where the run cannot change it: the end criterion in the **authorized
+revision** of the plan, the test configuration in the trunk commit the merge starts from, never in the worktree. The version of T is not
+frozen. The registry records its schema version, and each run the version of the tool that started it; T refuses a registry or a run
+written by a newer version than itself. H, or O on the yes of H to one commit, installs that commit of T while sessions work: in one
+transaction, T waits for what is under way, copies the registry, upgrades its schema and moves its own code, or leaves all as it was. No
+other command upgrades the schema while a run is live. Each live session goes on with the new code at its next command, and is told
+where to read its sheet when it has changed. Only a version that needs other hooks in the harness stops a live session from acting: H
+knows it before the yes, and the session is replaced or resumed first.
 
 ## Relations
 

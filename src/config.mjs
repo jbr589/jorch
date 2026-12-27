@@ -38,6 +38,9 @@ export const restartCommand = ({ repo, permission_mode: mode, key_file: key }) =
   `jorch start ${shellQuote(repo)} --permission-mode ${mode}${key ? ` --api-key-file ${shellQuote(key)}` : ''} --replace`;
 // For one that holds the role and no longer runs: the resume keeps its conversation, which a new one loses.
 export const resumeCommand = (row) => `jorch resume ${row.address}, or if that fails: ${restartCommand(row)}`;
+// What makes a session whose hooks are too old act again.
+export const wayBack = (row) => (row.type === 'orchestrator' ? `the human closes its window, then runs: ${resumeCommand(row)}`
+  : `close its window, then jorch resume ${row.address}`);
 
 // The same, where the reason does not matter.
 export function tryOr(act, otherwise) {
@@ -56,6 +59,7 @@ export const MISSING_DELAY = 10_000; // for a harness whose command is missing, 
 export const CHECK_DELAY = 55 * 60_000; // two tries, each a preparation then the criterion, at their longest
 export const INTEGRATION_DELAY = 60 * 60_000; // a preparation, the criterion and the two commands of the tests, at their longest
 export const HEAVY_DELAY = 60 * 60_000; // for a command of `jorch-heavy`
+export const UPDATE_DELAY = 60 * 60_000; // for an update that waits for what is under way
 
 // The most bytes of notes that a start prompt holds. It is one argument of the harness command, and Linux refuses one of 128 KB
 // or more: the rest of the prompt keeps the other half. A note is never edited: above this, its plan could never start again.
@@ -82,8 +86,8 @@ export const STATES = `no go, draft, ready, open, framed, abandoned, queued, run
 // Who is the orchestrator: a session keeps the role, with every right, as long as its handover is open.
 export const HOLDS_LEASE = "lease.state IN ('active', 'handing-over')";
 
-// The number of the hooks that a start gives to its harness. Raised only when they or the schema change, never for a patch: a
-// session that was given an older one can no longer act.
+// The number of the hooks that a start gives to its harness. Raised only for a version with which a session started before could not
+// work, never for a step of the schema alone: a session that was given an older one can no longer act, until it is resumed.
 export const HOOKS = 7;
 
 export function stateDir(env = process.env) {

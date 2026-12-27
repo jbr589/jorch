@@ -116,7 +116,7 @@ function sorted(repo, merges, { commit, last = 0 }, head) {
 // ---- When: a live `wait` starts what is due, and awaits nothing ----
 
 // `began` is there from the beginning of a try to its end: past its limit, that try was killed.
-const isUnderWay = ({ began, ends }, now) => began <= now && now < ends;
+export const isUnderWay = ({ began, ends }, now) => began <= now && now < ends;
 const isDue = (kept, head, now) => (kept.began ? !isUnderWay(kept, now)
   : Boolean(head) && (head !== kept.head || Math.abs(now - kept.failed) >= RETRY));
 

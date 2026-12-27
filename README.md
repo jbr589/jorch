@@ -99,8 +99,9 @@ The guide has the [smaller ones](docs/getting-started.md#limits-worth-knowing).
 ## Versions
 
 As long as the version is `0.y.z`, `y` goes up when the registry, a command, `jorch.json` or the plan format changes, and `z` for the rest.
-Every later version can upgrade the registry of an earlier one, once no run is live; none goes back. jorch makes no copy of the registry:
-[make one before you update](docs/getting-started.md#update-jorch). [Changes](CHANGELOG.md) says what each version brings.
+`jorch update <tag>` installs a version while your sessions work, but from 0.1.0, which has not this command. Every later version can
+upgrade the registry of an earlier one, and first leaves a copy of it; none reads a newer one. [Update
+jorch](docs/getting-started.md#update-jorch) says how, and how to go back. [Changes](CHANGELOG.md) says what each version brings.
 
 ## The console
 

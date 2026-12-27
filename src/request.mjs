@@ -234,7 +234,7 @@ export const openRequests = (tx) =>
 // What is pending for a session without a run of JORCH, each with what closes it. Signals are for JORCH, which files no report.
 export function pendingFor(tx, address) {
   const items = tx.all(`SELECT id, kind FROM notice WHERE handled = 0 AND recipient = ?
-    AND kind IN ('sent-back', 'answer', 'request-lapsed', 'instruction-over') ORDER BY id`, address);
+    AND kind IN ('sent-back', 'answer', 'request-lapsed', 'instruction-over', 'updated') ORDER BY id`, address);
   const asked = tx.all("SELECT id FROM request WHERE state = 'open' AND addressee = ? ORDER BY id", address);
   return [
     ...items.map(({ id, kind }) => `notice ${id} (${kind}): jorch ack ${id}`),

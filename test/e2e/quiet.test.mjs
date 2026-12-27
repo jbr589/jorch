@@ -3,6 +3,7 @@
 import { addWeb, ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
 import { seed } from '../helpers/repo.mjs';
 import { DELIVERY_DELAY } from '../../src/config.mjs';
+import { isAlive } from '../../src/hold.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -211,17 +212,27 @@ test('the launch of a plan closes the notice of its go; a start that fails is to
   assert.equal((await free()).length, named);
 });
 
-// The orchestrator, with a `wait`, and talks that have reported done. `ask` begins a turn of its window, where the human answers
-// the question of their closure.
+// The orchestrator between two turns, told every report of its talks, with a `wait` that listens and has nothing left to give. `ask`
+// begins a turn of its window, where the human answers the question of their closure.
 async function atWork(t, names = ['ONE']) {
   const project = await startProject(t);
   const { O, fake } = project;
+  // Answered once its first turn has begun, which thus starts no `wait`: the end of that turn starts the one that gives every report.
+  await O.woken();
   fake.listen();
-  for (const [index, name] of names.entries()) {
-    await talk(project, name, `S${index + 2}`);
-    await report(project, `S${index + 2}`);
+  const talks = names.map((name, index) => [name, `S${index + 2}`]);
+  for (const [name, address] of talks) {
+    await talk(project, name, address);
+    await report(project, address);
   }
-  // It has been woken by each report: its turn ends, and the next one is the one of the test.
+  await O.endTurn();
+  await until('every report', async () => {
+    const told = (await O.woken()).join('\n').match(/(?<=: report )S\d+$/gm) ?? [];
+    return talks.every(([, address]) => told.includes(address));
+  });
+  // A `wait` ends with what it gives, and only a hook starts another one: a report still to be given would take, within a turn, the
+  // `wait` that the test counts on. The reports have begun a turn, whose hook has started this one: it stays when that turn ends.
+  await until('a wait that listens', async () => isAlive((await project.session('S1')).listener));
   await O.endTurn();
   const ask = async (address = 'S2', option = CLOSE_ALL) => {
     await O.type('close what is finished');

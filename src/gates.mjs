@@ -78,6 +78,33 @@ function secretOf(tx, actor, findings, named) {
   return { target: [...new Set(findings)].sort().join('\n'), subject: 'secret', repo };
 }
 
+// The update of jorch, asked by the orchestrator, which jorch words too: its target is the full id of a commit, its subject `update`.
+const UPDATE = [
+  ['Update it (Recommended)', 'update', 'The registry is copied, then this commit is installed, and no other. No session is stopped.'],
+  ['Not now', null, 'Nothing changes, and a yes given before to an update is over.'],
+];
+const isUpdate = ({ type, subject, options }) =>
+  type === 'arbitration' && subject === 'update' && JSON.parse(options).some(([, act]) => act === 'update');
+// Every one of them, the last one asked first: it alone counts, whoever asked it.
+const updatesIn = (tx) =>
+  tx.all("SELECT * FROM gate WHERE type = 'arbitration' AND subject = 'update' ORDER BY id DESC").filter(isUpdate);
+// The gate that lets a session install this very commit, once; null for the human, who needs none.
+export function yesToUpdate(tx, actor, commit) {
+  if (!actor.session) return null;
+  checkOrchestrator(tx, actor);
+  const [last] = updatesIn(tx);
+  if (last?.decision === 'update' && last.target === commit && !last.executed) return last.id;
+  if (last?.state === 'asked' && last.answer) refuse('answered', `the answer to G${last.id} is not judged yet: run this again`);
+  return refuse('human-only', `update is an act of the human, or of their yes to this very commit, used once: jorch gate ask update ${commit}`);
+}
+// Installed, by a session or by the human: a yes to it is used, and its notice has nothing more to ask.
+export function useUpdate(tx, commit) {
+  const [last] = updatesIn(tx);
+  if (last?.decision !== 'update' || last.target !== commit) return;
+  tx.run('UPDATE gate SET executed = 1 WHERE id = ?', last.id);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${last.id}`);
+}
+
 // The closure of a session without a run.
 const END = [
   ({ session }) => `Close session ${session}?`,
@@ -254,7 +281,7 @@ const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-function about(tx, actor, type, { file, need, kind, repo: named, own, findings, proposal, of, until, ...list }) {
+function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, proposal, of, until, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -262,6 +289,14 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
   if (type === 'acceptance') return trialOf(tx, actor);
   if (findings) return secretOf(tx, actor, findings, named);
+  if (update) {
+    checkOrchestrator(tx, actor);
+    for (const { id, state, target, tool_use: call, executed } of updatesIn(tx)) {
+      if (state === 'decided' && !executed) takeBack(tx, id);
+      if (state === 'asked' && !call && target !== update.commit) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", id);
+    }
+    return { target: update.commit, subject: 'update', worded: update.question, options: UPDATE };
+  }
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
@@ -310,7 +345,7 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
 // The decision of the human on a run that failed twice, as long as it is to be carried out.
 export const pendingArbitration = (tx, session) =>
   tx.get(`SELECT * FROM gate WHERE session = ? AND type = 'arbitration' AND state = 'decided' AND executed = 0
-    AND decision IS NOT NULL`, session); // a choice of design is nothing to carry out
+    AND decision IN ('withdraw', 'abandon')`, session); // neither a choice of design nor an update is about it
 
 // Why this gate cannot be asked, or can no longer be decided: [code, reason]. Checked again when the answer comes.
 function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
@@ -434,7 +469,7 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const end = target === session ? END : target === 'S0' ? AHEAD : FORMER;
   const fixed = more.findings ? SECRET : need !== undefined && type === 'go' ? NEED : type === 'closure' && !plan ? end : TYPES[type];
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
-  const worded = what.worded && [() => what.worded, ...SEVERAL];
+  const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
   const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
   const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
@@ -698,6 +733,10 @@ function apply(tx, gate, decision) {
     tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
     return decision ? 'these findings are let through: run again what they stopped (jorch integrate)'
       : 'nothing is let through: rewrite the branch until no commit of it holds one, then have it checked and reviewed again';
+  }
+  if (isUpdate(gate)) {
+    const stands = decision && updatesIn(tx)[0].id === id; // a later question ends it
+    return stands ? `run jorch update ${target}, in the background: it may wait` : 'nothing to do';
   }
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {

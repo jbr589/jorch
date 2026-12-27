@@ -38,6 +38,7 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | go on with what it held back, if that still stands |
+| `updated` | read the file that it names, whole: it replaces this sheet. Then `jorch ack <n>`, and go on |
 | `context` | report where the work stands, then tell the human, who opens another session. With little left to do, end it instead |
 
 ## Requests, notes, instructions, ideas
@@ -182,8 +183,8 @@ which one and why.
 A `done` report needs a plan that this version can run, landed by you, with nothing left to land. `Verdict: blocked` or `question` when
 you cannot: `Open points` then says why and what you expect, and `Plan: n/a` if there is none.
 
-A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed` and
-`instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
+A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`,
+`updated` and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 
 ## 5. The closure
 

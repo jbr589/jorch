@@ -37,6 +37,7 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | go on with what it held back, if that still stands |
+| `updated` | read the file that it names, whole: it replaces this sheet. Then `jorch ack <n>`, and go on |
 | `context` | report where the work stands, then tell the human, who opens another session. With little left to do, end it instead |
 
 ## Requests, notes, instructions, ideas
@@ -95,8 +96,8 @@ Tests: n/a
 
 `Verdict: blocked` or `question` when you cannot finish: `Open points` then says why, and what you expect.
 
-A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed` and
-`instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
+A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`,
+`updated` and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 
 Only the human closes a talk. A `done` report means "this session can be closed": after it, ask nothing. End your turn after one line
 that says where to close it: the window of the orchestrator, or `jorch close <your address>` in a terminal. When the human writes after

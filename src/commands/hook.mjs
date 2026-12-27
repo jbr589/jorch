@@ -1,8 +1,14 @@
 // Called by the hooks of the harness, never by hand. It always exits 0 and prints nothing: the harness would show it to the
-// session, or stop it. What could not be recorded is lost: it waits longer than a command does for a registry that is busy.
+// session, or stop it. What could not be recorded is lost: it waits longer than a command does for a registry that is busy, or that an
+// update has still to upgrade.
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { MINE, forget } from '../hold.mjs';
-import { caller, notify, openRegistry } from '../registry.mjs';
+import { caller, isNewer, notify, openRegistry } from '../registry.mjs';
+
+const PATIENCE = 25_000; // the harness gives some of its hooks 30 seconds
+const AGAIN = 'JORCH_HOOK_AGAIN';
 
 // The waiting command of the session itself, alone on its line, is not work in progress.
 const WAIT = /^\s*(?:\S*\/)?jorch wait\s*$/;
@@ -65,16 +71,30 @@ const EVENTS = {
 // which may come in the middle of one.
 const turnOver = (event, source) => ['Stop', 'StopFailure'].includes(event) || event === 'SessionStart' && source !== 'compact';
 
+async function open() {
+  for (const end = Date.now() + PATIENCE; ; await pause(200)) {
+    try {
+      return openRegistry({ timeout: Math.max(end - Date.now(), 0) });
+    } catch (error) {
+      if (error.code !== 'live-run' || Date.now() >= end) throw error;
+    }
+  }
+}
+
 export const valid = () => true;
 export async function run() {
+  let input;
   try {
     const actor = caller();
     if (!actor.session) return;
-    const payload = JSON.parse(readFileSync(0, 'utf8'));
-    const registry = openRegistry({ timeout: 25_000 }); // the harness gives some of its hooks 30 seconds
+    // Before the input, which an update may follow: loaded after it, they would be those of another version, beside this one.
+    const [{ prove }, { answer }] = [await import('../pending.mjs'), await import('../gates.mjs')];
+    input = readFileSync(0, 'utf8');
+    const payload = JSON.parse(input);
+    const registry = await open();
     const { hook_event_name: event, session_id: id, transcript_path: path, source } = payload;
     // Before the event: it looks at which gates are still open.
-    (await import('../pending.mjs')).prove(registry, turnOver(event, source) ? actor.session : null);
+    prove(registry, turnOver(event, source) ? actor.session : null);
     registry.write(actor, event, (tx, trace) => {
       trace.object = actor.session;
       // Which conversations `/clear` began in this window: nothing in them says it, and their cost is this session's.
@@ -85,6 +105,11 @@ export async function run() {
       tx.run('INSERT INTO transcript VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET path = excluded.path', actor.session, id, path);
       EVENTS[event]?.(tx, actor.session, payload);
     });
-    if (event === 'PostToolUse') await (await import('../gates.mjs')).answer(registry, actor, payload);
-  } catch {} // nobody can act on it from here
+    if (event === 'PostToolUse') answer(registry, actor, payload);
+  } catch (error) { // nobody can act on it from here
+    // Updated meanwhile: the new code records it, once.
+    if (!isNewer(error) || process.env[AGAIN]) return;
+    const [args, env] = [[...process.execArgv, ...process.argv.slice(1)], { ...process.env, [AGAIN]: '1' }];
+    spawnSync(process.execPath, args, { input, env, stdio: ['pipe', 'ignore', 'ignore'] });
+  }
 }

@@ -6,11 +6,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanEnv } from '../../src/config.mjs';
 import { useFake } from './fake-harness.mjs';
 
-const FAKE = new URL('./fake-harness.mjs', import.meta.url).href;
 // The model of each tier. No test names one: the human changes them.
 const [, TIERS] = readFileSync(new URL('../../setup/model-policy.toml', import.meta.url), 'utf8').split('[tiers.anthropic]');
 export const MODELS = Object.fromEntries([...TIERS.matchAll(/^(\w+) = "(.+)"$/gm)].map(([, tier, model]) => [tier, model]));
@@ -65,10 +64,11 @@ export function ends(promise, what = 'the end of a command', seconds = 30) {
 // The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
 // `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are gone), `open` (the window is there),
 // `archive` (the closure is recorded, the mark is not), `cost` (what a closed session has cost is read, not kept).
-function withPoints(root) {
+function withPoints(root, jorch) {
+  const fake = pathToFileURL(join(jorch, 'test/helpers/fake-harness.mjs')).href;
   const file = join(root, 'points.mjs');
-  writeFileSync(file, `import * as fake from ${JSON.stringify(FAKE)};
-export * from ${JSON.stringify(FAKE)};
+  writeFileSync(file, `import * as fake from ${JSON.stringify(fake)};
+export * from ${JSON.stringify(fake)};
 const [at, signal] = (process.env.POINT ?? '').split(':');
 const reach = (name) => { if (at === name) process.kill(process.pid, signal); };
 export const stop = async (...args) => { reach('stop'); await fake.stop(...args); reach('stopped'); };
@@ -104,13 +104,14 @@ test('slow', async () => {
   return { text, reached: () => until('the tests of the work', () => existsSync(reached)), free: () => writeFileSync(freed, '') };
 }
 
-// A repository with its plans (`files`), the orchestrator S1 started by the human.
-export async function startProject(t, files = { 'p.md': planText() }) {
-  const made = makeRepo(t, files);
+// A repository with its plans (`files`), the orchestrator S1 started by the human. `folder`: the checkout of jorch that everything runs,
+// harness included, when it is not this one.
+export async function startProject(t, files = { 'p.md': planText() }, folder = fileURLToPath(new URL('../..', import.meta.url))) {
+  const made = makeRepo(t, files, 'dev', join(folder, 'src/cli.mjs'));
   const { root, repo, git, jorch } = made;
   const state = join(realpathSync(root), 'state');
   const fake = useFake(t, made.state);
-  const adapters = withPoints(root);
+  const adapters = withPoints(root, folder);
 
   // A command of its own process, as somebody: the last argument may be variables (POINT, PATH). It can be killed.
   const as = (identity) => (...args) => {
@@ -126,7 +127,7 @@ export async function startProject(t, files = { 'p.md': planText() }) {
 
   let texts = 0;
   const project = {
-    ...{ ...made, commitOnTrunk: made.commit, state, fake, as, harness },
+    ...{ ...made, commitOnTrunk: made.commit, state, fake, adapters, as, harness },
     H: as({}),
     O: harness('S1'),
     S: harness('S2'),

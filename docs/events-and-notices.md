@@ -23,4 +23,7 @@ recipient `S0` is the orchestrator, whichever session holds the role; `H` is the
 `jorch status` says of each notice that it shows to whom it is addressed and what closes it. Nobody closes the notice of another:
 `jorch ack` refuses with `not-yours`.
 
+After an [update of jorch](registry.md#the-update-of-jorch), `updated` tells a session at work that its sheet has changed, and which file to
+read. One that has reported is not told: it would be woken for nothing.
+
 Every `kind`, and who receives it, is listed in [the registry](registry.md#kinds-of-notice-noticekind).

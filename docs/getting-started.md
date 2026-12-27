@@ -1500,6 +1500,10 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `reservation-lost` | a check or a merge has lost its place to another one, after 2 minutes past its limit, as when it was stopped by `Ctrl-Z` or when the machine slept: run the same command again |
 | `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |
 | `jorch-heavy` is not found | in the folder of jorch, `npm link` once more, or the second link [made by hand](#if-npm-link-is-refused) |
+| `live-run` | the folder of jorch is newer than the registry, as after an update that was cut: `jorch update HEAD` finishes it, and ends no run |
+| `newer-registry`, `newer-run` | jorch was perhaps updated while the command ran: run it again. If it stays, the folder of jorch has an older version than the registry: see [Update jorch](#update-jorch) |
+| `old-hooks` | that session was started before a version that needs new hooks: close its window, then run the command that the reason gives |
+| `no-copy` | the registry could not be copied, so nothing was upgraded: look at the free space and at the right to write in the state folder |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume S1`, with its address. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
@@ -1515,7 +1519,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 | `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`), `JORCH` or `MAIN`: the reason says what to type instead |
 
-`jorch start`, `jorch talk`, `jorch frame`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
+`jorch start`, `jorch talk`, `jorch frame`, `jorch update`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
 out what you have decided in a question.
 
@@ -1551,18 +1555,73 @@ The [coverage table](coverage.md) says which failures the tests of jorch cover, 
 ## Update jorch
 
 As long as the version is `0.y.z`, `y` goes up when the registry, a command, `jorch.json` or the plan format changes, and `z` for the rest.
-A new version upgrades the registry by itself, on its first command. **There is no way back**, and jorch makes no copy: make one.
+`jorch update` installs a version while your sessions work: none is stopped, no window changes, and the next command of each session runs
+the new code. From 0.1.0, which has not this command, see [below](#from-a-version-without-the-command).
+
+In a terminal of your own, with the folder that you cloned and the tag that you want, here `v0.3.0`:
+
+```sh
+git -C <folder of jorch> fetch --depth 1 origin tag v0.3.0
+jorch update v0.3.0
+```
+
+Keep the first command whole: in a clone made as this guide says, `git fetch` alone does not bring a new tag. Only if you cloned without
+`--depth 1`, leave it out here too: it would cut the history of your clone. jorch itself fetches nothing.
+You can also ask the orchestrator: it shows what the version brings and changes, and your yes installs that very commit, once.
+
+What the update does, all or nothing:
+
+- it waits for each start, check, merge, removal of a worktree and push that is under way, and says for which one. After 60 minutes it gives
+  up (`in-progress`), with nothing done: run it again when less is at work;
+- when the registry has to change, it first copies it beside itself, as `registry-<schema>-<date>.db` in the state folder, readable by you
+  alone. It prints the path. No copy is ever removed: delete the old ones yourself;
+- it moves the folder of jorch to the commit. git then says `detached HEAD` there: this is normal;
+- it tells each session at work whose instructions have changed where to read the new ones.
+
+Read what it prints. It names each session to resume, if the version needs new hooks in Claude Code: until its window is closed and it is
+resumed, such a session can do nothing (`old-hooks`). Most versions need none. It also says when to run `npm link` once more, for a new command;
+if you made the links by hand, make the new one [the same way](#if-npm-link-is-refused).
+
+If it was cut, by a power failure for instance, commands may be refused with `live-run`: type `jorch update HEAD`, which finishes it. If
+it says that files are changed in the folder of jorch (`changed-files`), it names them, with the command that puts them back. When git does
+not see the change, the command only makes it visible: type it, then the update again, which gives the next one. The one that puts files back
+leaves the files that the new version adds, if git had written some: the next `jorch update` then fails (`update-failed`), and git names
+them as untracked. Remove them, and run it again.
+
+### One fix without the rest
+
+To take one commit of jorch and leave the others, make a branch at the commit that is installed, in a worktree apart. **Never work in the folder of jorch itself**: every
+session runs its code.
+
+```sh
+git -C <folder of jorch> fetch origin <the branch that has the fix>
+git -C <folder of jorch> worktree add -b one-fix ../jorch-one-fix "$(git -C <folder of jorch> rev-parse HEAD)"
+cd <folder of jorch>/../jorch-one-fix
+git cherry-pick <commit of the fix>
+npm ci
+npm run check
+jorch update one-fix
+```
+
+Once it is installed, and before any other update, remove the worktree and the branch, whose name the next fix takes again. The folder of
+jorch stays on that commit, without a branch:
+
+```sh
+git -C <folder of jorch> worktree remove ../jorch-one-fix
+git -C <folder of jorch> branch -d one-fix
+```
+
+The next update takes a tag or the trunk, as usual. Do not take alone a fix that changes the registry, that is one with a new step in
+`SCHEMAS`: the next version could give the same number to another step.
+
+### From a version without the command
+
+`jorch version` of 0.1.0 prints no `hooks`, and `jorch update` does not exist there. This update is the last one that needs the runs ended:
 
 1. End every run, by its closure or by `jorch abandon`: the registry is not upgraded while one is live (`live-run`).
 2. Close each former orchestrator that is still open, with `jorch close <address>`. Then type `/exit` in the window of the
    orchestrator, and of each talk and framing.
-3. Copy the registry, here from its usual place:
-
-   ```sh
-   cp ~/.local/state/jorch/registry.db ~/jorch-registry.backup
-   ```
-
-4. In the folder of jorch, take the tag of the new version, here `v0.2.0`:
+3. In the folder of jorch, take the tag of the new version, here `v0.2.0`. Without `--depth 1` if you cloned without it:
 
    ```sh
    git fetch --depth 1 origin tag v0.2.0
@@ -1572,7 +1631,8 @@ A new version upgrades the registry by itself, on its first command. **There is 
    Then `npm link` once more: a new version may bring a new command, as this one brings `jorch-heavy`. If you made the link by hand, make
    the second one [the same way](#if-npm-link-is-refused).
 
-5. Bring the orchestrator back, with its address. It keeps its conversation and its payer:
+4. Bring the orchestrator back, with its address. It keeps its conversation and its payer. This first command upgrades the registry, and
+   leaves the copy of before in the state folder:
 
    ```sh
    jorch resume S1
@@ -1581,13 +1641,22 @@ A new version upgrades the registry by itself, on its first command. **There is 
    If that fails, start a new one in your repository, with `--api-key-file` if a key pays:
    `jorch start . --permission-mode auto --replace`.
 
-6. The orchestrator resumes the talks and the framings that you left open. If `jorch status` still says `interrupted` for one, resume it
+5. The orchestrator resumes the talks and the framings that you left open. If `jorch status` still says `interrupted` for one, resume it
    yourself, by its address: `jorch resume S3`.
 
-To go back to the former version, do steps 1 and 2 again, take its tag, and put the copy back in place of `registry.db`. What was done since
-is forgotten, but the working copies and the branches of the sessions started since are still there, and their addresses will be given
-again: jorch then refuses to start (`worktree-conflict`). Look first for work that you want to keep, then remove them with the two commands
-for [an abandoned run](#when-something-goes-wrong).
+### Going back
+
+When both versions print the same schema (`jorch version`), the former one has `jorch update` and no live run was started by the newer one,
+give it the former tag. Else the former version refuses the registry or that run (`newer-registry`, `newer-run`): do steps 1 and 2 above again, take its tag with `git switch --detach`, and put the copy
+back in place of `registry.db`, in the state folder:
+
+```sh
+cp ~/.local/state/jorch/registry-<schema>-<date>.db ~/.local/state/jorch/registry.db
+```
+
+What was done since is forgotten, but the working copies and the branches of the sessions started since are still there, and their addresses
+will be given again: jorch then refuses to start (`worktree-conflict`). Look first for work that you want to keep, then remove them with the
+two commands for [an abandoned run](#when-something-goes-wrong).
 
 ## Remove jorch
 

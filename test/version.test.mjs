@@ -4,16 +4,16 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { VERSION } from '../src/config.mjs';
+import { HOOKS, VERSION } from '../src/config.mjs';
 import { SCHEMA, openRegistry } from '../src/registry.mjs';
 
-const LINE = `jorch ${VERSION}, schema ${SCHEMA} of the registry\n`;
+const LINE = `jorch ${VERSION}, schema ${SCHEMA} of the registry, hooks ${HOOKS}\n`;
 const version = (state, env = {}, ...words) =>
   run(process.execPath, [CLI, 'version', ...words], { env: { JORCH_STATE_DIR: state, ...env } });
 const said = ({ code, stdout, stderr }) => ({ code, stdout, stderr });
 const EXPECTED = { code: 0, stdout: LINE, stderr: '' };
 
-test('it gives the version of package.json and the schema of a registry made now', (t) => {
+test('it gives the version of package.json, the schema of a registry made now, and the number of the hooks', (t) => {
   const { version: written } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(written, /^\d+\.\d+\.\d+$/);
   assert.equal(VERSION, written);

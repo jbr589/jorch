@@ -206,6 +206,7 @@ only they close those, never you.
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | launch what it held back (see "The queue") |
+| `updated` | read the file that it names, whole: it replaces this sheet. Then `jorch ack <n>`, and go on |
 | `context` | hand over (see "When your context is full") |
 | `handover-failed` | you keep the job: go on with it, and hand over again once the reason that it gives is gone |
 
@@ -363,6 +364,18 @@ is over. What is for the human, tell them when they next write, as for a go.
 | `push-refused`, `scan-failed`, `push-failed`, `stopped`, `no-start` | the words are quoted: a plan if the repository is at fault, else tell the human |
 | `no-answer`, `instructed` | tell the human: the remote or the forge is silent, or an instruction of theirs holds the push |
 
+## An update of jorch
+
+When the human asks for one, or for a fix of jorch that has landed. It stops no session.
+
+1. `jorch gate ask update <commit>`, a tag or a branch too, then the question, as in "Questions and decisions". A yes holds for that commit alone,
+   once. Refused `unknown-commit`: run the `git fetch` that it gives, then ask again. Any other refusal: tell the human what it says.
+2. On the yes, `jorch update <commit>` in the background: it waits for the checks, merges and pushes under way, up to 60 minutes.
+3. Tell the human in one line that it is installed, with each session that it says to resume, and `npm link` if it says so. If you are one of
+   these, say it last: until they have closed your window and resumed you, you can do nothing.
+
+Refused `in-progress`: nothing was done. Say so, and run it again when less is at work: the yes still holds. Any other refusal: tell the human.
+
 ## The request to the main branch
 
 Only when the human wants the work there, and on a private project only: on a public one, give the human the link, and they merge.
@@ -388,7 +401,8 @@ Give them as commands to type in a terminal. Do not run them yourself:
 - `jorch reopen <session>`: a closed talk, framing or run goes on. A reopened run lands nothing;
 - `jorch abandon <session>`: end it at once; what is not merged is kept. Run it yourself only when a `gate-decided` says so;
 - `jorch idea --drop <name>... [--repo <name>]`: set ideas aside;
-- `jorch gate withdraw G<n>`: take back a yes given ahead.
+- `jorch gate withdraw G<n>`: take back a yes given ahead;
+- `jorch update <commit>`: another version of jorch. Run it yourself only on their yes (see "An update of jorch").
 
 ## When your context is full
 

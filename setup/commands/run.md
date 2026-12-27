@@ -55,6 +55,7 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 | `instruction` | `jorch ack I<n>` at once, then keep to it |
 | `instruction-again` | keep to it: nothing to acknowledge |
 | `instruction-over` | go on with what it held back, if that still stands |
+| `updated` | read the file that it names, whole: it replaces this sheet. Then `jorch ack <n>`, and go on |
 | `context` | hand over (see "When your context is full"), unless its `Next:` says something else |
 | `handover-failed` | the run stays yours: do as its `Next:` says |
 
@@ -192,8 +193,8 @@ Tests: <what jorch integrate ran, or the criterion>
   and what you expect. Write `n/a` where a label does not apply. Both are possible at any time.
 - A plan that is wrong or incomplete, or that did not foresee what you meet, is `blocked`: neither you nor the orchestrator changes
   what was authorized. Say under `Open points` what a framing must know.
-- A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`
-  and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
+- A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`,
+  `updated` and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 
 ## 6. After the report
 

@@ -273,6 +273,31 @@ proof.
   fails after 5 seconds with `database is locked`, and what a hook had to record is lost after 25 seconds. Close that program
   and run the command again. To look at the registry, use `jorch export`.
 
+**Update**
+
+`test/e2e/update.test.mjs` and `test/update.test.mjs` play an update beside a run, a talk and an orchestrator, with a false harness:
+`test/e2e/update.test.mjs: a step of the schema beside a live run, a talk and an orchestrator: the same processes go on, act, and are woken by their waits`,
+`test/e2e/update.test.mjs: a switch that git refuses, a copy that fails and a COMMIT that fails: all as before, and the yes still holds`.
+That a real Claude Code still follows a `jorch wait` that has replaced itself, and whether it asks for a permission before it reads its
+new sheet, which is outside its worktree, is looked at on a workstation only, by `npm run check:host` (`test/host/update.test.mjs`). It has not been
+played yet.
+
+- A command that starts in the instant when git writes the files of the new version can load files of both. It fails, or it upgrades the
+  registry by itself when no run is live. A command is run again; a hook of that instant is lost.
+- A `jorch wait` started by a version without `jorch update` does not know how to go on with the new code. It goes when it has delivered
+  something, after 23 hours, or when its session is started again, not at the next turn: a new wait is refused while it lives. If the schema
+  or the version goes up before that, it ends in silence, and an idle session is told as `deaf`.
+- An update killed between the move of the folder and the end of its transaction leaves the new code on the former registry. Beside a live run,
+  every command is then refused with `live-run` until `jorch update HEAD`. A wait goes on. A hook waits about 25 seconds, and what it had
+  to record is then lost.
+- Nothing holds new checks, merges or pushes back while an update waits. With several runs it may give up after 60 minutes.
+- A check that waits for its turn of heavy work during an update that raises the schema is refused once its turn comes: nothing was
+  done, and the same command is run again.
+- A session that has reported is not told that its sheet has changed. A run sent back later goes on with its former one.
+- An update that is run again after it was cut tells every session at work, since nothing says which sheets have changed.
+- `jorch wait` tries for one minute to go on with the new code. When the folder of jorch stays older than its registry for longer, it ends as
+  before.
+
 **Several repositories**
 
 - After a `jorch repo move`, the submodules inside a worktree are not repaired: `git worktree repair` leaves them, and git

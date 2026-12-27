@@ -1,10 +1,11 @@
 // The registry: one SQLite file, written only through `write`. State tables hold what is true now; `event` holds how it came
 // to be, in the same transaction, and nobody reads it to decide.
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { HOLDS_LEASE, HOOKS, Refusal, VERSION, refuse, resumeCommand, stateDir } from './config.mjs';
+import { HOLDS_LEASE, HOOKS, Refusal, VERSION, cleanEnv, refuse, stateDir, wayBack } from './config.mjs';
 import { seen, turnRuns } from './hold.mjs';
 import { guard, refused } from './instruction.mjs';
 import { nameFor, rootOf } from './repo.mjs';
@@ -95,7 +96,8 @@ ALTER TABLE ${table} ADD effort TEXT CHECK (effort IN ('low', 'medium', 'high', 
 }
 
 // One entry per schema version, applied in order. A released entry is never edited: the next version is a new entry, a script, or a
-// function for what a script cannot say.
+// function for what a script cannot say. `jorch update` plays it beside live runs, whose sessions go on: it must leave them able to.
+// What that command does before the steps, from `prove` to what is under way, reads the tables of the former schema.
 // Reservation: `holder` is a process as written by hold.mjs, `deadline` a time in milliseconds. `*_at` and `at` likewise.
 const SCHEMAS = [
   `
@@ -295,7 +297,7 @@ export const caller = (env = process.env) =>
   env.JORCH_SESSION ? { session: env.JORCH_SESSION, attempt: Number(env.JORCH_ATTEMPT) } : { name: 'H' };
 
 // Only the human does these. A session may execute one of them when a decided gate says so.
-const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'repo', 'idea-drop'];
+const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'repo', 'idea-drop', 'update'];
 
 // Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
 // of its own), `push`, `all`, or never, which also owes no acknowledgement. Every kind of notice follows. Both lists are published in
@@ -309,7 +311,7 @@ const CLASSES = {
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
     request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost
-    heavy heavy-ended`,
+    heavy heavy-ended update`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
@@ -318,11 +320,16 @@ export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
-  'context', 'handover-failed', 'push-blocked', 'trunk-red',
+  'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated',
 ];
 
-// `timeout`: how long to wait for another process that writes, in milliseconds.
-export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 5000 } = {}) {
+const AGAIN = ': jorch was perhaps updated meanwhile, run the same command again';
+// The refusals of a process whose code is older than what it reads: the folder of jorch has the code that can go on.
+export const isNewer = ({ code }) => ['newer-registry', 'newer-run'].includes(code);
+
+// `timeout`: how long to wait for another process that writes, in milliseconds. `upgrades`: false for `jorch update` alone, which
+// upgrades in its own transaction or not at all.
+export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 5000, upgrades = true } = {}) {
   const file = join(dir, 'registry.db');
   if (readOnly && !existsSync(file)) refuse('no-registry', `there is no registry in ${dir}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -333,8 +340,10 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
   const get = (sql, ...values) => db.prepare(sql).get(...values);
   const run = (sql, ...values) => db.prepare(sql).run(...values);
 
-  // BEGIN stays outside the try: a transaction opened inside another one fails without ending the outer one.
-  function transaction(begin, fn) {
+  let copy = null; // of the registry, by the upgrade that the present transaction makes
+  // BEGIN stays outside the try: a transaction opened inside another one fails without ending the outer one. `undo` never throws.
+  function transaction(begin, fn, undo) {
+    copy = null;
     db.exec(begin);
     try {
       const result = fn();
@@ -342,7 +351,9 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
       db.exec('COMMIT');
       return result;
     } catch (error) {
+      undo?.(); // still under the lock
       if (db.isTransaction) db.exec('ROLLBACK');
+      if (copy) rmSync(copy, { force: true });
       throw error;
     }
   }
@@ -350,20 +361,34 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
   function schema() {
     if (!get("SELECT 1 FROM sqlite_schema WHERE name = 'meta'")) return { version: 0, live: false };
     const { schema: version, tool } = get('SELECT schema, tool FROM meta');
-    if (version > SCHEMAS.length) refuse('newer-registry', `written by jorch ${tool}, newer than ${VERSION}`);
+    if (version > SCHEMAS.length) refuse('newer-registry', `written by jorch ${tool}, newer than ${VERSION}${AGAIN}`);
     const live = all('SELECT id, version FROM run WHERE live = 1');
     const late = live.find((row) => row.version.localeCompare(VERSION, 'en', { numeric: true }) > 0); // a newer one
-    if (late) refuse('newer-run', `run ${late.id} was started by jorch ${late.version}, newer than ${VERSION}`);
+    if (late) refuse('newer-run', `run ${late.id} was started by jorch ${late.version}, newer than ${VERSION}${AGAIN}`);
     return { version, live: live.length > 0 };
   }
 
-  function upgrade() {
+  // Under the write lock and before the first write, when the file alone is whole. By another process: this one would lose its locks
+  // on the registry as soon as it closed any descriptor of it.
+  function backUp(version) {
+    copy = join(dir, `registry-${version}-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+    const args = ['-c', 'umask 077 && exec cp -- "$0" "$1"', file, copy];
+    const { status, stderr, error } = spawnSync('sh', args, { env: cleanEnv(), encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL' });
+    if (status !== 0) refuse('no-copy', `the registry is not upgraded, since it cannot be copied to ${copy}: ${error?.message ?? stderr.trim()}`);
+  }
+
+  // `beside`: the live runs, for `jorch update` alone. Were a command to do it by itself, what their hooks and their waits do meanwhile
+  // would be lost.
+  function upgrade(beside = false) {
     const { version, live } = schema();
-    if (version === SCHEMAS.length) return; // another process has just done it
-    if (live) refuse('live-run', 'the registry must be upgraded, and that waits for the end of the live run');
+    if (version === SCHEMAS.length) return { from: version, copy }; // another process has just done it
+    const way = 'the human upgrades it at once, and ends none, with: jorch update HEAD';
+    if (live && !beside) refuse('live-run', `the registry must be upgraded, and that waits for the end of the live run; ${way}`);
+    if (version > 0) backUp(version);
     for (const step of SCHEMAS.slice(version)) typeof step === 'function' ? step(db) : db.exec(step);
     if (version === 0) run('INSERT INTO meta VALUES (?, 0, ?)', randomBytes(4).toString('hex'), VERSION);
     run('UPDATE meta SET schema = ?, tool = ?', SCHEMAS.length, VERSION);
+    return { from: version, copy };
   }
 
   // The rights of a session, and what its act says by itself: its harness has started. The claim comes before the harness.
@@ -372,11 +397,9 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
     if (row?.attempt !== attempt) refuse('old-attempt', `${session} no longer acts under attempt ${attempt}`);
     if (row.state === 'closed') refuse('session-closed', `${session} is closed`);
     checkHandover({ get }, session, act);
-    if (!(row.hooks >= HOOKS)) {
-      const main = `the human closes its window, then runs: ${resumeCommand(row)}`;
-      const out = row.type === 'orchestrator' ? main : `close its window, then jorch resume ${session}`;
-      refuse('old-hooks', `${session} was started with hooks older than this version of jorch: ${out}`);
-    }
+    // Whoever installs new hooks was started with older ones. Nor does it write here: its registry is still to be copied.
+    if (act === 'update') return;
+    if (!(row.hooks >= HOOKS)) refuse('old-hooks', `${session} was started with hooks older than this version of jorch: ${wayBack(row)}`);
     // What a waiting command does by itself is no sign of life: a turn whose end was lost would run again.
     if (!['listen', 'deliver'].includes(act)) run('UPDATE session SET turn_at = ? WHERE address = ?', Date.now(), session);
     if (act === 'claim') return;
@@ -392,24 +415,26 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
 
   // `fn(tx, event)` reads and writes through `tx`, and may fill `event.object` and `event.detail`. A refusal thrown by it, like
   // any error, leaves nothing. `gate`: the decided gate that this act executes. `target`: what it starts or touches, for the
-  // instructions, when that is not the actor itself. `landed`: what the act asks is on the trunk already, none refuses it.
-  function write(actor, act, fn, { gate = null, target = null, landed = false } = {}) {
+  // instructions, when that is not the actor itself. `landed`: what the act asks is on the trunk already, none refuses it. For `update`:
+  // nobody reads meanwhile, `yes(tx)` finds the gate, `last` runs just before the COMMIT, and `undo` after any failure.
+  function write(actor, act, fn, { gate = null, target = null, landed = false, yes, last, undo } = {}) {
     if (!ACTS.includes(act)) throw new Error(`write knows no act ${act}`);
     db.exec('PRAGMA query_only = OFF');
     try {
       let reminder;
-      const done = transaction('BEGIN IMMEDIATE', () => {
+      const done = transaction(last ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE', () => {
         schema();
-        checkHuman(actor, act, gate);
+        checkHuman(actor, act, yes ? yes({ get, all }) : gate);
         if (actor.session) checkSession(actor, act);
         reminder = landed ? null : guard({ get, all }, actor, act, target);
         const event = { object: null, detail: null };
-        const result = fn({ get, all, run, dir }, event);
+        const result = fn({ get, all, run, dir, upgrade: () => upgrade(true) }, event);
         const [who, detail] = [actor.session ?? actor.name, event.detail && JSON.stringify(event.detail)];
         const sql = 'INSERT INTO event (at, actor, attempt, act, object, detail) VALUES (?, ?, ?, ?, ?, ?)';
         run(sql, Date.now(), who, actor.attempt ?? null, act, event.object, detail);
+        last?.();
         return result;
-      });
+      }, undo);
       if (reminder) console.error(reminder);
       return done;
     } catch (error) {
@@ -429,10 +454,16 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
     });
   }
 
-  if (schema().version < SCHEMAS.length && !readOnly) transaction('BEGIN IMMEDIATE', upgrade);
-  // From here on, a write outside `write` fails.
-  db.exec('PRAGMA query_only = ON');
-  return { id: get('SELECT id FROM meta')?.id, dir, get, all, write, dump, close: () => db.close() };
+  try {
+    if (schema().version < SCHEMAS.length && !readOnly && upgrades) transaction('BEGIN IMMEDIATE', () => upgrade());
+    // From here on, a write outside `write` fails.
+    db.exec('PRAGMA query_only = ON');
+    const id = upgrades ? get('SELECT id FROM meta')?.id : undefined;
+    return { id, dir, get, all, write, dump, check: () => void schema(), close: () => db.close() };
+  } catch (error) {
+    db.close(); // a `wait` tries again for hours
+    throw error;
+  }
 }
 
 // `S1`, `S2`... never reused: a session is never deleted. `S0` is not a row, it names the holder of the lease.

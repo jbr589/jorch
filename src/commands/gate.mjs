@@ -4,6 +4,7 @@ import { list } from '../decide.mjs';
 import { ask, keep as keepOpen, withdraw, yes } from '../gates.mjs';
 import { closable, ownYes } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
+import { proposal } from '../update.mjs';
 import { named } from './talk.mjs';
 
 export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
@@ -14,6 +15,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate keep <G<n>|addresses> --words <their exact words>
   | gate ask acceptance --file <what to try>
   | gate ask secret <finding>... [--repo <name>]
+  | gate ask update <commit>
   | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
@@ -41,6 +43,7 @@ export function valid([act, what, ...rest], values) {
     return !rest.length && known && named([name]) && Boolean(need?.trim());
   }
   if (what === 'secret') return rest.length > 0 && only('repo');
+  if (what === 'update') return rest.length === 1 && !given.length;
   if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
   if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
@@ -58,9 +61,11 @@ export async function run([act, what, ...rest], values) {
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
   const given = { ...asked, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
-  // Whether a finding is a secret is an arbitration, which jorch words.
-  const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what];
-  const gate = ask(openRegistry(), caller(), kind, findings ? undefined : rest[0] ?? file, { ...given, findings });
+  // Whether a finding is a secret, and an update of jorch, are arbitrations, which jorch words.
+  const registry = openRegistry();
+  const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what === 'update' ? 'arbitration' : what];
+  const update = what === 'update' ? await proposal(registry, caller(), rest[0]) : undefined;
+  const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file, { ...given, findings, update });
   if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);
 }
