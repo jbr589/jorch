@@ -44,7 +44,7 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   `40 min, 3 $`. The go says them, and you change the level there. A closure prints what the session has cost beside the estimate, and `jorch
   cost` shows the sessions closed last. See "The level of a plan" and "What it takes: estimate and cost".
 - **A tab for each session.** A bar at the top of tmux shows them, the orchestrator first, with a sign: `●` works, `?` waits for you, `✓` has
-  finished. It says which is a `run`, a `frame` or a `talk`, as `jorch status` does. Click on a tab to go to it. See "Start the orchestrator".
+  finished. A letter says which is a run (`R`), a framing (`F`) or a talk (`T`). Click on a tab to go to it. See "Start the orchestrator".
 - **The orchestrator is woken only to act,** and proposes what to launch next. A go that waits for a slot is told once it can start. `jorch
   status` lists the ready plans without a go, and what you decided in each open session that starts no act.
 - **Fewer review rounds.** A run no longer sends its work back for minor findings alone: they are in its report. After a fix of tests,
@@ -92,7 +92,9 @@ When you upgrade:
 - An instruction on one repository no longer holds back a launch in another one.
 - `jorch request MAIN` still asks the orchestrator. While a plan named `JORCH` or `MAIN` runs, that word alone is refused.
 - `jorch gate ask go --type <talk|framing>` now asks `--name <NAME>`.
-- In tmux, the mouse is now for the tabs: hold `Shift` to select text.
+- In tmux, the mouse is now for the tabs and to scroll. Text that you select with it goes to the clipboard of your terminal, if the
+  terminal takes it (OSC 52), and a program in the window on screen can then replace what the clipboard holds. See "Start the
+  orchestrator".
 - To go back, 0.1.0 refuses a plan that has `acceptance: yes`, an `estimate`, a `tier` or an `effort`.
 
 The core, `src/`, has 9,507 lines, comments included, for a mark of 8,038 that only warns.

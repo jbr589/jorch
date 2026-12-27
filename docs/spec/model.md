@@ -281,8 +281,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan, several when H has it cut, or the text of a brief);
   `run` (input: one task of a plan; output: its integration);
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
-- **Type on screen.** Between address and name, a tab says `run`, `frame` or `talk`, and the text of the status `run`, `framing` or
-  `talk`; neither says anything for an orchestrator. The names of the window and of the session do not hold the type.
+- **Type on screen.** Between address and name, a tab says `R` (run), `F` (framing) or `T` (talk), and the text of the status `run`,
+  `framing` or `talk`; neither says anything for an orchestrator. The names of the window and of the session do not hold the type.
+- **Clipboard.** What the program of the window on screen copies (OSC 52) goes to the clipboard of the terminal of **H**, if that
+  terminal takes it. So any program that runs there can replace what the clipboard holds.
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or
   idea; window; harness id; payer; context size (read in what the harness records, not stored); open gates; last report;
   attempt number; `interactive` (true as soon as the human has written in the session other than to answer gates); for a talk or a

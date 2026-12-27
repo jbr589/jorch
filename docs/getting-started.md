@@ -243,8 +243,8 @@ With a key, a second line says that this key pays from now on, and that the agen
 `tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
 
 At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
-marks an orchestrator. Between its address and its name, each other tab says what its session is, `run`, `frame` for a framing, or
-`talk`, as in `S4 frame GROUPS`.
+marks an orchestrator. Between its address and its name, each other tab says what its session is, `R` for a run, `F` for a framing or
+`T` for a talk, as in `S4 F GROUPS`.
 
 Before the address of each tab, one sign says where its session stands:
 
@@ -276,7 +276,8 @@ the signs when the next session opens.
   one, `p` for the previous one, or `w` for a list.
 - **To leave**, press `Ctrl-b`, release, then press `d`. Every session goes on, and the same command brings you back. Do not type `/exit` to
   leave: it stops the session of that tab.
-- **To select text with the mouse**, hold `Shift` in most terminals: tmux has the mouse, for the tabs and to scroll.
+- **To copy text**, select it with the mouse: it goes to the clipboard of your terminal, if your terminal lets a program write there
+  (OSC 52), which not every one does. So a program that runs in the window on screen can replace what your clipboard holds.
 
 If you were in tmux already, press `Ctrl-b` twice instead of once.
 

@@ -83,8 +83,8 @@ export function openWindow(registry, session, command) {
   return `tmux -L ${server} attach`;
 }
 
-// The word of a tab for each type, with its space; an orchestrator has none, its diamond says it.
-const TAB_TYPES = { framing: 'frame ', run: 'run ', talk: 'talk ' };
+// The letter of a tab for each type, with its space; an orchestrator has none, its diamond says it.
+const TAB_TYPES = { framing: 'F ', run: 'R ', talk: 'T ' };
 
 // The window is open: whatever tmux refuses of its tabs is a warning at most. The type of a session tells an orchestrator, not its
 // name, which a plan may have too. All are marked each time: one may have been opened by an earlier version.
