@@ -188,7 +188,7 @@ test('a run that is over: closed by the orchestrator, nothing left, the next pla
   await S.endTurn([{ id: 'a1', type: 'agent', status: 'running', description: 'x' }]);
   refused(await O('close', 'S2'), 'in-flight', /jorch ack S2 --send-back <reason>: background of S2: .*a1/);
   await S.endTurn([{ id: 'b1', type: 'shell', status: 'running', description: 'x', command: 'jorch wait' }]);
-  assert.match(ok(await O('status')).stdout, /\nS2 HELLO: reported, no wait\n.*interactive: no\n.*turn over since [^,]+, background 0, files 0, commits 0\n  closure: jorch close S2\nslots: 1 of 3, held by S2 \(hello\)\nready, no go: other \(q\.md\)\n$/);
+  assert.match(ok(await O('status')).stdout, /\nS2 run HELLO: reported, no wait\n.*interactive: no\n.*turn over since [^,]+, background 0, files 0, commits 0\n  closure: jorch close S2\nslots: 1 of 3, held by S2 \(hello\)\nready, no go: other \(q\.md\)\n$/);
   // An orchestrator that died between the two plays both again.
   ok(await O('ack', 'S2'));
   ok(await O('ack', 'S2'));
@@ -239,7 +239,7 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   // A question of the human still open.
   await S.jorch('gate', 'ask', 'closure');
   refused(await O('close', 'S2'), 'gate-open', /G2/);
-  assert.match(ok(await O('status')).stdout, /S2 HELLO: reported, waiting since [^,\n]+, no wait\n/);
+  assert.match(ok(await O('status')).stdout, /S2 run HELLO: reported, waiting since [^,\n]+, no wait\n/);
   project.fixture("UPDATE gate SET state = 'lapsed' WHERE type = 'closure'");
   // A file that nobody has committed, then a commit that is nowhere else.
   writeFileSync(join(path(), 'note.txt'), 'x');
@@ -666,7 +666,7 @@ test('a crash after each effect of a closure: the next one ends it', async (t) =
     assert.equal((await project.O('close', 'S2', crash(project))).signal, 'SIGKILL');
     assert.equal(project.session().state, state);
     if (state === 'closed') {
-      assert.match(ok(await project.O('status')).stdout, /S2 HELLO: closed\n[^]*closure: jorch close S2\n/);
+      assert.match(ok(await project.O('status')).stdout, /S2 run HELLO: closed\n[^]*closure: jorch close S2\n/);
       rmSync(project.one('SELECT path FROM transcript').path); // nothing is evaluated again
       project.go('q.md');
       ok(await project.O('launch', 'other'));
@@ -880,7 +880,7 @@ test('killed with files not committed: interrupted, then resumed at the same pla
   const log = await S.detach();
   await S.die();
   await until('the end of the harness', () => project.seen() === 'interrupted');
-  assert.match(ok(await O('status')).stdout, /S2 HELLO: active, interrupted\n.*1 of 5 attempts[^]*files 1/);
+  assert.match(ok(await O('status')).stdout, /S2 run HELLO: active, interrupted\n.*1 of 5 attempts[^]*files 1/);
   assert.equal(project.one('SELECT state FROM session WHERE address = ?', 'S2').state, 'active', 'never stored');
   assert.ok(fake.groups().includes('S2-1'), 'its detached child lives');
 
@@ -1592,7 +1592,7 @@ test('a session that cannot be released stays shown as failed, and stops neither
   assert.equal((await H('talk', 'CHAT', { POINT: 'stop:SIGKILL' })).signal, 'SIGKILL');
   fake.set({ stuck: 'S2' });
   const shown = ok(await H('status')).stdout;
-  assert.match(shown, /S2 CHAT: launched, failed-start\n[^]*S2 cannot be released: the group of S2 does not stop/);
+  assert.match(shown, /S2 talk CHAT: launched, failed-start\n[^]*S2 cannot be released: the group of S2 does not stop/);
   ok(await H('talk', 'MORE'));
   ok(await H('start', project.repo, '--permission-mode', 'manual', '--replace'));
   assert.equal(await stored(project), 'launched');

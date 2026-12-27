@@ -113,7 +113,7 @@ test('one run asks the run of the same plan of another repository, which answers
 
   seed(project.registry(), (tx) => tx.run('UPDATE plan SET attempts = ceiling WHERE repo = ?', web.repo));
   await T.die().catch(() => {});
-  await until('the end of S3', async () => /^S3 KIWI \(web\): active, interrupted/m.test((await H('status')).stdout));
+  await until('the end of S3', async () => /^S3 run KIWI \(web\): active, interrupted/m.test((await H('status')).stdout));
   refused(await O.jorch('resume', 'S3'), 'ceiling', /plan web:kiwi has used the 5 attempts of its go$/m);
 
   const texts = [ok(await H('status')).stdout, ok(await H('request', '--list')).stdout, ...(await rows('notice')).map((row) => row.text)];
@@ -318,7 +318,7 @@ test('a handover with a run and an unused go in each repository: the new orchest
   const N = project.harness('S4');
   const { stdout } = ok(await N.jorch('takeover'));
   for (const name of ['repo', 'web']) {
-    assert.match(stdout, new RegExp(`^S\\d KIWI \\(${name}\\): `, 'm'));
+    assert.match(stdout, new RegExp(`^S\\d run KIWI \\(${name}\\): `, 'm'));
     assert.match(stdout, new RegExp(`^plan ${name}:plum has its go and waits: jorch launch ${name}:plum(;|$)`, 'm'));
   }
 

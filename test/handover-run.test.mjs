@@ -103,7 +103,7 @@ test('the whole way: merges of both, files as they were, one slot, one attempt, 
   assert.deepEqual(during.sessions.map(({ address, run, relieves }) => [address, run?.plan ?? null, relieves]),
     [['S1', null, undefined], ['S2', 'hello', undefined], ['S3', null, 'S2']]);
   assert.equal(during.slots.used, 1);
-  assert.match(ok(await H('status')).stdout, /^S3 HELLO: active, relieves S2[^]*^slots: 1 of 3, held by S2 \(hello\)$/m);
+  assert.match(ok(await H('status')).stdout, /^S3 run HELLO: active, relieves S2[^]*^slots: 1 of 3, held by S2 \(hello\)$/m);
   assert.deepEqual([await project.carrier(), (await project.rows('worktree')).length], [['S2 1'], 1]);
   await S.endTurn();
   // What the orchestrator is given now, under an attempt number equal to the one of S2, is no turn of S2 that begins.
@@ -116,7 +116,7 @@ test('the whole way: merges of both, files as they were, one slot, one attempt, 
   const { size } = statSync(trace);
   await pause(200);
   assert.equal(statSync(trace).size, size, 'a detached child of the former one writes nothing more');
-  inOrder(stdout, /^S3 HELLO: active(?!, relieves)/m, /^slots: 1 of 3, held by S3 \(hello\)$/m,
+  inOrder(stdout, /^S3 run HELLO: active(?!, relieves)/m, /^slots: 1 of 3, held by S3 \(hello\)$/m,
     /^task: done, 0 of 2 tries failed$/m,
     /^files not committed: .*src\/both\.mjs.*test\/new\.test\.mjs$/m, /^commits since the base \w{12}:\n {2}> \w+ work$/m,
     /^decided by the human in S2, /m, /^files of S2: .*\/out\/S2$/m, /^note of S2, written at .*:\n {2}> Look at the parser\.$/m);

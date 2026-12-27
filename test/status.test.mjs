@@ -124,12 +124,12 @@ test('a dialog waits until the transcript says otherwise, inputs put in the queu
   made.dialog(HOUR);
   made.said('S2', 'assistant', HOUR - 1500);
   made.said('S2', 'queue-operation', MIN);
-  assert.match(await made.status(), /waits for you, S2: Bash waits for your answer since \S+Z\n[^]*S2 RUN: active, waiting since/);
+  assert.match(await made.status(), /waits for you, S2: Bash waits for your answer since \S+Z\n[^]*S2 run RUN: active, waiting since/);
   made.said('S2', 'user', MIN); // approved: the call has run
   made.said('S2', 'queue-operation', MIN); // the last line is not the one that tells
   const shown = await made.status();
   assert.ok(!/waits for your answer/.test(shown), shown);
-  assert.match(shown, /S2 RUN: active\n/);
+  assert.match(shown, /S2 run RUN: active\n/);
 
   const file = join(made.root, 'long.jsonl');
   const at = (ms) => JSON.stringify({ type: 'user', timestamp: new Date(ms).toISOString(), text: 'x'.repeat(200_000) });
@@ -261,11 +261,11 @@ test('status: what waits for the human first, then the sessions and the plans th
     'waits for you, S1: the orchestrator is gone: jorch resume S1, or if that fails: jorch start \\S+ --permission-mode manual --replace',
     'S1 ORCHESTRATOR: active, interrupted',
     '  context: unknown',
-    'S2 RUN: active',
+    'S2 run RUN: active',
     '  context: unknown; plan p: running, 0 of 5 attempts; interactive: unknown',
     '  in flight: .*',
     '  closure: .*',
-    'S3 TALK: active, waiting since \\S+Z, no wait',
+    'S3 talk TALK: active, waiting since \\S+Z, no wait',
     '  context: unknown; interactive: unknown',
     '  in flight: .*',
     '  closure: .*',
@@ -281,6 +281,17 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
   assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, estimate: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
+});
+
+test('status says the type of each session between address and name, none for an orchestrator, and the JSON keeps the name', async (t) => {
+  const made = setUp(t);
+  made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode)
+    VALUES ('S4', 'IDEA', ?, 'framing', 'active', 1, 'manual')`, made.repo);
+  const heads = (await made.status()).split('\n').filter((line) => /^S\d/.test(line)).map((line) => line.split(':')[0]);
+  assert.deepEqual(heads, ['S1 ORCHESTRATOR', 'S2 run RUN', 'S3 talk TALK', 'S4 framing IDEA']);
+  const { sessions } = JSON.parse(await made.status('--json'));
+  assert.deepEqual(sessions.map(({ name, type }) => [name, type]),
+    [['ORCHESTRATOR', 'orchestrator'], ['RUN', 'run'], ['TALK', 'talk'], ['IDEA', 'framing']]);
 });
 
 test('a yes given ahead shows as long as it is in force, and not once its end has come', async (t) => {
@@ -312,8 +323,8 @@ test('status says which sessions a key pays, and only the commands and notices f
   for (const address of ['S1', 'S3']) made.set('key_file', '/nowhere/the-key', address);
   const shown = await made.status();
   assert.match(shown, /^S1 ORCHESTRATOR: active, paid by a key$/m);
-  assert.match(shown, /^S3 TALK: active, paid by a key$/m);
-  assert.match(shown, /^S2 RUN: active$/m);
+  assert.match(shown, /^S3 talk TALK: active, paid by a key$/m);
+  assert.match(shown, /^S2 run RUN: active$/m);
   assert.doesNotMatch(shown, /the-key/);
   const json = await made.status('--json');
   assert.deepEqual(JSON.parse(json).sessions.map(({ payer }) => payer), ['key', 'claude', 'key']);
@@ -336,8 +347,8 @@ test('status gives the size of the context of each session, read at that moment 
   reach('S1', 212_345);
   reach('S2', 37_424);
   const shown = await made.status();
-  assert.match(shown, /^S1 ORCHESTRATOR: active\n {2}context: 212345\nS2 RUN: active\n {2}context: 37424; plan p: .*; interactive: /m);
-  assert.match(shown, /^S3 TALK: active\n {2}context: unknown; interactive: /m);
+  assert.match(shown, /^S1 ORCHESTRATOR: active\n {2}context: 212345\nS2 run RUN: active\n {2}context: 37424; plan p: .*; interactive: /m);
+  assert.match(shown, /^S3 talk TALK: active\n {2}context: unknown; interactive: /m);
   reach('S1', 90_453);
   const { sessions } = JSON.parse(await made.status('--json'));
   assert.deepEqual(sessions.map(({ context }) => context), [90_453, 37_424, null]);
@@ -523,7 +534,7 @@ test('a run that waits for its acceptance: the status says it first, with its sl
   ok(await project.S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Open the page.')));
   const { stdout } = ok(await project.H('status'));
   assert.match(stdout, /^waits for you, S2: G3 \(acceptance\) waits for your answer since \S+\n/);
-  assert.match(stdout, /\nS2 HELLO: active, waiting since /);
+  assert.match(stdout, /\nS2 run HELLO: active, waiting since /);
   assert.match(stdout, /\nslots: 1 of 3, held by S2 \(hello\)\nplan after has its go and waits: [^\n]*hello/);
   const { human, sessions, plans } = JSON.parse(ok(await project.H('status', '--json')).stdout);
   assert.deepEqual(human.map(({ kind, about }) => [kind, about]), [['gate', 'S2']]);
@@ -554,7 +565,7 @@ test('status: the slots, each plan with its command or why it waits and what it 
   // The repository goes: of the live run, and of the plan that is queued.
   renameSync(project.repo, `${project.repo}-gone`);
   const broken = ok(await project.jorch(['status'], { cwd: project.root })).stdout;
-  assert.match(broken, /\nS2 HELLO: active[^]*\n {2}closure: refused: [^\n]+\nslots: 1 of 3[^\n]+\nplan other has its go and waits: [^\n]+\n$/);
+  assert.match(broken, /\nS2 run HELLO: active[^]*\n {2}closure: refused: [^\n]+\nslots: 1 of 3[^\n]+\nplan other has its go and waits: [^\n]+\n$/);
   renameSync(`${project.repo}-gone`, project.repo);
 });
 
@@ -571,7 +582,7 @@ test('status: each session and plan with its repository, and a line for one with
   ok(await project.O.jorch('launch', 'web:hello'));
   const status = async () => ok(await H('status')).stdout;
   const shown = await status();
-  assert.match(shown, /^S1 JORCH \(repo\): [^]*^S2 HELLO \(web\): /m);
+  assert.match(shown, /^S1 JORCH \(repo\): [^]*^S2 run HELLO \(web\): /m);
   assert.match(shown, /; plan web:hello: running, 1 of 5 attempts, launched 0 min ago; /);
   assert.ok(shown.endsWith('slots: 1 of 3, held by S2 (web:hello)\nplan repo:hello has its go and waits: jorch launch repo:hello\n'));
   assert.doesNotMatch(shown, /waits for you/);

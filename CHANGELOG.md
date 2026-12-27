@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **The type of each session shows.** A tab says `run`, `frame` or `talk` between address and name, as `S3 frame BYE-BY-NAME`, and
+  `jorch status` and `jorch takeover` say `run`, `framing` or `talk`; nothing for an orchestrator. A tab is now 33 columns wide, no
+  longer 27, so a line holds fewer of them. `--json` and the names of the windows do not change.
 - **An update while your sessions work.** `jorch update <tag or commit>` installs another version of jorch, and no session is stopped: each
   goes on with the new code at its next command, and is told when its instructions have changed. It waits for the checks, merges and pushes
   under way, and when anything fails all is as before. The orchestrator can do it on your yes to that commit: `jorch gate ask update <commit>`.

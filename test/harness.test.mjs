@@ -474,6 +474,26 @@ exit 1
   assert.deepEqual(said.mock.calls.map((call) => call.arguments), [['warning: tmux refuses a part of the tab bar: refused here']]);
 });
 
+test('a tmux that hangs on a tab is not asked for the tabs of the other sessions', (t) => {
+  const dir = tempDir(t);
+  const log = join(dir, 'log');
+  const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+case "$*" in *' set-option '*) exec sleep 30;; esac
+`;
+  writeFileSync(join(dir, 'tmux'), script, { mode: 0o700 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  const said = t.mock.method(console, 'error', () => {});
+  const sessions = ['S1', 'S2', 'S3'].map((address) => ({ address, name: 'P', type: 'run', attempt: 1 }));
+  assert.equal(tmux.openWindow({ id: 'ab', dir, all: () => sessions }, sessions[2], ['true']), 'tmux -L jorch-ab attach');
+  const acts = readFileSync(log, 'utf8').trim().split('\n').map((line) => line.split(' ')[4]);
+  assert.deepEqual(acts, ['new-window', 'set-option', 'source-file']);
+  assert.deepEqual(said.mock.calls.map((call) => call.arguments),
+    [['warning: tmux does not answer, so some tabs may not say what their session is: spawnSync tmux ETIMEDOUT']]);
+});
+
 test('a start: claimed by the window, reported by the harness, its launch file gone', async (t) => {
   const { fake, registry, state, repo, active } = setup(t);
   await active();

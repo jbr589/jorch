@@ -148,7 +148,7 @@ test('a permission, a failed turn, a silence, a killed wait and a question left 
   await S.permission('Bash');
   const shown = await status(project);
   assert.match(shown, new RegExp(`^waits for you, S2: Bash waits for your answer since ${DATE}$`, 'm'));
-  assert.match(shown, new RegExp(`^S2 HELLO: active, waiting since ${DATE}$`, 'm'));
+  assert.match(shown, new RegExp(`^S2 run HELLO: active, waiting since ${DATE}$`, 'm'));
   const json = JSON.parse(await status(project, '--json'));
   const run = json.sessions.find(({ address }) => address === 'S2');
   assert.equal(run.observed, 'waiting');

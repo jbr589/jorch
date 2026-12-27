@@ -510,7 +510,8 @@ function shown({ address, name, type, repo, state, observed, since, noWait, paye
   const held = it.relievedBy ? `${state} by ${it.relievedBy}` : state;
   const marks = [held, it.relieves && `relieves ${it.relieves}`, observed && `${observed}${when(since)}`, noWait && 'no wait'];
   const said = [...marks, payer === 'key' && 'paid by a key'].filter(Boolean).join(', ');
-  const head = `${address} ${name}${several ? ` (${repo})` : ''}: ${said}`;
+  const kind = type === 'orchestrator' ? '' : `${type} `;
+  const head = `${address} ${kind}${name}${several ? ` (${repo})` : ''}: ${said}`;
   const context = `  context: ${it.context ?? 'unknown'}`;
   const next = orders && it.next ? [`  next, for the orchestrator: ${it.next}`] : [];
   if (type === 'orchestrator') return [head, context, ...(it.closure ? [`  closure: ${it.closure}`] : []), ...next];

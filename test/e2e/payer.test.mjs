@@ -39,7 +39,7 @@ async function setUp(t) {
   const kill = async (address) => {
     await atWork(project, address);
     await project.harness(address).die();
-    const dead = new RegExp(`^${address} [A-Z]+: active, interrupted`, 'm');
+    const dead = new RegExp(`^${address} (?:(?:run|talk) )?[A-Z]+: active, interrupted`, 'm');
     await until(`the interruption of ${address}`, async () => dead.test(ok(await project.H('status')).stdout));
   };
   const counts = async () => ({

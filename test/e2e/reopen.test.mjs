@@ -232,7 +232,7 @@ test('a closure that still removes keeps the session: no reopening until it is o
   await git.reached();
   refused(await H('reopen', 'S2'), 'in-progress', /try again later/);
   refused(await H('close', 'S2'), 'in-progress');
-  assert.match(ok(await H('status')).stdout, /^S2 CHAT: closed/m);
+  assert.match(ok(await H('status')).stdout, /^S2 talk CHAT: closed/m);
   git.free();
   ok(await closing);
   assert.deepEqual(project.left(), NOTHING);

@@ -83,11 +83,21 @@ export function openWindow(registry, session, command) {
   return `tmux -L ${server} attach`;
 }
 
+// The word of a tab for each type, with its space; an orchestrator has none, its diamond says it.
+const TAB_TYPES = { framing: 'frame ', run: 'run ', talk: 'talk ' };
+
 // The window is open: whatever tmux refuses of its tabs is a warning at most. The type of a session tells an orchestrator, not its
-// name, which a plan may have too. All are marked each time: one may have been opened by a version without tabs.
+// name, which a plan may have too. All are marked each time: one may have been opened by an earlier version.
 function showTabs(registry, main, tmux) {
-  const mains = registry.all("SELECT address, name FROM session WHERE type = 'orchestrator' AND state <> 'closed'");
-  for (const row of mains) tmux('set-option', '-w', '-t', `=jorch:=${windowName(row)}`, '@jorch-main', '1');
+  for (const row of registry.all("SELECT address, name, type FROM session WHERE state <> 'closed'")) {
+    const mark = row.type === 'orchestrator' ? ['@jorch-main', '1'] : ['@jorch-type', TAB_TYPES[row.type]];
+    // A window that is gone fails alone; a tmux that hangs is not asked once for each of the others.
+    const { error } = tmux('set-option', '-w', '-t', `=jorch:=${windowName(row)}`, ...mark);
+    if (error) {
+      console.error(`warning: tmux does not answer, so some tabs may not say what their session is: ${error.message}`);
+      break;
+    }
+  }
   // Whoever looks at the former orchestrator goes to the new one; any other tab stays the current one.
   if (main) tmux('if-shell', '-F', '-t', '=jorch:', '#{@jorch-main}', 'select-window -t =jorch:0');
   const { status, stderr, error } = tmux('source-file', join(import.meta.dirname, 'tabs.conf'));

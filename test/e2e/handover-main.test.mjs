@@ -86,7 +86,7 @@ test('the orchestrator hands over at its threshold with two runs alive: nothing 
     assert.deepEqual(await leases(project), ['S1 relieved', 'S4 active']);
 
     // The state, read at the transfer, then what the registry does not show of it, then the note.
-    const parts = [/^S3 OTHER: reported/m, /^plan third has its go and waits/m, /^decided by the human in S1, /m,
+    const parts = [/^S3 run OTHER: reported/m, /^plan third has its go and waits/m, /^decided by the human in S1, /m,
       /^lapsed at the transfer, to be asked again if it still matters, once the human writes in this window:$/m, /"fourth"/,
       /^ {2}option: "Give the go/m, /^the human wrote in S1 after its note$/m, /^warning: .*above the note/m,
       /^ {2}> other is active\.$/m,

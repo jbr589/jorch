@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 
-const seen = async (project) => /^S2 HELLO: (.*)$/m.exec(ok(await project.H('status')).stdout)[1]; // the human looks: nothing is given to O
+const seen = async (project) => /^S2 run HELLO: (.*)$/m.exec(ok(await project.H('status')).stdout)[1]; // the human looks: nothing is given to O
 
 // `jorch resume` answers once the harness has started: its first turn begins just after, and until then it is idle without a wait.
 const atWork = (project) => until('the turn of the resumed session', async () => (await project.session()).turn === 1);

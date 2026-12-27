@@ -77,7 +77,7 @@ test('the whole way, two runs alive: they report to the new holder, which closes
   const N = project.harness('S4');
   const given = ok(await N.jorch('takeover'));
   assert.deepEqual((await project.rows('lease')).map(({ session, state }) => `${session} ${state}`), ['S1 relieved', 'S4 active']);
-  inOrder(given.stdout, /^S3 OTHER: reported/m, /^S4 JORCH: active$/m, /^S1 JORCH: relieved by S4$/m,
+  inOrder(given.stdout, /^S3 run OTHER: reported/m, /^S4 JORCH: active$/m, /^S1 JORCH: relieved by S4$/m,
     /^decided by the human in S1/m, /jorch gate list/, /^files of S1: .*\/out\/S1$/m,
     /^note of S1, written at \d{4}-.*Z, 0 minutes ago:\n {2}> Then the parser: S3 found it slow\.$/m);
   assert.doesNotMatch(given.stdout, /warning|lapsed at|written in S1/);

@@ -243,7 +243,8 @@ With a key, a second line says that this key pays from now on, and that the agen
 `tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
 
 At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
-marks an orchestrator.
+marks an orchestrator. Between its address and its name, each other tab says what its session is, `run`, `frame` for a framing, or
+`talk`, as in `S3 frame BYE-BY-NAME`.
 
 Before the address of each tab, one sign says where its session stands:
 
@@ -363,7 +364,7 @@ jorch status
 ```
 S1 JORCH: active
   context: 24310
-S2 GREET-BY-NAME: active
+S2 run GREET-BY-NAME: active
   context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 1 min ago; interactive: no
   in flight: turn running, background unknown, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
@@ -752,7 +753,7 @@ The name is the one of the folder; give another with `--name`, and another trunk
 `warning:` says what a launch would miss there. `jorch repo list` prints them all.
 
 From then on, jorch writes a plan `<repository>:<plan>` in its texts, and `jorch status` puts the repository after each session:
-`S3 BYE-BY-NAME (farewells): active`. In the window of the orchestrator, type:
+`S3 run BYE-BY-NAME (farewells): active`. In the window of the orchestrator, type:
 
 ```text
 I give you the go for farewells:bye-by-name
@@ -869,7 +870,7 @@ The run keeps its [slot](#slots) while it waits, since it corrects at once after
 waits for you, S1: G5 (closure) waits for your answer since <time>
 S1 JORCH: active, waiting since <time>
   context: 58020
-S4 GROUPS: reported
+S4 run GROUPS: reported
   context: 40115; interactive: no
   in flight: turn over since <time>, background 0, files 0, commits 0
   closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all --announce, or the human runs jorch close S4
@@ -888,7 +889,8 @@ such line. A repository whose trunk cannot be read adds no such line.
 
 With [the push](#the-push-of-the-trunk) set up, one line for each of these repositories says what has not left, and what the CI says.
 
-Then comes each open session, with what forbids its closure. `waiting` means that a question or a permission is open in its window:
+Then comes each open session, with its type between its address and its name, `run`, `framing` or `talk`, none for the orchestrator,
+and with what forbids its closure. `waiting` means that a question or a permission is open in its window:
 `jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
 If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
 
@@ -1392,7 +1394,7 @@ window. It keeps the job until the successor has taken it over. You have nothing
 **The orchestrator.** The runs go on and report to the new one. The former one stays open, and can do nothing more:
 
 ```
-S2 GREET-BY-NAME: active
+S2 run GREET-BY-NAME: active
   context: 31250; plan greet-by-name: running, 1 of 5 attempts, launched 40 min ago; interactive: no
   in flight: turn running, background 0, files 2, commits 0
   closure: refused: not-reported: S2 has no current report
