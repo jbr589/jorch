@@ -70,7 +70,8 @@ agent relays. A go or a closure you may also write in the window of the orchestr
 small task is given in its question only, which shows you the whole text.
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
 by Claude Code itself, and, for a repository that you set up for it, by [the push of its
-trunk](docs/getting-started.md#the-push-of-the-trunk) and by the calls to its forge.
+trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge, and by `jorch delegate`, which hands a brief
+[to OpenCode](docs/opencode.md), another agent, for a second opinion.
 
 ## What it refuses
 
@@ -116,6 +117,7 @@ each run from its go to its closure. It only reads. It is a separate project, an
 
 - [Getting started](docs/getting-started.md): the guide.
 - [Plan format](docs/plan-format.md): each line of a plan.
+- [Hand a task to OpenCode](docs/opencode.md): a review or a question by another model, from the shell.
 - [Concepts](docs/concepts/README.md): the ideas, one short page each, including some that are not built yet.
 - [Events and notices](docs/events-and-notices.md) and [the registry](docs/registry.md): what is recorded, for a program or a curious
   reader.
@@ -144,14 +146,18 @@ It has no runtime dependency.
 ```sh
 npm ci
 npm run check        # compiler, content, size of the core, tests
-npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
+npm run check:host   # on a workstation: the real Claude Code, OpenCode, tmux and systemd
 ```
 
 `npm run check` starts no real session and costs nothing. `check:host` does: it needs `HOST_CHECK_KEY_FILE`, the absolute path of a file
 that holds an Anthropic API key. That key pays for its sessions, about 0.30 $ for all the files, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 
-Each file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
+`test/host/opencode.test.mjs` is the exception. It starts no Claude Code and needs no key, but `bwrap`, OpenCode with a login, and
+`HOST_CHECK_OPENCODE_MODEL`, the model that it asks, such as `openai/gpt-6-luna`: it is skipped without this variable. It uses your true data
+folder of OpenCode, for the login, and leaves its conversations there. Your OpenCode account pays for its one small question.
+
+Each other file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
 `~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.
 When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system. Each file ends with
 what its sessions have cost, at the list prices of the API.

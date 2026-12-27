@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Hand a task to OpenCode.** `jorch delegate --file <brief>` shows what would leave for another model: a commit of a repository that you have
+  listed, a diff with `--since`, and the brief. With `--send`, from your terminal or from a session once you have said yes to that very question,
+  OpenCode reads a throwaway copy and runs commands there, without network, and its answer is printed. It is a text to read: it never stands for
+  the review of a merge. It needs OpenCode and `bwrap`. See `docs/opencode.md`.
 - **See when each session should end.** `jorch eta` shows one row for each session at work, with its step and a range of clock times, or
   the time left after your answer, then the queue with what holds each plan. `/jorch:status` shows the same text inside a session, on
   your tablet too, without a turn. See "See when it should end".
