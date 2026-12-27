@@ -429,13 +429,19 @@ test('a window has the address and the name of its session, and show finds one t
   const [log, lost] = [join(dir, 'log'), join(dir, 'lost')];
   const script = `#!/bin/sh
 printf '%s\\n' "$*" >> '${log}'
+[ -e '${dir}/hung' ] && exec sleep 30
 case "$*" in *select-window*) [ -e '${lost}' ] && case "$*" in *"$(cat '${lost}')"*) exit 1;; esac;; esac
 exit 0
 `;
   writeFileSync(join(dir, 'tmux'), script, { mode: 0o700 });
-  const { PATH } = process.env;
+  const { PATH, TMUX } = process.env;
   process.env.PATH = `${dir}:${PATH}`;
-  t.after(() => (process.env.PATH = PATH));
+  delete process.env.TMUX; // whoever runs the tests may be inside one
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (TMUX) process.env.TMUX = TMUX;
+    else delete process.env.TMUX;
+  });
   const [registry, session] = [{ id: 'ab', dir, all: () => [] }, { address: 'S2', name: 'HELLO', attempt: 3 }];
   const asked = () => {
     const lines = readFileSync(log, 'utf8').trim().split('\n');
@@ -448,12 +454,32 @@ exit 0
   const attach = '-L jorch-ab attach-session -t =jorch';
   tmux.show(registry, session);
   assert.deepEqual(asked(), [found('S2 HELLO'), attach]);
+  // Inside this tmux, the window changes and nothing is attached; inside another one, or one whose name only begins alike, it is.
+  const inside = (socket) => {
+    process.env.TMUX = `${socket},4242,0`;
+    tmux.show(registry, session);
+    delete process.env.TMUX;
+    return asked();
+  };
+  assert.deepEqual(inside('/tmp/tmux-1000/jorch-ab'), [found('S2 HELLO')]);
+  for (const socket of ['/tmp/tmux-1000/default', '/tmp/tmux-1000/jorch-abc', '/tmp/jorch-ab/default']) {
+    assert.deepEqual(inside(socket), [found('S2 HELLO'), attach], socket);
+  }
   writeFileSync(lost, 'S2 HELLO');
   tmux.show(registry, session);
   assert.deepEqual(asked(), [found('S2 HELLO'), found('jorch-ab-S2-3'), attach]);
   writeFileSync(lost, '=jorch:=');
   assert.throws(() => tmux.show(registry, session), { code: 'no-window' });
   assert.deepEqual(asked(), [found('S2 HELLO'), found('jorch-ab-S2-3')]);
+  // Not there to change a window either: the same refusal.
+  process.env.TMUX = '/tmp/tmux-1000/jorch-ab,4242,0';
+  assert.throws(() => tmux.show(registry, session), { code: 'no-window' });
+  delete process.env.TMUX;
+  asked();
+  writeFileSync(join(dir, 'hung'), '');
+  const before = Date.now();
+  assert.throws(() => tmux.show(registry, session), { code: 'no-window' });
+  assert.ok(Date.now() - before < 20_000, 'a tmux that hangs is given up');
 });
 
 // A `tmux` of the test that opens a window and refuses all the rest.

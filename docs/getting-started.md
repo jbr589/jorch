@@ -239,8 +239,14 @@ S1 is the orchestrator. See it with: tmux -L jorch-1a2b3c4d attach
 
 With a key, a second line says that this key pays from now on, and that the agents can read its file.
 
-`S1` is the **address** of the session: the first one is `S1`, the next one `S2`, and no address is used twice. To see its window, run the
-`tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
+Typed in a terminal, the command then takes you to the window of the session, and you read this text again once you leave it: press
+`Ctrl-b`, release, then press `d`, which stops nothing. `jorch resume`, `jorch reopen`, `jorch talk` and `jorch frame` do the same. From a
+terminal that is inside the tmux of jorch, they only change the tab, and nothing is nested. A command that is piped, or run by a script,
+shows no window, and nor does one that a session runs, or `jorch launch`. When the window cannot be shown, what you asked is done all the
+same, and a `warning:` line gives the `jorch show` command to run.
+
+`S1` is the **address** of the session: the first one is `S1`, the next one `S2`, and no address is used twice. To see its window again, run
+the `tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
 
 At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
 marks an orchestrator. Between its address and its name, each other tab says what its session is, `R` for a run, `F` for a framing or
@@ -279,7 +285,8 @@ the signs when the next session opens.
 - **To copy text**, select it with the mouse: it goes to the clipboard of your terminal, if your terminal lets a program write there
   (OSC 52), which not every one does. So a program that runs in the window on screen can replace what your clipboard holds.
 
-If you were in tmux already, press `Ctrl-b` twice instead of once.
+If you were in another tmux already, press `Ctrl-b` twice instead of once. From a terminal that is inside the tmux of jorch, `jorch show`
+changes the tab and attaches nothing: once is enough.
 
 The orchestrator starts to work by itself: it reads its instructions, looks at what is open, then says in one message which plans
 are ready to run, in what order and why: here, `greet-by-name`. When no plan is ready, it asks what you need. It starts nothing
@@ -444,7 +451,8 @@ The orchestrator stays open and waits for the next plan. You can leave its windo
 WSL2, Windows may stop the whole machine once its last terminal is closed, and a server may stop your sessions when you log out. Nothing is
 lost then: see [the machine has restarted](#when-something-goes-wrong).
 
-To stop the orchestrator, type `/exit` in its window. `jorch resume S1` brings it back, with its conversation.
+To stop the orchestrator, type `/exit` in its window. `jorch resume` brings it back, with its conversation, and takes you to it. You need
+no address: it is the session that holds the job. While it runs, the same command starts nothing and takes you to its window.
 
 ### Closed conversations leave the lists
 
@@ -471,9 +479,9 @@ jorch talk IDEAS "How should greet treat a list of names?"
 S3 is a talk. See it with: tmux -L jorch-1a2b3c4d attach
 ```
 
-It has its own working copy, and lives beside the runs. Talk with it in its window. A choice that it asks you is a question with two to four
-answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a **gate**. A decision that you write in your own
-words is recorded with those words. `jorch gate list` shows them all.
+It has its own working copy, and lives beside the runs. From a terminal, the command takes you to its window: talk with it there. A choice
+that it asks you is a question with two to four answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a
+**gate**. A decision that you write in your own words is recorded with those words. `jorch gate list` shows them all.
 
 When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then tells you, in its own window,
 [which finished sessions it can close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
@@ -533,7 +541,8 @@ A **framing** is a session that turns a need into a plan, or several, with you:
 jorch frame GROUPS "greet welcomes a group of people"
 ```
 
-Work with it in its window. Before it writes anything, it says in one line how large the need is:
+From a terminal, the command takes you to its window: work with it there. Before it writes anything, it says in one line how large the need
+is:
 
 - **small**: one result, no choice of design left to you, a few files. It asks whether a brief is enough, as for [a small
   task](#a-small-task), or whether you want a plan all the same. It cannot add a brief to the trunk itself: it writes its text and
@@ -1137,6 +1146,8 @@ A closed talk, framing or run can be opened again, at the same address and with 
 jorch reopen S3
 ```
 
+From a terminal, the command takes you to its window.
+
 This is for a session that was closed. One that stopped by accident is `interrupted`: the orchestrator resumes it by itself, within seconds
 when it is idle. If nothing has moved after a few minutes, do it yourself with `jorch resume S3`.
 
@@ -1625,8 +1636,8 @@ systemctl --user stop 'jorch-1a2b3c4d-*'
 ```
 
 The command prints nothing, even when the name is wrong. So check with `jorch status`: every session must say `interrupted`. The windows are
-closed. Nothing is lost: files, branches and gos stay. To go on, bring the orchestrator back, with its address: `jorch resume S1`. This
-command says how to see its window. The orchestrator then resumes the others by itself.
+closed. Nothing is lost: files, branches and gos stay. To go on, bring the orchestrator back: `jorch resume`. From a terminal, this takes
+you to its window. The orchestrator then resumes the others by itself.
 
 To end one session for good instead, use `jorch abandon <session>`: it stops at once, and its files are kept. Do not stop the group of a run
 for that: the orchestrator would resume it within seconds. To let the runs finish and start nothing more, see [Stop the
@@ -1660,12 +1671,14 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `no-copy` | the registry could not be copied, so nothing was upgraded: look at the free space and at the right to write in the state folder |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
-| `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume S1`, with its address. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
-| the orchestrator is gone | `jorch resume S1`, with its address, brings it back with its conversation; `jorch status` gives the command. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
+| `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume`. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
+| the orchestrator is gone | `jorch resume` brings it back with its conversation. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
 | the orchestrator forgets what you said or repeats itself | say `Hand over` in its window. If it cannot, start a new one with that `--replace` command. The plans, the gos, the runs and their questions are in the registry; only a question of the former one itself is lost: name that plan again |
+| `not-orchestrator: nobody holds the job` | there is no orchestrator to resume: run the `jorch start` command that the reason gives |
+| `warning: tmux has failed to show the window of S1` | what you asked is done: try `jorch show S1`. A session that is still being started has no window yet |
 | `relieved` | that session has handed its job over: go to the one that the reason names |
 | `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again. After a wait of 2 minutes, with a key, see [What to know about the key](#what-to-know-about-the-key) |
-| the machine has restarted | `jorch resume S1`, with the address of the orchestrator: it finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
+| the machine has restarted | `jorch resume`: the orchestrator finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
 | `waiting` in `jorch status` | a question is open in the window of that session |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
@@ -1735,7 +1748,8 @@ What the update does, all or nothing:
 
 Read what it prints. It names each session to resume, if the version needs new hooks in Claude Code: until its window is closed and it is
 resumed, such a session can do nothing (`old-hooks`). Most versions need none. It also says when to run `npm link` once more, for a new command;
-if you made the links by hand, make the new one [the same way](#if-npm-link-is-refused).
+if you made the links by hand, make the new one [the same way](#if-npm-link-is-refused). For the orchestrator, `jorch resume` without the
+address does too.
 
 If it was cut, by a power failure for instance, commands may be refused with `live-run`: type `jorch update HEAD`, which finishes it. If
 it says that files are changed in the folder of jorch (`changed-files`), it names them, with the command that puts them back. When git does

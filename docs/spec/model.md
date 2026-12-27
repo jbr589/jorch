@@ -285,6 +285,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
 - **Type on screen.** Between address and name, a tab says `R` (run), `F` (framing) or `T` (talk), and the text of the status `run`,
   `framing` or `talk`; neither says anything for an orchestrator. The names of the window and of the session do not hold the type.
+- **Reaching a window.** Without an address, `resume` is about the holder of the lease, never the latest orchestrator, and for **H** it
+  only shows one that is not gone. When **H** has a terminal, `start`, `resume`, `reopen`, `talk` and `frame` end in the window of the
+  session, which changes no state; `launch` never does.
 - **Clipboard.** What the program of the window on screen copies (OSC 52) goes to the clipboard of the terminal of **H**, if that
   terminal takes it. So any program that runs there can replace what the clipboard holds.
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or

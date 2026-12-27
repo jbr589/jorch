@@ -368,10 +368,39 @@ Load the session sheet jorch:orchestrate with the Skill tool, then go on from th
   return { address, prompt };
 }
 
-// A start that fails changes nothing: the session is interrupted again. Once its plan is done, no attempt is counted.
-export async function resume([address]) {
+// For the human who names no session: the holder of the job, when it is there, is only shown.
+function running(tx) {
+  const address = holderOf(tx);
+  const session = address && tx.get('SELECT * FROM session WHERE address = ?', address);
+  if (!session || ['interrupted', 'failed-start'].includes(observedState(tx, session))) return undefined;
+  return { text: `${address} runs already. See its window with: jorch show ${address}`, show: address };
+}
+
+function noHolder(tx) {
+  const last = tx.get('SELECT session.* FROM lease JOIN session ON address = session ORDER BY id DESC');
+  const command = last ? restartCommand(last) : 'jorch start <repository> --permission-mode <mode>';
+  refuse('not-orchestrator', `nobody holds the job: ${command}`);
+}
+
+// Without a session, or with `S0`, the holder of the job, never the most recent orchestrator.
+export async function resume([named]) {
   const [registry, actor] = [openRegistry(), caller()];
   checkOrchestrator(registry, actor);
+  if (named && named !== 'S0') return goOn(registry, actor, named);
+  // Before the checks of a resume, which a session that is there does not need. A session is refused as with the address.
+  const there = () => !actor.session && running(registry);
+  try {
+    return there() || await goOn(registry, actor, holderOf(registry) ?? noHolder(registry));
+  } catch (error) {
+    // Somebody else has brought it back, or replaced it, since it was looked at.
+    const found = ['not-interrupted', 'not-orchestrator', 'relieved'].includes(error.code) && there();
+    if (found) return found;
+    throw error;
+  }
+}
+
+// A start that fails changes nothing: the session is interrupted again. Once its plan is done, no attempt is counted.
+async function goOn(registry, actor, address) {
   const { session: { repo, type, permission_mode: mode, key_file: keyFile }, repo: home } = rowsOf(registry, address, true);
   const main = type === 'orchestrator';
   if (main && actor.session) refuse('human-only', `the human brings it back, in a terminal: jorch resume ${address}`);
@@ -405,7 +434,7 @@ ${noteFor(tx, address)}Load the session sheet jorch:run with the Skill tool, the
   });
   const now = rowsOf(registry, address, true).session;
   if (failure && (now.attempt !== session.attempt || now.state === 'closed' || now.holder)) throw failure; // else it runs
-  return `${address} goes on. See it with: ${look}`;
+  return { text: `${address} goes on. See it with: ${look}`, show: address };
 }
 
 // By the human: the same address, conversation and worktree. Its run, if it had one, stays over.
@@ -434,7 +463,7 @@ export async function reopen([address]) {
     tx.run("UPDATE session SET state = 'launched', gate = NULL, cost = NULL, kept = ? WHERE address = ?", kept, address);
     return { address, prompt: ownPrompt(session, place, path, 'reopened') };
   }, { session: address });
-  return `${address} is reopened. See it with: ${look}`;
+  return { text: `${address} is reopened. See it with: ${look}`, show: address };
 }
 
 export function show([address]) {

@@ -1,7 +1,7 @@
 // The window of a harness, on a tmux server of the registry. Nothing here sends keys: the harness would take them for the human.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { cleanEnv, refuse, tryOr } from '../config.mjs';
 import { groupName } from './scope.mjs';
 
@@ -56,13 +56,18 @@ export function markTab(registry, session, state) {
   return error?.code === 'ETIMEDOUT' ? 'hung' : !error && status === 0 ? 'done' : 'refused';
 }
 
-// Attaches the terminal of the caller to the window of this session.
+// Attaches the terminal of the caller to the window of this session. A terminal that is inside this tmux already only changes its
+// window: attached from there, it would show itself.
 export function show(registry, session) {
-  const tmux = (args, stdio) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), stdio }).status;
+  const server = `jorch-${registry.id}`;
+  const tmux = (args, options) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), ...options }).status;
+  // A tmux that hangs must not hold the command for ever; once attached, the human stays as long as they want.
+  const select = { stdio: 'ignore', timeout: 2000, killSignal: 'SIGKILL' };
   // A window that version 2a has opened has the name of its group.
   const found = [windowName(session), groupName(registry, session)]
-    .find((name) => tmux(['select-window', '-t', `=jorch:=${name}`], 'ignore') === 0);
-  const status = found && tmux(['attach-session', '-t', '=jorch'], 'inherit');
+    .find((name) => tmux(['select-window', '-t', `=jorch:=${name}`], select) === 0);
+  const inside = basename(process.env.TMUX?.split(',')[0] ?? '') === server;
+  const status = found && (inside ? 0 : tmux(['attach-session', '-t', '=jorch'], { stdio: 'inherit' }));
   if (status !== 0) refuse('no-window', `tmux cannot show ${session.address}: run this from a terminal, and see jorch status`);
 }
 

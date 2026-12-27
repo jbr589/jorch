@@ -17,9 +17,10 @@ export async function run([path], { trunk, 'permission-mode': mode, 'api-key-fil
   const { session, look, before } = await startOrchestrator(openRegistry(), caller(), asked);
   const pays = `the key of ${keyFile} pays for this session and for those started from now on. The agents can read this file.`;
   const changed = before && before.key_file !== keyFile;
-  return [
+  const text = [
     `${session.address} is the orchestrator. See it with: ${look}`,
     ...(keyFile ? [pays] : []),
     ...(changed ? [`the payer has changed: until now ${paidBy(before.key_file)}. The open sessions keep theirs.`] : []),
   ].join('\n');
+  return { text, show: session.address };
 }

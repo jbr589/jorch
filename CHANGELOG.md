@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **One command brings the orchestrator back, and takes you to it.** `jorch resume` needs no address: it resumes the session that holds
+  the job, or, if that one runs already, only takes you to its window. Typed in a terminal, `jorch start`, `resume`, `reopen`, `talk` and
+  `frame` now end in the window of the session; `Ctrl-b d` leaves it. Piped or run by a script, they do as before. From the tmux of jorch,
+  they and `jorch show` change the tab and nest nothing. See "Start the orchestrator" and "When something goes wrong".
 - **Chrome only when you ask for it.** `jorch talk` and `jorch frame` take `--chrome`, and so does the go of a need that the orchestrator
   asks. Every other session now starts without Claude in Chrome: a run no longer gets it from the setting of `/chrome`. The schema of the
   registry changes to 8: a program that reads the registry, such as the console, is updated first. See "A talk with Chrome".

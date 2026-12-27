@@ -10,6 +10,6 @@ export const named = ([name, need]) => /^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(name ?? '
 export const valid = (words) => words.length < 3 && named(words);
 export const starts = (act, type) => async ([name, need], { 'permission-mode': mode, ...asked }) => {
   const { session, look } = await startSession(openRegistry(), caller(), act, { type, name, need: need?.trim(), mode, ...asked });
-  return `${session.address} is a ${type}. See it with: ${look}`;
+  return { text: `${session.address} is a ${type}. See it with: ${look}`, show: session.address };
 };
 export const run = starts('talk', 'talk');

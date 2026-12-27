@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// One verb, one file under commands/, found by name. A command exports `run(words, options)`, which returns the text to print, and
-// what the command line must be: `usage`, `options` as parseArgs wants them, and `valid(words, options)`, by default one word.
+// One verb, one file under commands/, found by name. A command exports `run(words, options)`, which returns the text to print, or
+// `{ text, show }` with the session whose window the human is then taken to, and what the command line must be: `usage`, `options`
+// as parseArgs wants them, and `valid(words, options)`, by default one word.
 import { existsSync, readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Refusal, UsageError, loadAdapters, refuse, restartCommand, resumeCommand, stateDir, tryOr } from './config.mjs';
@@ -32,6 +33,7 @@ async function checkConversation() {
   refuse('resumed-by-hand', `this conversation is one of ${address}: leave it, and run from a terminal: ${act}`);
 }
 
+let opens;
 try {
   const file = new URL(`${verb}.mjs`, folder);
   if (!/^[a-z]+$/.test(verb) || !existsSync(file)) {
@@ -46,7 +48,9 @@ try {
   for (const [name, value] of Object.entries(values)) screened(value, `--${name}`);
   if (!['hook', 'version'].includes(verb)) await checkConversation();
   if (!APART.includes(verb)) (await import('./pending.mjs')).prove();
-  const text = await run(positionals, values);
+  const done = await run(positionals, values);
+  opens = done?.show;
+  const text = opens ? done.text : done;
   if (text !== undefined) console.log(text);
 } catch (error) {
   // parseArgs reports a wrong option with these codes.
@@ -66,4 +70,12 @@ try {
 // Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
 if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb)) {
   await (await import('./pending.mjs')).handOver();
+}
+// The window comes last, since attaching lasts until the human leaves it, and only takes a terminal of theirs: no session has one.
+if (opens && !process.env.JORCH_SESSION && process.stdin.isTTY && process.stdout.isTTY) {
+  try {
+    (await import('./lifecycle.mjs')).show([opens]);
+  } catch {
+    console.error(`warning: tmux has failed to show the window of ${opens}: jorch show ${opens}`);
+  }
 }

@@ -3,7 +3,7 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -225,4 +225,25 @@ test('a name is only text: it runs nothing, gives no style and breaks no tab', {
   assert.deepEqual(tabs.map(({ colour }) => colour), [VIOLET, ...Array(5).fill(ORANGE)]);
   await pause(1500); // tmux runs the command of a format at most once a second
   assert.equal(existsSync(made), false);
+});
+
+test('show run inside the tmux of jorch changes the window of who looks at it, and attaches nothing', { skip }, async (t) => {
+  const { registry, server, tmux, add, open, bar } = setup(t);
+  open('S1', 'talk', 'A');
+  const session = add('S2', 'talk', 'B');
+  openWindow(registry, session, ['sleep', '600']);
+  await bar('▶  S1 T A', '   S2 T B'); // somebody looks
+  const [script, done] = [join(registry.dir, 'show.mjs'), join(registry.dir, 'shown')];
+  const from = new URL('../src/runner/tmux.mjs', import.meta.url).href;
+  writeFileSync(script, `import { writeFileSync } from 'node:fs';
+import { show } from ${JSON.stringify(from)};
+show(${JSON.stringify({ id: registry.id })}, ${JSON.stringify(session)});
+writeFileSync(${JSON.stringify(done)}, process.env.TMUX.split(',')[0]);
+`);
+  // A window of this server, so that tmux gives it TMUX, as to a shell that the human has opened there.
+  tmux('new-window', '-d', '-t', '=jorch:', '-n', 'shell', '--', process.execPath, script);
+  await bar('   S1 T A', '▶  S2 T B');
+  for (const end = Date.now() + 10_000; !existsSync(done) && Date.now() < end; ) await pause(50);
+  assert.ok(readFileSync(done, 'utf8').endsWith(`/${server}`), 'it has returned, with the socket of this tmux');
+  assert.equal(tmux('list-clients').split('\n').length, 1, 'nothing has attached');
 });
