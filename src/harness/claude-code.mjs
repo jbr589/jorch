@@ -14,7 +14,7 @@ const MODES = ['acceptEdits', 'auto', 'manual', 'plan'];
 const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
 const WAIT_TIMEOUT = 86_400; // seconds: the harness then ends the hook in silence, so `wait` ends before
-export const TESTED = '2.1.357'; // the last version of Claude Code tested, which README.md and docs/getting-started.md give too
+export const TESTED = '2.1.358'; // the last version of Claude Code tested, which README.md and docs/getting-started.md give too
 
 // The modes that decide in place of the human (bypassPermissions, dontAsk) are not in the list.
 export function checkMode(mode) {

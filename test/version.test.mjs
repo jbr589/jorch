@@ -47,3 +47,25 @@ test('it takes no argument', async (t) => {
   const { code, stderr } = await version(tempDir(t), {}, 'S1');
   assert.deepEqual([code, stderr], [2, 'usage: jorch version\n']);
 });
+
+// Each place that says which version this is. A new version changes them all, and nothing in this test.
+test('package.json, its lock, the changelog, the README and the guide name one version', () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.deepEqual([lock.version, lock.packages[''].version], [VERSION, VERSION]);
+  assert.ok(read('CHANGELOG.md').split('\n').includes(`## [${VERSION}]`), 'the changelog has a section for it');
+  const [readme, guide] = [read('README.md'), read('docs/getting-started.md')];
+  const [, from] = /^### From a version without the command$([^]*?)^### /m.exec(guide);
+  const install = /git clone --branch v(\S+) --depth 1 https:\/\/github\.com\/jbr589\/jorch\.git/g;
+  for (const [text, pattern, times] of [
+    [readme, install, 1],
+    [readme, /prints a line that starts with\s+`jorch ([^`]+)`/g, 1],
+    [guide, install, 1],
+    [guide, /Take the version `v([^`]+)`/g, 1],
+    [guide, /The first prints `jorch ([^`]+)`/g, 1],
+    [from, /`v(\d[^`]*)`|(?:tag|--detach) v(\S+)/g, 3],
+  ]) {
+    const found = [...text.matchAll(pattern)].map(([, one, other]) => one ?? other);
+    assert.deepEqual(found, Array(times).fill(VERSION), String(pattern));
+  }
+});

@@ -159,12 +159,17 @@ The same command with `--announce` records the closure with `asks` 0 and prints 
 session listed or kept, none of them earlier under another number. `jorch gate yes G<n> --words "<words>" [--keep <addresses>]`
 gives it, as a go, and takes an announcement that another one or another list has replaced; a session about which the human has
 answered since is left out. `jorch gate yes <address> --words` closes one that the human names by themselves, announced or not
-(`not-named`, `not-last`, `ambiguous-name`; a run is `not-a-talk`). `jorch gate keep <G<n>|addresses> --words` records that they
+(`not-named`, `not-last`, `ambiguous-name`; a run is `not-a-talk`). On a go, `--keep` is refused (`not-a-closure`). `jorch gate keep <G<n>|addresses> --words` records that they
 keep open any session but a run: it gives no right. It takes those sessions out of the `target` of a yes not carried out yet
 (into its `subject` when the words came after it) and out of its `gate-decided` notice, which closes once nothing is left to close;
-with none left in the `target`, the yes keeps no decision. Words typed since an announcement win over the yes to it, whichever is
-recorded first; a session about which any other later yes is the last word is left out, and the call says so with the number of
-that yes. With none left to keep, it is refused (`not-last`).
+with none left in the `target`, the yes keeps no decision. These words win over the yes to an announcement, made before or after them,
+whichever is recorded first; a yes to an announcement made once they are recorded closes. `--keep` alone gives less: it takes its
+sessions out of that one yes, and a yes to another announcement, typed after its words, may still close them. So the orchestrator
+records "yes, but not S3" with `jorch gate keep` first. A session with a later yes by its name, or
+to a question on screen, is left out, also when a yes to an announcement came after that yes, but not when the human has chosen to
+keep it since: the call says so with the number of that yes. With none left to keep, it is refused (`not-last`). Kept by the number of
+an announcement, a session that a later one also names has a row of its own, as when it is kept by its address. Once answered, that
+number still keeps each session that its text listed, but one of its `subject` that a yes closes since.
 
 A relieved orchestrator stays open until the human closes it: `jorch close <address>` in a terminal, or a yes to the `closure` gate
 that the holder asks or announces with `jorch gate ask closure --session <address> [--announce]`, or a written yes. That gate is found by its `target`, so a later holder
@@ -395,13 +400,14 @@ newest pipeline of the commit, on GitHub the newest run of each workflow. No job
 | `unknown` | `canceled`, `skipped`, `manual`, any other word; or still running 3 hours after the push | any other case, such as `cancelled`, `action_required`, `stale`, `waiting`, or nothing but `skipped` and `neutral` |
 
 A red commit stays red until it turns green itself, and a green one stays green. A page of 100 runs may cut those of a commit: the commit of
-its oldest run, and one that is no longer on a full page, keep their state.
+its oldest run keeps its state, and so does one without any run on a full page, but for the newest while no run of it was seen. One that
+stays `running` this way is `unknown` 3 hours after its push.
 
 The process of the push does the reading, under its lock. A live `wait` starts it when there is a push or a result to read: the newest commit
-once a minute while it is running, every 10 minutes while it is `red`, `none` or `unknown`, and never once it is `green`. Without a red that
-goes on, it also ends once an answer has been read 3 hours or more after the push. `jorch push` by hand reads too, unless it is refused; an
-instruction holds a push, not a reading. A call that gives no answer (signed out, no network, an error text) changes no state, tells nothing,
-and is made again 10 minutes later.
+once a minute while it is running, every 10 minutes while it is `red`, `none` or `unknown`, and never once it is `green`, but for one reading when the
+remote was taken back to it, which forgets the commits after it. Without a red that goes on, it also ends once an answer has been read 3 hours or more after the push. `jorch push` by hand reads too, once it has said what it sent,
+unless it is refused; an instruction holds a push, not a reading. A call that gives no answer (signed out, no network, an error text) changes no state, tells nothing,
+and is made again 10 minutes later, or at once for a commit sent since.
 
 In `push/<name>.json`, `ci` holds it, and goes with `commit` when the folder, the trunk or the address changes: `read`, the date of the last
 call, written before it; `answered`, the date of the last answer; `no`, while there is none, with `since` and `why`; `commits`, oldest first

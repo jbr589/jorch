@@ -148,6 +148,7 @@ Plans run side by side:
 | `secret` | it names `<commit>:<file>:<rule>:<line>`. Rewrite your branch, in this worktree, until no commit of it holds the secret: a new commit on top is not enough. Then review again. A false one: `jorch gate ask secret <finding>...`, ask it, and on "It is none" run the same command again. Never quote the secret |
 | `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |
 | `plan-held` | that plan is not yours to change: tell the human what it says |
+| `bad-plan`, `plan-size`, or another `plan-` code whose reason begins with a file | jorch could not run that plan: correct the file it names, commit, review again |
 | `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |
 | `merge-conflict` | merge the trunk into your branch (see below), solve, keeping what others have written, commit, review again |
 | `unacknowledged` | `jorch ack I<n>`, then run the same command again |

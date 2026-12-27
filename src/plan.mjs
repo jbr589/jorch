@@ -154,6 +154,19 @@ function headed(row, pattern, ref = `refs/heads/${row.trunk}`) {
 export const withId = (row, name, ref) =>
   headed(row, `^id: *${name}[[:space:]]*$`, ref).filter(({ id }) => id?.toLowerCase() === name.toLowerCase());
 
+const READY = '^status: *ready[[:space:]]*$';
+// Refuses the first of these files that a commit has as a plan, ready, and that this version cannot run.
+export function checkPlans(repo, commit, files) {
+  const plans = headed({ path: repo }, READY, commit).filter(({ id, status, file }) => id && status === 'ready' && files.includes(file));
+  for (const { file } of plans) {
+    try {
+      parse(git(repo, ['cat-file', 'blob', `${commit}:${file}`]));
+    } catch (error) {
+      throw Object.assign(error, { message: `${file}: ${error.message}` });
+    }
+  }
+}
+
 // The command of a new go, as a text of jorch gives it. A brief is never announced: only its question shows what it says.
 export const askGo = (tx, { repo, path }) =>
   `jorch gate ask go ${isBrief(path) ? refOf(tx, { repo, name: path }) : '<plan file> --announce'}`;
@@ -162,7 +175,7 @@ export const askGo = (tx, { repo, path }) =>
 export function readyPlans(tx, row) {
   const state = (id) => tx.get('SELECT state FROM plan WHERE repo = ? AND name = ?', row.path, id)?.state;
   const done = (ids) => ids.split(',').every((id) => !id.trim() || state(id.trim()) === 'done');
-  const found = tryOr(() => (checkTrunk(row), headed(row, '^status: *ready[[:space:]]*$')), []);
+  const found = tryOr(() => (checkTrunk(row), headed(row, READY)), []);
   // A brief whose last question, about this very text, was answered "Not now".
   const last = `SELECT gate.state = 'decided' AND decision IS NULL AS off FROM gate JOIN plan ON plan.id = plan WHERE type = 'go'
     AND plan.repo = ? AND name = ? AND gate.revision = ? ORDER BY gate.id DESC`;

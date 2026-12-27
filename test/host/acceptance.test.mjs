@@ -92,7 +92,6 @@ if (tool !== 'AskUserQuestion' && tool !== 'ToolSearch') {
 // \`script\`: the file of the hook, outside the repository.
 const settings = (script) => hostSettings({
   hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `${shellQuote(process.execPath)} ${shellQuote(script)}` }] }] },
-  promptSuggestionEnabled: false, // a call of the model that no conversation holds
 });
 
 let spent = 'none';

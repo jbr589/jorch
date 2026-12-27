@@ -24,7 +24,11 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 
 ## Order
 
-Built so far: 1, 2a, 5a, 2b, 3. Then, in the order decided by H on 23 December 2026: the first public release, **4a**, four pieces (items 6
+Built so far: 1, 2a, 5a, 2b, 3 and the first public release; then, for the version 0.2.0, 4a, closing and ideas, the four pieces of items 6
+to 9 below, the go in writing, 6a-1, 6a-2 for its criteria 7 and 8, and the heavy commands of the agents, taken out of 5b. Next: 4b, 6b, then
+OpenCode.
+
+On 23 December 2026, H decided the order of what was left then: the first public release, **4a**, four pieces (items 6
 to 9 below), **6a**, **4b**, **6b**, then OpenCode. On 24 December, H added a small lot right after 4a, in the same release:
 [closing and ideas](#closing-and-ideas-in-detail), and cut 6a in two, **6a-1** then **6a-2** just behind it. The same day, H set what comes
 next: **several repositories** (items 6 and 7), **the go in writing** (item 15), **6a-1**, **6a-2**, then **cost and small task** (items 8 and
@@ -44,9 +48,9 @@ name the increments, not their rank. The order follows what the human misses eve
 5. **Acceptance (4a)**: the human tries a result before it is merged. A small piece of increment 4, which needs nothing of the rest.
    **Closing and ideas** comes with it, in the version 0.2.0: the new orchestrator always proposes to close the former one, H may give that
    yes ahead, and the ideas can be listed, read again and set aside. See [the detail](#closing-and-ideas-in-detail).
-6. **Several repositories under one orchestrator**: one window, one queue and common slots. Launching, closing and queueing do it
-   already, but only for a repository where an orchestrator was started once, and not for two plans of the same name. The go of a
-   plan or of a need of another repository is missing, and the sheet of O. In one version with item 7: see
+6. **Several repositories under one orchestrator**: one window, one queue and common slots. Before it, launching, closing and queueing
+   did it only for a repository where an orchestrator was started once, and not for two plans of the same name; the go of a
+   plan or of a need of another repository was missing, and the sheet of O. In one version with item 7: see
    [the detail](#several-repositories-and-the-level-of-a-plan-in-detail).
 7. **Tier and effort written in the plan**: they set the agent that writes the code, which keeps the tier of its role when nothing
    is said. H sees it at the go. For a talk or a framing, an option at the launch sets the session.
@@ -55,9 +59,9 @@ name the increments, not their rank. The order follows what the human misses eve
 9. **A small task without a framing**: H says it in a sentence, O writes a brief of about fifteen lines, T puts it on the trunk, H gives
    the go. Tests and review do not change. Built before item 8: see [Cost and small task in detail](#cost-and-small-task-in-detail).
 10. **Push (6a-1), then the CI (6a-2)**, the first half of increment 6: the push alone frees daily use from the one made by hand, so it comes
-    first, and small. It hangs on a merge, not on a plan, so it needs neither 3 nor 4. Until 6a-2, nobody reads the CI for H: a repository
-    whose CI runs on its trunk branch is not given the setting. The CI of `dev` is a light one; the full one is for the merge request to
-    `main`, which O opens, and merges when green, on the yes of H.
+    first, and small. It hangs on a merge, not on a plan, so it needs neither 3 nor 4. Before 6a-2, nobody read the CI for H, and a repository
+    whose CI runs on its trunk branch was not given the setting. The CI of `dev` is to be a light one, not built yet; the full one is for the
+    merge request to `main`, which O opens, and merges when green, on the yes of H.
 11. **Plans of several tasks (4b)**: the "order" job; it needs Speech (`arbitration` gate, orphans) and 4a. C4 is not needed yet as long
     as no revert is managed.
 12. **Revert (6b)**, its second half: it takes back what 4b writes, the finished tasks and the plans that depend on them, and carries
@@ -66,8 +70,8 @@ name the increments, not their rank. The order follows what the human misses eve
 14. **Without a date**: the rest of the queue (5b) but for its cost and for the heavy commands of the agents (T7), which came before the
     plans of several tasks, and publication and MR (7), replaceable until then by the final act of the human and a written procedure.
 15. **A go in writing**, right after items 6 and 7, whose files it changes, and before 6a-1: O announces the plans that are ready, H writes
-    "yes", and O launches in the same turn; a go that H writes by themselves, by the name of the plan, counts too. Each go takes two turns
-    of H today, several times a day. See [the detail](#a-go-in-writing-in-detail).
+    "yes", and O launches in the same turn; a go that H writes by themselves, by the name of the plan, counts too. Before it, each go took two
+    turns of H, several times a day. See [the detail](#a-go-in-writing-in-detail).
 
 With 5a built, "one run at a time", "multi-plan queue" and "prerequisites" that increments 2b, 3 and 4 leave out, in the table or in
 their details, are there already, as far as 5a brings them.

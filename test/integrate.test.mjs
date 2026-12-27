@@ -729,6 +729,53 @@ test('one file that a framing may not land refuses the whole range, and is named
   }
 });
 
+test('a framing lands no ready plan that jorch cannot run: the code of jorch note, the name of the file, and the trunk stays', async (t) => {
+  const old = planText().replace('size: S', 'size: XL');
+  const made = framing(t, { 'docs/good.md': planText().replace('hello', 'good'), 'docs/old.md': old.replace('hello', 'old') });
+  const plan = (id, from, to) => planText().replace('id: hello', `id: ${id}`).replace(from, to);
+  const cases = [
+    ['plan-size', 'docs/new.md', plan('new', 'size: S', 'size: L')],
+    ['bad-plan', 'docs/new.md', plan('new', 'requires:\n', '')],
+    ['bad-plan', 'docs/good.md', plan('good', '- D1: it says hello', '')], // one that was fine on the trunk
+    ['plan-key', 'docs/new.md', plan('new', 'size: S', 'size: S\nepic: big').replaceAll('\n', '\r\n')],
+    ['plan-effort', 'docs/odd name é.md', plan('new', '- role', '- effort: huge\n- role')],
+  ];
+  for (const [code, file, text] of cases) {
+    gitIn(made.path, ['reset', '-q', '--hard', made.base]);
+    made.ready({ 'docs/fine.md': 'x\n', [file]: text });
+    const result = await made.integrate();
+    refused(result, code);
+    assert.ok(result.stderr.startsWith(`refused: ${code}: ${file}: `), result.stderr);
+    assert.deepEqual([made.dev(), last(made).state, last(made).evidence.code], [made.base, 'refused', code]);
+  }
+  // `jorch note` gives the same code for the same text, once it is there.
+  refused(await made.jorch(['note', 'old', '--file', made.review], { env: { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' } }), 'plan-size');
+  gitIn(made.path, ['reset', '-q', '--hard', made.base]);
+  made.ready({ 'docs/old.md': old.replace('hello', 'old').replace('XL', 'S') });
+  ok(await made.integrate());
+});
+
+test('a framing lands what is no ready plan as before: no id, not ready, an old form, a header quoted in a page', async (t) => {
+  const bad = planText().replace('size: S', 'size: XL');
+  const made = framing(t, { 'docs/bad.md': bad.replace('hello', 'bad') }); // on the trunk already, and not of this framing
+  made.ready({
+    'docs/no-id.md': bad.replace('id: hello\n', ''), 'docs/draft.md': `${bad.replace('status: ready', 'status: draft')}\nstatus: ready\n`,
+    'docs/plans/plan-x.agent.md': '---\nstatus: ready\n---\n\n# Plan\n', 'docs/page.md': `# How to\n\n\`\`\`\n${bad}\`\`\`\n`,
+    'docs/plan.md': planText().replace('hello', 'other'),
+  });
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+  made.ready({ 'docs/bad.md': null, 'docs/draft.md': 'x\n' }); // taken out, it is read no more
+  ok(await made.integrate());
+});
+
+test('a run lands a plan that jorch cannot run, as before', async (t) => {
+  const made = setUp(t);
+  made.ready({ 'docs/new.md': planText().replace('id: hello', 'id: new').replace('size: S', 'size: L') });
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
+});
+
 test('the documents are those of the trunk; without them a framing lands nothing', async (t) => {
   const made = framing(t, {}, null);
   made.ready({ 'docs/a.md': 'a\n', 'jorch.json': project({ documents: ['**'] }) });

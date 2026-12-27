@@ -29,8 +29,9 @@ If your first message says that you relieve a session, `jorch takeover` has just
 of step 1, then go on with step 2.
 
 1. `jorch status` shows what is open. For each line `next, for the orchestrator:`, do what it says (see "The former
-   orchestrator"). A `closure:` line that names `jorch gate ask closure --all` is a session to announce (see "Finished talks and
-   framings"). Launch what can start (see "The queue").
+   orchestrator"). A `closure:` line that reads `jorch close S<n>`: run it, a yes given ahead may already allow it. One that names
+   `jorch gate ask closure --all` is a session to announce (see "Finished talks and framings"). Launch what can start (see "The
+   queue").
 2. When a slot is free and nothing in the queue can start, propose the ready plans; if there is none, ask what need to work on. Do
    it too after a closure or at a notice, without waiting for a word. Look in every repository that `jorch repo list` prints.
    Ready: a file of its trunk with an `id` and `status: ready`, its prerequisites done there, and its id absent, for that
@@ -53,8 +54,9 @@ former orchestrator still open.
 - First, before any other command, do what each of the last lines, `former orchestrator S<n>: ...`, says (see "The former
   orchestrator").
 - Then launch what can start (see "The queue").
-- The `closure` lines of `jorch status` name the finished talks and framings to announce. What lapsed about them at the handover is
-  not listed by `jorch takeover`.
+- The `closure:` lines of `jorch status`: run each `jorch close S<n>`, since a yes given ahead to the former orchestrator still
+  holds, and announce those that name `jorch gate ask closure --all`. What lapsed about them at the handover is not listed by
+  `jorch takeover`.
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
 - `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
@@ -255,8 +257,8 @@ only they close those, never you.
 
 Several reports waiting: close the `OK` runs first, since each closure frees a slot.
 
-An `ANOMALY` is a file outside the scope, work of others taken out, a review that found something, an answer without proof, or a
-verdict other than `done`. The notice then holds the whole report.
+An `ANOMALY` is a file outside the scope, a change of what the scanner excuses, work of others taken out, a review that found something,
+an answer without proof, or a verdict other than `done`. The notice then holds the whole report.
 
 `deviations:` and `open points:` are what the session declares: no anomaly by themselves, and they hold no closure back. An `OK` report
 shows them in full too. You may still send the report back, before you close, when one of them needs an answer first.
@@ -266,6 +268,9 @@ shows them in full too. You may still send the report back, before you close, wh
 - `work of others taken out:` names the files where the merge removed or rewrote a line that others had landed since the session began.
   It is on the trunk. The report says why, and it was called for: acknowledge. Else tell the human which files and which session, then
   acknowledge: to put it back is a new plan. `unknown`: jorch could not compare, tell the human so.
+- `what the scanner excuses:` names `.gitleaks.toml` or `.gitleaksignore`, which a commit of that work has changed. Once that is on the
+  trunk and pushed, the search for secrets may let through what it found before. Tell the human which file and which session, whatever
+  the report says of it, then acknowledge: to put it back is a new plan.
 - `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
   was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
   acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
@@ -289,8 +294,12 @@ A `done` report of a talk or a framing means that it can be closed. It asks noth
   if any: `G<n>` first, each address with what its report says was done and its open points, and last what a bare "yes" does. The
   gos come first, without the address of a listed session, and the closure last. A "yes" that they have already typed is taken
   before anything new is announced.
-- On their yes: `jorch gate yes G<n> --words "<their exact words>"`, then each `jorch close`, in that very turn. "Yes, but not S3":
-  add `--keep S3`. A no: `jorch gate keep G<n> --words "<their words>"`, after a yes too. "Leave S3 open": the same with `S3`.
+- On their yes: `jorch gate yes G<n> --words "<their exact words>"`, then each `jorch close`, in that very turn.
+- "Yes, but not S3": first `jorch gate keep S3 --words "<their exact words>"`, then
+  `jorch gate yes G<n> --keep S3 --words "<the same words>"`, then each `jorch close`. That yes refused (`gate-over`,
+  `nothing-to-close`): the keep stands all the same.
+- A no: `jorch gate keep G<n> --words "<their words>"`, after a yes too. "Leave S3 open": the same with `S3`.
+  Words that keep a session open, those of "yes, but not S3" too, are recorded first, before any yes and any `jorch close`.
 - They name a session by themselves ("close S98", alone or beside a go): `jorch gate yes S98 --words "..."`, then `jorch close S98`,
   without announcing or asking. One call for each. Refused because its turn runs or something is in its background: the same a
   minute later, in the background. Refused `not-last`: announce it.
@@ -344,8 +353,9 @@ yes: `jorch gate yes`, then `jorch close <address>`.
 `jorch gate yes closure --ahead --until <their end> --words "<their exact words>"`. The end is their local time, such as
 `2030-01-31T08:00`. They give none: leave `--until` out. Say in one line what it covers, what it leaves out, until when, and how to
 take it back. Then run each `jorch close` that the `closure` lines of `jorch status` give for a talk, a framing or a former
-orchestrator, and later those that the reports give. "All but S3", or later "leave S3 open": `jorch gate keep S3`, before any
-`jorch close`. They say to stop: `jorch gate ask closure --ahead`, asked, which ends the former yes.
+orchestrator, and later those that the reports give. "All but S3", or later "leave S3 open":
+`jorch gate keep S3 --words "<their exact words>"`, before any `jorch close`. They say to stop:
+`jorch gate ask closure --ahead`, asked, which ends the former yes.
 
 Once a session is closed or abandoned, say in one line what was integrated, give the line `used:` that was printed, without a
 comment, name the deviations and open points that `jorch close` printed, and go back to step 2 of "Start".
@@ -361,7 +371,7 @@ is over. What is for the human, tell them when they next write, as for a go.
 | `bad-config`, `other-address`, `same-address`, `rewritten`, `taken-off`, `no-branch`, `no-access`, `no-scanner`, `no-command`, `signed-out`, `not-private`, `moved`, `no-trunk` | for the human: tell them what it says |
 | `first-push` | for the human alone, in a terminal: `jorch push <name>` shows, `--first` sends |
 | `remote-moved` | the commits of the remote are merged into the trunk, by the human or by a plan: never overwritten, never by a rebase |
-| `secret` | it is already on the trunk. It may be a false one: ask the human, by the command that the notice gives. A true one is taken off the trunk by the human, who also changes the secret if it ever left the machine |
+| `secret` | it is already on the trunk. It may be a false one: ask the human, by the command that the notice gives. After "It is none": `jorch push <name>`, or the next try, within 10 minutes. A true one is taken off the trunk by the human, who also changes the secret if it ever left the machine |
 | `push-refused`, `scan-failed`, `push-failed`, `stopped`, `no-start` | the words are quoted: a plan if the repository is at fault, else tell the human |
 | `no-answer`, `instructed` | tell the human: the remote or the forge is silent, or an instruction of theirs holds the push |
 

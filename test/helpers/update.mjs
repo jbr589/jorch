@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv } from '../../src/config.mjs';
+import { VERSION, cleanEnv } from '../../src/config.mjs';
 import { until } from './e2e.mjs';
 
 const HERE = fileURLToPath(new URL('../..', import.meta.url));
@@ -27,7 +27,7 @@ export const EDITS = {
   broken: step(`CREATE TABLE extra (session TEXT REFERENCES session DEFERRABLE INITIALLY DEFERRED) STRICT;
     INSERT INTO extra VALUES ('S999');`),
   hooks: { 'src/config.mjs': replacing('export const HOOKS = 7;', 'export const HOOKS = 8;') },
-  version: { 'package.json': replacing('"version": "0.1.0"', '"version": "0.1.1"') },
+  version: { 'package.json': replacing(`"version": "${VERSION}"`, '"version": "9.9.9"') },
   sheet: (name) => ({ [`.claude/commands/${name}.md`]: (text) => `${text}\nOne more line.\n` }),
 };
 

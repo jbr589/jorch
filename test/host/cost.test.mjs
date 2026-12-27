@@ -45,7 +45,6 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
 `;
 const settings = (script) => hostSettings({
   hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `${shellQuote(process.execPath)} ${shellQuote(script)}` }] }] },
-  promptSuggestionEnabled: false, // a call of the model that no conversation holds
 });
 
 // The harness may be writing the last row.

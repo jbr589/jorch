@@ -18,8 +18,7 @@ aside. Nothing reminds you of them, since an idea waits for nobody.
 While testing a recipe app, you notice that long ingredient lists are hard to read on a phone. You say "idea: a
 shopping mode with big tick boxes" and go back to what you were doing.
 
-Weeks later you look through the list and pick this one. A [session](session.md) works it into a plan with you, and
-the idea shows as `framed`.
+Weeks later you look through the list and pick this one. A [session](session.md) works it into a plan with you.
 
 ## States
 
@@ -31,7 +30,7 @@ The idea is written down and nothing has been settled about it.
 
 ### `framed`
 
-A ready plan takes the idea up. **Framing** is the word for turning a rough need into such a plan.
+Not built yet: a ready plan takes the idea up. **Framing** is the word for turning a rough need into such a plan.
 
 ### `abandoned`
 

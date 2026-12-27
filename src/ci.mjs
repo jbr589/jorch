@@ -12,6 +12,7 @@ const PAGE = 100;
 const GOING = ['created', 'waiting_for_resource', 'preparing', 'waiting_for_callback', 'pending', 'running', 'scheduled', 'canceling'];
 const RED = ['failure', 'timed_out', 'startup_failure'];
 const PASSED = ['success', 'neutral', 'skipped'];
+const ENDLESS = 'no end after 3 hours';
 
 const short = (commit) => commit.slice(0, 8);
 const at = (time) => tryOr(() => new Date(time).toISOString(), 'an unknown time');
@@ -32,10 +33,10 @@ export function ciDue(ci, commit, now) {
   const top = commits.find((one) => one.commit === commit);
   if (!top) return true;
   const after = (delay) => !(Math.abs(now - ci.read) < delay);
+  if (ci.read < top.seen) return true; // just sent: read at once, whatever came of the last reading
   if (ci.no) return after(LATER);
-  if (ci.read < top.seen) return true;
   if (!top.state || top.state === 'running') return after(SOON);
-  if (top.state === 'green') return false;
+  if (top.state === 'green') return commits.at(-1) !== top; // the reading takes out what the remote no longer holds
   // The delay alone never ends the reading: an answer read after it does.
   if (!commits.some((one) => one.state === 'red') && ci.answered - top.seen >= ENDS) return false;
   return after(LATER);
@@ -92,7 +93,7 @@ function judged(forge, entry, runs, now) {
   let { state, word } = found;
   if (state === 'none' && age < STARTED) state = 'running';
   if (state === 'green' && age < SHOWN) state = 'running'; // the forge may not list all its workflows yet
-  if (state === 'running' && age >= ENDS) [state, word] = ['unknown', 'no end after 3 hours'];
+  if (state === 'running' && age >= ENDS) [state, word] = ['unknown', ENDLESS];
   // A red commit stays red until it turns green itself.
   if (entry.state === 'red' && state !== 'green' && state !== 'red') return entry;
   const page = typeof found.page === 'string' && /^https:\/\/\S+$/.test(found.page) ? found.page : entry.page;
@@ -113,8 +114,10 @@ export function advance(kind, answer, entries, trunk, now) {
     if (entry.state === 'green') return entry;
     const own = runs.filter((run) => forge.shaOf(run) === entry.commit && forge.isOf(run, trunk));
     const newest = index === entries.length - 1;
-    if (entry.commit === cut || (full && !own.length && !newest)) return entry;
-    return judged(forge, entry, own, now);
+    // Its page tells that a run of the newest one was seen.
+    if (entry.commit !== cut && !(full && !own.length && !(newest && !entry.page))) return judged(forge, entry, own, now);
+    const endless = entry.state === 'running' && now - entry.seen >= ENDS;
+    return endless ? { ...entry, state: 'unknown', since: now, word: ENDLESS } : entry;
   });
   const green = next.findLastIndex((one) => one.state === 'green');
   if (green > 0) next = next.slice(green);

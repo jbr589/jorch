@@ -101,14 +101,31 @@ test('jorch that has never run is updated too, by a branch, and the leftovers of
   for (const name of [`update-${dead.child.pid}`, `update-${process.pid}`, 'update-notes']) mkdirSync(join(state, name));
   writeFileSync(join(folder, 'mine.txt'), 'untracked, and in the way of nothing');
   const { stdout } = ok(await jorch('update', 'fix'));
-  assert.equal(stdout, `jorch 0.1.0 is updated to 0.1.0, commit ${commit.slice(0, 12)}: the next command of each session runs it.
+  assert.equal(stdout, `jorch ${VERSION} is updated to ${VERSION}, commit ${commit.slice(0, 12)}: the next command of each session runs it.
 The registry is at schema 8.\n`);
   assert.deepEqual([place(), copiesIn(state), leftIn(state)], [['', commit, ''], [], ['update-notes', `update-${process.pid}`].sort()]);
   assert.deepEqual(rowsIn(state, 'SELECT schema FROM meta'), [{ schema: 8 }]);
   assert.ok(existsSync(join(folder, 'mine.txt')));
   // The way back is not this command: the registry is newer than the former code.
-  refused(await jorch('update', base), 'newer-registry', /jorch was perhaps updated meanwhile, run the same command again$/m);
+  refused(await jorch('update', base), 'newer-registry', /: if jorch was updated meanwhile, run the same command again\. To go back to an older version, see "Update jorch" in docs\/getting-started\.md$/m);
   assert.deepEqual([place()[1], rowsIn(state, 'SELECT schema FROM meta')], [commit, [{ schema: 8 }]]);
+});
+
+test('beside a live run of the version installed, an older one with the same schema is refused, and goes in once that run has ended', async (t) => {
+  const { state, base, target, jorch, place } = setUp(t);
+  const older = target('older', [{ 'package.json': (text) => text.replace(`"version": "${VERSION}"`, '"version": "0.0.9"') }]);
+  onFile(state, readFileSync(new URL('./fixtures/registry-6.sql', import.meta.url), 'utf8'));
+  ok(await jorch('update', 'HEAD'));
+  onFile(state, `UPDATE run SET live = 1, version = '${VERSION}' WHERE id = 1`);
+  const words = `refused: newer-run: run 1 was started by jorch ${VERSION}, newer than 0.0.9: if jorch was updated meanwhile, run the same \
+command again. To go back to an older version, the live runs that the newer one started have to end first\n`;
+  for (const time of ['first', 'again']) {
+    const result = await jorch('update', older);
+    assert.deepEqual([result.code, result.stderr, place()[1]], [3, words, base], time);
+  }
+  onFile(state, 'UPDATE run SET live = 0 WHERE id = 1');
+  ok(await jorch('update', older));
+  assert.equal(place()[1], older);
 });
 
 test('what cannot be installed is refused before anything of it runs, with the way out, and no registry is made', async (t) => {
@@ -268,7 +285,7 @@ test('a change that git does not see is refused before the folder moves, with wh
   git('config', 'core.trustctime', 'false');
   utimesSync(file, 5, 5);
   git('status');
-  writeFileSync(file, readFileSync(file, 'utf8').replace('"0.1.0"', '"0.1.9"'));
+  writeFileSync(file, readFileSync(file, 'utf8').replace(`"${VERSION}"`, `"${VERSION.replace(/.$/, (last) => (last === '9' ? '8' : '9'))}"`));
   utimesSync(file, 5, 5);
   git('update-index', '--assume-unchanged', 'src/slots.mjs');
   writeFileSync(marked, `${readFileSync(marked, 'utf8')}// mine\n`);
@@ -331,7 +348,7 @@ test('the question says what the commit brings, what it takes away and what is n
   const { question, options } = await asked('change-12');
   const titles = Array.from({ length: 10 }, (_, index) => `  > change ${12 - index}`);
   assert.deepEqual(question.split('\n'), [
-    `Update jorch to ${ids.at(-1).slice(0, 12)}, version 0.1.0?`, '  > change 12',
+    `Update jorch to ${ids.at(-1).slice(0, 12)}, version ${VERSION}?`, '  > change 12',
     `Commits since the one installed, ${base.slice(0, 12)}: 12. The newest:`, ...titles, 'Open sessions, none of which is stopped: 1.']);
   assert.deepEqual(options.map(({ label }) => label), ['Update it (Recommended)', 'Not now']);
   // The same question again is the same gate; one about another commit ends it.

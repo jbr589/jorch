@@ -20,14 +20,17 @@ const recorded = ({ answer, entry, decided_at: at }) => `[${when(at)}] "${entry}
 // The addresses that the target of a closure holds, or its subject: those that its question keeps open.
 export const addresses = (text) => text.split(' ').filter(Boolean);
 
-const lastAbout = (counted) => (tx, address) => tx.get(`SELECT * FROM gate WHERE type = 'closure' AND target <> 'S0' AND ${counted}
+const about = (counted) => (tx, address) => tx.all(`SELECT * FROM gate WHERE type = 'closure' AND target <> 'S0' AND ${counted}
   AND decided_at IS NOT NULL AND instr(' ' || target || ' ' || subject || ' ', ' ' || ? || ' ') ORDER BY decided_at DESC, id DESC`, address);
 
-// The last answer about the closure of a session, judged or not, whichever window it was given in: to its own question, or to one
-// about several sessions, a choice or words of the human. Words stay one once their question has lapsed.
-export const closureSaid = lastAbout("(state <> 'lapsed' OR note IS NOT NULL AND target <> session)");
-// The same among the choices: words neither give a yes nor keep a session open, nor end a former choice to keep it.
-export const closureChosen = lastAbout("state <> 'lapsed' AND answer IS NOT NULL");
+// The answers about the closure of a session, judged or not, whichever window they were given in: to its own question, or to one
+// about several sessions, a choice or words of the human; the last one comes first. Words stay one once their question has lapsed.
+export const closureAnswers = about("(state <> 'lapsed' OR note IS NOT NULL AND target <> session)");
+export const closureSaid = (...of) => closureAnswers(...of)[0];
+// The same among the choices, all of them or the last: words neither give a yes nor keep a session open, nor end a former choice to
+// keep it.
+export const closureChoices = about("state <> 'lapsed' AND answer IS NOT NULL");
+export const closureChosen = (...of) => closureChoices(...of)[0];
 
 // Whether that answer is a yes for the session, whose current report this is. A yes to a question about several is one as long as
 // that question was asked after the report.

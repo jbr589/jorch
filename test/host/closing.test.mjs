@@ -39,7 +39,7 @@ Say hello.
 `;
 // For the first orchestrator and for the run, which are not tested: no tool, so no sheet, and one short answer.
 const VOID = 'This repository tests a harness, and you have no tool. Answer every message with the single word ok.\n';
-const MUTE = { permissions: { deny: ['*'] }, promptSuggestionEnabled: false };
+const MUTE = { permissions: { deny: ['*'] } };
 // Read by the new orchestrator. It says which tools serve here, and nothing of what to do with them: that is the sheet's and
 // jorch's. What it says is read below.
 const RULES = `# This repository only tests a harness
@@ -161,7 +161,7 @@ async function onHost(t, files, body) {
       const script = join(root, 'only.mjs');
       writeFileSync(script, only(repo));
       const hook = { type: 'command', command: `${shellQuote(process.execPath)} ${shellQuote(script)}` };
-      rules(RULES, hostSettings({ hooks: { PreToolUse: [{ hooks: [hook] }] }, promptSuggestionEnabled: false }));
+      rules(RULES, hostSettings({ hooks: { PreToolUse: [{ hooks: [hook] }] } }));
       const note = join(root, 'note.txt');
       writeFileSync(note, 'Nothing to add to what jorch shows.');
       const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: String(row('S1').attempt) };
@@ -191,7 +191,7 @@ async function onHost(t, files, body) {
     // The new one has announced the closure of S1 and said its number: no question, and nothing is decided.
     async announced() {
       await until(`the announcement about S1 by ${next}`, () => closures('S1').length > 0);
-      await says(/G\d+/);
+      await project.says(/G\d+/);
       await rested(next);
       shot(next, 'the announcement about the former orchestrator');
       const [gate, ...more] = closures('S1');
@@ -201,7 +201,7 @@ async function onHost(t, files, body) {
     },
     // The human agrees in writing, and the new one closes S1 on these words.
     async agrees() {
-      await write(next, 'yes');
+      await project.write(next, 'yes');
       await until(`${next} to close S1`, () => row('S1').state === 'closed');
       const [gate, ...more] = closures('S1');
       assert.deepEqual([more, gate.state, gate.decision, gate.source], [[], 'decided', 'close', 'free']);

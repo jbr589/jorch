@@ -99,7 +99,7 @@ test('a window killed with files not committed: resumed at the same place, the f
     assert.equal(files(), before);
     assert.deepEqual([row().harness_id, row().attempt, row().state], [id, attempt + 1, 'active']);
     assert.equal(registry.get("SELECT path FROM worktree WHERE session = 'S2'").path, path);
-    assert.match(ok(await jorch(['status'])), /S2 run HELLO: active\n.*running, 2 of 5 attempts; interactive: no\n.*files 3, commits 0\n/);
+    assert.match(ok(await jorch(['status'])), /S2 run HELLO: active\n.*running, 2 of 5 attempts, launched [01] min ago; interactive: no\n.*files 3, commits 0\n/);
 
     ok(await jorch(['abandon', 'S2'])); // the act of the human
     assert.equal(files(), before);

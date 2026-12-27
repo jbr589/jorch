@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { VERSION } from '../../src/config.mjs';
 import { identity, isAlive } from '../../src/hold.mjs';
 
 const YES = 'Update it (Recommended)';
@@ -72,13 +73,13 @@ test('a step of the schema beside a live run, a talk and an orchestrator: the sa
   const { stdout, stderr } = ok(await H('update', 'schema-8'));
   const [copy, ...more] = copiesIn(state);
   assert.deepEqual([stderr, more], ['', []]);
-  assert.equal(stdout, `jorch 0.1.0 is updated to 0.1.0, commit ${commit.slice(0, 12)}: the next command of each session runs it.
+  assert.equal(stdout, `jorch ${VERSION} is updated to ${VERSION}, commit ${commit.slice(0, 12)}: the next command of each session runs it.
 The registry goes from schema 7 to 8. Its copy of before: ${join(state, copy)}\n`);
   assert.match(copy, /^registry-7-\d{4}-\d\d-\d\dT[\d-]+Z\.db$/);
   assert.equal(statSync(join(state, copy)).mode & 0o777, 0o600);
   assert.ok(was.equals(readFileSync(join(state, copy))), 'the copy is the registry of before');
   assert.deepEqual([project.place(), leftIn(state)], [['', commit, ''], []]);
-  assert.deepEqual(sql('SELECT schema, tool FROM meta'), [{ schema: 8, tool: '0.1.0' }]);
+  assert.deepEqual(sql('SELECT schema, tool FROM meta'), [{ schema: 8, tool: VERSION }]);
   const [{ actor, object, detail }] = sql("SELECT * FROM event WHERE act = 'update'");
   assert.deepEqual([actor, object, JSON.parse(detail)], ['H', commit, { from: base, to: commit, schemas: [7, 8] }]);
 
@@ -133,7 +134,8 @@ test('a higher version alone, then a run launched by it: the waits of before go 
   const look = await project.rest('S1', 'S2');
   const before = look();
   const { stdout } = ok(await H('update', 'version'));
-  assert.match(stdout, /^jorch 0\.1\.0 is updated to 0\.1\.1, commit \w+: .*\nThe registry is at schema 7\.\n$/);
+  assert.equal(stdout.startsWith(`jorch ${VERSION} is updated to 9.9.9, commit `), true, stdout);
+  assert.match(stdout, /, commit \w+: .*\nThe registry is at schema 7\.\n$/);
   assert.deepEqual([copiesIn(state), look()], [[], before]);
   const { code, stdout: second, stderr } = await project.as(ID('S1'))('wait');
   assert.deepEqual([code, second, stderr, look()], [0, '', '', before], 'one wait for each session, still');
@@ -143,7 +145,7 @@ test('a higher version alone, then a run launched by it: the waits of before go 
   await O.type('launch it');
   await project.launch('p.md');
   await until('the wait of the talk replaced', () => environ(project.session('S2').listener).JORCH_WAIT);
-  assert.deepEqual(sql('SELECT version FROM run'), [{ version: '0.1.1' }]);
+  assert.deepEqual(sql('SELECT version FROM run'), [{ version: '9.9.9' }]);
   assert.deepEqual(look()[2], before[2]);
   ok(await O.jorch('request', 'S2', 'question', '--file', text('which port?')));
   await heard(S, /^notice \d+: request Q1\n/); // the harness of S2, here the talk
@@ -433,7 +435,7 @@ test('new hooks: the question and the command name each open session, the orches
   const { H, O, S, target, yes, fake, session } = project;
   const commit = target('hooks 8', [EDITS.step, EDITS.hooks, { 'package.json': (text) => text.replace('"bin": {', '"bin": {\n    "jorch-more": "src/cli.mjs",') }]);
   await project.launchBoth();
-  assert.equal(await yes(commit), `Update jorch to ${commit.slice(0, 12)}, version 0.1.0?
+  assert.equal(await yes(commit), `Update jorch to ${commit.slice(0, 12)}, version ${VERSION}?
   > hooks 8
 Commits since the one installed, ${project.base.slice(0, 12)}: 1. The newest:
   > hooks 8

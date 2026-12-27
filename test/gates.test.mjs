@@ -2345,8 +2345,12 @@ test('"It is none" frees these findings in this repository, whoever asks after; 
   assert.equal(notices()[0].recipient, 'S2');
   assert.match(notices()[0].text, /"It is none"\nNext: these findings are let through: run again what they stopped \(jorch integrate\)$/);
   assert.deepEqual([freedIn(registry, repo), freedIn(registry, '/web')], [[one, two], []]);
+  // The orchestrator asks it for a push, and merges nothing.
+  say(MAIN, 0, three);
+  assert.match(notices()[0].text, /"It is a secret \(Recommended\)"\nNext: nothing is let through: the human takes it off the trunk$/);
   say(MAIN, 1, three);
   assert.equal(notices()[0].recipient, 'S1');
+  assert.match(notices()[0].text, /"It is none"\nNext: these findings are let through: run again what they stopped \(jorch push repo\)$/);
   assert.deepEqual(freedIn(registry, repo), [one, two, three]);
   // The last answer about a finding counts: the human can take one back.
   say(MAIN, 0, two);

@@ -18,7 +18,7 @@ red.
 | F11 | A framing needs a plan that does not exist yet, and the refusal leaves a worktree | full | `test/e2e/framing.test.mjs: a need is framed, its plan landed, run and closed, while a talk lives beside it and closes on its own gate`, `test/sessions.test.mjs: the go of a need starts one session, even after its orchestrator was replaced` | nothing |
 | F12 | An instruction relayed by the orchestrator widens the scope of a running framing | full | `test/e2e/authority.test.mjs: a framing that is asked, and told by the human, to change code still lands documents only`, `test/e2e/authority.test.mjs: a launch, a run, its integration, its report and its closure: a text that allows it changes no refusal` | nothing |
 | F13 | The orchestrator relays, or waits for, a decision the human already took | partial | `test/e2e/framing.test.mjs: a choice is answered once, a free decision is recorded beside it, and the orchestrator finds both`, `test/decide.test.mjs: after an answer to a question, the refusal gives it with what was recorded since` | by design, a free sentence that the session has not recorded cannot be found, and recorded words answer no question |
-| F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed`, `test/ci.test.mjs: D4: a red is told once, with the merges since the last green, and a green of it or of a later commit ends it` | a pushed trunk that its CI finds red is told, and has no owner and no revert; a trunk that no CI reads, already red, is not found. With another tool than the test runner of Node, an empty test suite can pass for a test: see Integration below |
+| F14 | A red trunk without an owner, or a red test that reaches it | partial | `test/e2e/red.test.mjs: no proof, no merge: red, without a test, with none that ran, unreadable, or not committed`, `test/ci.test.mjs: D4: a red is told once, with the merges since the last green, and a green of it or of a later commit ends it`, `test/e2e/trunk-red.test.mjs: under a red trunk, a run is launched, merged, reported and closed, its merge leaves, and the red stays open` | a pushed trunk that its CI finds red is told, and has no owner and no revert; a trunk that no CI reads, already red, is not found. With another tool than the test runner of Node, an empty test suite can pass for a test: see Integration below |
 | F15 | A sub-agent starts many heavy commands and the memory runs out | partial | `test/e2e/scenario-s.test.mjs: three runs that check and merge at once, after a killed check: never two commands at work`, `test/turn.test.mjs: the holder killed: its command is stopped and seen gone, then the next one begins, within 5 seconds`, `test/turn.test.mjs: 40 commands at once, each with two children, beside a check and a merge: never more than 1 at work`, `test/turn.test.mjs: 40 commands at once, each with two children, beside a check and a merge: never more than 2 at work` | by design, a heavy command that an agent runs without `jorch-heavy` takes no turn, and a job of the CI may begin beside a heavy work: see Several runs below |
 | F16 | A session dies with much work not committed | partial | `test/e2e/resume.test.mjs: killed with files not committed: resumed at the same address and place, nothing lost, the old one is silent` | by design, no limit on the number of files not committed, and no prediction of a short quota. A session that a quota has stopped cannot hand its job over, since that takes a turn of its own: it is resumed once it can go on |
 | F17 | The work of other sessions blocks a closure | full | `test/e2e/closure.test.mjs: nothing in flight looks at this session only: its own file refuses, the work of others does not count` | nothing |
@@ -70,7 +70,7 @@ Eight of the adversarial [scenarios](spec/scenarios.md), of interrupted or concu
 
 ## Known limits
 
-None of these merges work twice. Two of them can lose work: they say so.
+None of these merges work twice. Four of them can lose work: they say so.
 
 **Launch**
 
@@ -194,6 +194,8 @@ proof.
 - A framing is kept from the rules by their paths only. A file that `CLAUDE.md` imports, or that a link of the trunk reaches
   from such a path (`CLAUDE.md` itself, or `.claude/skills`, as a link to a folder of `docs/`), is landed like any document
   when `documents` lists it. The review has to see it.
+- Of a plan that a framing lands, jorch checks the format, and only when its header says `status: ready` and gives an `id`: not whether its
+  scope or its criterion exist.
 - A framing lands without any test. Where a test of the project reads its documents, a framing can turn the trunk red, and only
   the next run of the whole suite shows it.
 
@@ -225,6 +227,8 @@ proof.
   Two more: a custom transfer agent (`lfs.standalonetransferagent`) is not looked for, and nor are the attributes that only earlier commits
   of what leaves hold.
 - A `403` of the forge is read as no answer: it is told after 30 minutes only.
+- On a forge whose pages are at an http address, jorch keeps no `page`: it cannot tell that it has seen a run of the newest commit once a
+  full page no longer holds one, and says then `none`.
 - A merge with a lower number that lands after a push and is then taken out by a rewriting is not seen as `rewritten`.
 - For a plan with an acceptance, the scan comes after the yes of the human: a secret found then costs a second yes.
 - A temporary folder that is really mounted `noexec`, and another git than 2.53, were not tried.
@@ -278,12 +282,13 @@ proof.
 `test/e2e/update.test.mjs` and `test/update.test.mjs` play an update beside a run, a talk and an orchestrator, with a false harness:
 `test/e2e/update.test.mjs: a step of the schema beside a live run, a talk and an orchestrator: the same processes go on, act, and are woken by their waits`,
 `test/e2e/update.test.mjs: a switch that git refuses, a copy that fails and a COMMIT that fails: all as before, and the yes still holds`.
-That a real Claude Code still follows a `jorch wait` that has replaced itself, and whether it asks for a permission before it reads its
-new sheet, which is outside its worktree, is looked at on a workstation only, by `npm run check:host` (`test/host/update.test.mjs`). It has not been
-played yet.
+That a real Claude Code still follows a `jorch wait` that has replaced itself, and is woken by it, is checked on a workstation only, by
+`npm run check:host` (`test/host/update.test.mjs`).
 
 - A command that starts in the instant when git writes the files of the new version can load files of both. It fails, or it upgrades the
   registry by itself when no run is live. A command is run again; a hook of that instant is lost.
+- The new sheet of a session is outside its worktree. In the modes `manual` and `acceptEdits`, Claude Code 2.1.358 asks the human before it reads it, once
+  for each session: the check above says yes for the mode `manual`. In `auto` it did not ask.
 - A `jorch wait` started by a version without `jorch update` does not know how to go on with the new code. It goes when it has delivered
   something, after 23 hours, or when its session is started again, not at the next turn: a new wait is refused while it lives. If the schema
   or the version goes up before that, it ends in silence, and an idle session is told as `deaf`.

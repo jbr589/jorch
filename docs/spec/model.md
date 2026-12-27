@@ -495,14 +495,16 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     **brief**: H has not read its text, which only its question holds, so T refuses to announce it or to take its name for a go.
   - **A closure in writing.** It goes the way of a go. O announces the sessions as text: T decides `close` on words typed after a text
     that says the number of the gate first, then the address of each session listed or kept, none of them named earlier under another
-    number. The yes may keep some of the list open, which only narrows it. An announcement that another one or another list has
+    number. The yes may keep some of the list open, which narrows this yes and no other: so O first records the same words to
+    keep those sessions, as below. An announcement that another one or another list has
     replaced still takes the yes typed after its text, so that a report never costs a second yes. A session about which H has answered
     since that text is left out. A session that H names by themselves ("close S98"), announced or not, is closed on that message,
     unless it has filed a report since, or its closure was answered then or since. A run is never closed this way. H also **keeps**
     sessions open in writing, those of an announcement by its number, or those that they name: this gives no right, so T only checks
-    that H typed the words. Words typed since an announcement that keep a session win over the yes to it, whichever O records first:
-    the session leaves the list of that yes and what it orders. A session with any other later yes is left out, and said so; T refuses
-    the words (`not-last`) when none is left to keep.
+    that H typed the words. Words so recorded win over the yes to an announcement, made before or after them, whichever O
+    records first: the session leaves the list of that yes and what it orders. Announced again once they are recorded, it takes a new
+    yes. A session with a later yes by its name, or to a question on screen, that no later choice to keep it follows, is left out, and
+    said so; T refuses the words (`not-last`) when none is left to keep.
   - The `closure` of finished talks and framings is one gate, whose target is their addresses: each is named with its name, type
     and repository, and the question says what goes. Asked again with another list, or once one of them has a new report, it is a
     new question, and the former one, without an answer, lapses; it lapses too once no session of its list is open. One that can
@@ -703,7 +705,8 @@ in its scope, acknowledged or not.
 - **States.** `requested` → `refused` | `prepared`; `prepared` → `refused` | `integrated` → `pushed`; `integrated | pushed` →
   `reverted`.
   - request: **S**, while it is `active`: once it is `reported`, T merges nothing more before a send-back (new words of H after the report of a framing count as one, but not those written before H answered its `closure` gate, which that answer settles), and only repeats the answer about a merge already recorded.
-    A framing has no run: it lands only files that the project declares to be **documents**, with the review cited.
+    A framing has no run: it lands only files that the project declares to be **documents**, with the review cited, and no plan `ready` that T
+    could not run.
     That is not the list of files that need no test, which may hold scripts and tests. Never landed so, whatever the project
     declares: the project file, the rules that a harness reads in every session (`CLAUDE.md` and the like), which go through a plan,
     and a plan that is `queued`, `running` or `done` or that a live run carries. No plan `go` and no test evidence apply. A talk

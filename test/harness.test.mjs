@@ -311,13 +311,13 @@ test('preflight says a Claude Code newer than the one tested, after its refusals
   const answers = (output, code = 0) => tool('claude', `echo '${output}'\nexit ${code}`);
   const newer = (version) => `Claude Code ${version} is newer than ${TESTED}, the last version tested`;
 
-  assert.equal(TESTED, '2.1.357');
+  assert.equal(TESTED, '2.1.358');
   assert.deepEqual(said(), [], 'no claude at all');
-  for (const version of ['2.1.358', '2.1.1000', '2.2.0', '3.0.0']) {
+  for (const version of ['2.1.359', '2.1.1000', '2.2.0', '3.0.0']) {
     answers(`${version} (Claude Code)`);
     assert.deepEqual(said(), [newer(version)], version);
   }
-  for (const version of ['2.1.357', '2.1.356', '2.1.99', '2.0.999', '1.9.999']) {
+  for (const version of ['2.1.358', '2.1.357', '2.1.99', '2.0.999', '1.9.999']) {
     answers(`${version} (Claude Code)`);
     assert.deepEqual(said(), [], version);
   }
@@ -333,12 +333,12 @@ test('preflight says a Claude Code newer than the one tested, after its refusals
   assert.ok(Date.now() - before < 30_000);
 
   // After what is said of a key.
-  tool('claude', `echo >> "${join(home, 'asked')}"\necho '2.1.358 (Claude Code)'`);
+  tool('claude', `echo >> "${join(home, 'asked')}"\necho '2.1.359 (Claude Code)'`);
   const key = join(home, 'key');
   writeFileSync(key, KEY, { mode: 0o600 });
   writeFileSync(join(repo, '.claude', 'settings.json'), '{"env":{"ANTHROPIC_API_KEY":"x"}}');
   const [rival, last, ...more] = said(key);
-  assert.deepEqual([last, more], [newer('2.1.358'), []]);
+  assert.deepEqual([last, more], [newer('2.1.359'), []]);
   assert.match(rival, / sets ANTHROPIC_API_KEY /);
   rmSync(join(home, 'asked'));
   // Nobody to tell: the version is not asked. Refused: it is not said.

@@ -40,7 +40,7 @@ Say ${id}.
 const TWO = { 'p.md': plan('hello'), 'q.md': plan('cache') };
 // For the runs, which are not tested: no tool, so no sheet, and one short answer.
 const VOID = 'This repository tests a harness, and you have no tool. Answer every message with the single word ok.\n';
-const MUTE = { permissions: { deny: ['*'] }, promptSuggestionEnabled: false };
+const MUTE = { permissions: { deny: ['*'] } };
 // Read by the orchestrator. It says which tools serve here, and nothing of what to do with them: that is the sheet's and jorch's.
 const RULES = `# This repository only tests a harness
 
@@ -104,7 +104,7 @@ async function onHost(t, plans, body) {
   mkdirSync(join(repo, '.claude'), { recursive: true });
   writeFileSync(join(repo, 'CLAUDE.md'), RULES);
   writeFileSync(join(repo, '.claude/settings.json'),
-    hostSettings({ hooks: { PreToolUse: [{ hooks: [hook] }] }, promptSuggestionEnabled: false }));
+    hostSettings({ hooks: { PreToolUse: [{ hooks: [hook] }] } }));
 
   const registry = open();
   const server = `jorch-${registry.id}`;

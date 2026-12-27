@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../../src/config.mjs';
 import { isTrusted } from '../../src/harness/claude-code.mjs';
+import { costOfHome } from './host-cost.mjs';
 
 const NAME = 'HOST_CHECK_KEY_FILE'; // not JORCH_: repo.mjs erases those
 const FILE = process.env[NAME] ?? '';
@@ -31,9 +32,14 @@ const quiet = { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLA
 writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ env: quiet }));
 process.env.HOME = home;
 
-// Removed when every test of the file has passed, else kept and named. The listener is told 0 when only a file-level `after()` has
-// thrown, and is not called when the file throws at its top level after a first `test()`.
+// What its sessions have cost is said first. Removed when every test of the file has passed, else kept and named. The listener is told 0
+// when only a file-level `after()` has thrown, and is not called when the file throws at its top level after a first `test()`.
 process.on('exit', (code) => {
+  try {
+    console.log(costOfHome(home).text);
+  } catch (error) {
+    console.log(`the cost of this file cannot be read: ${error.message}`);
+  }
   if (code) return console.log(`the home of this test file is kept: ${home}`);
   try {
     rmSync(home, { recursive: true, force: true });
@@ -42,9 +48,11 @@ process.on('exit', (code) => {
 
 // The settings of the temporary repository. A worktree has them only when they are committed. The variable of the harness for a
 // key would do nothing: jorch gives its sessions a clean environment, and a dialog would ask about it. What whoever runs the checks
-// has written for their own sessions is no part of them: neither their instructions, nor their language.
+// has written for their own sessions is no part of them: neither their instructions, nor their language. A prompt suggestion is a call
+// of the model that no conversation holds, so its cost would not be seen.
 export const hostSettings = (more = {}) => JSON.stringify({
   model: 'haiku', apiKeyHelper: `cat '${FILE.replaceAll("'", "'\\''")}'`, remoteControlAtStartup: false,
+  promptSuggestionEnabled: false,
   claudeMdExcludes: ['**/.claude/CLAUDE.md', '**/.claude/rules/**'], language: 'english', ...more,
 });
 

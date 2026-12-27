@@ -1,7 +1,7 @@
 // jorch is updated beside a real Claude Code that is idle, on a workstation only: `node --test test/host/update.test.mjs`. It opens one
 // session of the smallest model, paid by the key of HOST_CHECK_KEY_FILE, with about four answers. The folder that is updated is a clone
 // made by the test. What a false harness cannot show: the real one still follows the wait that has replaced itself, and is woken by it.
-// And it says whether reading the new sheet, which is outside the worktree, shows a question of permission.
+// And it says that reading the new sheet, which is outside the worktree, shows a question of permission in the mode `manual`.
 import { makeRepo, seed } from '../helpers/repo.mjs';
 import { answerTrust, assertPaid, hostSettings } from '../helpers/host.mjs';
 import { ok } from '../helpers/e2e.mjs';
@@ -70,7 +70,10 @@ test('an idle session goes on through an update with a step of the schema, and i
     const read = () => lines().some(({ type, message }) => type === 'user' && Array.isArray(message.content)
       && message.content.some((part) => part.type === 'tool_result' && part.tool_use_id === uses()[0]?.id && !part.is_error));
     await until('the new sheet read, or a question about it', () => asked() || read());
-    assert.equal(asked(), false, `the harness asks before it reads a sheet outside the worktree\n${screen()}`);
+    assert.equal(asked(), true, `the harness reads a sheet outside the worktree without a question: the guide says that it asks\n${screen()}`);
+    await until('the question on the screen', () => /Do you want to proceed\?\s+❯ 1\. Yes/.test(screen()));
+    spawnSync('tmux', ['-L', server, 'send-keys', 'Enter']);
+    await until('the new sheet read, once the human has said yes', read);
 
     // Idle again, with a wait that the new code has started: a notice wakes it once more.
     await until('the end of its turn and a new wait', () => armed() && row().listener !== listener);

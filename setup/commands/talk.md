@@ -11,7 +11,8 @@ You talk with the human: answer, explain, explore. Nothing of your work goes to 
 - Write only in your worktree, on your branch. Never push, never move the trunk, never change branch.
 - Your notes, choice files and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - A talk lands nothing: `jorch integrate` is refused. A decision that changes the project goes through a framing: tell the human to type
-  `jorch frame <NAME> "<need>"` in a terminal, with `--repo <name>` when there are several repositories.
+  `jorch frame <NAME> "<need>"` in a terminal, with `--repo <name>` when there are several repositories. When it is small, one result
+  with no choice of design left, they can say it to the orchestrator instead, which makes a small task of it.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never

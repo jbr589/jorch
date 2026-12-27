@@ -67,7 +67,6 @@ console.log(JSON.stringify({ hookSpecificOutput: output }));
 const settings = (script) => hostSettings({
   effortLevel: SETTINGS_EFFORT,
   hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `${shellQuote(process.execPath)} ${shellQuote(script)}` }] }] },
-  promptSuggestionEnabled: false, // a call of the model that no conversation holds
 });
 
 const rowsOf = (file) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));

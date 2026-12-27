@@ -44,7 +44,7 @@ waits costs nothing, but for one short turn a day.
 - **Node missing or too old**, as in most distributions: install [nvm](https://github.com/nvm-sh/nvm), open a new terminal, then
   `nvm install 24`. If nvm already has another default, run `nvm alias default 24` too: the command `jorch` belongs to the Node that installs
   it.
-- **Claude Code newer than 2.1.357**, the last version tested: go on, and [say so](https://github.com/jbr589/jorch/issues) if something
+- **Claude Code newer than 2.1.358**, the last version tested: go on, and [say so](https://github.com/jbr589/jorch/issues) if something
   breaks. `jorch start` says it too, on the error stream, then goes on: `warning: Claude Code <installed> is newer than <tested>, the last
   version tested`.
 - **No systemd answer in WSL2**: [turn it on](https://learn.microsoft.com/en-us/windows/wsl/systemd). In a shell opened by `su` or
@@ -54,16 +54,16 @@ There is no fallback: without systemd or tmux, jorch refuses to start a session.
 
 ## 2. Install jorch
 
-Already done from the README? Go on with [Who pays](#who-pays). jorch is not on npm. Take the version `v0.1.0` from its repository, then
+Already done from the README? Go on with [Who pays](#who-pays). jorch is not on npm. Take the version `v0.2.0` from its repository, then
 link the command:
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/jbr589/jorch.git
+git clone --branch v0.2.0 --depth 1 https://github.com/jbr589/jorch.git
 cd jorch
 npm link
 ```
 
-git says that you are in a `detached HEAD` state: this is normal with a tag. Keep this folder: the command runs from it. Then, from any
+git says that you are in a `detached HEAD` state, and may warn that the tag `is not a commit!`: this is normal with a tag. Keep this folder: the command runs from it. Then, from any
 folder:
 
 ```sh
@@ -71,7 +71,7 @@ jorch version
 jorch status
 ```
 
-The first prints `jorch 0.1.0` and the number of its **schema**, the format of its database. The second answers `no session is open`. It
+The first prints `jorch 0.2.0` and the number of its **schema**, the format of its database. The second answers `no session is open`. It
 also creates the **state folder**, `~/.local/state/jorch`, where jorch keeps its database, called the **registry**, and the working copies
 of the sessions. To put it elsewhere, set `JORCH_STATE_DIR` in every terminal where you use jorch. If you set `XDG_STATE_HOME`, it is the
 folder `jorch` in there. This guide always writes the usual place.
@@ -244,7 +244,7 @@ With a key, a second line says that this key pays from now on, and that the agen
 
 At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
 marks an orchestrator. Between its address and its name, each other tab says what its session is, `run`, `frame` for a framing, or
-`talk`, as in `S3 frame BYE-BY-NAME`.
+`talk`, as in `S4 frame GROUPS`.
 
 Before the address of each tab, one sign says where its session stands:
 
@@ -455,7 +455,8 @@ words is recorded with those words. `jorch gate list` shows them all.
 When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then tells you, in its own window,
 [which finished sessions it can close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
 `jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
-captures. What it wrote and did not merge, if anything, is kept in its working copy. If a decision changes the project, start a framing.
+captures. What it wrote and did not merge, if anything, is kept in its working copy. A decision that changes the project goes
+through [a framing](#a-first-framing) or, when it is small, through [a small task](#a-small-task) of the orchestrator.
 
 ## Close finished talks and framings
 
@@ -492,7 +493,7 @@ jorch frame GROUPS "greet takes a list of names"
 
 Work with it in its window. It writes one plan, has it reviewed by a fresh agent, merges it into `dev`, then reports. It
 merges without asking you, since a plan is only a text: nothing runs before your go. It can merge documents only, those that `documents` of
-`jorch.json` lists. Close it, as a talk, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
+`jorch.json` lists, and no ready plan that jorch could not run. Close it, as a talk, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
 
 ```sh
 git ls-tree -r --name-only dev plans
@@ -870,7 +871,7 @@ The run keeps its [slot](#slots) while it waits, since it corrects at once after
 waits for you, S1: G5 (closure) waits for your answer since <time>
 S1 JORCH: active, waiting since <time>
   context: 58020
-S4 run GROUPS: reported
+S4 framing GROUPS: reported
   context: 40115; interactive: no
   in flight: turn over since <time>, background 0, files 0, commits 0
   closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all --announce, or the human runs jorch close S4
@@ -1039,7 +1040,8 @@ nothing by itself. A plan without a go never starts.
 ### Slots
 
 Each live run holds one **slot**, until it is closed. There are 3 by default. Talks, framings and the orchestrator hold none. To change the
-number, at any time:
+number, at any time, edit `config.json` in the state folder: change `slots` there, and keep its other keys, such as `push` and `heavy`. If
+the file is not there yet, and only then, this makes it:
 
 ```sh
 echo '{ "slots": 2 }' > "${JORCH_STATE_DIR:-$HOME/.local/state/jorch}/config.json"
@@ -1192,7 +1194,7 @@ are used. Another folder, trunk or address asks for a first push again.
 
 ```
 push greetings: pushed, nothing is left here only; CI green on ae7f921c since <time>
-push greetings: 2 commits have not left, with 1 merges: the next live session sends them, or jorch push; CI never read: config.json gives the forge "none"
+push greetings: 2 commits have not left, with 1 merge: the next live session sends them, or jorch push; CI never read: config.json gives the forge "none"
 ```
 
 When a push is refused, the line says why, with a code. jorch tries again at the next merge, and every 10 minutes; `jorch push greetings`
@@ -1217,7 +1219,7 @@ The [registry](registry.md#the-push-of-a-trunk) gives all the codes.
 Somebody else has pushed to the branch. jorch never overwrites it, and says `remote-moved`:
 
 ```
-push greetings: 2 commits have not left, with 1 merges: remote-moved: dev of greetings lacks 1 commits of its remote, <commit>: they are merged into it by hand or by a plan, never overwritten, since <time>; ...
+push greetings: 2 commits have not left, with 1 merge: remote-moved: dev of greetings lacks 1 commit of its remote, <commit>: to be merged into it by hand or by a plan, never overwritten, since <time>; ...
 ```
 
 Merge these commits into the trunk, from your own terminal, or let a plan do it:
@@ -1235,8 +1237,10 @@ next plan](#the-next-plan), where `git rebase dev` moves only the commits that y
 
 ### A secret
 
-The scanner reads what would leave, and each merge, of a run or of a framing. A refusal `secret` names each finding as
-`<commit>:<file>:<rule>:<line>`, never the text. At a merge, the session rewrites its own branch: the trunk has none of it yet.
+The scanner reads what would leave, and, once the first push was made, each merge of a run or of a framing before it lands. A refusal
+`secret` names each finding as `<commit>:<file>:<rule>:<line>`, never the text. At a merge, the session rewrites its own branch: the trunk
+has none of it yet. When `gitleaks` is missing or fails, the merge goes on with a line that begins with `warning:`, and the push does not
+leave.
 
 **A false one.** Say so in the window of the session that is stopped, or of the orchestrator for a push. It asks you `Is this a secret?`, with
 **It is a secret** or **It is none**. **It is none** lets these findings through in this repository, and the push or the merge goes on.
@@ -1270,7 +1274,7 @@ Until then jorch says `remote-moved`, and it never forces. After it, `jorch push
 To hold it for a while, say it in a session, `Nothing leaves tonight`, as an [instruction](#restrict-several-sessions) that blocks `push`:
 
 ```
-push greetings: 2 commits have not left, with 1 merges: instructed: instruction I1 blocks every push: "Nothing leaves tonight", since <time>; ...
+push greetings: 2 commits have not left, with 1 merge: instructed: instruction I1 blocks every push: "Nothing leaves tonight", since <time>; ...
 ```
 
 Your own `jorch push` still goes, with a `reminder:`. To stop it, take the repository out of `push` in `config.json`.
@@ -1503,7 +1507,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |
 | `jorch-heavy` is not found | in the folder of jorch, `npm link` once more, or the second link [made by hand](#if-npm-link-is-refused) |
 | `live-run` | the folder of jorch is newer than the registry, as after an update that was cut: `jorch update HEAD` finishes it, and ends no run |
-| `newer-registry`, `newer-run` | jorch was perhaps updated while the command ran: run it again. If it stays, the folder of jorch has an older version than the registry: see [Update jorch](#update-jorch) |
+| `newer-registry`, `newer-run` | jorch was perhaps updated while the command ran: run it again. If it stays, the version of the folder of jorch, or the one given to `jorch update`, is older than the registry or than a live run. `newer-run`: end the runs that the newer one started, then `jorch update <tag>` again, and put no copy of the registry back. `newer-registry`: see [Going back](#going-back) |
 | `old-hooks` | that session was started before a version that needs new hooks: close its window, then run the command that the reason gives |
 | `no-copy` | the registry could not be copied, so nothing was upgraded: look at the free space and at the right to write in the state folder |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
@@ -1578,7 +1582,8 @@ What the update does, all or nothing:
 - when the registry has to change, it first copies it beside itself, as `registry-<schema>-<date>.db` in the state folder, readable by you
   alone. It prints the path. No copy is ever removed: delete the old ones yourself;
 - it moves the folder of jorch to the commit. git then says `detached HEAD` there: this is normal;
-- it tells each session at work whose instructions have changed where to read the new ones.
+- it tells each session at work whose instructions have changed where to read the new ones. They are in the folder of jorch: in the modes
+  `manual` and `acceptEdits`, Claude Code asks you first in the window of that session, so say yes there. In `auto` it does not ask.
 
 Read what it prints. It names each session to resume, if the version needs new hooks in Claude Code: until its window is closed and it is
 resumed, such a session can do nothing (`old-hooks`). Most versions need none. It also says when to run `npm link` once more, for a new command;
@@ -1648,9 +1653,11 @@ The next update takes a tag or the trunk, as usual. Do not take alone a fix that
 
 ### Going back
 
-When both versions print the same schema (`jorch version`), the former one has `jorch update` and no live run was started by the newer one,
-give it the former tag. Else the former version refuses the registry or that run (`newer-registry`, `newer-run`): do steps 1 and 2 above again, take its tag with `git switch --detach`, and put the copy
-back in place of `registry.db`, in the state folder:
+When both versions print the same schema (`jorch version`), the registry stays as it is: put no copy back. End the live runs that the newer one
+started, by their closure or by `jorch abandon`, since the former one refuses them (`newer-run`), then give the former tag to `jorch update`.
+
+When the schemas differ, the former version refuses the registry (`newer-registry`): do steps 1 and 2 above again, take its tag with
+`git switch --detach`, and put the copy back in place of `registry.db`, in the state folder:
 
 ```sh
 cp ~/.local/state/jorch/registry-<schema>-<date>.db ~/.local/state/jorch/registry.db

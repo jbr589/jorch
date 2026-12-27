@@ -323,7 +323,7 @@ export const KINDS = [
   'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated',
 ];
 
-const AGAIN = ': jorch was perhaps updated meanwhile, run the same command again';
+const newerThanThis = (way) => `, newer than ${VERSION}: if jorch was updated meanwhile, run the same command again. To go back to an older version, ${way}`;
 // The refusals of a process whose code is older than what it reads: the folder of jorch has the code that can go on.
 export const isNewer = ({ code }) => ['newer-registry', 'newer-run'].includes(code);
 
@@ -361,10 +361,10 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
   function schema() {
     if (!get("SELECT 1 FROM sqlite_schema WHERE name = 'meta'")) return { version: 0, live: false };
     const { schema: version, tool } = get('SELECT schema, tool FROM meta');
-    if (version > SCHEMAS.length) refuse('newer-registry', `written by jorch ${tool}, newer than ${VERSION}${AGAIN}`);
+    if (version > SCHEMAS.length) refuse('newer-registry', `written by jorch ${tool}${newerThanThis('see "Update jorch" in docs/getting-started.md')}`);
     const live = all('SELECT id, version FROM run WHERE live = 1');
     const late = live.find((row) => row.version.localeCompare(VERSION, 'en', { numeric: true }) > 0); // a newer one
-    if (late) refuse('newer-run', `run ${late.id} was started by jorch ${late.version}, newer than ${VERSION}${AGAIN}`);
+    if (late) refuse('newer-run', `run ${late.id} was started by jorch ${late.version}${newerThanThis('the live runs that the newer one started have to end first')}`);
     return { version, live: live.length > 0 };
   }
 

@@ -49,7 +49,7 @@ $`));
   assert.equal(notices()[0].handled, 1, 'closed by the success');
 
   const next = made.merge();
-  assert.match(ok(await due()).stdout, /3 commits|2 commits/);
+  assert.equal(ok(await due()).stdout, `repo: the remote holds ${next}, 2 commits were sent\n`, 'said once');
   assert.equal(forge.tip(), next);
   assert.match(await made.line(), /^push repo: pushed, nothing is left here only; CI never read: config\.json gives the forge "none"$/);
   assert.deepEqual(await made.human(), []);
@@ -89,6 +89,8 @@ test('C1: a folder copied from another project: held while the setting names the
   assert.match(stdout, /^project: https:\/\/gitlab\.example\.com\/acme\/widget\nits branches: main \(last commit known here\)\nwould leave, to dev, which would be made: 3 commits, up to /);
   assert.equal(forge.inRemote('for-each-ref'), before);
   assert.deepEqual(made.pushes(), []);
+  execFileSync(forge.real, ['-C', made.repo, 'push', '-q', forge.bare, 'dev^2:refs/heads/main'], { env: cleanEnv() });
+  assert.match(ok(await H('push', 'repo')).stdout, /which would be made: 1 commit, up to /);
 });
 
 test('C2: a repository gives up its name and another one takes it, setting unchanged: nothing leaves', async (t) => {
@@ -620,7 +622,7 @@ test('an idea alone, or a commit of H after the last merge, starts no push; it l
   assert.deepEqual(await made.after(() => made.look()), ['repo'], 'the trunk has moved: looked at');
   assert.deepEqual([made.network(), made.forge.tip()], [[], at], 'and nothing is asked of the network');
   assert.deepEqual(made.look(), [], 'nor looked at again');
-  assert.match(await made.line(), /^push repo: 1 commits have not left, with 0 merges: they leave with the next merge, or with jorch push; CI/);
+  assert.match(await made.line(), /^push repo: 1 commit has not left, with 0 merges: they leave with the next merge, or with jorch push; CI/);
   ok(await made.O('push', 'repo'));
   assert.equal(made.forge.tip(), at);
   const merge = made.merge();
@@ -628,7 +630,7 @@ test('an idea alone, or a commit of H after the last merge, starts no push; it l
   assert.equal(made.forge.tip(), merge);
   made.forge.inRemote('merge-base', '--is-ancestor', idea, 'dev');
   const second = made.commit({ 'by-hand.txt': 'x\n' }, 'by hand');
-  assert.match(ok(await made.H('push')).stdout, /1 commits were sent/);
+  assert.match(ok(await made.H('push')).stdout, /, 1 commit was sent\n/);
   assert.equal(made.forge.tip(), second);
 });
 
@@ -643,7 +645,7 @@ test('a commit made on the forge: nothing is overwritten, told once; merged into
   forge.inRemote('tag', 'v1', theirs);
   const mine = made.merge();
   for (const who of [made.due, made.due, () => made.O('push', 'repo'), () => made.H('push', 'repo'), () => made.H('push', 'repo', '--first')]) {
-    refused(await who(), 'remote-moved', new RegExp(`dev of repo lacks 1 commits of its remote, ${theirs}: they are merged into it`));
+    refused(await who(), 'remote-moved', new RegExp(`dev of repo lacks 1 commit of its remote, ${theirs}: to be merged into it`));
   }
   assert.deepEqual([forge.tip(), made.dev(), made.pushes(), notices().length], [theirs, mine, [], 1]);
   assert.deepEqual([git('tag'), existsSync(join(made.repo, '.git/FETCH_HEAD'))], ['', false], 'what is brought here moves no reference');
@@ -868,7 +870,7 @@ test('an alert about a commit that H alone wanted to send ends once the remote i
   await made.begin();
   made.commit({ 'token.txt': `${planted()}\n` }, 'by hand');
   refused(await made.H('push', 'repo'), 'secret');
-  assert.match(await made.line(), /^push repo: 1 commits have not left, with 0 merges: secret: /);
+  assert.match(await made.line(), /^push repo: 1 commit has not left, with 0 merges: secret: /);
   made.forge.forget();
   made.forge.away();
   await made.after(() => made.look(11 * MINUTE));
@@ -877,7 +879,7 @@ test('an alert about a commit that H alone wanted to send ends once the remote i
   await made.after(() => made.look(11 * MINUTE));
   assert.equal(made.network().length, 2);
   assert.deepEqual([made.notices().map(({ handled }) => handled), made.pushes()], [[1], []]);
-  assert.match(await made.line(), /^push repo: 1 commits have not left, with 0 merges: they leave with the next merge, or with jorch push; CI/);
+  assert.match(await made.line(), /^push repo: 1 commit has not left, with 0 merges: they leave with the next merge, or with jorch push; CI/);
 });
 
 test('a reason is told once, whatever silence comes between, told or not; a success in between starts anew', async (t) => {
@@ -1462,12 +1464,12 @@ test('a credential helper that a push of --due calls has no display and no termi
 test('status calls no network: what has not left and why, what waits for H, and a setting that is wrong or names no repository', async (t) => {
   const made = setUp(t);
   made.merge();
-  assert.match(await made.line(), /^push repo: 4 commits have not left, with 1 merges: the first push is not made; CI never read: config\.json gives the forge "none"$/);
+  assert.match(await made.line(), /^push repo: 4 commits have not left, with 1 merge: the first push is not made; CI never read: config\.json gives the forge "none"$/);
   assert.deepEqual((await made.human()).map(({ about, text }) => [about, text]),
     [['repo', 'first-push: jorch push repo shows what would leave, then jorch push repo --first sends it']]);
   await made.begin();
   made.merge();
-  assert.match(await made.line(), /^push repo: 2 commits have not left, with 1 merges: the next live session sends them, or jorch push; CI never read: config\.json gives the forge "none"$/);
+  assert.match(await made.line(), /^push repo: 2 commits have not left, with 1 merge: the next live session sends them, or jorch push; CI never read: config\.json gives the forge "none"$/);
   made.configure({ repo: { remote: 'origin' }, gone: made.setting });
   const human = await made.human();
   assert.deepEqual(human.map(({ about }) => about).sort(), ['gone', 'repo']);

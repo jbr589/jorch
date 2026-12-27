@@ -9,8 +9,9 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { FORGES, advance, ciDue } from '../src/ci.mjs';
 import { identity } from '../src/hold.mjs';
 import { ends, ok, refused, until } from './helpers/e2e.mjs';
-import { ANSWERS } from './helpers/forge.mjs';
+import { ANSWERS, pushFile } from './helpers/forge.mjs';
 import { MINUTE, SSH, setUp } from './helpers/push.mjs';
+import { makeRepo } from './helpers/repo.mjs';
 
 const HOUR = 60 * MINUTE;
 const T0 = 1_700_000_000_000;
@@ -120,6 +121,30 @@ test('a full page gives no result to the commit of its oldest run, nor to one th
   assert.deepEqual(states(advance('gitlab', full.slice(1), list, 'dev', T0 + HOUR)), ['old green', 'gone none', 'top running'], '99 runs');
 });
 
+test('on a full page without a run of it, the newest commit keeps what a former reading gave it; one of which no run was seen is judged', () => {
+  const page = `${PAGES.gitlab}7`;
+  const others = Array.from({ length: 100 }, (_, id) => gl('other', 'success', 100 + id));
+  const newest = (entry, after, runs = others) => advance('gitlab', runs, [{ commit: 'top', seen: T0, since: T0 + 1, ...entry }], 'dev', T0 + after)[0];
+  const [running, odd] = [{ state: 'running', page }, { state: 'unknown', word: 'canceled', page }];
+  for (const entry of [running, odd, { state: 'red', page }]) {
+    assert.deepEqual(newest(entry, HOUR), { commit: 'top', seen: T0, since: T0 + 1, ...entry }, entry.state);
+  }
+  assert.equal(newest(running, HOUR, others.slice(1)).state, 'none', '99 runs: none of them is its own');
+  assert.equal(newest({ state: 'running' }, HOUR).state, 'none', 'no run of it was ever seen');
+  assert.equal(newest({ state: undefined }, MINUTE).state, 'running');
+  // Kept, it does not run for ever.
+  assert.deepEqual(newest(running, 3 * HOUR - 1).state, 'running');
+  for (const after of [3 * HOUR, 5 * HOUR]) {
+    assert.deepEqual(newest(running, after), { commit: 'top', seen: T0, since: T0 + after, state: 'unknown', word: 'no end after 3 hours', page });
+  }
+  assert.deepEqual(newest(odd, 5 * HOUR).word, 'canceled');
+  const late = T0 + 5 * HOUR;
+  const due = (list, answered, after) => ciDue({ read: late, answered, commits: list }, 'top', late + after);
+  assert.equal(due([newest(running, 5 * HOUR)], late, 100 * HOUR), false, 'read no more');
+  const red = { commit: 'old', seen: T0, state: 'red' };
+  assert.deepEqual([10 * MINUTE - 1, 10 * MINUTE].map((after) => due([red, newest(running, 5 * HOUR)], late, after)), [false, true], 'nor each minute under a red');
+});
+
 test('older than 3 hours, a commit leaves once an answer is read: not the last green, nor the newest, nor a red and what follows it', () => {
   const read = (list, now) => states(advance('gitlab', [], list, 'dev', now));
   const list = entries(['base', 'running'], ['a', 'none'], ['b', 'none', T0 + 1], ['top', 'none']);
@@ -137,8 +162,14 @@ test('when to read: a minute while it runs, ten otherwise, never after green, an
     assert.deepEqual([due(value, delay - 1), due(value, delay), due(value, -delay)], [false, true, true], JSON.stringify(value));
   }
   assert.equal(due(ci('green'), 999 * HOUR), false);
-  // Seen on the remote since the last reading, or never followed: at once.
-  assert.equal(ciDue({ read, commits: entries(['top', undefined, read + 1]) }, 'top', read + 2), true);
+  // Seen on the remote since the last reading, which may have failed, or never followed: at once.
+  for (const no of [undefined, { since: 1, why: 'x' }]) {
+    assert.equal(ciDue({ read, no, commits: entries(['top', undefined, read + 1]) }, 'top', read + 2), true);
+    assert.equal(ciDue({ read, no, commits: entries(['top', undefined, read]) }, 'top', read + 2), false, 'read once');
+  }
+  // Green, while the file still holds what came after it: at once, but for a reading that failed.
+  const back = (no) => ({ read, no, answered: read, commits: entries(['top', 'green'], ['gone', 'red']) });
+  assert.deepEqual([due(back(), 1), due(back({ since: 1, why: 'x' }), 10 * MINUTE - 1), due(back({ since: 1, why: 'x' }), 10 * MINUTE)], [true, false, true]);
   assert.equal(ciDue({ read, commits: entries(['other', 'green']) }, 'top', read + 1), true);
   assert.equal(ciDue(undefined, 'top', read), true);
   assert.equal(ciDue({ commits: entries(['top', undefined]) }, 'top', read), true, 'a date that is not one counts as old');
@@ -235,7 +266,7 @@ test('D2: what is no result changes no state and tells nothing, and status says 
   for (const [kind, list] of Object.entries(cases)) {
     const { made, push, read, look, reds, ci, shown } = await world(t, kind);
     await push();
-    await read({ 2: kind === 'gitlab' ? 'success' : 'success' });
+    await read({ 2: 'success' });
     const [before, at] = [shown(), ci().commits[0].since];
     let since;
     for (const [name, value, why] of list) {
@@ -337,7 +368,8 @@ test('D5: with no green, 90 merges are named by the 20 newest and 70 more, a fra
   const named = [`S7 (${short(framed)})`, `other (${short(merges[88])})`, ...merges.slice(70, 88).reverse().map((one) => `hello (${short(one)})`)];
   const rest = Number(made.git('rev-list', '--count', 'dev')) - 90 * 2;
   assert.equal(notice.text.split('\n')[0], `dev of repo is red at ${mine}: ${PAGES.gitlab}5. No green has been seen yet, and the red may be older than all of these merges, none of them blamed: ${named.join(', ')} and 70 more; ${rest} more commits are in no merge`);
-  assert.match(await made.line(), new RegExp(`no green seen yet, merges that it holds: ${named.join(', ').replaceAll('(', '\\(').replaceAll(')', '\\)')} and 70 more$|and 70 more`));
+  const since = new Date(made.file.read().ci.commits.at(-1).since).toISOString();
+  assert.equal(await made.line(), `push repo: CI red on ${short(mine)} since ${since}: ${PAGES.gitlab}5, no green seen yet, merges that it holds: ${named.join(', ')} and 70 more; pushed, nothing is left here only`);
 });
 
 test('D6: nothing is held back under a red: the next merge leaves without a warning, and nothing else is told', async (t) => {
@@ -405,20 +437,74 @@ test('D7: a reader that is killed is told neither as a push that was killed nor 
   assert.deepEqual(open(), [2]);
 });
 
-test('D7: a reading that cannot start is kept as a CI that could not be read, and tried again 10 minutes later', async (t) => {
-  const { made, ci, looked } = await world(t);
-  const adapters = join(made.root, 'adapters.mjs');
-  const fake = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
-  writeFileSync(adapters, `export * from ${JSON.stringify(fake)};\nexport const apart = () => ['sh', '-c', 'echo "no bus here" >&2; exit 1'];\n`);
+test('D7: a reading that cannot start is kept as a CI that could not be read, and tried again 10 minutes later, whatever the file held', async (t) => {
+  for (const held of [true, false]) {
+    const { made, ci, looked } = await world(t);
+    if (!held) made.file.write({ ...made.file.read(), ci: undefined });
+    const adapters = join(made.root, 'adapters.mjs');
+    const fake = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
+    writeFileSync(adapters, `export * from ${JSON.stringify(fake)};\nexport const apart = () => ['sh', '-c', 'echo "no bus here" >&2; exit 1'];\n`);
+    made.file.later(2 * MINUTE);
+    const result = await made.as()('push', 'repo', '--due', '--read', { JORCH_ADAPTERS: adapters });
+    assert.match(result.stderr, /^refused: no-start: the reading of the CI of repo could not start: no bus here$/m);
+    assert.match(ci().no.why, /could not start: no bus here$/);
+    assert.deepEqual([made.notices(), made.file.read().failed], [[], undefined]);
+    assert.deepEqual([made.look(), made.look(9 * MINUTE)], [[], []]);
+    made.file.later(10 * MINUTE + 1000);
+    assert.deepEqual(await looked(), ['repo']);
+    assert.equal(ci().no, undefined);
+  }
+});
+
+test('a commit that has just been sent is read at once, also after a reading that failed; when that one fails too, 10 minutes start again', async (t) => {
+  const { made, c, push, ci, calls, looked } = await world(t);
+  made.forge.runs(ANSWERS.gitlab.offline);
   made.file.later(2 * MINUTE);
-  const result = await made.as()('push', 'repo', '--due', '--read', { JORCH_ADAPTERS: adapters });
-  assert.match(result.stderr, /^refused: no-start: the reading of the CI of repo could not start: no bus here$/m);
-  assert.match(ci().no.why, /could not start: no bus here$/);
-  assert.deepEqual([made.notices(), made.file.read().failed], [[], undefined]);
+  ok(await made.H('push', 'repo'));
+  const [since, before] = [ci().no.since, calls().length];
+  await push();
+  assert.deepEqual([calls().length, ci().no.since, ci().commits.at(-1).commit], [before + 1, since, c[2]], 'read by the push itself');
   assert.deepEqual([made.look(), made.look(9 * MINUTE)], [[], []]);
+  made.forge.runs(ANSWERS.gitlab['gl-no-run']);
   made.file.later(10 * MINUTE + 1000);
   assert.deepEqual(await looked(), ['repo']);
-  assert.equal(ci().no, undefined);
+  assert.equal(calls().length, before + 2);
+});
+
+test('a push by hand says what it has sent before it reads the CI: a reading that is killed does not lose that line', async (t) => {
+  const { made, c } = await world(t);
+  made.forge.runs({ kill: true });
+  for (const [who, more] of [[made.H, {}], [made.O, { files: { 'more.txt': 'x\n' } }]]) {
+    c.push(made.merge(more));
+    const result = await who('push', 'repo');
+    refused(result, 'stopped', /the reading of the CI of repo was stopped before its end/);
+    assert.equal(result.stdout, `repo: the remote holds ${c.at(-1)}, 2 commits were sent\n`);
+  }
+  made.forge.runs(ANSWERS.gitlab['gl-no-run']);
+  assert.equal(ok(await made.H('push', 'repo')).stdout, `repo: the remote holds ${c.at(-1)}, nothing was left to send\n`, 'said once');
+});
+
+test('a wrong setting of one repository stops neither the reading of the others nor their push', async (t) => {
+  const { made, c, ci, calls, looked } = await world(t);
+  const web = makeRepo(t);
+  made.fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'web')", web.repo);
+  // The wrong one is looked at first; its own push is tried, and refused, once.
+  made.fixture("UPDATE repo SET rowid = -1 WHERE label = 'web'");
+  for (const wrong of [{ remote: 'origin' }, 5, { ...made.setting, forge: 'bitbucket' }]) {
+    made.configure({ web: wrong, repo: made.setting });
+    const page = pushFile(made.state, 'web');
+    page.write({ folder: web.repo, trunk: 'dev', address: made.setting.address, commit: web.git('rev-parse', 'dev'), head: web.git('rev-parse', 'dev') });
+    made.file.later(2 * MINUTE);
+    const before = calls().length;
+    assert.deepEqual(await looked(), ['repo'], JSON.stringify(wrong));
+    assert.equal(calls().length, before + 1);
+    page.write({});
+    c.push(made.merge());
+    assert.deepEqual((await made.after(() => made.look())).sort(), ['repo', 'web']);
+    assert.equal(made.forge.tip(), c.at(-1));
+    await until('the reading of what was pushed', () => ci().commits.at(-1).state && ci().commits.at(-1).commit === c.at(-1));
+    await until('the refusal of web', () => page.read()?.why?.code === 'bad-config');
+  }
 });
 
 test('D7: a reading that is due never makes a push that has failed be tried again before its 10 minutes', async (t) => {
@@ -485,6 +571,20 @@ test('D8: a newer commit not read yet is said beside the last one that was; a fo
   assert.match(await made.line(), /; CI not read before the first push$/);
 });
 
+test('D8: since when the CI could not be read, and why, stands beside a red, and beside a CI not read yet', async (t) => {
+  const { made, read, short, ci } = await world(t);
+  const failed = () => `the CI could not be read since ${new Date(ci().no.since).toISOString()}: ${ci().no.why}`;
+  const [sent, first] = ['pushed, nothing is left here only', made.file.read()];
+  await read({ 1: 'failed' });
+  made.forge.runs(ANSWERS.gitlab.offline);
+  ok(await made.H('push', 'repo'));
+  const since = new Date(ci().commits[0].since).toISOString();
+  assert.equal(await made.line(), `push repo: CI red on ${short(1)} since ${since}: ${PAGES.gitlab}101, no green seen yet, merges that it holds: hello (${short(1)}); ${failed()}; ${sent}`);
+  made.file.write({ ...first, ci: undefined });
+  ok(await made.H('push', 'repo'));
+  assert.equal(await made.line(), `push repo: ${sent}; CI not read yet, ${failed()}: https://gitlab.example.com/acme/widget`);
+});
+
 test('D8: what git cannot read is not called a CI that was never read; a reading asks no forge through another address', async (t) => {
   const { made, read, ci, calls } = await world(t);
   await read({ 1: 'success' });
@@ -545,7 +645,6 @@ test('D12: a success keeps what the file says of the CI, as long as the folder, 
   ok(await made.H('push', 'repo', '--first'));
   assert.deepEqual(shown(), ['3 running']);
   const other = SSH.gitlab.replace('widget', 'right');
-  await push.call?.(null, 0);
   made.git('remote', 'set-url', 'origin', other);
   made.configure({ repo: { ...made.setting, address: other } });
   const before = ci();
@@ -660,6 +759,31 @@ test('S5: c2 green, c3 red and told, then replaced by the human by another commi
     assert.deepEqual([told(), open()], [[3, 4], [4]], `with a green: ${green}`);
     await read({ ...first, 3: 'failed', 4: 'failed' });
     assert.deepEqual(told(), [3, 4]);
+  }
+});
+
+test('the remote is seen back on the last green commit, after a try that had failed: the notice of the red that left is closed by the next reading', async (t) => {
+  for (const mute of [false, true]) {
+    const { made, c, push, read, open, shown, ci, looked, runs, forge } = await world(t);
+    await push(2);
+    await read({ 2: 'success', 3: 'failed' });
+    assert.deepEqual([open(), shown()], [[3], ['2 green', '3 red']]);
+    made.forge.away();
+    refused(await made.H('push', 'repo'), 'no-answer');
+    made.forge.back();
+    // The human takes the red commit off, there and here.
+    made.forge.inRemote('update-ref', 'refs/heads/dev', c[2]);
+    made.git('branch', '-f', 'dev', c[2]);
+    if (mute) made.forge.runs(ANSWERS.gitlab.offline);
+    ok(await made.due());
+    assert.equal(made.file.read().commit, c[2]);
+    if (mute) {
+      assert.deepEqual([open(), Boolean(ci().no), made.look(9 * MINUTE)], [[3], true, []], 'not read: 10 minutes');
+      forge(runs({ 2: 'success', 3: 'failed' }));
+      made.file.later(10 * MINUTE + 1000);
+      assert.deepEqual(await looked(), ['repo']);
+    }
+    assert.deepEqual([open(), shown(), made.look(HOUR)], [[], ['2 green'], []], 'closed, and read no more');
   }
 });
 

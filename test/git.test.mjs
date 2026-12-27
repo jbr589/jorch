@@ -1,8 +1,9 @@
 import { makeRepo, run } from './helpers/repo.mjs';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
   writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -11,6 +12,7 @@ import * as jorch from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
+import { ends } from './helpers/e2e.mjs';
 import { groupLives, isLiving, slowToDie } from './helpers/heavy.mjs';
 
 const MODULE = new URL('../src/git.mjs', import.meta.url).href;
@@ -1069,6 +1071,35 @@ test('the group of a process found by its variable is seen gone, though that pro
   slowToDie(t, 10, { isSlow: (pid) => pid === child });
   await stop();
   assert.deepEqual([leader, child].map(isLiving), [false, false]);
+});
+
+test('nothing found is looked at twice: a process that came while the first reading was made is stopped too', async (t) => {
+  const { leader, child, stop } = await marked(t, setUp(t).root);
+  const { readdirSync: read } = fs;
+  let readings = 0;
+  t.after(() => {
+    fs.readdirSync = read;
+    syncBuiltinESMExports();
+  });
+  // The first reading of /proc is over before they are there.
+  fs.readdirSync = (folder, ...rest) => {
+    const names = read(folder, ...rest);
+    return folder === '/proc' && ++readings === 1 ? names.filter((name) => ![leader, child].includes(Number(name))) : names;
+  };
+  syncBuiltinESMExports();
+  await stop();
+  assert.deepEqual([leader, child].map(isLiving), [false, false]);
+});
+
+test('what was killed is waited for during 10 seconds, no less and no more, then said not to end', async (t) => {
+  const { leader } = await marked(t, setUp(t).root);
+  const group = jorch.groupOf(leader);
+  const { killed, end } = slowToDie(t, Infinity);
+  stopAtEnd(t, end);
+  const times = [5000, 15_000, 15_001];
+  t.mock.method(performance, 'now', () => times.shift());
+  await assert.rejects(ends(jorch.stopProcess(group), 'the end of the wait', 10), { message: `the process ${leader} does not end, though it was killed` });
+  assert.deepEqual([killed, times], [[leader, leader], []], 'killed again at 10 seconds, given up just after');
 });
 
 test('a number that another process has got, once the one found is gone, is neither killed again nor waited for', async (t) => {

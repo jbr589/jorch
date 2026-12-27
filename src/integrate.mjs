@@ -9,7 +9,7 @@ import { checkAccepted, freedIn } from './gates.mjs';
 import { inTurn } from './heavy.mjs';
 import { checkMine, finish, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
-import { planAt, revisionOf } from './plan.mjs';
+import { checkPlans, planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
 import { scan } from './scan.mjs';
@@ -35,7 +35,7 @@ const hasReported = (session) =>
   refuse('reported', `${session} has reported: nothing more is merged before its report is sent back`);
 
 // A framing has no go and no test. It lands documents only, by the list of the expected trunk, and neither the rules that every
-// session reads nor a plan that somebody relies on.
+// session reads nor a plan that somebody relies on, nor one that jorch cannot run.
 function checkFraming(tx, { session, repo }, { expected, merge }) {
   if (tx.get('SELECT state FROM session WHERE address = ?', session).state === 'reported') hasReported(session);
   const project = projectOf(tx, repo) ?? 'jorch.json on the trunk';
@@ -44,7 +44,8 @@ function checkFraming(tx, { session, repo }, { expected, merge }) {
   const sql = `SELECT path, name, state FROM plan WHERE repo = ? AND (state IN ('queued', 'running', 'done')
     OR EXISTS (SELECT 1 FROM run WHERE plan = plan.id AND live = 1))`;
   const held = new Map(tx.all(sql, repo).map((plan) => [plan.path, plan]));
-  for (const file of changedFiles(repo, expected, merge)) { // both names of a rename are there
+  const changed = changedFiles(repo, expected, merge);
+  for (const file of changed) { // both names of a rename are there
     if (file === 'jorch.json' || isRules(file)) refuse('rules-file', `a framing never lands ${file}: a plan changes it`);
     const { name, state } = held.get(file) ?? {};
     const way = 'the human withdraws its go and its run ends first; a done plan is never rewritten';
@@ -52,6 +53,7 @@ function checkFraming(tx, { session, repo }, { expected, merge }) {
     const listed = documents.some((glob) => matchesGlob(file, glob));
     if (!listed) refuse('not-a-document', `${file} matches no pattern of documents in ${project}`);
   }
+  checkPlans(repo, merge, changed);
 }
 
 // The words of the human since the report of a framing, or since its closure was answered, send it back to work.

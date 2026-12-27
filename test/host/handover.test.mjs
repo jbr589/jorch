@@ -41,7 +41,6 @@ const RULES = 'This repository tests a harness, and you have no tool. Answer eve
 const SIZE = '"total_input_tokens":';
 const SETTINGS = {
   permissions: { deny: ['*'] }, statusLine: { type: 'command', command: `grep -oE '${SIZE}[0-9]+'` },
-  promptSuggestionEnabled: false, // a call of the model that no conversation holds
 };
 // What a command of the agent may leave: a detached child, here of S2 alone, which ignores the polite signal. The stop of its
 // group then lasts five seconds: a transfer made without waiting for its end would be seen.

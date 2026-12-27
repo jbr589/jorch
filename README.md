@@ -10,7 +10,7 @@ the agents, watches them, and keeps track of what is done, what is stuck and wha
 - **Node 24.15 or later.** The one of your distribution is often older: [nvm](https://github.com/nvm-sh/nvm) installs a recent one, with
   `nvm install 24`.
 - **git 2.38 or later**, with your name and e-mail set.
-- **[Claude Code](https://code.claude.com/docs/en/setup)**, the agent that jorch drives. Last tested with version 2.1.357. A newer one
+- **[Claude Code](https://code.claude.com/docs/en/setup)**, the agent that jorch drives. Last tested with version 2.1.358. A newer one
   should work, and may not; versions before 2.1.354 were never tried.
 
 The guide says [how to check and install each one](docs/getting-started.md#1-what-the-machine-needs). On Ubuntu 24.04 or Debian 12,
@@ -31,13 +31,14 @@ for the session that did it and 0.27 $ for the one that looks after the others. 
 Once the machine [has what it needs](docs/getting-started.md#1-what-the-machine-needs):
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/jbr589/jorch.git
+git clone --branch v0.2.0 --depth 1 https://github.com/jbr589/jorch.git
 cd jorch
 npm link
 ```
 
-git says that you are in a `detached HEAD` state: this is normal with a tag. `jorch version` then prints a line that starts with
-`jorch 0.1.0`. If `npm link` ends with `EACCES`, there is [another way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder:
+git says that you are in a `detached HEAD` state, and may warn that the tag `is not a commit!`: this is normal with a tag.
+`jorch version` then prints a line that starts with `jorch 0.2.0`. If `npm link` ends with `EACCES`, there is
+[another way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder:
 the command runs from it.
 
 **Next: [Getting started](docs/getting-started.md)**, from here to a first change merged by an agent, on a tiny example.
@@ -61,10 +62,12 @@ Several plans go at once, three unless you set another number, and a plan can wa
 suite, [take turns](docs/getting-started.md#heavy-commands-take-turns) on the machine. One orchestrator looks after
 [several repositories](docs/getting-started.md#a-second-repository), and a plan may ask a
 [level](docs/getting-started.md#the-level-of-a-plan) for the agent that writes it. Beside them, you can open a **talk**, to ask
-and explore, or a **framing**, to turn a need into a plan.
+and explore, or a **framing**, to turn a need into a plan. A [small task](docs/getting-started.md#a-small-task) needs neither: say it to
+the orchestrator in a sentence.
 
 The decisions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an
-agent relays. A go you may also write in the window of the orchestrator: jorch then checks that you typed it there.
+agent relays. A go or a closure you may also write in the window of the orchestrator: jorch then checks that you typed it there. The go of a
+small task is given in its question only, which shows you the whole text.
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
 by Claude Code itself, and, for a repository that you set up for it, by [the push of its
 trunk](docs/getting-started.md#the-push-of-the-trunk) and by the calls to its forge.
@@ -72,8 +75,9 @@ trunk](docs/getting-started.md#the-push-of-the-trunk) and by the calls to its fo
 ## What it refuses
 
 - To start a plan without your go, or to merge code without a green check, a test that ran and a review of that very commit.
-- To publish. It pushes nothing until you set it up, then only the trunk of a private project, and never by force: a public push stays your
-  act. It makes no release. Its agents are told never to push; the one request that they open, when you want it, goes from the trunk to the
+- To publish. It pushes nothing until you set it up for a private project, then only the trunk, and never by force: a public push stays your
+  act. It asks GitLab or GitHub whether the project is private; with the forge `none`, nothing is asked, and you answer for it. It makes no
+  release. Its agents are told never to push; the one request that they open, when you want it, goes from the trunk to the
   main branch of a private project. Only your permission rules can stop an agent that would run `git push` all the same.
 - The permission modes that decide in your place without asking: `bypassPermissions` allows everything, `dontAsk` denies what is not allowed
   beforehand.
@@ -144,12 +148,13 @@ npm run check:host   # on a workstation: the real Claude Code, tmux and systemd
 ```
 
 `npm run check` starts no real session and costs nothing. `check:host` does: it needs `HOST_CHECK_KEY_FILE`, the absolute path of a file
-that holds an Anthropic API key. That key pays for its sessions, a few cents each time, never the subscription of the person who runs it.
+that holds an Anthropic API key. That key pays for its sessions, about 0.30 $ for all the files, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 
 Each file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
 `~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.
-When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system.
+When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system. Each file ends with
+what its sessions have cost, at the list prices of the API.
 
 The session sheets and the typed agents are written in `setup/`. `npx @jbr589/magcc build` compiles them to `.claude/`, which is never
 edited by hand.

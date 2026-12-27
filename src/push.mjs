@@ -357,6 +357,7 @@ function joined(repo, commits) {
   return git(repo, [...by, 'commit-tree', empty, ...commits.flatMap((one) => ['-p', one]), '-m', 'jorch']);
 }
 
+const many = (count, what) => `${count} ${what}${count === 1 ? '' : 's'}`;
 const some = (all, most) => `${all.slice(0, most).join(', ')}${all.length > most ? ` and ${all.length - most} more` : ''}`;
 
 // What the human reads before the first push, which cannot be taken back.
@@ -366,7 +367,7 @@ function preview({ path, label, trunk }, setting, { from, to, there, page }) {
   const commits = list(path, ['rev-list', `${from}..${to}`], '\n');
   return `project: ${page ?? `${hide(setting.address)}, which no forge was asked about`}
 its branches: ${some(branches, 20) || 'none'}
-would leave, to ${trunk}${there.branches.has(trunk) ? '' : ', which would be made'}: ${commits.length} commits, up to ${to}
+would leave, to ${trunk}${there.branches.has(trunk) ? '' : ', which would be made'}: ${many(commits.length, 'commit')}, up to ${to}
 files: ${some(touchedFiles(path, from, to).map(oneLine), 100) || 'none'}
 Nothing was sent. If this is the right project, and all of it may leave: jorch push ${label} --first`;
 }
@@ -416,7 +417,7 @@ the human reads it, then sends it with jorch push ${label}`);
     if (known && !again) settled.add('taken-off');
     if (!has(at, head)) {
       const more = list(repo, ['rev-list', `${head}..${at}`], '\n');
-      refuse('remote-moved', `${trunk} of ${label} lacks ${more.length} commits of its remote, ${some(more, 5)}: they are merged into it by \
+      refuse('remote-moved', `${trunk} of ${label} lacks ${many(more.length, 'commit')} of its remote, ${some(more, 5)}: to be merged into it by \
 hand or by a plan, never overwritten`);
     }
     if (!human && again) {
@@ -502,7 +503,7 @@ async function reading(registry, row, always) {
 export function unread(registry, label, message) {
   const kept = heldOf(registry.dir, label);
   const [now, since] = [Date.now(), kept.ci?.no?.since];
-  keep(registry.dir, label, { ...kept, ci: { ...kept.ci, read: now, no: { since: since ?? now, why: hide(message) } } });
+  keep(registry.dir, label, { ...kept, ci: { ...follow(kept.ci, kept.commit, now), read: now, no: { since: since ?? now, why: hide(message) } } });
 }
 
 // What `wait` starts, `due`, pushes and then reads when a result is to be read, its push refused or not; `read`: it has nothing to push.
@@ -518,8 +519,9 @@ export async function push(registry, actor, row, options) {
     if (options.due) await read();
     throw error;
   }
+  if (!options.due) console.log(done); // before the reading, which may be stopped
   await read();
-  return done;
+  return options.due ? done : undefined;
 }
 
 // The work of a push, in the process apart that holds the lock. Whatever comes of it is in the file, but for what only shows.
@@ -546,7 +548,7 @@ async function sendTrunk(registry, actor, row, options) {
     if (done.text) return keep(dir, label, kept) ?? done.text;
     if (!done.commit) return keep(dir, label, { ...kept, head, last }) ?? `${label}: nothing to send`;
     succeeded(registry, row, setting, kept, done, { head, last });
-    return `${label}: the remote holds ${done.commit}${done.count ? `, ${done.count} commits were sent` : ', nothing was left to send'}`;
+    return `${label}: the remote holds ${done.commit}${done.count ? `, ${many(done.count, 'commit')} ${done.count === 1 ? 'was' : 'were'} sent` : ', nothing was left to send'}`;
   } catch (error) {
     const why = error instanceof Refusal ? error : { message: error.message };
     if (!trial && !error.personal) throw failed(registry, row, kept, why, head, settled);
@@ -629,7 +631,7 @@ export function standing(registry) {
     const why = [isUnderWay(kept, Date.now()) && 'a push is under way', reason].filter(Boolean).join(', after ')
       || (known ? idle : 'the first push is not made');
     const state = left?.length === 0 ? (reason ? `nothing new to send, ${why}` : 'pushed, nothing is left here only')
-      : `${left?.length ?? 'unknown'} commits have not left, with ${landed ?? 'unknown'} merges: ${why}`;
+      : `${many(left?.length ?? 'unknown', 'commit')} ${left?.length === 1 ? 'has' : 'have'} not left, with ${many(landed ?? 'unknown', 'merge')}: ${why}`;
     const { red, rest } = ciLine(registry, row, setting, kept);
     lines.push(`push ${name}: ${red ? `${red}; ${state}` : `${state}; ${rest}`}`);
   }

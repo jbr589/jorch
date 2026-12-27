@@ -52,6 +52,9 @@ and there is no other key.
 
 An unknown key is refused with `plan-key`, in the header as in the task.
 
+A framing lands no plan with an `id` and `status: ready` that this page refuses: `jorch integrate` gives the same code, with the name of the
+file.
+
 A plan is launched once every plan of its `requires` is done; until then, the launch is refused with `prerequisite`.
 
 With `acceptance: yes`, the run asks the human to try its work, in its worktree, once checked green and reviewed. It is merged only
@@ -72,8 +75,8 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
     tier has lost its model since then waits.
   - `effort`, optional: `low`, `medium`, `high`, `xhigh` or `max`; else `plan-effort`.
   - `estimate`, optional: what the task should take, as `40 min, 3 $`: whole minutes, then dollars, with or without decimals. It
-    is only shown, in the question of the `go` and in `jorch status`. Nothing decides on it, and one that cannot be read is shown
-    as such, never refused.
+    is only shown: with the `go`, in `jorch status`, and beside the real figures at the closure and in `jorch cost`. Nothing decides
+    on it, and one that cannot be read is shown as such, never refused.
   - `scope`: JSON list of the files that the task may change, as glob patterns from the root of the repository. A file outside
     it is reported as an anomaly.
   - `criterion`: JSON list, a command and its arguments, run without a shell on a clean checkout of the commit. The task is done

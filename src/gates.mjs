@@ -2,7 +2,7 @@
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
 import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './config.mjs';
-import { addresses, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
+import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { commitOf, headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
 import { askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
@@ -213,9 +213,11 @@ export const aheadFor = (tx, address, now) => (keptFromAhead(tx, address) ? unde
 const heldLines = (tx) => tx.all(`SELECT address FROM session WHERE state <> 'closed' AND (type IN ('talk', 'framing')
   OR state = 'relieved') ORDER BY rowid`).map(({ address }) => [address, keptFromAhead(tx, address)]).filter(([, by]) => by)
   .map(([address, by]) => `${address} is left out: the last answer about it, G${by.id}, is no yes.`);
-// The sessions of an announcement that the human has answered about since its text, or whose answer was recorded after it.
+// The sessions of an announcement that the human has answered about since its text, or with an answer recorded after it: also one
+// that a later answer to an older announcement hides, as a yes that the words recorded here have taken back.
 const answeredSince = (tx, { id, asked_at: asked, target }) => addresses(target)
-  .map((address) => [address, closureSaid(tx, address)]).filter(([, said]) => said?.decided_at >= asked || said?.id > id);
+  .map((address) => [address, closureAnswers(tx, address).find((said) => said.decided_at >= asked || said.id > id)])
+  .filter(([, said]) => said);
 const unclosed = (tx, address) => tx.get("SELECT type FROM session WHERE address = ? AND state <> 'closed'", address);
 
 const talks = (tx) => tx.all("SELECT * FROM session WHERE type IN ('talk', 'framing') AND state <> 'closed' ORDER BY rowid");
@@ -594,6 +596,7 @@ export async function yes(registry, actor, name, words, { rival, until, keep, cl
     // A closure that another one or another list has replaced still takes it: a report never costs a second yes.
     const over = numbered && (gate.state === 'decided' || gate.state === 'lapsed' && gate.type === 'go');
     if (over) refuse('gate-over', `${name} is already ${gate.state}`);
+    if (keep !== undefined && gate.type === 'go') refuse('not-a-closure', `${name} is a go, and --keep is for a closure: give it without`);
     if (!numbered && !ahead && !hasWords(words, name)) refuse('not-named', `these words do not hold ${name}: quote those that do`);
     const held = numbered ? mustHold(tx, gate) : [];
     const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at, gate.type === 'closure');
@@ -630,29 +633,36 @@ export async function keep(registry, actor, name, words) {
     const { text, at } = typedSince(...heard(tx, actor.session), words)
       ?? refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
     screened(text, 'your message');
-    const yesTo = (address) => {
-      const said = closureSaid(tx, address);
-      return said?.decision === 'close' && addresses(said.target).includes(address) ? said : undefined;
-    };
-    // Once a yes, its list is also what was taken out of it since, which is kept still.
-    const gone = gate?.state === 'decided' ? addresses(gate.subject).filter((address) => !yesTo(address)) : [];
-    const listed = gate && [...addresses(gate.target), ...gone].sort((a, b) => a.slice(1) - b.slice(1));
+    const isYes = (said, address) => said?.decision === 'close' && addresses(said.target).includes(address);
+    const yesTo = (address) => [closureSaid(tx, address)].find((said) => isYes(said, address));
+    // Once decided, its list is also what they kept apart, unless a yes closes it since, and what its text names and an answer took out.
+    const apart = gate?.state === 'decided' ? addresses(gate.subject) : [];
+    const gone = apart.filter((address) => !yesTo(address));
+    const told = (gate?.question?.match(/^S\d+(?= .*, (talk|framing))/gm) ?? []).filter((address) => !apart.includes(address));
+    const listed = gate && [...new Set([...addresses(gate.target), ...gone, ...told])].sort((a, b) => a.slice(1) - b.slice(1));
     const named = listed ? listed.filter((address) => unclosed(tx, address)) : given(name);
     const other = named.find((address) => (unclosed(tx, address)?.type ?? 'run') === 'run');
     if (other || !named.length) refuse('unknown-session', `${other ?? name}: no open session without a plan to keep`);
-    // Words typed since an announcement win over the yes to it, whichever is recorded first. A later yes stays the last word, and its
-    // session is left out. At their time, a yes ranks above the announcement that they decide when its row is the newer one.
+    // Their words win over the yes to any announcement, made before or after them, whichever is recorded first. A later yes by name,
+    // which keeps no question, or to a question on screen, stays above them, and its session is left out: also under a yes to an
+    // announcement given since, but not under a choice to keep the session. At their time, a yes ranks above the announcement that
+    // they decide when its row is the newer one.
     const row = gate && gate.state !== 'decided' ? gate.id : Infinity;
-    const left = new Map(named.map((address) => [address, yesTo(address)]).filter(([, said]) => said && (said.asks || said.asked_at > at)
-      && (said.decided_at > at || said.decided_at === at && said.id > row)));
+    const wins = (said) => (said.asks || !said.question) && (said.decided_at > at || said.decided_at === at && said.id > row);
+    const above = (address) => closureChoices(tx, address).find((said) => !isYes(said, address) || wins(said));
+    const left = new Map(named.map((address) => [address, above(address)]).filter(([address, said]) => isYes(said, address)));
     const out = [...left].map(([address, said]) => `${address} is left out: G${said.id} is a yes about it, given with these words or later.`);
     const kept = named.filter((address) => !left.has(address));
     if (!kept.length) refuse('not-last', out.join(' '));
     const decided = "state = 'decided', source = 'free', entry = ?, answer = ?, decided_at = ?";
     const insert = `INSERT INTO gate (session, type, repo, target, question, options, asks, source, entry, answer, decided_at, state)
       VALUES (?1, 'closure', (SELECT repo FROM session WHERE address = ?1), ?, '', '[]', 0, 'free', ?, ?, ?, 'decided')`;
-    if (row === Infinity) for (const address of kept) tx.run(insert, actor.session, address, text, words, at);
-    else {
+    // An announcement made since these words does not look at the row of an older one: its sessions have a row of their own.
+    const since = `SELECT 1 FROM gate WHERE type = 'closure' AND asks = 0 AND id <> ? AND asked_at > ?
+      AND instr(' ' || target || ' ', ' ' || ? || ' ')`;
+    const own = kept.filter((address) => row === Infinity || tx.get(since, row, at, address));
+    for (const address of own) tx.run(insert, actor.session, address, text, words, at);
+    if (row !== Infinity) {
       const target = addresses(gate.target).filter((address) => !left.has(address)).join(' ');
       tx.run(`UPDATE gate SET ${decided}, target = ? WHERE id = ?`, text, words, at, target, row);
     }
@@ -731,7 +741,11 @@ function apply(tx, gate, decision) {
   if (isSecret(gate)) {
     // Nothing is left to carry out: it is no decision on a run that failed twice.
     tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
-    return decision ? 'these findings are let through: run again what they stopped (jorch integrate)'
+    // An orchestrator asks it for a push, any other session for its merge.
+    const sql = "SELECT label FROM repo WHERE path = ? AND (SELECT type FROM session WHERE address = ?) = 'orchestrator'";
+    const name = tx.get(sql, repo, session)?.label;
+    if (decision) return `these findings are let through: run again what they stopped (jorch ${name ? `push ${name}` : 'integrate'})`;
+    return name ? 'nothing is let through: the human takes it off the trunk'
       : 'nothing is let through: rewrite the branch until no commit of it holds one, then have it checked and reviewed again';
   }
   if (isUpdate(gate)) {

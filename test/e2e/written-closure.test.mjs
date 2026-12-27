@@ -809,6 +809,15 @@ test('words typed before an announcement and recorded after it count for it', as
   assert.match(ok(await yes('G1', 'yes')).stdout, /closure given for S2\.\nS3 is left out: .*\(G2\)\./);
 });
 
+test('words typed before an announcement and recorded by its number have its row alone', async (t) => {
+  const { announce, type, keep, gates, closureLine } = await start(t);
+  await type('leave them open');
+  await announce('--all');
+  ok(await keep('G1', 'leave them open'));
+  assert.deepEqual(await gates(), ['G1 decided null']);
+  for (const address of ['S2', 'S3']) assert.match(await closureLine(address), new RegExp(`the human keeps ${address} open \\(G1\\)`));
+});
+
 test('a no to an older announcement, given after the text of a later one, is left out of the later one', async (t) => {
   const project = await start(t);
   const { announce, type, say, yes, keep, gates } = project;
@@ -821,6 +830,15 @@ test('a no to an older announcement, given after the text of a later one, is lef
   assert.match(ok(await yes('G2', 'yes to G2')).stdout, /closure given for S2\.\nS3 is left out: .*\(G1\)\./);
   assert.deepEqual(await gates(), ['G1 decided null', 'G2 decided close']);
 });
+
+// What a keep of S3 leaves of a yes about S2 and S3: S2 alone is ordered and closes.
+async function keptIn({ notices, closureLine, refuses, close }, gate) {
+  assert.match(await closureLine('S3'), /the human keeps S3 open/);
+  await refuses(() => close('S3'), 'closure-needed', /keeps S3 open/);
+  const last = (await notices('gate-decided')).filter(({ handled }) => !handled).at(-1);
+  assert.deepEqual([last.object, last.text.split('\n')[1]], [gate, 'Next: run jorch close S2']);
+  ok(await close('S2'));
+}
 
 // What a keep leaves of a yes to G1 about S2 and S3: the list, the notice, and what may be closed.
 async function keptS3(project) {
@@ -942,28 +960,426 @@ test('two yeses to what was announced before the words: the keep takes the sessi
   await refuses(() => close('S3'), 'closure-needed');
 });
 
-test('keep is refused when a later yes names the session, or answers an announcement made after the words', async (t) => {
-  for (const by of ['name', 'announcement']) {
-    const project = await start(t);
-    const { announce, type, say, yes, keep, close, refuses, stateOf } = project;
-    if (by === 'name') await announce('--all');
-    await type('leave S3 open');
-    if (by === 'name') {
-      await say('G1: S2, S3.');
+test('keep is refused when a later yes names the session, also after an announcement made and answered since the words', async (t) => {
+  const project = await start(t);
+  const { announce, type, say, yes, keep, close, refuses, stateOf } = project;
+  await type('leave S3 open');
+  await announce('--all');
+  await say('G1: S2, S3.');
+  await type('yes');
+  ok(await yes('G1', 'yes'));
+  await type('close S3');
+  ok(await yes('S3', 'close S3'));
+  await refuses(() => keep('S3', 'leave S3 open'), 'not-last', /S3 is left out: G2 is a yes about it, given with these words or later/);
+  ok(await close('S3'));
+  assert.equal(await stateOf('S3'), 'closed');
+});
+
+test('a yes to a question on screen, asked and answered after the words, closes the session that they kept', async (t) => {
+  const project = await start(t);
+  const { O, ask, type, keep, refuses, close } = project;
+  await type('leave S3 open');
+  await O.answer(await ask('--all'), 'Close them (Recommended)');
+  refused(await keep('S3', 'leave S3 open'), 'not-last', /S3 is left out: G1 is a yes about it/); // which also judges the answer
+  await refuses(() => keep('S3', 'leave S3 open'), 'not-last');
+  ok(await close('S3'));
+});
+
+// The words come first, then a yes that names the session or answers a question on screen, then a yes to an announcement: whatever
+// the moment when the words are recorded, the session closes, and the later yes keeps it in its list and in its notice.
+test('a yes by name or on screen after the words closes the session, also under a later yes to an announcement', async (t) => {
+  for (const kind of ['by name', 'on screen']) {
+    for (const recorded of ['first', 'between the yeses', 'last', 'last, by the number of the announcement']) {
+      const project = await start(t);
+      const { O, announce, ask, type, say, yes, keep, close, rows, notices, stateOf, closureLine } = project;
+      await type('leave S3 open');
+      if (recorded === 'first') ok(await keep('S3', 'leave S3 open'));
+      if (kind === 'by name') {
+        await type('close S3');
+        ok(await yes('S3', 'close S3'));
+      } else {
+        await O.answer(await ask('--session', 'S3'), 'Close them (Recommended)');
+        await project.status(); // which judges the answer
+        await pause(5);
+      }
+      const direct = `G${(await rows('gate')).at(-1).id}`;
+      const refusal = new RegExp(`S3 is left out: ${direct} is a yes about it, given with these words or later`);
+      if (recorded === 'between the yeses') await project.refuses(() => keep('S3', 'leave S3 open'), 'not-last', refusal);
+      const [announced] = /^G\d+/.exec(await announce('--session', 'S2,S3'));
+      await say(`${announced}: S2, S3.`);
       await type('yes');
-      ok(await yes('G1', 'yes'));
-      await type('close S3');
-      ok(await yes('S3', 'close S3'));
-    } else {
-      await announce('--all');
-      await say('G1: S2, S3.');
-      await type('yes');
-      ok(await yes('G1', 'yes'));
+      ok(await yes(announced, 'yes'));
+      const byNumber = recorded.endsWith('announcement');
+      if (recorded === 'last') await project.refuses(() => keep('S3', 'leave S3 open'), 'not-last', refusal);
+      if (byNumber) {
+        const { stdout } = ok(await keep(announced, 'leave S3 open'));
+        assert.match(stdout, /^Kept open on their words: S2\. /);
+        assert.match(stdout, refusal);
+      }
+      const told = (await notices('gate-decided')).filter(({ handled }) => !handled).map(({ object, text }) => [object, text.split('\n')[1]]);
+      assert.deepEqual(told, [[direct, 'Next: run jorch close S3'],
+        [announced, `Next: run ${byNumber ? '' : 'jorch close S2, then '}jorch close S3`]]);
+      assert.equal(await closureLine('S3'), 'jorch close S3');
+      ok(await close('S3'));
+      assert.equal(await stateOf('S3'), 'closed');
+      if (byNumber) refused(await close('S2'), 'closure-needed', /keeps S2 open/);
+      else ok(await close('S2'));
     }
-    await refuses(() => keep('S3', 'leave S3 open'), 'not-last', /S3 is left out: G\d is a yes about it, given with these words or later/);
-    ok(await close('S3'));
-    assert.equal(await stateOf('S3'), 'closed');
   }
+});
+
+test('the same for a former orchestrator, by its address and by the number of the announcement', async (t) => {
+  for (const kind of ['by name', 'on screen']) {
+    for (const name of ['S1', 'G2']) {
+      const project = await start(t, []);
+      const { relieve, harness, say, stateOf, status, notices } = project;
+      await relieve('S1', 'S2');
+      const N = harness('S2');
+      const type = async (text) => {
+        await N.type(text);
+        await pause(5);
+      };
+      await type('leave it open');
+      if (kind === 'by name') {
+        await type('close S1');
+        ok(await N.jorch('gate', 'yes', 'S1', '--words', 'close S1'));
+      } else {
+        await N.answer(JSON.parse(ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1')).stdout), 'Close it (Recommended)');
+        await status(); // which judges the answer
+        await pause(5);
+      }
+      ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1', '--announce'));
+      await say('G2: S1.', N);
+      await type('yes');
+      ok(await N.jorch('gate', 'yes', 'G2', '--words', 'yes'));
+      await project.refuses(() => N.jorch('gate', 'keep', name, '--words', 'leave it open'), 'not-last', /S1 is left out: G1 is a yes about it/);
+      assert.deepEqual((await notices('gate-decided')).filter(({ handled }) => !handled).map(({ object }) => object), ['G1', 'G2']);
+      assert.match(await status(), /next, for the orchestrator: close it, on G2, the yes of the human: jorch close S1/);
+      ok(await N.jorch('close', 'S1'));
+      assert.equal(await stateOf('S1'), 'closed');
+    }
+  }
+});
+
+// "leave S3 open", "close S3", "no, keep it", then a yes to an announcement: the last words about S3 alone win.
+test('a second keep, later than the yes by name, wins, whichever of the two is recorded first', async (t) => {
+  for (const secondFirst of [true, false]) {
+    const project = await start(t);
+    const { announce, type, say, yes, keep } = project;
+    await announce('--all');
+    await say('G1: S2, S3.');
+    await type('leave S3 open');
+    await type('close S3');
+    await type('no, keep it');
+    ok(await yes('S3', 'close S3'));
+    await announce('--session', 'S3,S2');
+    await say('G3: S2, S3.');
+    await type('yes');
+    ok(await yes('G3', 'yes'));
+    const kept = async () => assert.match(ok(await keep('S3', 'no, keep it')).stdout, /^Kept open on their words: S3\. /);
+    if (secondFirst) {
+      await kept();
+      assert.match(ok(await keep('S3', 'leave S3 open')).stdout, /^Kept open on their words: S3\. /);
+    } else {
+      await project.refuses(() => keep('S3', 'leave S3 open'), 'not-last', /G2 is a yes about it/);
+      await kept();
+    }
+    await keptIn(project, 'G3');
+  }
+});
+
+// `--keep` leaves the yes by name as it was, with its session in its list: it is the choice since that takes it out of force.
+test('a yes by name counts no more once the human has kept its session with --keep, also under a yes given since', async (t) => {
+  for (const again of [false, true]) {
+    const project = await start(t);
+    const { announce, type, say, yes, keep } = project;
+    await type('leave S3 open');
+    await type('close S3');
+    ok(await yes('S3', 'close S3'));
+    await announce('--session', 'S2,S3');
+    await say('G2: S2, S3.');
+    await type('yes but not S3');
+    ok(await yes('G2', 'yes but not S3', '--keep', 'S3'));
+    if (again) {
+      await announce('--session', 'S2,S3');
+      await say('G3: S2, S3.');
+      await type('yes');
+      ok(await yes('G3', 'yes'));
+    }
+    assert.match(ok(await keep('S3', 'leave S3 open')).stdout, /^Kept open on their words: S3\. [^\n]*\n$/);
+    await keptIn(project, again ? 'G3' : 'G2');
+  }
+});
+
+test('a yes by name typed before the words does not close the session under a later yes to an announcement', async (t) => {
+  const project = await start(t);
+  const { announce, type, say, yes, keep } = project;
+  await type('close S3');
+  ok(await yes('S3', 'close S3'));
+  await type('no, wait');
+  await announce('--session', 'S2,S3');
+  await say('G2: S2, S3.');
+  await type('yes');
+  ok(await yes('G2', 'yes'));
+  assert.match(ok(await keep('S3', 'no, wait')).stdout, /^Kept open on their words: S3\. [^\n]*\n$/);
+  await keptIn(project, 'G2');
+});
+
+// Free words to a question hold the yes back and are no choice: they do not put the former words above it.
+test('a yes by name held back by words stays above the words that keep, whichever is recorded first', async (t) => {
+  for (const keepFirst of [true, false]) {
+    const project = await start(t);
+    const { O, ask, announce, type, say, yes, keep, close, closureLine } = project;
+    await type('leave S3 open');
+    if (keepFirst) ok(await keep('S3', 'leave S3 open'));
+    await type('close S3');
+    ok(await yes('S3', 'close S3'));
+    await O.answer(await ask('--session', 'S3'), 'what is left in it?');
+    await project.status(); // which judges the answer
+    await pause(5);
+    if (!keepFirst) await project.refuses(() => keep('S3', 'leave S3 open'), 'not-last', /G1 is a yes about it/);
+    assert.match(await closureLine('S3'), new RegExp(`the yes of G${keepFirst ? 2 : 1} is held back`));
+    const [announced] = /^G\d+/.exec(await announce('--session', 'S3'));
+    await say(`${announced}: S3.`);
+    await type('yes');
+    ok(await yes(announced, 'yes'));
+    if (!keepFirst) await project.refuses(() => keep('S3', 'leave S3 open'), 'not-last', /G1 is a yes about it/);
+    ok(await close('S3'));
+  }
+});
+
+// D2: the words come before the text of the announcement, and are recorded after it.
+test('"leave S3 open", then S3 is announced, then "yes": S3 stays open, whichever of the two is recorded first', async (t) => {
+  for (const keepFirst of [true, false]) {
+    const project = await start(t);
+    const { announce, type, say, yes, keep, close } = project;
+    await type('leave S3 open');
+    await announce('--all');
+    await say('G1: S2, S3.');
+    await type('yes');
+    const kept = async () => assert.match(ok(await keep('S3', 'leave S3 open')).stdout, /^Kept open on their words: S3\. [^\n]*\n$/);
+    if (keepFirst) await kept();
+    assert.match(ok(await yes('G1', 'yes')).stdout, keepFirst ? /closure given for S2\.\nS3 is left out: / : /closure given for S2, S3\./);
+    if (!keepFirst) await kept();
+    await keptS3(project);
+    refused(await close('S3'), 'closure-needed');
+  }
+});
+
+test('the same by the number of the announcement: both stay open, and nothing orders their closure', async (t) => {
+  for (const keepFirst of [true, false]) {
+    const project = await start(t);
+    const { announce, type, say, yes, keep, close, refuses, notices, closureLine } = project;
+    await type('leave them open');
+    await announce('--all');
+    await say('G1: S2, S3.');
+    await type('yes');
+    if (!keepFirst) ok(await yes('G1', 'yes'));
+    assert.match(ok(await keep('G1', 'leave them open')).stdout, /^Kept open on their words: S2, S3\. /);
+    if (keepFirst) await refuses(() => yes('G1', 'yes'), 'gate-over');
+    assert.deepEqual((await notices('gate-decided')).filter(({ handled }) => !handled), []);
+    for (const address of ['S2', 'S3']) {
+      await refuses(() => close(address), 'closure-needed');
+      assert.match(await closureLine(address), /the human keeps S\d open/);
+    }
+  }
+});
+
+test('words that keep, typed before the announcement: a session that its yes has closed meanwhile is not kept, the other is', async (t) => {
+  const project = await start(t);
+  const { announce, type, say, yes, keep, close, refuses, stateOf } = project;
+  await type('leave them open');
+  await announce('--all');
+  await say('G1: S2, S3.');
+  await type('yes');
+  ok(await yes('G1', 'yes'));
+  ok(await close('S3'));
+  await refuses(() => keep('S3', 'leave them open'), 'unknown-session');
+  assert.match(ok(await keep('G1', 'leave them open')).stdout, /^Kept open on their words: S2\. /);
+  await refuses(() => close('S2'), 'closure-needed');
+  assert.deepEqual([await stateOf('S2'), await stateOf('S3')], ['reported', 'closed']);
+});
+
+test('a no to G1 recorded after G2 is announced leaves its session out of a yes to G2, by its number as by its address', async (t) => {
+  for (const name of ['G1', 'S2']) {
+    for (const keepFirst of [true, false]) {
+      const project = await start(t);
+      const { announce, type, say, yes, keep, close, refuses, stateOf, closureLine, notices } = project;
+      await announce('--session', 'S2');
+      await say('G1: S2.');
+      await type('no');
+      await announce('--all');
+      await say('G2: S2, S3.');
+      await type('yes');
+      const kept = async () => ok(await keep(name, 'no'));
+      if (keepFirst) await kept();
+      const { stdout } = ok(await yes('G2', 'yes'));
+      assert.match(stdout, keepFirst ? /^G2: closure given for S3\.\nS2 is left out: the human has answered about it since \(G3\)\.\nNext: run jorch close S3\n$/
+        : /^G2: closure given for S2, S3\.\n/);
+      if (!keepFirst) await kept();
+      await refuses(() => close('S2'), 'closure-needed');
+      assert.match(await closureLine('S2'), /the human keeps S2 open/);
+      const told = (await notices('gate-decided')).filter(({ handled }) => !handled).map(({ text }) => text);
+      assert.deepEqual(told, ['G2 (closure, S1): "yes"\nNext: run jorch close S3']);
+      ok(await close('S3'));
+      assert.deepEqual([await stateOf('S2'), await stateOf('S3')], ['reported', 'closed']);
+    }
+  }
+});
+
+test('a former orchestrator is kept in the same two cases, by number and by address, in both orders', async (t) => {
+  for (const words of ['before the announcement', 'about an older announcement']) {
+    for (const name of ['S1', 'G1']) {
+      for (const keepFirst of [true, false]) {
+        const project = await start(t, []);
+        const { relieve, harness, say, stateOf, status, notices } = project;
+        await relieve('S1', 'S2');
+        const N = harness('S2');
+        const announce = async (gate) => assert.match(
+          ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1', '--announce')).stdout, new RegExp(`^${gate} is announced`));
+        const type = async (text) => {
+          await N.type(text);
+          await pause(5);
+        };
+        let gate = 'G1';
+        if (words === 'about an older announcement') {
+          await announce('G1');
+          await say('G1: S1.', N);
+        }
+        await type('leave it open');
+        if (words === 'about an older announcement') {
+          ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1')); // a question closes the number of the announcement
+          gate = 'G3';
+        }
+        await announce(gate);
+        await say(`${gate}: S1.`, N);
+        await type('yes');
+        const kept = async () => ok(await N.jorch('gate', 'keep', name, '--words', 'leave it open'));
+        const given = () => N.jorch('gate', 'yes', gate, '--words', 'yes');
+        if (keepFirst) {
+          await kept();
+          refused(await given(), name === gate ? 'gate-over' : 'not-last');
+        } else {
+          ok(await given());
+          await kept();
+        }
+        refused(await N.jorch('close', 'S1'), 'closure-needed', /has not agreed to close S1/);
+        assert.deepEqual((await notices('gate-decided')).filter(({ handled }) => !handled), []);
+        assert.match(await status(), /next, for the orchestrator: the human chose to keep it open \(G\d\): ask nothing more/);
+        assert.equal(await stateOf('S1'), 'relieved');
+      }
+    }
+  }
+});
+
+// The keep empties the yes to G1, which stays an answer about S3, later than the words and older than G2.
+test('words that take a whole older yes back, recorded after G2 is announced, leave their session out of a yes to G2', async (t) => {
+  for (const [name, list] of [['G1', 'S2,S3'], ['S2,S3', 'S2,S3'], ['G1', 'S3'], ['S3', 'S3']]) {
+    for (const typed of ['before G1', 'after G1']) {
+      const project = await start(t, ['ONE', 'TWO', 'THREE']);
+      const { announce, type, say, yes, keep, close, refuses, rows, notices, closureLine, stateOf } = project;
+      if (typed === 'before G1') await type('no, leave it open');
+      await announce('--session', list);
+      await say(`G1: ${list}.`);
+      if (typed === 'after G1') await type('no, leave it open');
+      await type('yes');
+      ok(await yes('G1', 'yes'));
+      await announce('--session', 'S3,S4');
+      await say('G2: S3, S4.');
+      ok(await keep(name, 'no, leave it open'));
+      const kept = (await rows('gate')).at(-1).id; // the row of S3, the last of the list
+      assert.partialDeepStrictEqual((await rows('gate'))[0], { state: 'decided', decision: null });
+      await type('yes, go');
+      assert.equal(ok(await yes('G2', 'yes, go')).stdout, `G2: closure given for S4.
+S3 is left out: the human has answered about it since (G${kept}).\nNext: run jorch close S4\n`);
+      await refuses(() => close('S3'), 'closure-needed', /keeps S3 open/);
+      assert.match(await closureLine('S3'), /the human keeps S3 open/);
+      assert.deepEqual((await notices('gate-decided')).filter(({ handled }) => !handled).map(({ text }) => text),
+        ['G2 (closure, S1): "yes, go"\nNext: run jorch close S4']);
+      ok(await close('S4'));
+      assert.deepEqual([await stateOf('S3'), await stateOf('S4')], ['reported', 'closed']);
+    }
+  }
+});
+
+test('the same for a former orchestrator: the yes to G2 is refused, and a new announcement takes one', async (t) => {
+  for (const name of ['G1', 'S1']) {
+    for (const typed of ['before G1', 'after G1']) {
+      const project = await start(t, []);
+      const { relieve, harness, say, stateOf, status, refuses } = project;
+      await relieve('S1', 'S2');
+      const N = harness('S2');
+      const announce = async (gate) => {
+        assert.match(ok(await N.jorch('gate', 'ask', 'closure', '--session', 'S1', '--announce')).stdout, new RegExp(`^${gate} is announced`));
+        await say(`${gate}: S1.`, N);
+      };
+      const type = async (text) => {
+        await N.type(text);
+        await pause(5);
+      };
+      if (typed === 'before G1') await type('leave it open');
+      await announce('G1');
+      if (typed === 'after G1') await type('leave it open');
+      await type('yes');
+      ok(await N.jorch('gate', 'yes', 'G1', '--words', 'yes'));
+      await announce('G2');
+      ok(await N.jorch('gate', 'keep', name, '--words', 'leave it open'));
+      await type('yes, go');
+      await refuses(() => N.jorch('gate', 'yes', 'G2', '--words', 'yes, go'), 'not-last', /S1 is left out: .* since \(G3\)/);
+      await refuses(() => N.jorch('close', 'S1'), 'closure-needed', /has not agreed to close S1/);
+      await announce('G4'); // the list of G2, under a new number
+      assert.equal(await stateOf('S1'), 'relieved');
+      await type('yes, close it');
+      ok(await N.jorch('gate', 'yes', 'G4', '--words', 'yes, close it'));
+      assert.match(await status(), /close it, on G4, the yes of the human/);
+      ok(await N.jorch('close', 'S1'));
+      assert.equal(await stateOf('S1'), 'closed');
+    }
+  }
+});
+
+test('nor does "yes but not S3", nor free words, nor a later keep hide words recorded after G2 is announced', async (t) => {
+  // `since`: also words typed after G2 and recorded first. Two answers count then, and the last one is told: G3 in each case.
+  for (const [hiding, since] of [['yes but not S3'], ['what is left in it?'], ['still open, please'], ['still open, please', 'no, not S3']]) {
+    const project = await start(t, ['ONE', 'TWO', 'THREE']);
+    const { O, ask, announce, type, say, yes, keep, close, refuses } = project;
+    await type('leave S3 open');
+    if (hiding === 'yes but not S3') {
+      await announce('--session', 'S2,S3');
+      await say('G1: S2, S3.');
+      await type(hiding);
+      ok(await yes('G1', hiding, '--keep', 'S3'));
+    } else if (hiding === 'what is left in it?') {
+      await O.answer(await ask('--session', 'S3'), hiding);
+      await project.status(); // which judges the answer
+      await pause(5);
+    } else {
+      await type(hiding);
+      ok(await keep('S3', hiding));
+    }
+    await announce('--session', 'S3,S4');
+    await say('G2: S3, S4.');
+    if (since) {
+      await type(since);
+      ok(await keep('S3', since));
+    }
+    ok(await keep('S3', 'leave S3 open'));
+    await type('yes');
+    assert.match(ok(await yes('G2', 'yes')).stdout, /closure given for S4\.\nS3 is left out: .* since \(G3\)\./);
+    await refuses(() => close('S3'), 'closure-needed');
+  }
+});
+
+test('--keep on the number of a go is refused, and the go is not given', async (t) => {
+  const project = await start(t, ['ONE']);
+  const { O, say, type, yes, refuses, plan } = project;
+  ok(await O.jorch('gate', 'ask', 'go', 'p.md', '--announce'));
+  await say('G1: plan hello is ready.');
+  await type('yes but leave S2 open');
+  await refuses(() => yes('G1', 'yes but leave S2 open', '--keep', 'S2'), 'not-a-closure', /G1 is a go/);
+  assert.equal((await plan()).state, 'no go');
+  ok(await yes('G1', 'yes but leave S2 open'));
+  assert.equal((await plan()).state, 'queued');
 });
 
 // "no, wait", then "close S3": S3 closes on that later yes, S2 stays open, whichever of the two is recorded first.
@@ -1158,6 +1574,42 @@ test('the number of a yes does not keep a session that it left out and that a la
   ok(await close('S3'));
 });
 
+// The yes to G1 has lost S3, by the words that keep it, or by an answer to it, then "close S3": a "no" to G1, which named it, keeps it.
+test('the number of a yes keeps each session of its text that an answer took out, but for a yes by name since', async (t) => {
+  for (const [out, listed] of [['words typed before the yes', 'S2,S3'], ['an answer', 'S2,S3'], ['words after an older yes', 'S3,S4']]) {
+    for (const last of ['no', 'close S3']) {
+      const project = await start(t, ['ONE', 'TWO', 'THREE']);
+      const { announce, type, say, yes, keep, close, refuses } = project;
+      await type('leave S3 open');
+      if (out === 'words after an older yes') {
+        await announce('--session', 'S3');
+        await say('G1: S3.');
+        await type('yes');
+        ok(await yes('G1', 'yes'));
+      }
+      const [gate] = /^G\d+/.exec(await announce('--session', listed));
+      await say(`${gate}: ${listed}.`);
+      if (out !== 'words typed before the yes') ok(await keep('S3', 'leave S3 open'));
+      await type('yes, go');
+      ok(await yes(gate, 'yes, go'));
+      if (out === 'words typed before the yes') ok(await keep('S3', 'leave S3 open'));
+      const other = listed.replace(/,?S3,?/, '');
+      assert.equal((await project.rows('gate')).find(({ id }) => `G${id}` === gate).target, other);
+      for (const words of last === 'no' ? ['close S3', 'no'] : ['no', 'close S3']) await type(words);
+      ok(await yes('S3', 'close S3'));
+      const { stdout } = ok(await keep(gate, 'no'));
+      if (last === 'no') {
+        assert.match(stdout, new RegExp(`^Kept open on their words: ${['S3', other].sort().join(', ')}\\. [^\\n]*\\n$`));
+        await refuses(() => close('S3'), 'closure-needed', /keeps S3 open/);
+      } else {
+        assert.match(stdout, new RegExp(`^Kept open on their words: ${other}\\. .*\\nS3 is left out: G\\d is a yes about it`));
+        ok(await close('S3'));
+      }
+      await refuses(() => close(other), 'closure-needed');
+    }
+  }
+});
+
 test('a keep leaves the record of a yes that has been carried out, for a session opened again', async (t) => {
   const project = await start(t);
   const { H, announce, type, say, yes, keep, close, rows } = project;
@@ -1173,3 +1625,54 @@ test('a keep leaves the record of a yes that has been carried out, for a session
   ok(await keep('S3', 'keep S3 now'));
   assert.partialDeepStrictEqual((await rows('gate'))[0], { target: 'S2 S3', subject: '', decision: 'close' });
 });
+
+// What the sheet of the orchestrator orders on "Yes, but not S3", as it is written there: taken out of the sheet, a step is not
+// played here either. Returns what came of the yes to `gate`, the only one of these commands that may be refused.
+async function playYesButNotS3({ O }, gate, words) {
+  const sheet = readFileSync(new URL('../../setup/commands/orchestrate.md', import.meta.url), 'utf8');
+  const [line] = /^- "Yes, but not S3": [^]*?(?=^- )/m.exec(sheet);
+  let given;
+  for (const [, command] of line.matchAll(/`jorch (gate [^`]*?) --words "<[^`]*>"`/g)) {
+    const done = await O.jorch(...command.replace('G<n>', gate).split(' '), '--words', words);
+    if (command.startsWith('gate yes ')) given = done;
+    else ok(done);
+  }
+  return given;
+}
+
+// S3 is in a newer announcement too, G2, which has its own yes. `G2 first`: that yes is recorded before "yes but not S3".
+for (const [name, { listed = 'S3,S4', before, late, first = 'G1', refusal }] of Object.entries({
+  'G1 recorded first': {},
+  'G2 recorded first': { first: 'G2' },
+  'typed once G2 is announced, G2 recorded first': { late: true, first: 'G2' },
+  'G2 has the whole list of G1 and is recorded first': { listed: 'S2,S3,S4', first: 'G2', refusal: 'nothing-to-close' },
+  'G1 has already had a yes': { before: 'yes', refusal: 'gate-over' },
+})) {
+  test(`"yes but not S3", recorded as the sheet says, keeps S3 from the yes to a newer announcement: ${name}`, async (t) => {
+    const project = await start(t, ['ONE', 'TWO', 'THREE']);
+    const { announce, type, say, yes, close, stateOf, refuses, notices, closureLine } = project;
+    const words = 'G1: yes but not S3';
+    await announce('--session', 'S2,S3');
+    await say('G1: S2, S3.');
+    if (before) {
+      await type(before);
+      ok(await yes('G1', before));
+    }
+    if (!late) await type(words);
+    assert.match(await announce('--session', listed), /^G2 is announced/);
+    await say(`G2: ${listed}.`);
+    if (late) await type(words);
+    await type('G2: yes, go');
+    if (first === 'G2') ok(await yes('G2', 'G2: yes, go'));
+    const given = await playYesButNotS3(project, 'G1', words);
+    if (refusal) refused(given, refusal);
+    else assert.match(ok(given).stdout, /^G1: closure given for S2\.$/m);
+    if (first === 'G1') ok(await yes('G2', 'G2: yes, go'));
+    const orders = (await notices('gate-decided')).filter(({ handled }) => !handled).map(({ text }) => text.split('\n')[1]);
+    assert.deepEqual(orders.join(' ').match(/S\d/g).sort(), ['S2', 'S4']);
+    assert.match(await closureLine('S3'), /the human keeps S3 open/);
+    await refuses(() => close('S3'), 'closure-needed', /keeps S3 open/);
+    for (const address of ['S2', 'S4']) ok(await close(address));
+    assert.deepEqual([await stateOf('S2'), await stateOf('S3'), await stateOf('S4')], ['closed', 'reported', 'closed']);
+  });
+}
