@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **See when each session should end.** `jorch eta` shows one row for each session at work, with its step and a range of clock times, or
+  the time left after your answer, then the queue with what holds each plan. `/jorch:status` shows the same text inside a session, on
+  your tablet too, without a turn. See "See when it should end".
 - **One yes for the same work, and a red that names its tests.** `jorch task check` warns when the merge would refuse the commit for
   missing tests or a conflict, and the question of an acceptance waits until it would not. That question names the files outside the
   scope. A red check, or a criterion red once merged, names the failed tests and gives the path of the whole output. See "Try the work

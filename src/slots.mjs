@@ -41,6 +41,12 @@ export const goNext = (name, reason, human) => {
 
 const failure = (check) => { try { return void check(); } catch (error) { return error; } };
 
+// The prerequisites of a plan of `repo`, by their names, that are not done.
+export function missingOf(tx, repo, requires) {
+  const done = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'done'";
+  return requires.filter((id) => !tx.get(done, repo, id));
+}
+
 // Null, or why the plan cannot start: { code, reason }. It throws nothing: what cannot be read is one more reason to wait, for
 // this plan, or for all those of its repository, and for no other. The slot comes last: a caller who goes over it has passed
 // everything else. `instructed` false: the launch itself, whose instructions `write` has judged. `seen`: for one look at several
@@ -55,8 +61,7 @@ export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instru
     }
     const text = planAt(repo, revision);
     modelOf(levelOf(tx, { id: plan, revision }, text));
-    const done = "SELECT 1 FROM plan WHERE repo = ? AND name = ? AND state = 'done'";
-    const missing = text.requires.filter((id) => !tx.get(done, repo, id));
+    const missing = missingOf(tx, repo, text.requires);
     if (missing.length) return { code: 'prerequisite', reason: `not done yet: ${missing.map(named).join(', ')}` };
     const held = instructed && holding(tx, { repo, id: plan });
     if (held) return { code: 'instructed', reason: said(held) };

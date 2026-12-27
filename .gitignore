@@ -1,3 +1,4 @@
 node_modules/
 .magcc/
 .claude/settings.local.json
+.claude/tsconfig.json

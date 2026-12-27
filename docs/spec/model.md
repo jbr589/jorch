@@ -616,7 +616,7 @@ starts when the plan can. A signal is itself never signalled: H sees at the top 
 dead or that nothing reaches. After a start, a resume, a compaction or a clear, T also gives a session every active instruction
 in its scope, acknowledged or not.
 
-1. **At work**: every command of T run by a session hands over what is not marked yet.
+1. **At work**: every command of T run by a session hands over what is not marked yet, but `jorch eta`, whose text nobody reads for that.
 2. **At a start, at each prompt and at the end of a turn**: a background hook of T starts a `wait` if none lives for the current
    attempt. T asks nothing of the session, and a hook never holds back the end of a turn.
 3. **Idle, or during a turn**: `wait` returns at once for a pending item not marked yet, then on a new one, between two turns on one
@@ -824,6 +824,16 @@ in its scope, acknowledged or not.
 - T shows them and decides nothing on them: no refusal, no signal, no anomaly. What cannot be read never holds a closure back.
 - Out of model: any quota, short windows, coverage, one-off measures, a second store, a budget, a price list.
 
+## ETA (view)
+
+- `jorch eta` shows the sessions at work, each with its step and when it should end, then the queue: what holds each plan that has its
+  go, and whether that is H. `/jorch:status` shows the same text inside a session, without a turn: the model never reads it.
+- The estimate of a plan stays one figure (K1): the range is **computed** at each call, from the sessions of the past or from that
+  estimate, and never written. A session that waits for H has no clock time, only what is left after their answer, and the time spent
+  waiting for H counts nowhere. Too little to go by gives no range, and says so.
+- T shows it and decides nothing on it. The command writes nothing in the registry, starts and stops nothing, and, unlike the other
+  commands of a session, hands over none of its notices: nobody would read them there.
+
 ## Guards (cross-cutting invariants)
 
 1. A session writes only in the worktree it owns; every git mutation names its target (`-C <absolute path>`). T checks
@@ -922,6 +932,10 @@ request, tag), carried by the increment that publishes.
   [the plan](../plans/written-closure.md)).
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a
   hook).
+- **E1** A command of its own, `jorch eta` (rejected: more lines in `jorch status`, which stays as it is).
+- **E2** The end is a range of clock times (rejected: one hour).
+- **E3** A table (rejected: short lines), its columns in this order, the first ones being those that a tablet shows without scrolling:
+  the session, since when, the end, the step, why. E1 to E3 were chosen by H on 27 December 2026.
 
 ## "Working and maintainable" criteria
 

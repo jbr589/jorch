@@ -1,0 +1,4 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"}}
+{"type":"system","subtype":"local_command","content":"<command-name>/jorch:status</command-name>","level":"info"}
+{"type":"system","subtype":"local_command","content":"<local-command-stdout>sessions at work, at 14:25</local-command-stdout>","level":"info"}

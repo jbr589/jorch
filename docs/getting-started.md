@@ -938,6 +938,45 @@ and with what forbids its closure. `waiting` means that a question or a permissi
 `jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
 If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
 
+## See when it should end: `jorch eta`
+
+`jorch status` says in which state things are. `jorch eta` says where the sessions stand and when each should end, then the queue:
+
+```
+sessions at work, at 14:25
+
+| Session            | Since | Ends                        | Step                             | Why                                                |
+| ------------------ | ----- | --------------------------- | -------------------------------- | -------------------------------------------------- |
+| S6 run BYE-BY-NAME | 12:33 | 14:30-15:35                 | writes the change                | its estimate, 120 min; you try it before the merge |
+| S7 run GREET-LIST  | 12:44 | 10-35 min after your answer | waits for you: G12 (acceptance)  | 23 past runs; you try it before the merge          |
+| S8 framing GROUPS  | 14:10 | 14:30-14:50                 | frames the plan                  | 31 past framings                                   |
+| S9 talk IDEAS      | 14:11 | when you say                | talks with you                   |                                                    |
+
+finished, or stopped by a report: S4: see jorch status
+
+queue, in the order of your gos: 3 of 3 slots taken
+
+|   | Plan         | Held by                                      |
+| - | ------------ | -------------------------------------------- |
+| 1 | know-to-stop | waits for a slot                             |
+| 2 | push-notes   | waits for know-to-stop                       |
+| 3 | old-plan     | waits for you: it changed, it needs a new go |
+
+ready, wait for your go: easy-resume, lessons
+```
+
+- **Ends** is a range of clock times. It comes from the last 50 sessions of the same type that reported `done`, or, for a run that has
+  not checked its task yet, from the `estimate` of its plan. The true end is in the range about one time in two, later one time in five
+  or less. With fewer than 5 past sessions to go by, it says `no estimate`, and **Why** says so.
+- A session that waits for you has no clock time: it says what is left once you have answered. The time it waits for you counts nowhere.
+- **Held by** begins with `waits for you` when only you can end the wait. A plan that is ready and has no go has no rank: only a go
+  gives one.
+- The command takes no option, changes nothing and decides nothing.
+
+In a session that jorch started, type `/jorch:status`: it shows the same text, without a turn of the agent and at no cost. It works on a
+tablet too, by Remote Control. Typed while a turn runs, it is answered at the end of that turn. A session has it from its first start or
+resume after the update. The `/status` of Claude Code stays what it is.
+
 ## Requests between sessions
 
 Sessions ask each other for things by themselves, and you have nothing to do. Such a **request** stays open until it is answered.

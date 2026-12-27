@@ -1,5 +1,12 @@
 # magcc emits for Claude Code only: the one harness of this increment.
 [emit]
 targets = ["claude-code"]
-# Written by hand: it names the plugin that `--plugin-dir` loads, hence `jorch:reviewer`.
-keep = [".claude/.claude-plugin/plugin.json"]
+# Written by hand. `plugin.json` names the plugin that `--plugin-dir` loads, hence `jorch:reviewer`. The hooks module answers
+# `/jorch:status`, whose file `status.md` is not in `setup/commands/`: made from there, it would be a command `/status` of this
+# repository, which would take the place of the one of Claude Code.
+keep = [
+  ".claude/.claude-plugin/plugin.json",
+  ".claude/hooks/hooks.json",
+  ".claude/hooks/register.js",
+  ".claude/plugin-commands/status.md",
+]

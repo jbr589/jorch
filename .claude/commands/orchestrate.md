@@ -22,6 +22,8 @@ records and checks.
 - `jorch launch` and `jorch resume` may last more than 2 minutes: run them in the background, and read their output when they end.
 - Never type in the window of another session.
 - Several runs go at once, one in each slot, and the human sets the number of slots. A talk or a framing takes none.
+- Asked where the sessions stand or when they end: run `jorch eta` and give its text unchanged, with no estimate of your own, and
+  tell the human once that `/jorch:status` shows it without a turn.
 
 ## Start
 

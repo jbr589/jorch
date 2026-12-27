@@ -1,7 +1,7 @@
 // Who wrote in a session, on synthetic transcripts: same form of rows as the harness, none of its lines.
 import { tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,7 @@ const EXPECTED = {
   'session-ended': 'unknown',
   'shell-command': 'human',
   'slash-command': 'unknown',
+  'local-command': 'machine-only', // the command that shows its text without a turn: `/jorch:status`
   'new-origin': 'unknown',
   typed: 'human',
   'same-text-twice': 'human',
@@ -75,6 +76,15 @@ test('every conversation counts, and a missing one is unknown', () => {
   assert.equal(whoWrote([file('started'), file('absent')], [PROMPT], []), 'unknown');
   assert.equal(whoWrote([file('typed'), file('absent')], [PROMPT], []), 'human');
   assert.equal(whoWrote([], [], []), 'unknown');
+});
+
+test('the rows of a command answered without a turn are no word of the human, and alone prove nothing', (t) => {
+  const rows = readFileSync(file('local-command'), 'utf8').split('\n').filter((line) => line.includes('"local_command"'));
+  assert.equal(rows.length, 2);
+  const alone = join(tempDir(t), 'alone');
+  writeFileSync(alone, rows.join('\n'));
+  assert.equal(whoWrote([alone], [], []), 'unknown');
+  assert.equal(whoWrote([file('local-command')], [], []), 'human', 'the prompt of the fixture, unsigned');
 });
 
 test('a conversation without any input proves nothing, alone or beside others, whatever the time given', (t) => {

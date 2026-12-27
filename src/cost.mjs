@@ -10,7 +10,7 @@ const CLOSED = "SELECT * FROM session WHERE state = 'closed'";
 // One whose start failed has no conversation, and nothing to read.
 const TALKED = 'EXISTS (SELECT 1 FROM transcript WHERE session = address)';
 // A run that was handed over is one, at its last session.
-const LAST = "NOT (type = 'run' AND address IN (SELECT outgoing FROM handover WHERE state = 'transferred'))";
+export const LAST = "NOT (type = 'run' AND address IN (SELECT outgoing FROM handover WHERE state = 'transferred'))";
 const NEWEST = 'ORDER BY closed_at DESC, rowid DESC';
 const CONVERSATIONS = `SELECT path, EXISTS (SELECT 1 FROM event WHERE act = 'SessionStart' AND object = session
   AND detail ->> 'source' = 'clear' AND detail ->> 'conversation' = harness_id) AS cleared
