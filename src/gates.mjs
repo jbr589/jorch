@@ -5,7 +5,7 @@ import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './co
 import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { commitOf, headOf, inFlight } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
-import { askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
+import { LARGE, askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
@@ -401,10 +401,14 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
   return `\nWrites the work: ${text.role}, ${what}${changed}`;
 }
 
-// What it says under the level: the estimate, then for a brief the whole file, which nobody else has shown to the human.
+// What it says under the level: the estimate, that the plan is large when it is, then for a brief the whole file, which nobody else
+// has shown to the human.
 function textLines({ repo, path }, revision) {
   const file = isBrief(path) ? `\n\n${git(repo, ['cat-file', 'blob', revision]).replace(/[\r\n]+$/, '')}` : '';
-  return `\nEstimate: ${estimateText(planAt(repo, revision).estimate)}.${file}`;
+  const { estimate, dod } = planAt(repo, revision);
+  const large = dod.length >= LARGE ? `\nLarge plan: ${dod.length} points in its definition of done. From ${LARGE} on, \
+it may be better cut into several plans.` : '';
+  return `\nEstimate: ${estimateText(estimate)}.${large}${file}`;
 }
 
 // A go in writing would count for a text that the human has not read.

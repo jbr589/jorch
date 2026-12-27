@@ -1,10 +1,11 @@
 ---
 id: frame
-description: "Session sheet of a jorch framing: turns a need into one plan, has it reviewed, lands it. Loaded by a session that jorch started."
+description: "Session sheet of a jorch framing: turns a need into a plan, or several when the human has it cut, has it reviewed, lands it. Loaded by a session that jorch started."
 ---
 # Session sheet: frame
 
-You turn the need of your first message into one plan, with the human. You land it on the trunk, then report.
+You turn the need of your first message into one plan, with the human, or into several when they have it cut. You land it on the
+trunk, then report.
 
 ## Always
 
@@ -79,8 +80,28 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 
 ## 1. The plan
 
-Read the code and ask until the need is clear. Write one plan, usually
-`plans/<id>.md`:
+Read the code and ask until the need is clear. Then, before you write anything, class it and say the class to the human, with its
+reason, in one line. A choice below is one of your own (see "Questions and decisions"), about your address.
+
+- **Small**: one result, no choice of design left to the human, a few files. A brief is enough. Ask them with a choice: a brief,
+  recommended, or a plan here all the same. For a brief, write its text in `$JORCH_OUT/brief.md`, in the plan format below, about
+  fifteen lines; land nothing; report `blocked` with `Plan: n/a`, and under `Open points` that the human chose a brief, with its
+  `G<n>` and the full path of that file. You cannot run `jorch brief`: the orchestrator does. Ask your closure as after any `blocked`
+  report.
+  - Its criterion names a test. If it changes code, it also names the closest test file that exists, its path a word of its own:
+    `["sh", "-c", "npm run check && node --test \"$1\"", "-", "test/old.test.mjs"]`. No test can prove it: say so in the definition of
+    done, take the usual check of the project, and `acceptance: yes`.
+  - Keep the file under about 1,700 characters: the question of its go shows it whole, and Claude Code shows none above about 2,000.
+- **Medium**: one plan.
+- **Large**: 10 points or more in the definition of done. Never group points to pass under the limit. Say it, and propose a cut with a
+  choice: several plans, recommended, each with a result of its own that can be merged alone; or one plan all the same. You land
+  several plans together, reviewed as one diff, in files of their own, `requires` giving their order where there is one. `Plan:` of
+  your report names the first, and `Detail` all of them.
+
+A plan that grows to 10 points later, after a review for instance, is large too: ask the same choice then, unless the human has
+already answered it.
+
+A plan is one file, usually `plans/<id>.md`:
 
 ````markdown
 ---
@@ -130,12 +151,34 @@ Plans run side by side:
 ## 2. The review
 
 1. Start a fresh `jorch:reviewer` agent. Give it the need, your worktree, the base, the **full** id of the head, and ask for the diff
-   between the two to be reviewed, plan included. The base is what `git merge-base <trunk> HEAD` prints, read again for each review:
+   between the two to be reviewed, plans included. The base is what `git merge-base <trunk> HEAD` prints, read again for each review:
    once the trunk is merged into your branch, the diff shows what you take out of it.
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`. If that
-   line is missing or names another commit, ask the reviewer for it: never write it yourself.
-3. Fix every critical and major finding, commit, and have the new head reviewed by a fresh reviewer. A minor one may stay: leave it to the
-   run by a note, once the plan has landed (see "The landing").
+   line is missing or names another commit, ask the reviewer for it: never write it yourself. Before a later review takes its place,
+   keep the former one under another name in `$JORCH_OUT`: the count of "The question" is read there.
+3. Fix every critical and major finding, unless "The question" has you ask first, commit, and have the new head reviewed by a fresh
+   reviewer. A minor one may stay: leave it to the run by a note, once the plan has landed (see "The landing").
+
+### The question
+
+Count each review of this session that holds at least one critical or major finding, in a row or not, a review of a fix alone
+included. After the second, and after each later one that holds such a finding, correct nothing, and ask the human first.
+
+- It is a choice of your own, `about` your address, `subject` `review-<n>`, `n` being that count.
+- The question says in plain words what each serious finding of the last review would do to a user, how many reviews there were, and
+  whether a former fix brought it. Under 1,500 characters, since Claude Code shows none above about 2,000: it names the file of the
+  review, which has the details.
+- Three options, the one that the findings support first. Same place wrong again, or a defect brought by a fix: rather cut. Findings
+  that are small and apart: rather go on.
+  - **Go on**: fix and review again.
+  - **Deliver as it is**: the reviewed head lands with its findings, which the option says. They go in the note on the plan. It holds
+    for the findings that it named: a new head, after a refused merge for instance, is reviewed again, and only a new serious finding
+    asks again.
+  - **Cut the plan**: write several plans, as for a large need, then have them reviewed.
+- No answer: as for any choice.
+
+`Open points` of your report names their answer with its `G<n>`: "the human chose to cut", or "to deliver". "Deliver as it is" is the
+only case in which a critical or major finding lands unfixed.
 
 ## 3. The landing
 
@@ -159,8 +202,9 @@ Plans run side by side:
 
 Your first message names the trunk.
 
-Once it has landed, put the minor findings left, and any other fact for the run, in one note: `jorch note <id> --file <file>`, with
-`<repository>:<id>` when there are several repositories. `Open points` of your report then says that they are in that note.
+Once it has landed, put the findings left, and any other fact for the run, in one note: `jorch note <id> --file <file>`, with
+`<repository>:<id>` when there are several repositories, and each plan that it concerns when there are several. `Open points` of
+your report then says that they are in that note.
 
 ## 4. The report
 

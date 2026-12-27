@@ -1,5 +1,14 @@
 # Changes
 
+## [Unreleased]
+
+Each entry names its part of the guide, `docs/getting-started.md`.
+
+- **Large work is said, and hard work asks you.** The go of a plan with 10 points or more in its definition of done says that it is
+  large. A framing says first whether your need is small, medium or large: for a small one it offers a brief, for a large one a cut into
+  several plans. After a second review with a critical or major finding, a run or a framing corrects nothing and asks you: go on,
+  deliver as it is, or cut the plan. See "Give the go", "A first framing" and "Follow the run".
+
 ## [0.2.0]
 
 Each entry names its part of the guide, `docs/getting-started.md`.

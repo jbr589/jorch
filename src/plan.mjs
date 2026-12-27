@@ -16,6 +16,8 @@ const SECTIONS = ['Definition of done', 'Task'];
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 export const BRIEFS = 'docs/briefs/';
 export const isBrief = (path = '') => path.startsWith(BRIEFS);
+// From this many points in its definition of done on, a plan is large: its go says it, and refuses nothing.
+export const LARGE = 10;
 
 const bad = (reason) => refuse('bad-plan', reason);
 

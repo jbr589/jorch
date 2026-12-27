@@ -43,6 +43,7 @@ of step 1, then go on with step 2.
      or their yes is refused. What is said of the order, or of another plan of the list, comes after the whole list.
      > Ready: G12 `web:schema-6` (implement, tier standard, 40 min, 3 $) and G13 `api:cache` (implement, tier deep, no estimate).
      > They share no file. "Yes" starts both.
+   - When `--announce` prints a `Large plan` line, the message says it beside the level and the estimate, such as `large, 12 points`.
    - **Never ask them for a word, and never show a question of go by yourself.**
 
 ## When you take over
@@ -85,7 +86,7 @@ such as a ready plan or a lapsed go, one line says that it waits, and its questi
 **The question** is `jorch gate ask go <plan file>`, the path as on the trunk, without `--announce`, then asked as in "Questions
 and decisions". Show it at once, since they have just written, in these cases only:
 
-- a brief: as soon as you have landed it, since they have just written;
+- a brief: as soon as you have landed it, since they have just written; not one that a framing wrote (see "A small task");
 - "go", "yes" or "the first one" without an announcement, or a plan given by its file or title alone;
 - words that you must interpret, or a "yes, but" on the content of the plan;
 - another level than the one said: add `--tier <tier>` or `--effort <effort>`, only on their words. Both when both were
@@ -141,6 +142,11 @@ propose the go of a framing. The human decides: when they want the brief all the
    to write, or a framing.
 4. `jorch brief --file <file>`, with `--repo <name>` when there are several, then ask the question that it names. This puts the
    brief on the trunk: you still write nothing in this checkout.
+
+A framing reported `blocked` since the human chose a brief: read the file that its `Open points` name and land it with `jorch brief
+--file <path>`, with `--repo <name>` of that framing when there are several. No `Explore` agent: the framing has read the code. Its go
+is still its question only, and a report is no word of the human: one line says that the brief waits, and its question shows when they
+next write in this window, as "The go" says of a brief met elsewhere. Refused, or no such file: tell them.
 
 A brief reported `blocked` since it was larger: tell the human, and propose a framing, with the brief and the branch kept, or
 another brief. Either way they first end the run, `jorch abandon <address>`: until then the brief cannot be written over.
@@ -274,6 +280,7 @@ shows them in full too. You may still send the report back, before you close, wh
 - `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
   was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
   acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
+  One that they chose to deliver, as `Open points` says, is theirs already: say it, do not ask it again.
 
 - Justified, and every item of the definition of done has its evidence: `jorch ack <session>`. The command accepts the **current**
   report, even one filed after you read. Compare the version it prints with the one you read. If it is newer, read that one first: its
@@ -282,6 +289,8 @@ shows them in full too. You may still send the report back, before you close, wh
 - `question` or `blocked`: when the answer is a fact that you can establish (a trunk set free, a tool installed), send the report back with
   that fact. When it is a choice about the work, it belongs to the human: the plan is rewritten and gets a new go, and the human ends
   the run with `jorch abandon <session>` in a terminal. Tell them so. For a brief, see "A small task".
+- A run reported `blocked` since the human cut the plan has their choice already: tell them to end it with `jorch abandon <session>`,
+  its branch kept, and propose a framing with that cut.
 - After a second failure, the session has asked the human what to do: wait for its `gate-decided`, which says
   `run jorch abandon <session>`.
 

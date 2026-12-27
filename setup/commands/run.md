@@ -104,8 +104,9 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 2. Save its answer, unchanged, in `$JORCH_OUT/review.md`. It holds one line `Verdict: <findings>, commit <full id of the head>`, which
    `jorch integrate` reads. If that line is missing or names another commit, ask the reviewer for it: never write it yourself.
    Before a later review takes its place, keep the former one under another name in `$JORCH_OUT`: its minor findings stay yours.
-3. **Critical or major findings.** A fresh agent fixes them and commits. It is given these, and the minor ones that touch only tests
-   or documentation. It does only the fix, in the smallest way, and checks what the fix itself changes.
+3. **Critical or major findings.** A fresh agent fixes them and commits, unless "The question" below has you ask first. It is given
+   these, and the minor ones that touch only tests or documentation. It does only the fix, in the smallest way, and checks what the
+   fix itself changes.
 4. **Minor findings alone.** They never send the work back: go on, and write each one under `Open points`, with those that an earlier
    review left.
 5. After **each** fix, `jorch task check`, then a fresh reviewer on the new head:
@@ -114,10 +115,33 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
    - anything else, a trunk merged since the last review, or a doubt: the whole diff, from the base of point 1. A text that a program
      or an agent follows, such as a configuration, a session sheet or the instructions of an agent, is code here.
 
+### The question
+
+Count each review of this session that holds at least one critical or major finding, in a row or not, a review of a fix alone
+included. After the second, and after each later one that holds such a finding, correct nothing, and ask the human first.
+
+- It is a choice of your own (see "Asking a gate"), `about` your address, `subject` `review-<n>`, `n` being that count.
+- The question says in plain words what each serious finding of the last review would do to a user, how many reviews there were, and
+  whether a former fix brought it. Under 1,500 characters, since Claude Code shows none above about 2,000: it names the file of the
+  review, which has the details.
+- Three options, the one that the findings support first. Same place wrong again, or a defect brought by a fix: rather cut. Findings
+  that are small and apart: rather go on.
+  - **Go on**: fix and review again.
+  - **Deliver as it is**: the reviewed head is integrated with its findings, after the acceptance when the plan asks for one. The
+    option says what stays wrong. Each finding left goes under `Open points`, and a point of the definition of done that it breaks
+    says so in its evidence and under `Deviations`. It holds for the findings that it named: a new head, after `merge-conflict` or
+    `tests-red` for instance, is checked and reviewed again, and only a new serious finding asks again.
+  - **Cut the plan**: merge nothing. What is written stays committed on your branch. Report `blocked`: `Open points` says what works,
+    what does not, and the cut that you propose.
+- No answer: as for any choice. The run waits, and is not `blocked`.
+
+`Open points` of your report names their answer with its `G<n>`: "the human chose to cut", or "to deliver". "Deliver as it is" is the
+only case in which a critical or major finding is merged unfixed.
+
 ## 3. The acceptance
 
 Only when the header of the authorized text says `acceptance: yes`. With `no`, ask nothing: go to the integration. Once the review
-and its fixes are done, the human tries your work before it is merged.
+and its fixes are done, or the human has chosen to deliver as it is, they try your work before it is merged.
 
 1. From your worktree, start in the background what they need, on a free port. It leaves no file there that is neither committed
    nor ignored by git: logs go in `$JORCH_OUT`.
@@ -226,7 +250,8 @@ stay as they are, and no attempt of the go is used. With little left to do, end 
    decide` what the human said freely. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and
    notes follow.
 2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what is half done in the
-   files, the approach chosen, what you meant to do next and why, leads and doubts. No state, and no decision of the human.
+   files, the approach chosen, what you meant to do next and why, leads and doubts. No state, and no decision of the human. After a
+   review with a serious finding, give the number of such reviews and the folder that holds them, your `$JORCH_OUT`.
    - Good: `The parser is half rewritten, table first: the regex way failed on nested quotes. Next: the error cases.`
    - Bad: `The task is running, one try failed, and the human wants no new option.`
 3. `jorch handover --note <file>`, with a timeout of 5 minutes. Say in one line which session takes over and how to see it, as it
@@ -248,6 +273,7 @@ session.
 
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
+- The count of "The question" goes on from the reviews in the folder that the note names.
 - Go on from where `task:` stands: a task `running` needs no new `jorch task start`. Files not committed are work in progress:
   keep them, and have a fresh agent finish and commit. The base of your review is the one that section 2 says, never the one of
   `commits since the base`.

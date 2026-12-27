@@ -89,9 +89,14 @@ the plan says, never what a former `go` said. That level ends with that `go`. A 
 
 The line under the level gives the estimate: `Estimate: 40 min, 3 $.`, or `Estimate: none given.`
 
+With 10 points or more in the definition of done, the next line says that the plan is large, and nothing is refused: `Large plan: 12
+points in its definition of done. From 10 on, it may be better cut into several plans.` This is not the key `size`: `size: S` still
+means one task, and is not the class, small, medium or large, that a framing gives a need.
+
 ## Briefs
 
-A brief is the plan of a small task that needs no framing: the same format, about fifteen lines, in `docs/briefs/<id>.md`.
+A brief is the plan of a small task that needs no framing: the same format, about fifteen lines, in `docs/briefs/<id>.md`. The
+orchestrator writes it, or a framing that has found its need small.
 `jorch brief --file <file> [--repo <name>]`, typed by the orchestrator or by the human, adds it to the trunk by one commit, without
 a checkout, and prints the command that asks its `go`. Above 40 lines, header included, a warning says that a framing may serve
 better, and the brief lands all the same.

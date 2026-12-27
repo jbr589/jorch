@@ -345,7 +345,14 @@ answer that a hook gives in your place is refused. When Claude Code does not say
 it is yours.
 
 The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
-[estimate](#what-it-takes-estimate-and-cost) the plan has. One kind of plan is apart: a [brief](#a-small-task) has its go by its question only,
+[estimate](#what-it-takes-estimate-and-cost) the plan has. A plan with 10 points or more in its definition of done is large, and both
+say it too, after the estimate:
+
+```
+Large plan: 12 points in its definition of done. From 10 on, it may be better cut into several plans.
+```
+
+Nothing is refused. One kind of plan is apart: a [brief](#a-small-task) has its go by its question only,
 neither announced nor given by its name.
 
 The orchestrator then launches the run, `S2`, in a new window named `S2 GREET-BY-NAME`. What jorch tells a session shows in its window under
@@ -392,6 +399,18 @@ Meanwhile, the run:
 4. if the plan says `acceptance: yes`, which this one does not, [asks you to try it](#try-the-work-before-it-is-merged);
 5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
 6. files its **report**, with one piece of evidence for each item of the definition of done.
+
+**After a second review with a serious finding**, critical or major, the run corrects nothing and asks you in its window what to do,
+and again after each later review that holds one. The question says what each finding would do to a user. A framing does the same
+with the reviews of its plan.
+
+- **Go on**: it has the findings fixed, then reviewed again.
+- **Deliver as it is**: what was reviewed is merged with its findings, which the report lists. A plan with `acceptance: yes` still
+  asks you to try it first. You are asked again only if a later review holds a new serious finding.
+- **Cut the plan**: a run merges nothing, keeps its branch and reports `blocked`, with the cut that it proposes. End it with
+  `jorch abandon <session>`, then have the cut [framed](#a-first-framing). A framing cuts its plan into several.
+
+Until you answer, the run waits.
 
 Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
 to its closure question closes it. Approving an action does not count as writing, as long as you add no words; refusing one does.
@@ -485,13 +504,22 @@ it: its conversation is kept, and `jorch reopen <address>` brings it back.
 
 ## A first framing
 
-A **framing** is a session that turns a need into a plan, with you:
+A **framing** is a session that turns a need into a plan, or several, with you:
 
 ```sh
-jorch frame GROUPS "greet takes a list of names"
+jorch frame GROUPS "greet welcomes a group of people"
 ```
 
-Work with it in its window. It writes one plan, has it reviewed by a fresh agent, merges it into `dev`, then reports. It
+Work with it in its window. Before it writes anything, it says in one line how large the need is:
+
+- **small**: one result, no choice of design left to you, a few files. It asks whether a brief is enough, as for [a small
+  task](#a-small-task), or whether you want a plan all the same. It cannot add a brief to the trunk itself: it writes its text and
+  reports `blocked`, and the orchestrator adds it;
+- **medium**: one plan. This one is medium, since how a group is welcomed is yours to choose;
+- **large**: 10 points or more in the definition of done. It proposes to cut it into several plans, each with a result that can be
+  merged alone, or to write one plan all the same.
+
+Then it writes the plan, or the plans, has them reviewed by a fresh agent, merges them into `dev`, then reports. It
 merges without asking you, since a plan is only a text: nothing runs before your go. It can merge documents only, those that `documents` of
 `jorch.json` lists, and no ready plan that jorch could not run. Close it, as a talk, find the name of the plan, then read it with `git show dev:plans/<name>.md`:
 
@@ -524,10 +552,12 @@ Next: jorch gate ask go docs/briefs/trim-the-name.md
 ```
 
 When the change is not small, it says why and proposes a [framing](#a-first-framing). You decide: ask for the brief all the same, and it
-writes it.
+writes it. A framing that finds its need small, and that you ask for a brief, writes the brief itself: the orchestrator adds it without
+reading your code.
 
 Nobody but you has read the brief, so its go is a question that shows the whole file, and only this question gives it: a brief is never
-announced, and its name gives no go. It shows as soon as the brief is there. It begins like this, then goes on with the file:
+announced, and its name gives no go. It shows as soon as the brief is there, or, for the brief of a framing, when you next write in the
+window of the orchestrator. It begins like this, then goes on with the file:
 
 ```
 Give the go to plan trim-the-name (docs/briefs/trim-the-name.md, revision c863957a5f5b)?

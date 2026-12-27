@@ -1565,6 +1565,35 @@ test('the question of a go says at which level the work will be written, what th
   says({}, text);
 });
 
+// The same plan, or brief, with this many points in its definition of done.
+const points = (count, id = 'hello') => plan('Say hello.', id)
+  .replace('- D1: it says hello', Array.from({ length: count }, (_, index) => `- D${index + 1}: it says hello`).join('\n'));
+const large = (count) => `Large plan: ${count} points in its definition of done. From 10 on, it may be better cut into several plans.`;
+
+test('the go of a plan of 10 points or more says after its estimate that it is large, asked or announced', (t) => {
+  const { registry, commit } = setUp(t, points(9));
+  const asked = () => under(ask(registry, MAIN, 'go', 'p.md'));
+  assert.equal(asked(), ROLE);
+  assert.doesNotMatch(ask(registry, MAIN, 'go', 'p.md', { announce: true }), /Large plan/);
+  for (const count of [10, 12]) {
+    commit({ 'p.md': points(count) });
+    assert.equal(asked(), `${ROLE}\n${large(count)}`);
+    const lines = ask(registry, MAIN, 'go', 'p.md', { announce: true }).split('\n');
+    assert.equal(lines[lines.indexOf(NONE) + 1], large(count));
+  }
+});
+
+test('the go of a brief of 10 points or more says that it is large before the file', (t) => {
+  const { registry, commit } = setUp(t);
+  const file = 'docs/briefs/wide.md';
+  const asked = (count) => {
+    commit({ [file]: points(count, 'wide') });
+    return under(ask(registry, MAIN, 'go', file));
+  };
+  assert.equal(asked(9), `${ROLE}\n\n${points(9, 'wide').trimEnd()}`);
+  assert.equal(asked(10), `${ROLE}\n${large(10)}\n\n${points(10, 'wide').trimEnd()}`);
+});
+
 test('a level that cannot be is refused at the go, whoever asks it, and nothing is asked', async (t) => {
   const { registry, commit, fixture, gate, jorch, notices } = setUp(t, leveled('- tier: huge'));
   const known = Object.keys(MODELS).join(', ');

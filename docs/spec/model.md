@@ -155,9 +155,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Definition.** A list of tasks, done **one after the other** in its order, a DoD, prerequisites on other plans. Work that can go on
   side by side is several plans.
   **A single task is a size-S plan with one task**: same cycle, same queue, framing reduced to the brief (decision A1).
+- **Size of a need.** Before it writes, a framing classes the need and says it to H: **small** (one result, no choice of design left
+  to H, a few files: a brief is enough, or a plan if H wants one), **medium** (one plan) or **large** (10 points or more in the DoD:
+  it proposes a cut into several plans, each with a result that can be merged alone, or one plan all the same). This is not the
+  attribute `size` below. A plan of 10 points or more is large however it came: the question of its go says so, and nothing is refused.
 - **Brief.** A small task that H says to O needs no framing session: **O** writes it in the format of a plan, about fifteen
-  lines, and **T** adds it to the trunk by one commit, without a checkout, as it adds an idea. It is then a `ready` plan like
-  any other, without a go. No plan review: H reads the whole file in the question of its go. O learns what it must know of the
+  lines (a framing that has classed its need as small writes it instead, lands nothing, and O gives it to T), and **T** adds it to
+  the trunk by one commit, without a checkout, as it adds an idea. It is then a `ready` plan like any other, without a go. No plan review: H reads the whole file in the question of its go. O learns what it must know of the
   code from a fresh agent that only reads. A brief that no test can prove says so, and asks the `acceptance`; the rule on code
   without a test does not change. T never writes over a plan that has a go, a live run or that is `done`. What goes beyond the
   brief under way is not added to it: S reports `blocked`, and H chooses between another brief and a framing.
@@ -274,7 +278,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Session
 
 - **Definition.** A harness running in a worktree it **owns**, on its branch, with an address `Sn` never reused.
-- **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan); `run` (input: one task of a plan; output: its integration);
+- **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan, several when H has it cut, or the text of a brief);
+  `run` (input: one task of a plan; output: its integration);
   `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
 - **Type on screen.** Between address and name, a tab says `run`, `frame` or `talk`, and the text of the status `run`, `framing` or
   `talk`; neither says anything for an orchestrator. The names of the window and of the session do not hold the type.
@@ -512,7 +517,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
     tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
-  - The question of the `go` of a plan gives its estimate, or says that there is none; for a brief, it holds the whole file.
+  - The question of the `go` of a plan gives its estimate, or says that there is none; for a plan of 10 points or more, it says that
+    it is large; for a brief, it holds the whole file.
   - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
@@ -780,6 +786,11 @@ in its scope, acknowledged or not.
   report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix
   only. After any other fix, once the trunk was merged into the branch, or in a doubt, the whole diff is reviewed again. A text that a
   program or an agent follows is code here.
+- **Two reviews with a serious finding.** From the second review of a session with a critical or major finding on, in a run or a
+  framing, the session corrects nothing and asks H first, by an `arbitration` of its own, at each such review: go on, deliver as it is,
+  or cut the plan. "Deliver as it is" is the only exception to the fix before the merge: it holds for the findings that the question
+  named, and a run lists them in its report. T counts no review and checks none of this: at the integration it reads the commit of the
+  verdict, not the grades.
 
 ## Epic (view)
 
@@ -881,6 +892,11 @@ request, tag), carried by the increment that publishes.
   changed. So may the `go` of a plan that H names, without an announcement (rejected: the dialog for each go, which takes two turns of H; a
   question that shows without a word of H, which holds the reports back). Decided by H on 24 December 2026. The other rules of "A go in
   writing" were proposed by its plan, and accepted with it, the exception of a brief included.
+- **W1** A framing classes a need first, small, medium or large, and large starts at 10 points of the definition of done. Decided by H
+  on 27 December 2026.
+- **W2** After two reviews with a serious finding, runs and framings ask H, wait with nothing corrected, and ask again after each
+  later one. Decided by H on 27 December 2026. The other rules on a large plan and on this question were proposed by their plan, and
+  accepted with it.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).
