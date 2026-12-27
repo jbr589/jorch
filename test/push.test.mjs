@@ -1448,7 +1448,7 @@ test('a credential helper that a push of --due calls has no display and no termi
   file.write({ folder: repo, trunk: 'dev', address: setting.address, commit: made.dev() });
   made.merge();
   // In a terminal and with a display, as the `wait` of a session in a desktop has them.
-  const env = cleanEnv({ PATH: made.PATH, HOME: made.home, JORCH_STATE_DIR: made.state, DISPLAY: ':9', WAYLAND_DISPLAY: 'wayland-9' });
+  const env = cleanEnv({ PATH: made.PATH, HOME: made.home, ...made.fake.env, JORCH_STATE_DIR: made.state, DISPLAY: ':9', WAYLAND_DISPLAY: 'wayland-9' });
   const command = [process.execPath, CLI, 'push', 'repo', '--due'].map((word) => `'${word}'`).join(' ');
   const running = run('script', ['-qec', command, '/dev/null'], { env, cwd: repo });
   const { code, stdout } = await ends(running, 'the end of the push', 60);
