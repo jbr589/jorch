@@ -195,8 +195,12 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
 
 // What a branch changes that has to be looked at: what no pattern of the `scope` matches, when there is one, and what changes what the
 // scanner excuses.
-export function strays(files, scope) {
-  const named = (kept) => [...new Set(files)].filter(kept).map(oneLine).join(', ') || 'none';
+export function strayFiles(files, scope) {
+  const named = (kept) => [...new Set(files)].filter(kept).map(oneLine);
   const outside = named((file) => scope && !scope.some((glob) => matchesGlob(file, glob)));
   return { 'outside the scope': outside, 'what the scanner excuses': named((file) => [RULES, IGNORED].includes(file)) };
 }
+
+// The same, each on one line, with all its files.
+export const strays = (files, scope) =>
+  Object.fromEntries(Object.entries(strayFiles(files, scope)).map(([what, found]) => [what, found.join(', ') || 'none']));

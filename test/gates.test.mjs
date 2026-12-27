@@ -1,5 +1,6 @@
-import { makeRepo, seed } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1064,11 +1065,13 @@ test('the closure of another session is asked by the holder, of a relieved orche
 
 // The run S2 of a plan that asks the acceptance, its worktree at `head`, a commit checked green. `trial`: what to try.
 function accepting(t) {
-  const made = setUp(t, plan().replace('acceptance: no', 'acceptance: yes'));
+  const made = setUp(t, plan().replace('acceptance: no', 'acceptance: yes').replace('["src/**"]', '["src/**", "work.txt"]'));
   const { root, repo, state, git, registry, fixture } = made;
   made.launch();
   mkdirSync(join(state, 'worktrees'));
   const path = join(realpathSync(state), 'worktrees', 'S2');
+  // The work of these tests has no test of its own.
+  made.commit({ 'jorch.json': JSON.stringify({ ...PROJECT, notCode: [...PROJECT.notCode, 'work.txt', '.gitleaksignore'] }) });
   const base = git('rev-parse', 'dev');
   createWorktree(repo, { path, branch: 'S2', base });
   fixture("INSERT INTO worktree (session, path, branch, base, state) VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
@@ -2426,4 +2429,29 @@ test('nothing but that answer frees a finding: neither a choice on the subject `
   assert.deepEqual(free(), []);
   answer(registry, MAIN, { ...reply(asked, 1), tool_use_id: undefined });
   assert.deepEqual(free(), [one]);
+});
+
+test('the question of an acceptance names what changes what the scanner excuses, or says that git cannot tell the files', async (t) => {
+  const { path, jorch, check, trial, root, registry } = accepting(t);
+  writeFileSync(join(path, '.gitleaksignore'), '# none\n');
+  gitIn(path, ['add', '-A']);
+  gitIn(path, ['commit', '-q', '-m', 'excuse']);
+  const head = check(commitOf(path, 'HEAD'));
+  const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' };
+  const question = async (more = {}) => {
+    const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance', '--file', trial], { env: { ...env, ...more } });
+    assert.equal(code, 0, stderr);
+    return JSON.parse(stdout).questions[0].question;
+  };
+  const expected = (lines) => `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.${lines}
+
+${readFileSync(trial, 'utf8').trimEnd()}`;
+  assert.equal(await question(), expected(`
+Outside the scope of the plan, in the commits of the branch: .gitleaksignore.
+Changes what the scanner excuses, in the commits of the branch: .gitleaksignore.`));
+  // Only the reading of the files of each commit fails.
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(root, 'git'), `#!/bin/sh\ncase "$*" in *--no-show-signature*) exit 1;; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+  assert.equal(await question({ PATH: `${root}:${process.env.PATH}` }),
+    expected('\nFiles changed in the commits of the branch: unknown.'));
 });

@@ -873,6 +873,19 @@ test('a talk lands nothing, not even a document; nor does the session of a run w
 // Criterion 7: what landed beside the run. Its plan says `criterion`; `log` counts the times it was played.
 const noOther = ['sh', '-c', 'echo played >> "$JORCH_STATE_DIR/../../../log"; test ! -e other.js || { echo "found other.js"; false; }'];
 const played = ({ state }) => (existsSync(join(state, 'log')) ? readFileSync(join(state, 'log'), 'utf8').split('\n').length - 1 : 0);
+test('the criterion red once merged: one line with the failed tests, the two ends and the file of the whole output', async (t) => {
+  const script = 'test ! -e other.js || { echo "✖ broken thing (1ms)"; echo "✖ second"; echo noise >&2; false; }';
+  const made = setUp(t, {}, ['sh', '-c', script]);
+  made.commit({ 'other.js': 'x\n' });
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const result = await made.integrate();
+  refused(result, 'tests-red');
+  const log = join(realpathSync(made.state), 'out', 'S1', `merge-${head.slice(0, 12)}.log`);
+  assert.equal(result.stderr, `refused: tests-red: the criterion is red once merged (1) Failed tests: broken thing; second \
+✖ broken thing (1ms) ✖ second Error output: noise Whole output: ${log}\n`);
+  assert.equal(readFileSync(log, 'utf8'), '✖ broken thing (1ms)\n✖ second\nnoise\n');
+});
+
 // A test of the trunk: green while `code.js` says what it did when the test was written, or what `allowed` says.
 const limit = (allowed) => `import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -895,7 +908,7 @@ test('the criterion is played on a merge whose files are not those of the checke
   made.ready({ 'code.js': '3\n', 'test/new.test.mjs': `${GREEN}\n` });
   const result = await made.integrate();
   refused(result, 'tests-red');
-  assert.match(result.stderr, /the criterion is red once merged \(1\) found other\.js/);
+  assert.match(result.stderr, /the criterion is red once merged \(1\) found other\.js Whole output: \S+\/out\/S1\/merge-\w{12}\.log\n/);
   assert.equal(made.dev(), trunk);
   // The trunk merged into the branch: the check of its head judges these files, and the merge does not play it again.
   merged(made);

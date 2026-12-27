@@ -89,8 +89,13 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
    and commits. Every agent that writes, for a second try or a fix too, is of that type. Never give it a model or an effort: jorch
    has set them.
 4. `jorch task check`. It exits with 0 even when the result is red: read the first word.
+   - A `warning:` line holds nothing back: deal with it **before** the review. `jorch integrate would refuse this commit now`: as the
+     table of "The integration" says for that code, then check again. `in the commits of the branch`: a file outside the scope, or a
+     change of what the scanner excuses, that the task does not need is taken out of the commits of the branch, not only by a later
+     one; one that it needs stays, and goes under `Deviations`. `files of its commits: unknown`: nothing to do, the report says it.
    - `green`: go on with the review.
-   - `red`, `First failure`: `jorch task start` again, then a **new** agent, which gets the output of the criterion. There is no third try.
+   - `red`, `First failure`: `jorch task start` again, then a **new** agent, which gets the names of the failed tests and the path of
+     the whole output: read that file rather than play the criterion again to learn what failed. There is no third try.
    - `red`, `Second failure`: ask the question that is printed (see "Asking a gate"), then report `blocked`.
    - `red`, `The task stays done`: a fix broke it. Have it corrected and commit, then check again.
 5. The agent gave up without a commit: `jorch task failed <reason>`. It counts as a failure and prints the same follow-up.
@@ -146,10 +151,11 @@ and its fixes are done, or the human has chosen to deliver as it is, they try yo
 1. From your worktree, start in the background what they need, on a free port. It leaves no file there that is neither committed
    nor ignored by git: logs go in `$JORCH_OUT`.
 2. Write what to try in a file of `$JORCH_OUT`, five lines at most: the address, the steps, what is new, what is not done.
-3. `jorch gate ask acceptance --file <file>`, then ask what it prints (see "Asking a gate"). Refused `no-acceptance`: go to the
-   integration. `not-checked`: commit or remove what it names, then check and review the head, and ask again. `already-merged`: it
-   is on the trunk. Tell the human so if they had a doubt, and go on to the report; what is missing is a new plan, named under
-   `Open points`.
+3. `jorch gate ask acceptance --file <file>`, then ask what it prints (see "Asking a gate"). The question names by itself the files
+   outside the scope: what to try says in a few words why they are there. Refused `no-acceptance`: go to the integration.
+   `not-checked`: commit or remove what it names, then check and review the head, and ask again. `no-tests`, `merge-conflict`: as the
+   table of "The integration" says, then ask again. `already-merged`: it is on the trunk. Tell the human so if they had a doubt, and
+   go on to the report; what is missing is a new plan, named under `Open points`.
 4. Still no answer after the second time: the run waits, it is not `blocked`, and what you started stays up.
 5. `Not as it is`, or words that say what is missing, which count as a no: if they have not said it, ask in the window and end
    your turn. Have it corrected by a fresh agent, check and review again (section 2), restart what needs it, and only then ask

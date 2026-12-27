@@ -301,7 +301,13 @@ frees nothing. The last answer about a finding counts. What is no finding of a c
 One in a file whose name holds a control character, a tab for instance, cannot be asked about: only a rewriting of the branch ends the refusal.
 
 `jorch task check` and the report name the files that any commit of the branch changes outside the scope of the plan, even if a later
-commit takes them out again, and those that change what the scanner excuses.
+commit takes them out again, and those that change what the scanner excuses; so does the question of an `acceptance`, five of each at
+most. `jorch task check` also says when `jorch integrate` would refuse the commit now with `no-tests` or `merge-conflict`, and the
+question is then refused the same way. Neither is recorded.
+
+The result of a red check, in the `results` of the task, holds how the criterion ended, the failed tests found in its output, ten at
+most, the end of its standard output and of its error output, and the path of `check-<commit>.log` in the folder of the session,
+which holds both whole. A merge refused because the criterion is red says the same, with `merge-<commit>.log`.
 
 ## The update of jorch
 

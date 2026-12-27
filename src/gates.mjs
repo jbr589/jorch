@@ -3,12 +3,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
-import { commitOf, headOf, inFlight } from './git.mjs';
+import { foresee } from './foresee.mjs';
+import { commitOf, headOf, inFlight, touchedFiles } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
 import { LARGE, askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
+import { strayFiles } from './scan.mjs';
 import { jsonIn, screened, textIn } from './secrets.mjs';
 import { goNext, needs, waits } from './slots.mjs';
 
@@ -26,8 +28,8 @@ const TYPES = {
     ['Abandon the plan', 'abandon', 'The plan is given up for good and the session closed; its branch is kept.'],
   ],
   acceptance: [
-    ({ session, subject }, plan, trial) => `Accept the work of plan ${plan.ref}, commit ${subject.slice(0, 12)} of ${session}? \
-Nothing is merged yet.\n\n${trial}`,
+    ({ session, subject, stray }, plan, trial) => `Accept the work of plan ${plan.ref}, commit ${subject.slice(0, 12)} of ${session}? \
+Nothing is merged yet.${stray}\n\n${trial}`,
     ['Accept it (Recommended)', 'accept', 'This commit, and no other, may be merged into the trunk once green there.'],
     ['Not as it is', null, 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.'],
   ],
@@ -156,12 +158,26 @@ function choice(file) {
   return { about: about.trim(), subject: subject.trim(), question, options: marked };
 }
 
+// The lines of the question of an acceptance on the files that would leave with the merge and that the plan did not foresee, five
+// of each kind at most: Claude Code shows no long question.
+function strayLines(repo, trunk, head, scope) {
+  const found = tryOr(() => strayFiles(touchedFiles(repo, `refs/heads/${trunk}`, head), scope), null);
+  if (!found) return '\nFiles changed in the commits of the branch: unknown.';
+  const titles = { 'outside the scope': 'Outside the scope of the plan', 'what the scanner excuses': 'Changes what the scanner excuses' };
+  return Object.entries(found).filter(([, files]) => files.length).map(([what, files]) => {
+    const more = files.length > 5 ? `, and ${files.length - 5} more` : '';
+    return `\n${titles[what]}, in the commits of the branch: ${files.slice(0, 5).join(', ')}${more}.`;
+  }).join('');
+}
+
 // The work that the human is to try: the commit that the run would merge now. An unanswered question about another one is over,
 // unless the human is reading it. So is what the run was told of the former answers: it has acted on them.
 function trialOf(tx, actor) {
-  const { id, plan, name, revision, repo, trunk, worktree } = ownRun(tx, actor);
+  const run = ownRun(tx, actor);
+  const { id, plan, name, revision, repo, trunk, worktree } = run;
   const none = `plan ${refOf(tx, { repo, name })} asks for none: once reviewed, jorch integrate`;
-  if (!planAt(repo, revision).acceptance) refuse('no-acceptance', none);
+  const { acceptance, scope } = planAt(repo, revision);
+  if (!acceptance) refuse('no-acceptance', none);
   const head = headOf(worktree);
   const merged = tx.get("SELECT 1 FROM integration WHERE run = ? AND head = ? AND state = 'integrated'", id, head);
   if (merged) refuse('already-merged', `${head} is on ${trunk} already: go on to the report; what is missing is a new plan`);
@@ -169,11 +185,13 @@ function trialOf(tx, actor) {
   if (checked !== head) refuse('not-checked', `the task is not checked green at ${head}: jorch task check`);
   const { files } = inFlight(repo, worktree, trunk, false);
   if (files.length) refuse('not-checked', `files not committed: take them out, or commit and check them: ${files.join(', ')}`);
+  const no = foresee(tx, run, head, actor.attempt);
+  if (no) throw no; // the yes would be lost: corrected, then checked and asked again
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE session = ? AND type = 'acceptance' AND state = 'asked' AND tool_use IS NULL
     AND subject <> ? AND (SELECT dialog ->> 'tool' FROM session WHERE address = gate.session) IS NOT 'AskUserQuestion'`,
   actor.session, head);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", actor.session);
-  return { plan, revision, target: name, subject: head };
+  return { plan, revision, target: name, subject: head, stray: strayLines(repo, trunk, head, scope) };
 }
 
 // The gate by which the human accepts this very commit, when its plan asks for it. The last question about it counts, whatever

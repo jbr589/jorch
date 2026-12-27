@@ -229,7 +229,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **States.** `todo` → `running` → `done` | `failed`.
   - `todo → running`: **S** (starts a fresh typed agent; the tasks before it are finished, or T would not have started this run).
   - `running → done`: **T** runs the criterion of the authorized revision on the commit itself, in a temporary checkout; the task
-    ends with **one commit** in the session's worktree.
+    ends with **one commit** in the session's worktree. With the result, green or red, T warns when the merge would refuse this commit
+    now for missing tests or for a conflict. A red one names the failed tests that T finds in the output, and keeps it whole in a file
+    of the session.
   - `running → failed`: **T** on a negative criterion, or on a stop without result (no new commit) declared by S. One commit has one
     result: checking it again returns that result and counts nothing. A checkout that cannot be prepared judges nothing: no
     failure is counted, and the check is played again on the same commit. Beside other live runs, a red criterion is played once more,
@@ -525,7 +527,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
   - The `acceptance` of a plan is asked by **S**, the run of its last task, once this task is checked green and reviewed, and **before**
-    the merge. The question says what to try and where: the result is in the worktree of the run. It is about one commit; the last
+    the merge. The question says what to try and where: the result is in the worktree of the run. It names the files of the commits
+    that are outside the scope or change what the scanner excuses, and T refuses to ask it as long as the merge would refuse that
+    commit for missing tests or for a conflict. It is about one commit; the last
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
     again; what goes beyond the plan is a replan. The run keeps its slot meanwhile.

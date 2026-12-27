@@ -1,12 +1,17 @@
 // The one task of a run: judged on a commit by the criterion of the authorized plan, tried twice at most. Without a go no try
 // starts, but a commit can still be judged and a try given up: these are facts, they give no right.
-import { CHECK_DELAY, git, readProject, refuse, tryOr } from './config.mjs';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { CHECK_DELAY, git, oneLine, readProject, refuse, tryOr } from './config.mjs';
+import { foresee } from './foresee.mjs';
 import { ask, pendingArbitration } from './gates.mjs';
 import { atCommit, headOf, inFlight, touchedFiles } from './git.mjs';
 import { inTurn } from './heavy.mjs';
 import { finish, take } from './hold.mjs';
 import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
+import { outDir } from './runner/tmux.mjs';
 import { strays } from './scan.mjs';
 
 const taskOf = (tx, run) => tx.get('SELECT * FROM task WHERE run = ?', run.id);
@@ -35,12 +40,49 @@ export function start(registry, actor) {
   return 'The task is running. Next: a fresh agent does it and commits, then jorch task check.';
 }
 
+// A line by which the usual tools say that a test has failed.
+const FAILED = /^\s*(?:[✖✘×✕●] |not ok \d|--- FAIL|FAIL(?:ED)?\b|\d+\) )(?!.*# (?:TODO|SKIP))/;
+
+// The names of the failed tests in an output, each once: without colours, mark, number, rule and duration.
+function failedIn(text) {
+  const names = stripVTControlCharacters(text).split(/\r\n|\r|\n/).filter((line) => FAILED.test(line)).map((line) => oneLine(line.slice(0, 2000))
+    // Playwright gives a number after its mark, or before it in its summary, where the name has a rule and no duration.
+    .replace(/^(?:✘ +\d+ +(?=.*›)|[✖✘×✕●] +|\d+\) +)/, '')
+    .replace(/ *─+$/, '')
+    .replace(/ *\(\d+(?:\.\d+)? ?(?:ms|s|m|h)\)$/, '')
+    .replace(/ *\(retry #\d+\)$/, '')
+    .slice(0, 200));
+  return [...new Set(names)].filter((name) => name && name !== 'failing tests:');
+}
+
+// What a red says of the output of the criterion: the failed tests found in all of it, joined by `between`, the end of each of the
+// two streams, and the file of the session that holds both, unless it cannot be written.
+export function redOutput(registry, session, name, { stdout, stderr }, between = '\n') {
+  const whole = `${stdout}${stdout && !stdout.endsWith('\n') ? '\n' : ''}${stderr}`;
+  const found = failedIn(whole);
+  const names = [...found.slice(0, 10), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
+  const file = tryOr(() => {
+    const path = join(outDir(registry, session), name);
+    rmSync(path, { force: true }); // what is there is not written into: a link or a pipe would take it elsewhere, or hang
+    writeFileSync(path, whole, { mode: 0o600, flag: 'wx' });
+    return path;
+  }, null);
+  return [
+    names.length && `Failed tests:\n${names.join(between)}`,
+    stdout.trim().slice(-2000),
+    stderr.trim() && `Error output:\n${stderr.trim().slice(-1000)}`,
+    file && `Whole output: ${file}`,
+  ].filter(Boolean).join('\n');
+}
+
 // The result of the criterion at `head`, recorded. A check that has lost its place meanwhile records nothing.
 async function play(registry, actor, { run, head, criterion, prepare, taken }, place) {
   const judge = () => atCommit({ repo: run.repo, dir: registry.dir, commit: head, prepare }, async (checkout) => {
-    const { code, signal, stdout, stderr } = await checkout.run(criterion);
-    const why = `the criterion ended with ${signal ?? code ?? 'no start'}\n${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-    return code === 0 ? { green: true } : { green: false, why };
+    const output = await checkout.run(criterion);
+    const { code, signal } = output;
+    if (code === 0) return { green: true };
+    const said = redOutput(registry, run.session, `check-${head.slice(0, 12)}.log`, output);
+    return { green: false, why: `the criterion ended with ${signal ?? code ?? 'no start'}\n${said}` };
   });
   // The machine is shared: beside another live run, a red is played once more, and the second result counts. In a new checkout:
   // what the first try has left in its own could turn the second one green.
@@ -88,7 +130,10 @@ export async function check(registry, actor) {
     });
     return { run, head, criterion, prepare, ...found };
   }, async (found, place) => (found.taken ? { ...found, result: await play(registry, actor, found, place) } : found));
-  return `${result.green ? `green: ${head}` : `red: ${head}: ${result.why}`}\n${warning(run, head)}${next(registry, actor, run, head)}`;
+  const no = foresee(registry, run, head, actor.attempt);
+  const refusal = no ? `warning: jorch integrate would refuse this commit now: ${no.code}: ${oneLine(no.message)}\n` : '';
+  const said = result.green ? `green: ${head}` : `red: ${head}: ${result.why}`;
+  return `${said}\n${warning(run, head)}${refusal}${next(registry, actor, run, head, no)}`;
 }
 
 // A line on the files that would leave with the merge, even those that a later commit takes out, while the branch can be rewritten.
@@ -115,10 +160,11 @@ export function failed(registry, actor, reason) {
   return next(registry, actor, run, head);
 }
 
-function next(registry, actor, run, head) {
+function next(registry, actor, run, head, refusal) {
   const { state, failures, checked_commit: checked } = taskOf(registry, run);
   if (state === 'running') return 'Already counted. Next: commit a change and check it, or jorch task failed <reason>.';
   if (state === 'done' && checked !== head) return `The task stays done on ${checked}. Next: commit a fix and check it.`;
+  if (state === 'done' && refusal) return 'The task is done. Next: correct what jorch integrate would refuse, commit, then check it again.';
   if (state === 'done') return 'The task is done. Next: a fresh review of this commit, then jorch integrate.';
   if (failures < 2) return 'First failure. Next: jorch task start, then a last try by a fresh agent.';
   const decided = pendingArbitration(registry, actor.session);

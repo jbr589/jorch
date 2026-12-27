@@ -301,3 +301,61 @@ for (const [way, act] of Object.entries(TAKEN_BACK)) {
     assert.deepEqual([project.git('rev-parse', 'dev'), project.merges()], [base, 0]);
   });
 }
+
+test('missing tests, then a conflict: the question is refused and nothing is asked, until corrected and checked', async (t) => {
+  const project = await startProject(t, { 'p.md': plan() });
+  const { S, git } = project;
+  const words = () => ['gate', 'ask', 'acceptance', '--file', project.text('Open the page.')];
+  const gates = async () => (await project.rows('gate')).filter(({ type }) => type === 'acceptance');
+  await project.launch();
+  ok(await S.jorch('task', 'start'));
+  project.commit({ 'src/hello.mjs': WORK['src/hello.mjs'] });
+  refused(await S.jorch(...words()), 'not-checked'); // first, whatever the merge would say
+  ok(await S.jorch('task', 'check'));
+  refused(await S.jorch(...words()), 'no-tests', /no test changed, none named by the criterion, for src\/hello\.mjs\n/);
+  await checked(project, { 'test/hello.test.mjs': WORK['test/hello.test.mjs'] }, 'S2');
+  project.commitOnTrunk({ 'src/hello.mjs': "export const hello = 'yo';\n" });
+  const head = project.inTree('S2', 'rev-parse', 'HEAD');
+  refused(await S.jorch(...words()), 'merge-conflict', new RegExp(`${head} conflicts with the trunk in: src/hello\\.mjs\n`));
+  assert.deepEqual(await gates(), []);
+  project.inTree('S2', 'merge', '-q', '-X', 'ours', '-m', 'solved', 'dev');
+  await checked(project, { 'src/solved.mjs': '1;\n' }, 'S2');
+  await asking(project)(S, YES);
+  assert.equal((await gates()).length, 1);
+  // Born after the yes, a conflict is refused by the merge.
+  project.commitOnTrunk({ 'src/hello.mjs': "export const hello = 'hey';\n" });
+  refused(await project.integrate(), 'merge-conflict');
+  project.inTree('S2', 'merge', '-q', '-X', 'ours', '-m', 'solved again', 'dev');
+  await checked(project, { 'src/more.mjs': '1;\n' }, 'S2');
+  await asking(project)(S, YES);
+  ok(await project.integrate());
+  assert.equal(project.merges(), 1);
+  assert.equal(git('show', 'dev:src/hello.mjs'), WORK['src/hello.mjs'].trimEnd());
+});
+
+test('the question names the files outside the scope, five at most, one that a later commit takes out too', async (t) => {
+  const project = await startProject(t, { 'p.md': plan() });
+  const { S } = project;
+  await project.launch();
+  await project.ready();
+  const question = async () => {
+    const asked = JSON.parse(ok(await S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Open the page.'))).stdout);
+    return asked.questions[0].question;
+  };
+  const expected = (line = '') => {
+    const head = project.inTree('S2', 'rev-parse', 'HEAD').slice(0, 12);
+    return `Accept the work of plan hello, commit ${head} of S2? Nothing is merged yet.${line}\n\nOpen the page.`;
+  };
+  const outside = (files) => `\nOutside the scope of the plan, in the commits of the branch: ${files}.`;
+  const add = async (...names) => checked(project, Object.fromEntries(names.map((name) => [name, 'x\n'])), 'S2');
+  assert.equal(await question(), expected());
+  await add('a.txt', 'docs/b.md');
+  assert.equal(await question(), expected(outside('a.txt, docs/b.md')));
+  project.inTree('S2', 'rm', '-q', 'a.txt');
+  await add();
+  assert.equal(await question(), expected(outside('a.txt, docs/b.md')));
+  await add('c1', 'c2', 'c3');
+  assert.equal(await question(), expected(outside('c1, c2, c3, a.txt, docs/b.md')));
+  await add('d1', 'd2');
+  assert.equal(await question(), expected(outside('d1, d2, c1, c2, c3, and 2 more')));
+});

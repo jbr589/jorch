@@ -401,6 +401,9 @@ Meanwhile, the run:
 5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
 6. files its **report**, with one piece of evidence for each item of the definition of done.
 
+**A red check names its failed tests**, when it finds them in the output, then shows the end of it and the path of a file that
+holds it whole. So does a merge that is refused because the criterion is red.
+
 **After a second review with a serious finding**, critical or major, the run corrects nothing and asks you in its window what to do,
 and again after each later review that holds one. The question says what each finding would do to a user. A framing does the same
 with the reviews of its plan.
@@ -863,7 +866,16 @@ The run starts what you need in its working copy, and asks you in its window:
 Accept the work of plan greet-by-name, commit 73bf3aedd696 of S2? Nothing is merged yet.
 ```
 
-Below, after an empty line, it says what to try: where, the steps, what is new, what is not done. The two answers are:
+When the work changes files outside the `scope` of the plan, or what the scanner of secrets excuses, a line says so, with five
+files of each at most. It refuses nothing:
+
+```
+Outside the scope of the plan, in the commits of the branch: docs/a.md, private.txt.
+```
+
+Below, after an empty line, it says what to try: where, the steps, what is new, what is not done. The question only shows once
+the merge would refuse neither missing tests (`no-tests`) nor a conflict with what others have landed (`merge-conflict`): the run
+corrects these first, so that your yes is not lost. A conflict born after your yes still asks for another one. The two answers are:
 
 - **Accept it**: "This commit, and no other, may be merged into the trunk once green there." The run stops what it had started,
   merges, and goes on to its report.

@@ -1,7 +1,7 @@
 import { PROJECT, breakSubmodule, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
@@ -27,7 +27,7 @@ publication: no
 ## Task
 
 - role: implement
-- scope: ["src/**", "hello", "bin", "jorch.json"]
+- scope: ["src/**", "test/**", "hello", "bin", "jorch.json"]
 - criterion: ${JSON.stringify(criterion)}
 
 Say hello.
@@ -46,7 +46,9 @@ function setUp(t, { criterion, prepare } = {}) {
   const script = 'echo judged >> "$1/log"; while [ -e "$1/hold" ]; do sleep 0.02; done; cat hello; grep -q good hello';
   const rooted = criterion?.map((word) => (word === '__root__' ? made.root : word));
   const files = { 'p.md': planText(rooted ?? ['sh', '-c', script, 'sh', made.root]) };
-  if (prepare) files['jorch.json'] = JSON.stringify({ ...PROJECT, prepare: prepare(made.root) });
+  // The work of these tests has no test of its own.
+  const notCode = [...PROJECT.notCode, 'hello', 'bin', 'private.txt', '.gitleaksignore'];
+  files['jorch.json'] = JSON.stringify({ ...PROJECT, notCode, ...(prepare && { prepare: prepare(made.root) }) });
   const base = made.commit(files);
   const revision = made.git('rev-parse', 'dev:p.md');
   const registry = made.registry();
@@ -74,7 +76,10 @@ function setUp(t, { criterion, prepare } = {}) {
     },
     delays: () => readFileSync(file('delays'), 'utf8').trim().split('\n').map(Number),
     commitWork(changes) {
-      for (const [name, text] of Object.entries(changes)) writeFileSync(join(path, name), text);
+      for (const [name, text] of Object.entries(changes)) {
+        mkdirSync(dirname(join(path, name)), { recursive: true });
+        writeFileSync(join(path, name), text);
+      }
       work('add', '-A');
       work('commit', '-q', '-m', 'work');
       return work('rev-parse', 'HEAD');
@@ -86,6 +91,8 @@ function setUp(t, { criterion, prepare } = {}) {
   };
 }
 
+// The line of a red of `commit` that gives the file of its whole output.
+const whole = (commit) => `Whole output: .*/out/S1/check-${commit.slice(0, 12)}\\.log`;
 const says = (result, pattern) => {
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, pattern);
@@ -109,7 +116,7 @@ test('green: done on this commit; a review fix moves it only when it is green, a
 
   for (const text of ['bad', 'worse', 'worst']) {
     const red = commitWork({ hello: text });
-    says(await task(1, 'check'), new RegExp(`^red: ${red}: the criterion ended with 1\n${text}\nThe task stays done on ${first}`));
+    says(await task(1, 'check'), new RegExp(`^red: ${red}: the criterion ended with 1\n${text}\n${whole(red)}\nThe task stays done on ${first}`));
     assert.deepEqual(row(), { state: 'done', failures: 0, checked: first, ...alive });
   }
   const fixed = commitWork({ hello: 'good again' });
@@ -163,7 +170,7 @@ test('red then green: one retry, and a commit judged once, after a resume too', 
   const { task, commitWork, row, judged, fixture } = setUp(t);
   await task(1, 'start');
   const red = commitWork({ hello: 'bad' });
-  const said = says(await task(1, 'check'), new RegExp(`^red: ${red}: .*\nbad\nFirst failure\\. Next: jorch task start`));
+  const said = says(await task(1, 'check'), new RegExp(`^red: ${red}: .*\nbad\n${whole(red)}\nFirst failure\\. Next: jorch task start`));
   assert.equal(says(await task(1, 'check'), /^red/), said);
   fixture('UPDATE session SET attempt = 2');
   assert.equal(says(await task(2, 'check'), /^red/), said);
@@ -345,7 +352,7 @@ test('a criterion that cannot start is a failure with its reason', async (t) => 
   const { task, commitWork, row } = setUp(t, { criterion: ['no-such-command'] });
   await task(1, 'start');
   commitWork({ hello: 'good' });
-  says(await task(1, 'check'), /^red: [0-9a-f]+: the criterion ended with no start\nspawn no-such-command ENOENT\nFirst failure/);
+  says(await task(1, 'check'), /^red: [0-9a-f]+: the criterion ended with no start\nError output:\nspawn no-such-command ENOENT\nWhole output: .*\nFirst failure/);
   assert.equal(row().failures, 1);
 });
 
@@ -353,7 +360,7 @@ test('a commit that makes the criterion impossible to start is a failure as well
   const { task, commitWork, row } = setUp(t, { criterion: ['./bin/check'] });
   await task(1, 'start');
   commitWork({ bin: 'a file' });
-  says(await task(1, 'check'), /^red: [0-9a-f]+: the criterion ended with no start\n.*ENOTDIR\nFirst failure/);
+  says(await task(1, 'check'), /^red: [0-9a-f]+: the criterion ended with no start\nError output:\n.*ENOTDIR\nWhole output: .*\nFirst failure/);
   assert.equal(row().failures, 1);
 });
 
@@ -409,7 +416,7 @@ test('a criterion that never ends is killed while its reservation holds: red, an
   const { task, commitWork, row, hurriedCheck, delays } = setUp(t, { criterion: ['sh', '-c', 'echo waiting; exec sleep 40'] });
   await task(1, 'start');
   const head = commitWork({ hello: 'x' });
-  says(await hurriedCheck(), new RegExp(`^red: ${head}: the criterion ended with SIGKILL, out of time\\nwaiting\\nFirst failure`));
+  says(await hurriedCheck(), new RegExp(`^red: ${head}: the criterion ended with SIGKILL, out of time\\nwaiting\\nWhole output: .*\\nFirst failure`));
   assert.deepEqual(row(), { state: 'failed', failures: 1, checked: null, ...alive });
   // The preparation has its own limit, then the criterion: a slow one takes nothing from the other, and both end in time.
   assert.deepEqual(delays(), [10 * 60_000, 15 * 60_000]);
@@ -429,7 +436,7 @@ test('a criterion that does not exist is red at once', async (t) => {
   const { task, commitWork, row } = setUp(t, { criterion: ['no-such-command'] });
   await task(1, 'start');
   commitWork({ hello: 'x' });
-  says(await ends(task(1, 'check'), 'the end of the check', 20), /^red: \w+: the criterion ended with no start\n.*ENOENT/);
+  says(await ends(task(1, 'check'), 'the end of the check', 20), /^red: \w+: the criterion ended with no start\nError output:\n.*ENOENT/);
   assert.equal(row().failures, 1);
 });
 
@@ -499,4 +506,142 @@ test('both tries, each prepared, all at their longest, hold within the reservati
   const limits = made.delays();
   assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 10 * 60_000, 15 * 60_000]);
   assert.ok(limits.reduce((sum, limit) => sum + limit) < CHECK_DELAY);
+});
+
+const refusal = (code, reason) => `warning: jorch integrate would refuse this commit now: ${code}: ${reason}\n`;
+const REVIEW = 'The task is done. Next: a fresh review of this commit, then jorch integrate.\n';
+const CORRECT = 'The task is done. Next: correct what jorch integrate would refuse, commit, then check it again.\n';
+const noTests = (files) => refusal('no-tests', `no test changed, none named by the criterion, for ${files}`);
+
+test('code without a test: the check says what the merge would refuse, on a green and on a known result, until a test is there', async (t) => {
+  const { task, commitWork, row } = setUp(t);
+  await task(1, 'start');
+  const head = commitWork({ hello: 'good', 'src/a\nwarning: b.mjs': '1;\n' });
+  const said = `green: ${head}\n${noTests('src/a warning: b.mjs')}${CORRECT}`;
+  assert.equal(says(await task(1, 'check'), /^green/), said);
+  assert.equal(says(await task(1, 'check'), /^green/), said);
+  assert.deepEqual(row(), { state: 'done', failures: 0, checked: head, ...alive });
+  const tested = commitWork({ 'test/a.test.mjs': '1;\n' });
+  assert.equal(says(await task(1, 'check'), /^green/), `green: ${tested}\n${REVIEW}`);
+});
+
+test('a conflict with the trunk is said on a green, on a red and on a known result, until the trunk is merged', async (t) => {
+  const { task, commit, commitWork, work, row } = setUp(t);
+  const conflict = (head) => refusal('merge-conflict', `${head} conflicts with the trunk in: hello`);
+  await task(1, 'start');
+  commit({ hello: 'theirs' });
+  const red = commitWork({ hello: 'bad' });
+  const said = says(await task(1, 'check'), /^red/);
+  assert.ok(said.endsWith(`.log\n${conflict(red)}First failure. Next: jorch task start, then a last try by a fresh agent.\n`), said);
+  assert.equal(says(await task(1, 'check'), /^red/), said);
+  assert.equal(row().failures, 1);
+  await task(1, 'start');
+  const green = commitWork({ hello: 'good' });
+  const good = `green: ${green}\n${conflict(green)}${CORRECT}`;
+  assert.equal(says(await task(1, 'check'), /^green/), good);
+  assert.equal(says(await task(1, 'check'), /^green/), good);
+  work('merge', '-q', '-X', 'ours', '-m', 'solved', 'dev');
+  const solved = work('rev-parse', 'HEAD');
+  assert.equal(says(await task(1, 'check'), /^green/), `green: ${solved}\n${REVIEW}`);
+});
+
+test('what counts as a test is what the trunk says, and a test that the criterion names is one', async (t) => {
+  const { task, commitWork } = setUp(t);
+  await task(1, 'start');
+  const head = commitWork({ hello: 'good', 'src/a.mjs': '1;\n', 'jorch.json': JSON.stringify({ ...PROJECT, notCode: ['**'] }) });
+  assert.equal(says(await task(1, 'check'), /^green/), `green: ${head}\n${noTests('jorch.json, src/a.mjs')}${CORRECT}`);
+  const named = setUp(t, { criterion: ['test', '-f', 'test/old.test.mjs'] });
+  named.commit({ 'test/old.test.mjs': '1;\n' });
+  await named.task(1, 'start');
+  named.work('merge', '-q', '--ff-only', 'dev');
+  const other = named.commitWork({ 'src/a.mjs': '1;\n' });
+  assert.equal(says(await named.task(1, 'check'), /^green/), `green: ${other}\n${REVIEW}`);
+});
+
+test('a project file of the trunk that cannot be read says nothing of the merge, and hides no result', async (t) => {
+  const { task, commit, commitWork } = setUp(t);
+  await task(1, 'start');
+  const head = commitWork({ hello: 'good', 'src/a.mjs': '1;\n' });
+  commit({ 'jorch.json': '{' });
+  assert.equal(says(await task(1, 'check'), /^green/), `green: ${head}\n${REVIEW}`);
+});
+
+// A criterion that prints the files `out` and `err` of the root of the test, and is red.
+const PRINTS = { criterion: ['sh', '-c', 'cat "$1/out"; cat "$1/err" >&2; exit 1', 'sh', '__root__'] };
+async function red(t, out, err, before = () => {}) {
+  const made = setUp(t, PRINTS);
+  writeFileSync(made.file('out'), out);
+  writeFileSync(made.file('err'), err);
+  await made.task(1, 'start');
+  const head = made.commitWork({ hello: 'x' });
+  const log = join(made.state, 'out', 'S1', `check-${head.slice(0, 12)}.log`);
+  before(made, log);
+  const said = says(await made.task(1, 'check'), /^red/);
+  return { ...made, head, log, said, why: made.results()[head].why };
+}
+
+test('a red names the failed tests of the whole output, each once, then the end of each stream, then the file of both', async (t) => {
+  const long = 'n'.repeat(300);
+  const names = [
+    '\u001b[31m✖ first name (1.5ms)\u001b[39m', `      expected ${'x'.repeat(3000)}`, '  ✔ fine (1ms)',
+    '✖ not yet (1ms) # TODO', 'not ok 7 - later # SKIP', '✖ failing tests:',
+    '  ✘  1 [chromium] › a.spec.ts:3:1 › says hi (1.2s)', '  1) [chromium] › a.spec.ts:3:1 › says hi ───────',
+    '  ✘  2 [chromium] › b.spec.ts:1:1 › again (retry #1) (20ms)', '  2) [chromium] › b.spec.ts:1:1 › again ──',
+    'not ok 2 - tap name', '--- FAIL: TestGo (0.00s)', 'FAILED tests/x.py::test_y - boom', '  ✕ jest does it (3 ms)\r',
+    '✖ 2 plus 2 is 4 (1ms)', `× ${long}`, 'progress 50%\r✖ after a return (1ms)', '✖ first name (0.2ms)',
+  ].join('\n');
+  const { log, said, why, head, state, task } = await red(t, `${names}\n${'d'.repeat(3000)}\nEND OUT\n`, `${'e'.repeat(3000)}END ERR\n`);
+  const found = ['first name', '[chromium] › a.spec.ts:3:1 › says hi', '[chromium] › b.spec.ts:1:1 › again', 'not ok 2 - tap name',
+    '--- FAIL: TestGo', 'FAILED tests/x.py::test_y - boom', 'jest does it', '2 plus 2 is 4', 'n'.repeat(200), 'after a return'];
+  const expected = `the criterion ended with 1\nFailed tests:\n${found.join('\n')}\n${'d'.repeat(1992)}\nEND OUT
+Error output:\n${'e'.repeat(993)}END ERR\nWhole output: ${realpathSync(state)}/out/S1/check-${head.slice(0, 12)}.log`;
+  assert.equal(why, expected);
+  assert.ok(said.startsWith(`red: ${head}: ${expected}\n`), said);
+  assert.equal(says(await task(1, 'check'), /^red/), said);
+  assert.equal(readFileSync(log, 'utf8'), `${names}\n${'d'.repeat(3000)}\nEND OUT\n${'e'.repeat(3000)}END ERR\n`);
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+  assert.equal(statSync(dirname(log)).mode & 0o777, 0o700);
+});
+
+test('more than ten failed tests: ten are named, then how many more; ten exactly are all named', async (t) => {
+  const lines = (count) => Array.from({ length: count }, (_, at) => `✖ case ${at}`).join('\n');
+  const named = lines(10).replaceAll('✖ ', '');
+  const many = await red(t, lines(12), '');
+  assert.ok(many.why.startsWith(`the criterion ended with 1\nFailed tests:\n${named}\nand 2 more\n✖ case 0\n`), many.why);
+  // Ten in the other forms of the usual tools.
+  const forms = ['● suite › works', 'FAIL src/a.test.js', '  3) mocha says no', '✘ 3 retries fail', ...lines(6).split('\n')];
+  const ten = await red(t, forms.join('\n'), '');
+  const found = ['suite › works', 'FAIL src/a.test.js', 'mocha says no', '3 retries fail', ...named.split('\n').slice(0, 6)];
+  assert.ok(ten.why.startsWith(`the criterion ended with 1\nFailed tests:\n${found.join('\n')}\n● suite`), ten.why);
+});
+
+test('a red without a name says nothing of names, nothing for an empty stream, and the file holds both streams', async (t) => {
+  const { why, log } = await red(t, 'no end of line', '');
+  assert.equal(why, `the criterion ended with 1\nno end of line\nWhole output: ${realpathSync(dirname(log))}/${log.split('/').at(-1)}`);
+  const both = await red(t, 'out', 'err');
+  assert.equal(readFileSync(both.log, 'utf8'), 'out\nerr');
+});
+
+test('a red whose output cannot be written is given without its path', async (t) => {
+  const { why } = await red(t, 'bad\n', '', ({ state }) => writeFileSync(join(state, 'out'), ''));
+  assert.equal(why, 'the criterion ended with 1\nbad');
+});
+
+test('what is in the way of the file of a red is replaced, never written through', async (t) => {
+  const { log, file } = await red(t, 'bad\n', '', (made, path) => {
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(made.file('elsewhere'), path);
+  });
+  assert.equal(existsSync(file('elsewhere')), false);
+  assert.ok(lstatSync(log).isFile());
+});
+
+test('of the two tries of a red, the second replaces the file of the first', async (t) => {
+  const criterion = ['sh', '-c', 'echo x >> "$1/n"; cat "$1/n"; exit 1', 'sh', '__root__'];
+  const made = setUp(t, { criterion });
+  beside(made);
+  await made.task(1, 'start');
+  const head = made.commitWork({ hello: 'x' });
+  says(await made.task(1, 'check'), /^red/);
+  assert.equal(readFileSync(join(made.state, 'out', 'S1', `check-${head.slice(0, 12)}.log`), 'utf8'), 'x\nx\n');
 });

@@ -1,10 +1,11 @@
 // The work of a run, or the documents of a framing, go to the trunk: merge prepared, tested as it will land, then landed in the
 // transaction that checks the rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
 import { readFileSync, realpathSync } from 'node:fs';
-import { matchesGlob, normalize, relative, resolve } from 'node:path';
+import { matchesGlob, relative, resolve } from 'node:path';
 import { INTEGRATION_DELAY, Refusal, git, heldOf, loadAdapters, oneLine, pushOf, readProject, refuse, shellQuote, tryOr } from './config.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
+import { selectTests } from './foresee.mjs';
 import { checkAccepted, freedIn } from './gates.mjs';
 import { inTurn } from './heavy.mjs';
 import { checkMine, finish, isMine, take } from './hold.mjs';
@@ -14,6 +15,7 @@ import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
 import { scan } from './scan.mjs';
 import { screened } from './secrets.mjs';
+import { redOutput } from './task.mjs';
 
 const { isRules } = await loadAdapters();
 
@@ -108,24 +110,6 @@ function undoneIn(repo, { expected, merge }, landed) {
   });
 }
 
-// The files to run on the prepared commit: `own`, those of the work alone, and with them those of what landed beside it. A test
-// that the work deletes is not one of them.
-function selectTests(repo, { expected, merge }, { test, notCode }, criterion, landed) {
-  const isIn = (file, globs) => globs.some((glob) => matchesGlob(file, glob));
-  const changed = changedFiles(repo, expected, merge);
-  const named = (words) => words.map(normalize).filter((word) => !/\.\.|\{.*\{|.{999}/s.test(word)); // too long to compare
-  const others = landed.flatMap(({ revision }) => (revision ? planAt(repo, revision).criterion : []));
-  const [mine, theirs] = [named(criterion), named(others)];
-  const beside = new Set(landed.flatMap((one) => one.changed));
-  const present = list(repo, ['ls-tree', '-r', '--name-only', '--full-tree', '-z', merge]);
-  const tests = present.filter((file) => isIn(file, test.match));
-  const own = tests.filter((file) => changed.includes(file) || isIn(file, mine));
-  const code = changed.filter((file) => !isIn(file, [...test.match, ...notCode]));
-  if (code.length && !own.length) refuse('no-tests', `no test changed, none named by the criterion, for ${code.join(', ')}`);
-  const files = tests.filter((file) => own.includes(file) || beside.has(file) || isIn(file, theirs));
-  return { files, own };
-}
-
 const TAG = /<(?:(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>)?/g; // or a lone <, which no XML allows
 const MARKS = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
 
@@ -187,9 +171,12 @@ async function runTests(registry, repo, { expected, merge, head }, now, landed) 
     }
     // After the tests: what it makes in this checkout, a build for instance, would turn green one that is red on the trunk.
     if (merged) {
-      const { code, signal, stdout, stderr } = await run(criterion);
-      const end = `(${signal ?? code ?? 'no start'}) ${`${stdout}\n${stderr}`.trim().slice(-2000)}`;
-      if (code !== 0) refuse('tests-red', `the criterion is red once merged ${end}`);
+      const output = await run(criterion);
+      const { code, signal } = output;
+      if (code !== 0) {
+        const said = redOutput(registry, now.session, `merge-${head.slice(0, 12)}.log`, output, '; ');
+        refuse('tests-red', `the criterion is red once merged (${signal ?? code ?? 'no start'})\n${said}`);
+      }
     }
     return { files, ran, ...merged };
   });

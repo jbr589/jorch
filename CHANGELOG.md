@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **One yes for the same work, and a red that names its tests.** `jorch task check` warns when the merge would refuse the commit for
+  missing tests or a conflict, and the question of an acceptance waits until it would not. That question names the files outside the
+  scope. A red check, or a criterion red once merged, names the failed tests and gives the path of the whole output. See "Try the work
+  before it is merged" and "Follow the run".
 - **Two new entries of a changelog no longer block a merge.** When only files named `CHANGELOG.md` are in conflict, none renamed, and a
   run has done nothing to them but add entries at the top of one section, jorch puts them there above those of the trunk, and
   lands: nothing is checked, reviewed or accepted again. No setting is needed. Any other conflict is refused as before. See "Which plans gain".

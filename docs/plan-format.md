@@ -58,7 +58,8 @@ file.
 A plan is launched once every plan of its `requires` is done; until then, the launch is refused with `prerequisite`.
 
 With `acceptance: yes`, the run asks the human to try its work, in its worktree, once checked green and reviewed. It is merged only
-after a yes to that very commit: until then, the merge is refused with `not-accepted`. Another commit, a new `go` or a later no ends
+after a yes to that very commit: until then, the merge is refused with `not-accepted`. The question is refused, with `no-tests` or
+`merge-conflict`, as long as the merge would refuse the commit so. Another commit, a new `go` or a later no ends
 the yes, and the question is asked again. The plans that require this one wait.
 
 ## Body
@@ -78,7 +79,7 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
     is only shown: with the `go`, in `jorch status`, and beside the real figures at the closure and in `jorch cost`. Nothing decides
     on it, and one that cannot be read is shown as such, never refused.
   - `scope`: JSON list of the files that the task may change, as glob patterns from the root of the repository. A file outside
-    it is reported as an anomaly.
+    it is reported as an anomaly, and named in the question of an acceptance.
   - `criterion`: JSON list, a command and its arguments, run without a shell on a clean checkout of the commit. The task is done
     when it exits with 0. It is killed, and red, after 15 minutes.
   - The prompt says why and what is expected.
