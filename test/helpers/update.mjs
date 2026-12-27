@@ -19,8 +19,8 @@ const replacing = (from, to) => (text) => {
   assert.equal(text.split(from).length, 2, `${from} is there once`);
   return text.replace(from, () => to);
 };
-const LAST = "  'ALTER TABLE session ADD cost TEXT;',\n];";
-const step = (sql) => ({ 'src/registry.mjs': replacing(LAST, `${LAST.slice(0, -2)}  ${JSON.stringify(sql)},\n];`) });
+const END = '\n];\nexport const SCHEMA ='; // of the list of the steps
+const step = (sql) => ({ 'src/registry.mjs': replacing(END, `\n  ${JSON.stringify(sql)},${END}`) });
 export const EDITS = {
   step: step('ALTER TABLE session ADD extra TEXT;'),
   // Only the end of the transaction finds what is wrong.

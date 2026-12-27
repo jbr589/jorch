@@ -142,7 +142,7 @@ test('the whole way by the commands: start, go, launch by the orchestrator', asy
     {
       ...{ address: 'S2', name: 'HELLO', repo, type: 'run', state: 'active', attempt: 1, holder: null, deadline: null },
       ...{ permission_mode: 'manual', interactive: 0, turn: 1, background: null, hooks: HOOKS },
-      ...{ need: null, kept: null, noted: null, key_file: null, tier: null, effort: null, cost: null },
+      ...{ need: null, kept: null, noted: null, key_file: null, tier: null, effort: null, cost: null, chrome: 0 },
       ...{ gate: null, started_by: 'S1', listener: null, deaf_since: null, dialog: null, closed_at: null },
     },
   );
@@ -1038,7 +1038,7 @@ test('a plan without a level is launched with the command of always; at a level,
   const { O, fake } = project;
   await project.launch();
   const args = ['claude', '--name', 'S2 HELLO', '--permission-mode', 'manual', '--settings', project.out('settings.json')];
-  assert.deepEqual(project.startedIn('S2')[0].args, [...args, '--plugin-dir', PLUGIN, '--']);
+  assert.deepEqual(project.startedIn('S2')[0].args, [...args, '--plugin-dir', PLUGIN, '--no-chrome', '--']);
   await project.gate(O, GO, 'go', 'q.md', '--effort', 'max');
   fake.set({ start: 'die' });
   assert.equal((await O.jorch('launch', 'other')).code, 3);

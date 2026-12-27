@@ -56,16 +56,20 @@ test('the arguments of a start and of a resume', (t) => {
   const dir = tempDir(t);
   const session = { address: 'S1', name: 'P', permission_mode: 'plan', harness_id: null };
   const cases = [
-    [session, 'Follow the plan.', []],
-    [session, '--version', []],
-    [{ ...session, harness_id: 'abc' }, 'Go on.', ['--resume', 'abc']],
+    [session, 'Follow the plan.', '--no-chrome', []],
+    [session, '--version', '--no-chrome', []],
+    [{ ...session, harness_id: 'abc' }, 'Go on.', '--no-chrome', ['--resume', 'abc']],
+    [{ ...session, chrome: 0 }, 'Go on.', '--no-chrome', []],
+    [{ ...session, chrome: 1 }, 'Go on.', '--chrome', []],
+    [{ ...session, chrome: 1, harness_id: 'abc' }, 'Go on.', '--chrome', ['--resume', 'abc']],
   ];
-  for (const [who, prompt, more] of cases) {
+  for (const [who, prompt, chrome, more] of cases) {
     const [command, ...args] = launchArgs(who, dir, prompt);
     assert.equal(command, 'claude');
     const plugin = args[args.indexOf('--plugin-dir') + 1];
     assert.deepEqual(args, [
       ...['--name', 'S1 P', '--permission-mode', 'plan', '--settings', join(dir, 'settings.json'), '--plugin-dir', plugin],
+      chrome,
       ...more,
       ...['--', prompt],
     ]);

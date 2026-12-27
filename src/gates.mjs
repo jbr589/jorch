@@ -433,12 +433,13 @@ it may be better cut into several plans.` : '';
 const checkRead = (tx, plan) => isBrief(plan?.path)
   && refuse('brief-question', `a brief has its go by its question only, which shows the whole file: ${askGo(tx, plan)}`);
 
-// What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level if asked.
-function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort }) {
+// What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level and Chrome if
+// asked.
+function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, chrome }) {
   if (type === 'closure') return [`G${id}`, ...addresses(target), ...addresses(subject)];
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
   const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort }) : { tier, effort };
-  return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort].filter(Boolean);
+  return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort, chrome && 'Claude in Chrome'].filter(Boolean);
 }
 const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
 const order = ({ type }) => `the number first, then the rest, before the number of another gate, and no \
@@ -466,9 +467,11 @@ jorch gate yes ${event.object} --words "<their exact words>"`;
   });
 }
 
-// The row of a gate asked or announced. An open one is asked again unchanged, but for its level. `rival`, of the adapter, says when
-// a setting of the harness wins over the effort.
-function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, rival, announce, ...more }) {
+// The row of a gate asked or announced. An open one is asked again unchanged, but for its level and Chrome. `rival`, of the adapter,
+// says when a setting of the harness wins over the effort. `chrome`: of the go of a need, whose session is to have Claude in Chrome;
+// `checkPayer` then refuses one that could not. It comes from the command: to import the launch here would close a loop of modules.
+function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, chrome, checkPayer, rival, announce, ...more }) {
+  if (chrome) checkPayer(tx);
   const what = about(tx, actor, type, { file, need, own, proposal, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
   const plan = asked.plan && planOf(tx, asked.plan);
@@ -480,10 +483,11 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const { session, revision, target, subject } = gate;
   const open = "session = ? AND type = ? AND repo = ? AND target = ? AND subject = ? AND state = 'asked'";
   const key = [session, type, repo, target, subject];
-  // An announcement and a question never share a number, nor do two levels announced; an answer not judged yet keeps its own.
+  // An announcement and a question never share a number, nor do two announced that differ in level or in Chrome; an answer not judged
+  // yet keeps its own.
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND (revision IS NOT ? OR tool_use IS NULL
-    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ?)))`,
-  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null);
+    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ? OR chrome <> ?)))`,
+  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null, Number(Boolean(chrome)));
   // Answered about one of its sessions since, the same list is announced under a new number.
   const before = announce && type === 'closure' && tx.get(`SELECT * FROM gate WHERE ${open} AND asks = 0`, ...key);
   if (before && answeredSince(tx, before).length) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", before.id);
@@ -497,12 +501,15 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
   const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
   const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
-  const level = [line, wins && `\n${wins}`, type === 'go' && plan && textLines(plan, revision)].filter(Boolean).join('');
+  const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
+  const level = [line, wins && `\n${wins}`, browser, type === 'go' && plan && textLines(plan, revision)].filter(Boolean).join('');
   const text = question({ ...gate, label: labelOf(tx, repo), level }, plan, trial);
-  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, asks)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
-    question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort`;
-  tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), tier ?? null, effort ?? null, announce ? 0 : 1);
+  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, chrome, asks)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
+    question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort,
+    chrome = excluded.chrome`;
+  const levels = [tier ?? null, effort ?? null, Number(Boolean(chrome))];
+  tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), ...levels, announce ? 0 : 1);
   return tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
 }
 

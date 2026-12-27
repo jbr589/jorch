@@ -288,6 +288,8 @@ END;
   sixth,
   // Schema 7. What a session has cost, read once it is closed: the JSON of `costOf`, `{}` when nothing could be read; null: not read yet.
   'ALTER TABLE session ADD cost TEXT;',
+  // Schema 8. Claude in Chrome, asked for a talk or a framing: of the session, and of the go of the need that starts one.
+  ['gate', 'session'].map((table) => `ALTER TABLE ${table} ADD chrome INTEGER NOT NULL DEFAULT 0 CHECK (chrome IN (0, 1));`).join(''),
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 

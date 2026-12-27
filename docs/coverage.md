@@ -318,6 +318,13 @@ That a real Claude Code still follows a `jorch wait` that has replaced itself, a
 - A repository whose folder could not be read at the upgrade is known by its folder alone, whatever stands there, until `jorch repo
   add` is given again on it.
 
+**Chrome**
+
+- No test plays the real Chrome, nor a real Claude Code started with `--chrome` or `--no-chrome`: the tests read the arguments of the start.
+- `no-chrome` knows only the key of `--api-key-file`. A key or another provider set in the settings of Claude Code is not seen: the
+  session starts, and has no Chrome.
+- The words `Claude in Chrome` are looked for in the whole announcement of a go: a need that holds them already satisfies it.
+
 **Level**
 
 - A harness that does not know an effort for a model takes the nearest lower one. jorch does not check it.

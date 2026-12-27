@@ -127,6 +127,7 @@ export function launchArgs(session, dir, prompt, level) {
   return [
     ...['claude', '--name', `${session.address} ${session.name}`, '--permission-mode', session.permission_mode],
     ...['--settings', settings, '--plugin-dir', pluginFor(dir, level ?? {})],
+    session.chrome ? '--chrome' : '--no-chrome', // always one: the setting of the human never decides
     ...(own.model ? ['--model', own.model] : []), ...(own.effort ? ['--effort', own.effort] : []),
     ...(session.harness_id ? ['--resume', session.harness_id] : []),
     ...['--', prompt], // after `--`, a prompt that looks like an option stays a prompt

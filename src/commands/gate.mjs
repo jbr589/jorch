@@ -2,6 +2,7 @@
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
 import { ask, keep as keepOpen, withdraw, yes } from '../gates.mjs';
+import { checkChrome, lastHolder } from '../launch.mjs';
 import { closable, ownYes } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { proposal } from '../update.mjs';
@@ -9,7 +10,7 @@ import { named } from './talk.mjs';
 
 export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
   | gate ask go --type <talk|framing> --name <NAME> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>]
-      [--announce]
+      [--chrome] [--announce]
   | gate yes <G<n> [--keep <addresses>]|plan id|address> --words <their exact words>
   | gate yes closure --ahead [--until <date>] --words <their exact words>
   | gate keep <G<n>|addresses> --words <their exact words>
@@ -21,7 +22,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
 const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
-  ...['ahead', 'all', 'announce', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
+  ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
   const given = Object.keys(values);
   const only = (...names) => given.every((name) => names.includes(name));
@@ -39,7 +40,7 @@ export function valid([act, what, ...rest], values) {
   if (what === 'closure' && all) return !rest.length && only('all', 'keep', 'announce') && keep?.trim() !== '';
   if (what === 'closure' && session !== undefined) return !rest.length && only('session', 'announce') && Boolean(session.trim());
   if (what === 'go' && (type ?? need) !== undefined) {
-    const known = only('type', 'name', 'need', 'repo', 'tier', 'effort', 'announce') && ['talk', 'framing'].includes(type);
+    const known = only('type', 'name', 'need', 'repo', 'tier', 'effort', 'chrome', 'announce') && ['talk', 'framing'].includes(type);
     return !rest.length && known && named([name]) && Boolean(need?.trim());
   }
   if (what === 'secret') return rest.length > 0 && only('repo');
@@ -51,7 +52,7 @@ export function valid([act, what, ...rest], values) {
   return !given.length && !rest.length;
 }
 export async function run([act, what, ...rest], values) {
-  const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, announce, words, all, keep, ...either } = values;
+  const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival } = await loadAdapters();
@@ -59,8 +60,9 @@ export async function run([act, what, ...rest], values) {
   const end = ahead ? until?.trim() ?? '' : undefined;
   if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep, closable });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
-  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, rival, announce };
-  const given = { ...asked, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
+  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, chrome, rival, announce };
+  const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
+  const given = { ...asked, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
   // Whether a finding is a secret, and an update of jorch, are arbitrations, which jorch words.
   const registry = openRegistry();
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what === 'update' ? 'arbitration' : what];

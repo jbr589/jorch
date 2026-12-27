@@ -30,6 +30,12 @@ export const lastHolder = (tx) =>
   tx.get(`SELECT permission_mode AS mode, (${PAYER}) AS keyFile ${HOLDERS} ORDER BY id DESC`) ??
     refuse('unknown-repository', 'no orchestrator was ever started: jorch start');
 
+// Claude in Chrome takes the login of a subscription only. `way`: what to do instead.
+export function checkChrome(keyFile, way = 'start it without --chrome') {
+  const why = 'Claude in Chrome needs the login of a subscription, and an API key pays for this session';
+  if (keyFile) refuse('no-chrome', `${why}: ${way}`);
+}
+
 // The file of the present conversation of a session, never of one that the human has cleared; undefined when none is known.
 export const transcriptOf = (tx, { address, harness_id: id }) =>
   tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', address, id)?.path;
@@ -308,12 +314,13 @@ Load the session sheet jorch:orchestrate with the Skill tool, then follow it.`;
 // read here, unless the caller says it: another orchestrator may have been started since the caller looked.
 export function newSession(tx, {
   dir, repo, base, name, type, mode, need = null, gate = null, attempt = 0, keyFile = lastHolder(tx).keyFile,
-  tier = null, effort = null,
+  tier = null, effort = null, chrome = 0,
 }) {
+  if (chrome) checkChrome(keyFile, gate ? 'ask the go again without it' : undefined);
   const address = newAddress(tx);
-  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate, attempt, tier, effort)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-  tx.run(sql, address, name, repo, type, mode, keyFile, need, gate, attempt, tier, effort);
+  const sql = `INSERT INTO session (address, name, repo, type, permission_mode, key_file, need, gate, attempt, tier, effort, chrome)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  tx.run(sql, address, name, repo, type, mode, keyFile, need, gate, attempt, tier, effort, Number(chrome));
   if (!base) return { address };
   mkdirSync(join(dir, 'worktrees'), { recursive: true });
   const path = join(realpathSync(join(dir, 'worktrees')), address); // git lists real paths
@@ -342,11 +349,11 @@ const noGo = (id) => refuse('no-go', `G${id} is no unused go of a need: jorch ga
 // The go of a need, used once: what it allows to start.
 function useGo(tx, id) {
   const sql = "SELECT * FROM gate WHERE id = ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0";
-  const { target: need, subject, tier, effort } = tx.get(sql, id) ?? noGo(id);
+  const { target: need, subject, tier, effort, chrome } = tx.get(sql, id) ?? noGo(id);
   const [type, name = `${type.toUpperCase()}-G${id}`] = subject.split(' '); // a go given before names had none
   tx.run('UPDATE gate SET executed = 1 WHERE id = ?', id);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${id}`);
-  return { type, need, tier, effort, gate: id, name };
+  return { type, need, tier, effort, chrome, gate: id, name };
 }
 
 // The mode of a new session, its start in `repo` checked: gone from there, nobody has to approve it. A start that failed is

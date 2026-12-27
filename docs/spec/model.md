@@ -290,7 +290,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Attributes.** Name (`UPPERCASE-WITH-HYPHENS`); address; type; harness; repository; worktree, branch, **base SHA**; plan or
   idea; window; harness id; payer; context size (read in what the harness records, not stored); open gates; last report;
   attempt number; `interactive` (true as soon as the human has written in the session other than to answer gates); for a talk or a
-  framing, the level asked at its start (tier, effort), kept by a resume.
+  framing, the level asked at its start (tier, effort) and whether it has Claude in Chrome, both kept by a resume and a reopening.
+- **Chrome.** A talk or a framing has Claude in Chrome only when it was asked at its start, by **H** or on a `go` of its need; every
+  other session starts without it, whatever the harness is set to. It is refused, before anything is reserved or used, when an API key
+  would pay for the session.
 - **Who pays.** The **payer** is an attribute of a session, set at its start and never changed: the harness as the machine has it
   set up, or an API key that **H** names at the start of the orchestrator, by the path of the file that holds it. T keeps the path,
   never the key, and reads the file only to know that it is there and holds something. A key pays for every session: a new one
@@ -479,7 +482,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
   merge on green and launch from the queue are **T**/**O** transitions.
 - **Attributes.** Type; session; repository and target; question; options, recommendation first; answer; timestamp; for a `go`, the level
-  that H has chosen, if it is not the one of the plan.
+  that H has chosen, if it is not the one of the plan, and for that of a need, whether its session has Claude in Chrome.
 - **States.** `asked` → `decided` | `lapsed`.
   - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan,
     orphans, epic acceptance, `closure` of the orchestrator it has relieved, or of finished talks and framings, one question for
@@ -525,7 +528,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
   - The question of the `go` of a plan gives its estimate, or says that there is none; for a plan of 10 points or more, it says that
     it is large; for a brief, it holds the whole file.
-  - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. It belongs to the
+  - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. When its session is
+    to have Claude in Chrome, the question says so, and an announcement holds these words for a yes to count. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
   - The `acceptance` of a plan is asked by **S**, the run of its last task, once this task is checked green and reviewed, and **before**

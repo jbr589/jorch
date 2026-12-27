@@ -182,6 +182,9 @@ ones, address included, such as `READ-CI` or `ARCHIVE-SESSIONS`, never a number 
 goes by the number. That go starts one session. With several repositories, add `--repo <name>`; from a terminal the human does too,
 outside the folder of one. `--tier` and `--effort` set the level of the session, as for a plan.
 
+`--chrome` gives the session Claude in Chrome, in the browser of the human: add it only when they ask for the browser. Refused
+`no-chrome`, at the question or at the launch: tell them, and ask the go without it only on their word.
+
 ## Notices
 
 A notice reads `notice <n>: <kind> <object>`, then a text whose `Next:` says what to do. With several repositories, a session or a gate

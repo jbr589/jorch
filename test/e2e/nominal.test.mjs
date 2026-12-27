@@ -83,7 +83,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 7, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 8, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
@@ -94,7 +94,7 @@ test('one run, from the go to the closure, with a review fix: the registry is th
 const session = {
   ...{ repo: 'REPO', attempt: 1, holder: null, deadline: null, process: 'pid starttime boot_id' },
   ...{ permission_mode: 'manual', interactive: 0, need: null, gate: null, hooks: HOOKS, noted: null, tier: null, effort: null },
-  ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null, key_file: null },
+  ...{ deaf_since: null, turn_at: 'TIME', dialog: null, kept: null, key_file: null, chrome: 0 },
 };
 // Given once to the orchestrator by its wait, while its turn ran: the start of its delays waits for the end of that turn.
 const notice = {
@@ -125,7 +125,7 @@ const expected = {
   ],
   gate: [
     {
-      ...{ id: 1, session: 'S1', type: 'go', plan: 1, revision: 'PLAN', state: 'decided', decision: 'go', executed: 0, note: null },
+      ...{ id: 1, session: 'S1', type: 'go', plan: 1, revision: 'PLAN', state: 'decided', decision: 'go', executed: 0, note: null, chrome: 0 },
       question: `Give the go to plan hello (p.md, revision SHORT)?
 Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.
 Estimate: none given.`,

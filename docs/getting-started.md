@@ -481,6 +481,25 @@ When you are done, say so. It reports, says where to close it, and ends its turn
 captures. What it wrote and did not merge, if anything, is kept in its working copy. A decision that changes the project goes
 through [a framing](#a-first-framing) or, when it is small, through [a small task](#a-small-task) of the orchestrator.
 
+### A talk with Chrome
+
+A talk, or a framing, can act in your browser with [Claude in Chrome](https://code.claude.com/docs/en/chrome), when you ask it at its start:
+
+```sh
+jorch talk LOOK --chrome "see why the signup page fails"
+```
+
+It needs Chrome open with the extension, signed in, and a login of Claude Code by subscription: when an API key pays for the session, the
+option is refused. Run `claude --chrome` once by hand first: at its first start with Chrome, Claude Code shows a dialog, which could make
+the start by jorch fail.
+
+The session acts in your real browser, with the accounts signed in there. In the mode `auto`, most of these actions ask nothing: add
+`--permission-mode manual` if you want to be asked.
+
+Every other session starts without Chrome, whatever `/chrome` says. The option is chosen at the start and kept by a resume and a
+reopening: an open session does not get Chrome later, so open another one. You can also ask the orchestrator for one: its go says
+`Claude in Chrome`.
+
 ## Close finished talks and framings
 
 A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing. The orchestrator says
@@ -1499,6 +1518,8 @@ for these sessions.
   change the payer of the next sessions, start the orchestrator again with `--replace`, with the option or without it. The
   commands that jorch gives you repeat the option.
 - **Missing, empty or unreadable**, the file is refused (`no-key`), and nothing is started.
+- **No Chrome.** A key does not go with [Claude in Chrome](#a-talk-with-chrome), which needs a subscription: `--chrome` is refused
+  (`no-chrome`).
 - **Removing the file does not stop an open session**: it goes on with the key that it has read. It only prevents starts and resumes. To
   stop a session, see [Stop everything now](#stop-everything-now).
 - **Refused by Anthropic**, the key makes the turn fail after 4 to 5 minutes, during which `jorch status` shows a turn under way. Without
@@ -1623,6 +1644,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
 | `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
+| `no-chrome` | an API key pays for the session, and Chrome needs a subscription: start it without `--chrome`. For a go already given, ask it again without |
 | `instructed` | an instruction of yours forbids it: lift it, or wait for its end. `jorch status` shows it |
 | `secret` | of a text that you give to jorch: take the secret out, or write a placeholder such as `<password>` in its place. Of a merge or a push: see [a secret](#a-secret) |
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |

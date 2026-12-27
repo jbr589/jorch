@@ -3,9 +3,9 @@ import { startSession } from '../launch.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
 export const usage = `jorch talk <NAME> [need] [--repo <name>] [--permission-mode <mode>]
-  [--tier <tier>] [--effort <effort>]`;
-export const options = Object.fromEntries(
-  ['repo', 'permission-mode', 'tier', 'effort'].map((name) => [name, { type: 'string' }]));
+  [--tier <tier>] [--effort <effort>] [--chrome]`;
+export const options = { ...Object.fromEntries(
+  ['repo', 'permission-mode', 'tier', 'effort'].map((name) => [name, { type: 'string' }])), chrome: { type: 'boolean' } };
 export const named = ([name, need]) => /^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(name ?? '') && need?.trim() !== '';
 export const valid = (words) => words.length < 3 && named(words);
 export const starts = (act, type) => async ([name, need], { 'permission-mode': mode, ...asked }) => {

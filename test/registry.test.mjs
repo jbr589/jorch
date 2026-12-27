@@ -74,11 +74,11 @@ async function killedAt(t, state, code) {
   assert.equal((await end()).signal, 'SIGKILL');
 }
 
-test('a new registry is the one of schema 7, byte for byte', (t) => {
+test('a new registry is the one of schema 8, byte for byte', (t) => {
   // Changed with a new schema only, never by an edit of one that was released.
   const rows = makeRepo(t).registry().all('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name');
   const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  assert.equal(digest, '5a185101a6eccd17c44bfd176f350b867f58e48a6fdd5e94452df2c005bf5154');
+  assert.equal(digest, 'b2c7c3c575cde5298f18afd629874af9cee66f9255242e16271f9469a28f27a5');
 });
 
 test('five processes on a fresh registry: one reservation, four refusals, no lock error', async (t) => {

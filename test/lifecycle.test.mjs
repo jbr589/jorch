@@ -1818,6 +1818,93 @@ test('a talk or a framing has its own level, at its start, at a resume and at a 
   assert.deepEqual(project.level('S1'), ROLE, 'the orchestrator has none');
 });
 
+test('a talk or a framing has Chrome only when it was asked, at its start, at a resume and at a reopening', async (t) => {
+  const files = { 'jorch.json': JSON.stringify({ ...PROJECT, documents: ['docs/**'] }), 'p.md': leveled(), 'q.md': leveled('other') };
+  const project = await startProject(t, files);
+  const { O, H } = project;
+  // Those of each start of a session, and no other word of the command.
+  const chrome = (address) => project.startedIn(address).map(({ args }) => args.filter((word) => word.endsWith('chrome')).join(' '));
+  ok(await H('talk', 'CHAT', '--chrome'));
+  ok(await H('frame', 'IDEA', 'Tidy the docs.', '--chrome'));
+  const need = async (...more) => {
+    const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'Why.', ...more)).stdout);
+    await O.answer(asked, GO);
+    ok(await H('gate', 'list'));
+    return ok(await O.jorch('launch', '--gate', asked.questions[0].header.slice(1)));
+  };
+  await need('--chrome');
+  await need(); // another go on the same need, without: nothing is left of the former one
+  ok(await H('talk', 'PLAIN'));
+  ok(await H('frame', 'BARE', 'Tidy the docs.'));
+  await project.launch(); // S8, a run
+  await heard(project, 'S8');
+  const asked = { S2: '--chrome', S3: '--chrome', S4: '--chrome', S5: '--no-chrome', S6: '--no-chrome', S7: '--no-chrome' };
+  const all = { ...asked, S8: '--no-chrome' };
+  const check = (starts) => {
+    for (const [address, word] of Object.entries(all)) assert.deepEqual(chrome(address), Array(starts).fill(word), address);
+  };
+  check(1);
+  for (const address of Object.keys(all)) {
+    await project.dies(address);
+    ok(await O.jorch('resume', address));
+  }
+  check(2);
+  for (const address of Object.keys(all)) {
+    ok(await H('abandon', address));
+    ok(await H('reopen', address));
+  }
+  check(3);
+  const stored = (await project.rows('session')).map(({ address, chrome: it }) => `${address} ${it}`);
+  assert.deepEqual(stored, ['S1 0', 'S2 1', 'S3 1', 'S4 1', 'S5 0', 'S6 0', 'S7 0', 'S8 0']);
+  // The session that relieves a run, then the orchestrator: at its start, at a resume, and the one that relieves it.
+  await project.launch('q.md', 'other'); // S9
+  await heard(project, 'S9');
+  ok(await project.harness('S9').jorch('handover', '--note', project.text('Go on.')));
+  assert.deepEqual([chrome('S9'), chrome('S10')], [['--no-chrome'], ['--no-chrome']]);
+  await project.dies('S1');
+  ok(await H('resume', 'S1'));
+  await heard(project, 'S1');
+  ok(await O.jorch('handover', '--note', project.text('Go on.')));
+  assert.deepEqual([chrome('S1'), chrome('S11')], [['--no-chrome', '--no-chrome'], ['--no-chrome']]);
+});
+
+test('an API key that would pay refuses Chrome by each way to ask it, before anything is reserved or used', async (t) => {
+  const project = await startProject(t, { 'jorch.json': JSON.stringify({ ...PROJECT, documents: ['docs/**'] }) });
+  const { O, H, root, repo, git } = project;
+  const ask = ['ask', 'go', '--type', 'talk', '--name', 'READ-CI', '--need', 'Why.', '--chrome'];
+  await project.gate(O, GO, ...ask.slice(1));
+  const key = join(root, 'key');
+  writeFileSync(key, 'false-key-of-the-chrome-tests\n', { mode: 0o600 });
+  const replace = (...more) => H('start', repo, '--permission-mode', 'manual', '--replace', ...more);
+  ok(await replace('--api-key-file', key));
+  const paid = project.harness('S2');
+  await heard(project, 'S2');
+  const left = async () => ({
+    ...{ sessions: (await project.rows('session')).map(({ address }) => address), worktrees: (await project.rows('worktree')).length },
+    gates: (await project.rows('gate')).map(({ id, state, executed }) => `${id} ${state} ${executed}`),
+    ...{ branches: git('branch', '--format=%(refname:short)'), trees: project.heads(), groups: project.fake.groups() },
+  });
+  const before = await left();
+  const words = (way) => new RegExp(`^refused: no-chrome: Claude in Chrome needs the login of a subscription, and an API key pays for \
+this session: ${way}$`, 'm');
+  const without = words('start it without --chrome');
+  refused(await H('talk', 'CHAT', '--chrome'), 'no-chrome', without);
+  refused(await H('frame', 'IDEA', 'Tidy the docs.', '--chrome'), 'no-chrome', without);
+  refused(await paid.jorch('gate', ...ask), 'no-chrome', without);
+  refused(await paid.jorch('gate', ...ask, '--announce'), 'no-chrome', without);
+  refused(await paid.jorch('launch', '--gate', '1'), 'no-chrome', words('ask the go again without it'));
+  assert.deepEqual(await left(), before);
+  assert.deepEqual(before.gates, ['1 decided 0']);
+  // Without the option the key pays as ever; and once none does, the go given before still serves.
+  ok(await H('talk', 'PLAIN'));
+  await project.dies('S2');
+  ok(await replace());
+  await heard(project, 'S4');
+  ok(await project.harness('S4').jorch('launch', '--gate', '1'));
+  const { args } = project.startedIn('S5')[0];
+  assert.ok(args.includes('--chrome'), args.join(' '));
+});
+
 test('a talk at a level that cannot be is refused, and leaves nothing', async (t) => {
   const project = await startProject(t);
   const before = (await project.rows('session')).length;

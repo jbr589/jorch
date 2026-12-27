@@ -1682,6 +1682,43 @@ test('an effort set by a variable in the settings of the trunk or of the human i
   assert.match(await asked(...need, '--effort', 'high'), new RegExp(`^The session: usual model, effort high\\.\n${name}, in .*"medium"\\.\nTalk\\.$`));
 });
 
+const checkPayer = () => {}; // no key pays in these tests
+const BROWSER = 'With Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
+
+test('the question for a need says that its session has Claude in Chrome, alone or under its level, as last asked', async (t) => {
+  const { root, registry, gate, commit, jorch } = setUp(t);
+  const asked = (more) => ask(registry, MAIN, 'go', undefined, { need: 'Talk.', kind: 'talk', checkPayer, ...more });
+  assert.equal(under(asked({ chrome: true })), `${BROWSER}\nTalk.`);
+  assert.partialDeepStrictEqual(gate(), { chrome: 1, asks: 1 });
+  assert.equal(under(asked({})), 'Talk.');
+  assert.partialDeepStrictEqual(gate(), { chrome: 0, asks: 2 });
+  assert.equal(under(asked({ chrome: true, effort: 'low' })), `The session: usual model, effort low.\n${BROWSER}\nTalk.`);
+  assert.partialDeepStrictEqual(gate(), { chrome: 1, asks: 3 });
+  // A setting that wins over an effort is said beside a level only, and stays next to it.
+  const name = 'CLAUDE_CODE_EFFORT_LEVEL';
+  commit({ '.claude/settings.json': JSON.stringify({ env: { [name]: 'max' } }) });
+  const command = async (...more) => {
+    const args = ['gate', 'ask', 'go', '--type', 'framing', '--name', 'READ-CI', '--need', 'x', '--chrome', ...more];
+    const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1', HOME: join(root, 'home') };
+    const { code, stdout, stderr } = await jorch(args, { env });
+    assert.equal(code, 0, stderr);
+    return under(JSON.parse(stdout));
+  };
+  assert.equal(await command(), `${BROWSER}\nx`);
+  assert.equal(await command('--effort', 'high'),
+    `The session: usual model, effort high.\n${name}, in .claude/settings.json on dev, wins over this effort: "max".\n${BROWSER}\nx`);
+});
+
+test('the go of a plan has no --chrome', async (t) => {
+  const { jorch, registry } = setUp(t);
+  const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  for (const more of [[], ['--announce']]) {
+    const { code, stderr } = await jorch(['gate', 'ask', 'go', 'p.md', '--chrome', ...more], { env });
+    assert.deepEqual([code, stderr.startsWith('usage: jorch gate ask go <plan file>')], [2, true], stderr);
+  }
+  assert.deepEqual(registry.all('SELECT id FROM gate'), []);
+});
+
 // ---- A go in writing ----
 
 // The times that git has written for the moves of the trunk, an hour earlier: what is typed now comes well after them.
@@ -1748,6 +1785,35 @@ jorch gate yes G1 --words "<their exact words>"`);
   assert.deepEqual([event.object, JSON.parse(event.detail)], ['G2', { words: 'Yes to both' }]);
   await assert.rejects(made.yes('G1', 'Yes to both'), says('gate-over',
     'G1 is already decided'));
+});
+
+test('an announced go with Chrome is given by a yes to a text that says Claude in Chrome, and by no other', async (t) => {
+  const { registry, say, type, yes, gates, gate } = written(t);
+  const announced = (more) => ask(registry, MAIN, 'go', undefined, { need: 'Read the logs.', kind: 'talk READ-CI', announce: true, checkPayer, ...more });
+  // The same option keeps the number; another one, either way, takes a new one.
+  const open = () => gates().filter((row) => row.includes(' asked '));
+  const after = (more) => (announced(more), open());
+  assert.deepEqual([after(), after()], [['1 asked 0 '], ['1 asked 0 ']]);
+  const text = announced({ chrome: true });
+  assert.match(text, new RegExp(`\nGive the go to start a talk named READ-CI for this need\\?\n${BROWSER}\nRead the logs\\.\n`));
+  assert.match(text, /holds "G2", "Read the logs\.", "READ-CI", "Claude in Chrome": the number first, /);
+  assert.deepEqual(open(), ['2 asked 0 ']);
+  assert.deepEqual(after({ chrome: true }), ['2 asked 0 ']);
+  assert.deepEqual(after(), ['3 asked 0 ']);
+  assert.deepEqual(after({ chrome: true }), ['4 asked 0 ']);
+  assert.equal(gate(4).chrome, 1);
+  await pause(5);
+  for (const said of ['G4: READ-CI, "Read the logs."', 'G4: READ-CI, "Read the logs.", in Chrome']) {
+    say(said);
+    type('yes');
+    await assert.rejects(yes('G4', 'yes'), { code: 'not-shown' }, said);
+  }
+  say('G4: READ-CI, "Read the logs.", with Claude in Chrome.');
+  await pause(5);
+  type('yes then');
+  assert.equal(await yes('G4', 'yes then'),
+    `G4: go given to this need.\n${BROWSER}\nRead the logs.\nNext: run jorch launch --gate 4`);
+  assert.partialDeepStrictEqual(gate(4), { decision: 'go', chrome: 1 });
 });
 
 test('the go of a plan gives its estimate under the level, asked or announced, and nothing is decided on it', async (t) => {

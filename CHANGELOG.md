@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Chrome only when you ask for it.** `jorch talk` and `jorch frame` take `--chrome`, and so does the go of a need that the orchestrator
+  asks. Every other session now starts without Claude in Chrome: a run no longer gets it from the setting of `/chrome`. The schema of the
+  registry changes to 8: a program that reads the registry, such as the console, is updated first. See "A talk with Chrome".
 - **Learn from past sessions.** `jorch lessons` counts the frictions, the findings of reviews and the refusals of a period, past sessions
   included, and lists each. A talk that you ask to look back groups them by cause with you. Every refused command of jorch is now recorded,
   but those that the guide names. See "Learn from past sessions".
