@@ -1,6 +1,6 @@
 // A need heard in passing: one file added to the trunk, by one commit made without a checkout. It takes no slot and no turn.
 // The ideas are listed and read on the trunk, and the human sets several aside by one commit.
-import { refuse, shellQuote } from './config.mjs';
+import { refuse, shellQuote, shown } from './config.mjs';
 import { addFile, blobs, commitOf, land, list } from './git.mjs';
 import { checkTrunk, labelOf, repoFor } from './repo.mjs';
 import { textIn } from './secrets.mjs';
@@ -13,8 +13,6 @@ const HEAD = /^(---\ntitle: ([^\n]*)\nsource: ([a-z]+)\nstate: )(open|abandoned)
 const slug = (title) => title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
   .slice(0, 60).replace(/^-|-$/g, '') || 'idea';
 const utf8 = (bytes) => Buffer.from(bytes, 'latin1').toString();
-// A session may have written a title or a file name: no control character of it reaches a terminal, nor one that reverses a line.
-const shown = (text) => text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '\uFFFD');
 // A name of the list is typed again after `--drop`.
 const typed = (name) => (/^[\p{L}\d._/-]+$/u.test(name) ? name : shellQuote(name));
 

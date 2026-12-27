@@ -152,11 +152,12 @@ echo "1:00PM INF scanned ~1 bytes" >&2; echo "[]"; exit 0`);
 
 test('a commit that git does not give whole is a failed scan, however git says it, or does not', async (t) => {
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  // A git that ends without reading its input may break the pipe first: spawnSync then gives EPIPE in place of what git said.
   const cases = {
     missing: ['while read id; do echo "$id missing"; done', /^git has not given the commit \w{40} whole$/],
     'cut short': [`'${real}' "$@" | head -c 100`, /^git has not given the commit \w{40} whole$/],
-    'nothing at all': ['exit 0', /^git has not given the commit \w{40} whole$/],
-    'an exit code': ['echo "fatal: broken in $PWD" >&2; exit 128', /^git failed: fatal: broken in jorch-scan\/empty$/],
+    'nothing at all': ['cat >/dev/null', /^git has not given the commit \w{40} whole$/],
+    'an exit code': ['cat >/dev/null; echo "fatal: broken in $PWD" >&2; exit 128', /^git failed: fatal: broken in jorch-scan\/empty$/],
     'no end': ['exec sleep 600', /^the scan did not end within its limit: SIGKILL, out of time$/],
   };
   for (const [name, [lines, why]] of Object.entries(cases)) {

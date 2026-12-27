@@ -10,8 +10,8 @@ const folder = new URL('./commands/', import.meta.url);
 const [verb = '', ...args] = process.argv.slice(2);
 // What is due waits for another command. `eta` hands over no notice: nobody would read them in what it shows. `version` opens no
 // registry at all: it has to answer when none can be opened. `update` opens it in its own way: any other opening upgrades it, and a
-// refused update would leave a new registry to the former code.
-const APART = ['hook', 'export', 'wait', 'version', 'update', 'eta'];
+// refused update would leave a new registry to the former code. `lessons` only reads. A refusal of one of these is not recorded.
+const APART = ['hook', 'export', 'wait', 'version', 'update', 'eta', 'lessons'];
 
 // A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
 async function checkConversation() {
@@ -53,9 +53,15 @@ try {
   const usage = error instanceof UsageError || String(error?.code).startsWith('ERR_PARSE_ARGS_');
   const refused = error instanceof Refusal;
   // One line, whatever the reason quotes: callers read it by line. Its other spaces stay: a path may hold several.
-  if (refused) console.error(`refused: ${error.code}: ${error.message.replace(/\s*[\r\n]+\s*/g, ' ')}`);
+  const line = refused && error.message.replace(/\s*[\r\n]+\s*/g, ' ');
+  if (refused) console.error(`refused: ${error.code}: ${line}`);
   else console.error(usage ? `usage: ${error.message}` : error);
   process.exitCode = refused ? 3 : usage ? 2 : 1;
+  // Not for `jorch push --due`, which jorch starts by itself and tries again every 10 minutes: it would bury all the others.
+  if (refused && !APART.includes(verb) && !(verb === 'push' && args.includes('--due'))) {
+    // Whatever fails there, the refusal stays as it was said.
+    await import('./lessons.mjs').then(({ recordRefusal }) => recordRefusal(verb, error.code, line)).catch(() => {});
+  }
 }
 // Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
 if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb)) {

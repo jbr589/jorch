@@ -631,6 +631,46 @@ S2 TRIM-THE-NAME: used: 6 min, 0.80 $; estimated 10 min, 1 $
 
 `jorch cost --json` gives the same facts to a program: see [the registry](registry.md).
 
+## Learn from past sessions
+
+Each session leaves what got in its way, what its reviews found, and what jorch refused. To look back on it, when you want to, open a talk
+and say so:
+
+```sh
+jorch talk LOOK-BACK "look back on the sessions of the last two weeks, and what to change"
+```
+
+Its sheet has it gather these, group them by cause, and go through the causes with you, the costliest first. What you choose to keep becomes
+an idea, and nothing else does.
+
+You can read them yourself. `jorch lessons` counts them over a period:
+
+```
+since 2026-03-10: 78 sessions
+frictions: 41 sessions name one. See: jorch lessons frictions --since 2026-03-10
+findings: 3 critical, 24 major, 131 minor in 90 reviews, 6 to read whole; 12 sessions had two reviews or more with a critical or major one. See: jorch lessons findings --since 2026-03-10
+refusals: 80, recorded since 2026-03-14: turn-running 17, unknown-plan 15, bad-report 7. See: jorch lessons refusals --since 2026-03-10
+```
+
+- `jorch lessons frictions`, `findings` or `refusals` prints that list. It only reads: nothing is written.
+- **The period** begins at midnight of the day that `--since` gives, as `2026-03-10`, or of the day seven days ago. `--repo <name>` keeps
+  one repository; the refusals of your own commands, which name no session, are then left out.
+- **The sessions** are those whose last report was filed in the period, and those closed in it without any, such as an abandoned run.
+- **The findings** are read in the files of the output folder of each session whose name holds `review`: the lines that begin with
+  `critical`, `major` or `minor`. A review whose `Verdict:` line does not count as many, gives no number or is not there is named `to read
+  whole`: its lines are shown, not counted.
+
+Its limits:
+
+- Refusals are recorded from this version on. Before, only those of integrations are there, with their code alone, and `jorch lessons` says
+  so.
+- None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`,
+  `lessons` or a hook, nor while the registry still waits for its upgrade.
+- A session that is still open and has not reported is not counted yet.
+- A review written over by a later one of the same name is lost, and so are all of them without the output folders, `out/` in the state
+  folder of jorch: keep them.
+- A finding that two reviews of a session give is counted twice.
+
 ## Your own project
 
 To go from the example to a project of yours, do the steps below there, then [add it](#a-second-repository) to the orchestrator

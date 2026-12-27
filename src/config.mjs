@@ -30,6 +30,9 @@ export const oneLine = (text) => text.trim().replace(/\s*\p{Cc}+\s*/gu, ' ');
 // What an agent or the human wrote is data: marked as quoted, so that no line of it passes for one of jorch.
 export const quoted = (text) => text.split(/\r\n|\r|\n/).map((line) => `  > ${line}`).join('\n');
 
+// For a text that a session may have written: no control character of it reaches a terminal, nor one that reverses a line.
+export const shown = (text) => text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '\uFFFD');
+
 // One word for a shell, whatever it holds.
 export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 

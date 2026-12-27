@@ -12,7 +12,7 @@ import { strays } from './scan.mjs';
 import { screened } from './secrets.mjs';
 
 const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
-const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
+export const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
 const bad = (reason) => refuse('bad-report', reason);
 
 // `Label: text`, up to the next label. What is under no label would reach nobody.

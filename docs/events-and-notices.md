@@ -11,7 +11,8 @@ jorch export | grep '"table":"notice"'
 ## Events
 
 One row for each act that was accepted, written with its effect: `at` (milliseconds), `actor` (`H` for the human, `T` for the tool, or the
-address of a session), `attempt`, `act`, `object` and `detail`. Nothing reads an event to decide. A refused act usually leaves none.
+address of a session), `attempt`, `act`, `object` and `detail`. Nothing reads an event to decide. A refused act leaves no event of its
+own, but `refused` says it when a command of jorch was refused.
 
 Every `act` is listed in [the registry](registry.md#acts-eventact).
 

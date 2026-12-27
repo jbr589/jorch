@@ -28,12 +28,12 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 | `instruction` | a restriction that the human has confirmed for several sessions: `scope` is `all`, `repo` or `plans`, whose `targets` are the path of the repository, or the numbers of the plans; `state` is `active`, `lifted` or `expired` |
 | `acknowledgement` | an instruction and a session that has acknowledged it, or was refused by it |
 | `handover` | the relief of a session, `outgoing`, by a new one, `incoming`: `open`, then `transferred` or `given-up`, with its `reason`. Until it is transferred, `outgoing` keeps the job. `note` is what it wrote for the other, and decides nothing; `deadline` is when it is given up; `stopping`, when the stop of the former session of a run began; `lapsed`, the gates that its transfer has lapsed, after those that `outgoing` was itself given to ask again |
-| `event` | an accepted act; nothing reads it to decide |
+| `event` | an accepted act, or a refused command; nothing reads it to decide |
 
 ## Acts (`event.act`)
 
 One event for each act that was accepted, written with its effect. `actor` is `H` for the human, `T` for the tool, or the
-address of a session. A refused act usually leaves none.
+address of a session. A refused act leaves no event of its own, but `refused` says it when a command of jorch was refused.
 
 An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
 never the resume, the claim and the handover of the orchestrator;
@@ -88,6 +88,7 @@ refused.
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
 | `integration-refused` | the integration stops; `detail.code` says why. A merge that has lost its place among the heavy works leaves no such event |
+| `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `lessons` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
 | `push-failed` | what holds the push back is told; `detail.code` says why |

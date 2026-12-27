@@ -467,6 +467,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
   for the role. An anomaly is what T finds, or a verdict other than `done`. The deviations and the open points that S declares are
   none: O is shown them in full with the report, the closure says them again, and they hold no closure back.
+- **Looked back on.** `jorch lessons` gathers the frictions of the last reports, the findings of reviews and the refusals of jorch over a
+  period, for a talk that draws the lessons with H; it writes nothing, and nothing decides on them.
 
 ## Gate
 
@@ -795,6 +797,8 @@ in its scope, acknowledged or not.
   report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix
   only. After any other fix, once the trunk was merged into the branch, or in a doubt, the whole diff is reviewed again. A text that a
   program or an agent follows is code here.
+- **Reviews are kept.** A review stays in the output folder of its session, where `jorch lessons` counts its findings by grade, and names
+  one that it cannot count to be read whole.
 - **Two reviews with a serious finding.** From the second review of a session with a critical or major finding on, in a run or a
   framing, the session corrects nothing and asks H first, by an `arbitration` of its own, at each such review: go on, deliver as it is,
   or cut the plan. "Deliver as it is" is the only exception to the fix before the merge: it holds for the findings that the question

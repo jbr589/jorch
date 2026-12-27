@@ -311,7 +311,7 @@ const CLASSES = {
     Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
     integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
     request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost
-    heavy heavy-ended update`,
+    heavy heavy-ended update refused`,
 };
 export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));

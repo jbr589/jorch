@@ -182,12 +182,13 @@ test('a conversation of a session, resumed by hand, cannot act', async (t) => {
   await S.clear();
   assert.notDeepEqual(await by('S2'), former);
   await begun(project);
-  const before = (await project.rows()).length;
+  const kept = async () => (await project.rows()).filter(({ table }) => table !== 'event').length; // where a refusal is recorded
+  const before = await kept();
   refused(await H('abandon', 'S2', former), 'resumed-by-hand', /jorch resume S2/);
   refused(await H('talk', 'MORE', await by('S2')), 'resumed-by-hand');
   const back = new RegExp(`jorch resume S1, or if that fails: jorch start '${repo}' --permission-mode manual --replace`);
   refused(await H('status', await by('S1')), 'resumed-by-hand', back); // it holds the job: a new one would lose its conversation
-  assert.equal((await project.rows()).length, before);
+  assert.equal(await kept(), before);
   assert.equal((await H('hook', former)).code, 0);
   assert.equal((await H('talk', former)).code, 2, 'a wrong usage is told as such');
   ok(await H('status', { CLAUDE_CODE_SESSION_ID: 'another' }));

@@ -114,7 +114,10 @@ test('a session started before the upgrade can do nothing, and is told the way o
   const input = JSON.stringify({ session_id: 'x', transcript_path: 'x', hook_event_name: 'Stop' });
   const hook = await run(process.execPath, [CLI, 'hook'], { env, input });
   assert.deepEqual([hook.code, hook.stdout, hook.stderr], [0, '', '']);
-  assert.deepEqual(everyRow(made.state), before);
+  const { event, ...after } = everyRow(made.state);
+  const { event: former, ...kept } = before;
+  assert.deepEqual(after, kept);
+  assert.deepEqual(event.slice(former.length).map(({ act }) => act), ['refused']);
 
   // Another session than the orchestrator is resumed, and the new start records the number of its hooks.
   seed(registry, (tx) => {

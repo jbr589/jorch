@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Learn from past sessions.** `jorch lessons` counts the frictions, the findings of reviews and the refusals of a period, past sessions
+  included, and lists each. A talk that you ask to look back groups them by cause with you. Every refused command of jorch is now recorded,
+  but those that the guide names. See "Learn from past sessions".
 - **Hand a task to OpenCode.** `jorch delegate --file <brief>` shows what would leave for another model: a commit of a repository that you have
   listed, a diff with `--since`, and the brief. With `--send`, from your terminal or from a session once you have said yes to that very question,
   OpenCode reads a throwaway copy and runs commands there, without network, and its answer is printed. It is a text to read: it never stands for
