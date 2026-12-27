@@ -66,6 +66,13 @@ export const refusal = (done, code) => {
   return done.stderr;
 };
 
+// A false `systemd-run` in PATH, which notes its arguments and runs the command in no scope. `body`: what it does in the place of that.
+export function falseScope({ bin, root }, body = 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"') {
+  const log = join(root, 'scopes.log');
+  writeFileSync(join(bin, 'systemd-run'), `#!/bin/sh\necho "$@" >> '${log}'\n${body}\n`, { mode: 0o755 });
+  return () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
+}
+
 // The processes that have this word among their arguments.
 export const living = (mark) => readdirSync('/proc').filter((name) => /^\d+$/.test(name)
   && (() => { try { return readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').includes(mark); } catch { return false; } })());

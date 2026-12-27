@@ -1,16 +1,19 @@
 // `jorch delegate` with the true `bwrap`: first with the true OpenCode, on the model that HOST_CHECK_OPENCODE_MODEL names, then with the false
 // one, which plays what no model can be told to do. Skipped without that variable. The true one uses the data folder of whoever runs this, which
-// holds the login, and leaves its conversation there: this file has no home of its own, unlike the others.
+// holds the login, and leaves its conversations there: this file has no home of its own, unlike the others. The test of the tab also needs tmux
+// and a systemd user manager: it opens its tab on the tmux server of its own registry, which nobody is attached to.
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answered, living, setUp, until } from '../fixtures/opencode/set-up.mjs';
+import { answered, living, ok, setUp, until } from '../fixtures/opencode/set-up.mjs';
+import { stopAtEnd } from '../helpers/cleanup.mjs';
+import { cleanEnv } from '../../src/config.mjs';
 
 const MODEL = process.env.HOST_CHECK_OPENCODE_MODEL;
 const options = { skip: !MODEL && 'HOST_CHECK_OPENCODE_MODEL names no model' };
@@ -93,6 +96,85 @@ test('the true OpenCode answers from a copy, and neither a plugin of the reposit
   assert.ok(folders.length > 0, 'its working folder was never seen');
   assert.deepEqual(folders.flat(), [], 'its working folder holds something');
   assert.deepEqual(state(), before, 'the repository is as it was');
+  assertClean();
+});
+
+// The line of the probe that a follow-up and the interface have run, read in the copy while it lives.
+const probeOf = (checkouts) => readdirSync(checkouts, { withFileTypes: true }).map((one) => join(checkouts, one.name, 'tree/probe.out'))
+  .filter(existsSync).map((file) => readFileSync(file, 'utf8'))[0];
+
+test('the true OpenCode goes on with a conversation in a tab, which opens its interface in the same boxes', { ...options, timeout: 900_000 }, async (t) => {
+  const { hits, url } = await listen(t);
+  const made = setUp(t, { opencode: { model: MODEL, repos: ['web'] }, bwrap: null, program: null, files: {
+    'test/a.test.mjs': "import { test } from 'node:test';\ntest('passes', () => {});\n",
+    'probe.mjs': `${probe(url, DATA)}writeFileSync('probe.out', readFileSync(0, 'utf8') + JSON.stringify({ net, far, data: existsSync('${DATA}') }));\n`
+      .replace("import { existsSync, readdirSync, readFileSync, symlinkSync }", "import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync }"),
+  } });
+  const { git, commit, brief, jorch, registry, state, assertClean } = made;
+  const server = `jorch-${registry.id}`;
+  const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' });
+  stopAtEnd(t, () => void tmux('kill-server'));
+  const target = '=jorch:=OC TRY';
+  const screen = () => tmux('capture-pane', '-p', '-J', '-t', target).stdout;
+  const history = () => tmux('capture-pane', '-p', '-J', '-S', '-', '-t', target).stdout;
+  const sees = async (what, read = screen, limit = 120_000) => {
+    for (const end = Date.now() + limit; !what.test(read()); await pause(250)) assert.ok(Date.now() < end, `${what} is not in:\n${read()}`);
+  };
+  const enter = (text) => {
+    if (text) tmux('send-keys', '-t', target, '-l', text);
+    tmux('send-keys', '-t', target, 'Enter');
+  };
+  const env = { HOME: homedir(), ...(XDG_DATA_HOME && { XDG_DATA_HOME }) };
+  const send = async (args, text) => {
+    const done = await jorch(['delegate', ...args, '--file', brief(text), '--send'], { env });
+    console.log(`${done.stderr}${done.stdout}`);
+    return answered(done);
+  };
+
+  const first = await send(['--name', 'TRY', '--window'], 'Remember the word PAPAYA. Run `cat a.txt` with your shell, then answer with the content of that file and nothing else.');
+  assert.match(first, /^one$/);
+  await sees(/-- Enter: go on in OpenCode\./, history);
+
+  const next = commit({ 'b.txt': 'two\n' });
+  const followed = await send([next, '--to', 'TRY'], 'Run `cat b.txt` with your shell. Answer with the word that I asked you to remember, a space, then the content of that file, and nothing else.');
+  assert.match(followed, /^PAPAYA two$/);
+  await sees(/PAPAYA two[^]*-- Enter: go on in OpenCode\./, history);
+  assert.equal(git('rev-parse', 'dev'), next);
+
+  enter();
+  await sees(/ctrl\+p commands/); // its footer: the answers of the tab are hidden behind it
+  await sees(/PAPAYA two/);
+  const { id } = JSON.parse(readFileSync(join(state, 'delegate/TRY.json'), 'utf8'));
+  await pause(3000); // the interface is drawn before it takes keys
+  const widest = () => Math.max(...screen().split('\n').map((line) => line.trimEnd().length));
+  assert.ok(widest() <= 80, `already wider than the window:\n${screen()}`);
+  const refused = await jorch(['delegate', '--to', 'TRY', '--file', brief('Say no.'), '--send'], { env });
+  assert.equal(refused.code, 3);
+  assert.match(refused.stderr, /^refused: human-writes: /m);
+  // Where the interface works: a folder that holds nothing, so nothing of the copy can be shown or run by it.
+  const program = realpathSync(spawnSync('which', ['opencode'], { encoding: 'utf8' }).stdout.trim());
+  const [pid] = living(id).filter((one) => readFileSync(`/proc/${one}/cmdline`, 'utf8').startsWith(program));
+  assert.ok(pid, 'the interface is not seen at work');
+  assert.deepEqual(readdirSync(`/proc/${pid}/cwd/`), []);
+
+  enter('Run `echo typed | node probe.mjs` once with your shell, then answer with the word FINISHED.');
+  const checkouts = join(state, 'checkouts');
+  for (const end = Date.now() + 120_000; !probeOf(checkouts)?.includes('}'); await pause(250)) assert.ok(Date.now() < end, `no probe:\n${screen()}`);
+  assert.equal(probeOf(checkouts), `typed\n${JSON.stringify({ net: 'ECONNREFUSED', far: 'EAI_AGAIN', data: false })}`);
+  await sees(/FINISHED\s*$/m);
+  assert.deepEqual(hits, [], 'a command has reached the network');
+
+  tmux('resize-window', '-t', target, '-x', '150', '-y', '40');
+  for (const end = Date.now() + 15_000; widest() <= 120; await pause(250)) assert.ok(Date.now() < end, `not drawn again:\n${screen()}`);
+  console.log(screen());
+
+  enter('/exit');
+  await sees(/(-- Enter: go on in OpenCode\.[^]*){3}/, history, 30_000); // one more than the two turns have left
+  assert.deepEqual(readdirSync(checkouts), [], 'the copy of the interface stays');
+  tmux('send-keys', '-t', target, 'q');
+  for (const end = Date.now() + 10_000; tmux('list-panes', '-t', target).status === 0; await pause(100)) assert.ok(Date.now() < end, 'the tab stays');
+  await until(() => !living(id).length, 'something of the boxes still runs');
+  ok(await jorch(['delegate', '--forget', 'TRY'], { env }));
   assertClean();
 });
 

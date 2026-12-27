@@ -89,8 +89,8 @@ trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge
 - **One task per plan.** A larger piece of work is several plans that wait for one another.
 - **One plan changes one repository**, and waits only for plans of that one.
 - **No handover for a talk or a framing.** When its conversation is full, you start another one.
-- **Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until jorch
-  follows.
+- **Sessions on Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until
+  jorch follows. `jorch delegate` asks [OpenCode](docs/opencode.md) for an answer, which is a text: no code of it reaches your repository.
 - **Not your whole test suite.** Before a merge, jorch runs the tests that the change touches or that its plan names. A plan can name the
   whole suite.
 - **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
@@ -117,7 +117,8 @@ each run from its go to its closure. It only reads. It is a separate project, an
 
 - [Getting started](docs/getting-started.md): the guide.
 - [Plan format](docs/plan-format.md): each line of a plan.
-- [Hand a task to OpenCode](docs/opencode.md): a review or a question by another model, from the shell.
+- [Hand a task to OpenCode](docs/opencode.md): `jorch delegate`, for a review or a question by another model, with follow-ups and a tab to
+  watch it.
 - [Concepts](docs/concepts/README.md): the ideas, one short page each, including some that are not built yet.
 - [Events and notices](docs/events-and-notices.md) and [the registry](docs/registry.md): what is recorded, for a program or a curious
   reader.
@@ -155,7 +156,8 @@ Without it, the sessions are not started and the check is red.
 
 `test/host/opencode.test.mjs` is the exception. It starts no Claude Code and needs no key, but `bwrap`, OpenCode with a login, and
 `HOST_CHECK_OPENCODE_MODEL`, the model that it asks, such as `openai/gpt-6-luna`: it is skipped without this variable. It uses your true data
-folder of OpenCode, for the login, and leaves its conversations there. Your OpenCode account pays for its one small question.
+folder of OpenCode, for the login, and leaves its conversations there. Your OpenCode account pays for its few small questions. Its test of the tab
+also needs tmux and a systemd user manager.
 
 Each other file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
 `~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.

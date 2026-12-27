@@ -58,7 +58,8 @@ const box = (bwrap, ...more) => ['/usr/bin/env', '-i', bwrap, '--unshare-all', '
   ...same('--ro-bind', '/usr', '/etc/passwd'), ...['bin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
   '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', ...more];
 
-function firstBox(bwrap, program, folder) {
+// `more`: what an option of the box adds, before the program.
+function firstBox(bwrap, program, folder, ...more) {
   const data = join(dataHome(), 'opencode');
   const known = ['bash', 'sh', 'dash', 'rbash', 'zsh'].map((name) => tryOr(() => realpathSync(`/usr/bin/${name}`), ''));
   const shells = [...new Set(known)].filter((path) => path && isIn(path, '/usr'));
@@ -68,8 +69,12 @@ function firstBox(bwrap, program, folder) {
     ...shells.flatMap((path) => ['--ro-bind', join(folder, 'sh'), path]), // last: no other mount may put a true shell back
     ...env({ HOME: homedir(), XDG_DATA_HOME: dataHome(), PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, LANG: 'C.UTF-8',
       OPENCODE_CONFIG_CONTENT: JSON.stringify(SETTINGS), OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
-      OPENCODE_DISABLE_AUTOUPDATE: '1' }), program);
+      OPENCODE_DISABLE_AUTOUPDATE: '1' }), ...more, program);
 }
+
+// The interface draws itself again at a change of the size of its window only in the session of its terminal, without `--new-session`. That
+// option keeps a program of the box from pushing keys into the terminal, which the system does by itself where this setting holds 0.
+const keysHeld = () => tryOr(() => readFileSync('/proc/sys/dev/tty/legacy_tiocsti', 'utf8').trim() === '0', false);
 
 const secondBox = (bwrap, copy) => box(bwrap, ...same('--ro-bind-try', '/etc/alternatives'), ...nodeMount(), '--bind', copy, '/review',
   '--chdir', '/review', ...env({ HOME: '/tmp', PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, LANG: 'C.UTF-8' }), '/bin/bash');
@@ -127,8 +132,10 @@ export function answerOf({ code, signal, stdout, stderr }) {
   return why ? refuse('opencode-failed', `${why}: ${lastOf(stderr)}`) : stdout;
 }
 
-// Gives `fn` what asks OpenCode, once it is seen to start in its box, with no more rights than the shell. `ask({ run, path }, model, title,
-// prompt)` gives its answer, `run` and `path` being those of `atCommit`: when it returns, nothing works in the copy any more.
+// Gives `fn` what asks OpenCode and what opens its interface, once it is seen to start in its box, with no more rights than the shell.
+// `ask({ run, path }, model, title, prompt, id, answered)` gives its answer, `run` and `path` being those of `atCommit`; `id` names the
+// conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something has
+// come out of OpenCode. When either returns, nothing works in the copy any more.
 export async function withOpencode(fn) {
   const [bwrap, found] = ['bwrap', 'opencode'].map((name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`));
   const folder = mkdtempSync('/tmp/jorch-'); // short: the path of a socket holds 107 bytes
@@ -146,7 +153,8 @@ export async function withOpencode(fn) {
     const free = agents.code === 0 ? tooFree(agents.stdout) : [`its agents cannot be read: ${lastOf(agents.stderr)}`];
     if (free.length) refuse('opencode-rights', `opencode ${version} would have more than the shell, so nothing is sent: ${free.join(', ')}`);
 
-    return await fn(async ({ run, path }, model, title, prompt) => {
+    // Plays the commands of the shell of OpenCode in the copy `path` as long as `act` lasts.
+    const served = async (path, act) => {
       const live = new Set();
       const [command, ...args] = secondBox(bwrap, path);
       let over = false;
@@ -159,14 +167,27 @@ export async function withOpencode(fn) {
       const server = createServer((socket) => serve(socket, start));
       await new Promise((resolve, reject) => server.on('error', reject).listen(join(folder, 'sock'), resolve));
       try {
-        const asked = ['run', '--standalone', '--agent', 'build', '--archived', '-m', model, '--title', title, prompt];
-        return answerOf(await run([...first, ...asked], LIMIT));
+        return await act();
       } finally {
         over = true;
         server.close();
         await Promise.all([...live].map((child) => new Promise((resolve) => child.on('close', resolve).kill('SIGKILL'))));
       }
+    };
+    const ask = ({ run, path }, model, title, prompt, id, answered) => served(path, async () => {
+      const asked = ['run', '--standalone', '--agent', 'build', ...(id ? ['-s', id] : []), '--archived', '-m', model, '--title', title, prompt];
+      const done = await run([...first, ...asked], LIMIT);
+      if (done.stdout.trim()) answered?.(); // a run that fails after that has answered too
+      return answerOf(done);
     });
+    const open = ({ path }, id) => served(path, () => new Promise((resolve, reject) => {
+      const shown = firstBox(bwrap, realpathSync(found), folder, '--setenv', 'TERM', process.env.TERM || 'xterm-256color');
+      const [command, ...args] = keysHeld() ? shown.filter((word) => word !== '--new-session') : shown;
+      const child = spawn(command, [...args, '--standalone', '-s', id], { cwd: '/', env: {}, stdio: 'inherit' });
+      child.on('error', reject).on('close', (code, signal) => (code === 0 ? resolve()
+        : reject(new Error(`the interface of OpenCode ended with ${signal ?? code}`))));
+    }));
+    return await fn(ask, open);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -1,22 +1,28 @@
 // A brief handed to OpenCode, with a false `opencode` and a false `bwrap` in PATH: no model, no network, and no true box. What only the true
-// ones show is in test/host/opencode.test.mjs.
+// ones show is in test/host/opencode.test.mjs. The tabs are on a true tmux, on the server of the registry of each test, with a false
+// `systemd-run`: without tmux, these are skipped.
 import { CLI, PROJECT, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs, {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { cleanEnv } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
 import { delegate, harmless } from '../src/delegate.mjs';
 import { answer as receive, ask } from '../src/gates.mjs';
 import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
-import { MODEL, answered, living, ok, refusal, setUp, until } from './fixtures/opencode/set-up.mjs';
+import { identity } from '../src/hold.mjs';
+import { available } from '../src/runner/tmux.mjs';
+import { MODEL, answered, falseScope, living, ok, refusal, setUp, until } from './fixtures/opencode/set-up.mjs';
 import { answer, writeRow } from './helpers/answer.mjs';
+import { stopAtEnd } from './helpers/cleanup.mjs';
 
 const TALK = { session: 'S2', attempt: 1 };
 const refused = (code) => (error) => error.code === code || assert.fail(`${error.code}, not ${code}: ${error.message}`);
@@ -737,4 +743,643 @@ test('OpenCode has 30 minutes, and nothing of the exchange stays after them', as
   assert.equal(second().length, 1, 'a command is played after the end');
   assert.equal(given, 30 * 60_000);
   assert.equal(existsSync(folder), false);
+});
+
+// ---- A conversation that has a name ----
+
+const fileIn = (state, name) => join(state, 'delegate', name);
+const conversation = (state, name = 'TRY') => JSON.parse(readFileSync(fileIn(state, `${name}.json`), 'utf8'));
+const runs = (first) => first('run').map(({ words }) => words);
+const after = (words, option) => words[words.indexOf(option) + 1];
+// The folder of the socket of a call that was killed stays in /tmp until the system cleans it.
+const dropSockets = (calls) => calls().flatMap(({ options }) => options.filter(([, , to]) => to === '/run/jorch'))
+  .forEach(([, folder]) => rmSync(folder, { recursive: true, force: true }));
+const IN_S2 = (out) => ({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', JORCH_OUT: out });
+
+test('a name is part of what the human says yes to, and the question says what that yes is for', async (t) => {
+  const { delegate, registry, out, file, choose, git, state } = talk(t);
+  const env = IN_S2(out);
+  const commit = git('rev-parse', 'dev');
+  const shown = ok(await delegate(['--file', file, '--name', 'TRY'], env));
+  const sentence = 'Conversation: TRY. This yes is for it whole: up to 5 follow-ups, each with its own brief and commit, in the same '
+    + 'repository, with the same model, without another question.';
+  assert.ok(shown.includes(`\nRepository: web\n${sentence}\nCommit: ${commit}; files: 2\n`), shown);
+  assert.ok(shown.endsWith(`Once they have chosen to send it: jorch delegate ${commit} --file '${file}' --model '${MODEL}' --repo web --name TRY --send\n`), shown);
+  const [path] = readdirSync(out).map((name) => join(out, name));
+  assert.ok(JSON.parse(readFileSync(path, 'utf8')).question.includes(sentence));
+
+  for (const name of [['--name', 'OTHER'], []]) ok(await delegate(['--file', file, ...name], env));
+  assert.equal(new Set(readdirSync(out).map((one) => JSON.parse(readFileSync(join(out, one), 'utf8')).subject)).size, 3, 'a subject each');
+
+  choose(path, 0);
+  refusal(await delegate(['--file', file, '--send'], env), 'no-yes'); // the same brief without the name
+  refusal(await delegate(['--file', file, '--name', 'OTHER', '--send'], env), 'no-yes');
+  assert.equal(registry.get('SELECT count(*) AS n FROM session').n, 1);
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send'], env));
+  assert.equal(conversation(state).gate, 1);
+});
+
+test('a command line with a name that is wrong is a usage error', async (t) => {
+  const { delegate, file, calls } = setUp(t);
+  const wrongs = [['--name', 'try', '--file', file], ['--name', '', '--file', file], ['--to', 'A_B', '--file', file], ['--to', 'TRY'],
+    ...[['--model', MODEL], ['--repo', 'web'], ['--name', 'B'], ['--window']].map((more) => ['--to', 'TRY', '--file', file, '--send', ...more]),
+    ['--window', '--send', '--file', file], ['--window', '--name', 'TRY', '--file', file],
+    ['--forget', 'try'], ['--forget', 'TRY', '--send'], ['--forget', 'TRY', '--file', file], ['dev', '--forget', 'TRY']];
+  for (const args of wrongs) {
+    const { code, stderr } = await delegate(args);
+    assert.equal(code, 2, args.join(' '));
+    assert.match(stderr, /^usage: jorch delegate /);
+  }
+  assert.deepEqual(calls(), []);
+});
+
+test('follow-ups go on in the same conversation, on a fresh copy, five times, and the name stays taken until it is forgotten', async (t) => {
+  const { delegate, commit, git, brief, first, set, state, assertClean } = setUp(t);
+  const base = git('rev-parse', 'dev');
+  assert.equal(ok(await delegate(['--file', brief('say one'), '--name', 'TRY', '--send'])), `Answer of ${MODEL} on web at ${base}:\none\n`);
+  const [run] = runs(first);
+  const id = after(run, '-s');
+  assert.match(id, /^ses_[0-9a-f]{24}$/);
+  assert.equal(after(run, '--title'), 'jorch web TRY');
+  assert.ok(!run.at(-1).includes('This follows'));
+  const file = fileIn(state, 'TRY.json');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const { subject, question, ...kept } = conversation(state);
+  assert.deepEqual(kept, { id, label: 'web', model: MODEL, commit: base, session: null, gate: null, sent: 0, answered: true, holder: null });
+  assert.match(subject, /^delegate-/);
+  assert.ok(question.includes('say one'));
+
+  set({ model: 'acme/other', repos: ['web'] }); // the conversation keeps its model
+  const next = commit({ 'b.txt': 'two\n' });
+  const shown = ok(await delegate(['--to', 'TRY', '--file', brief('say two')]));
+  assert.ok(shown.includes(`\nConversation: TRY, follow-up 1 of 5\nCommit: ${base}; files: 2\nModel: ${MODEL}\n`), shown);
+  assert.ok(shown.endsWith(`To send it: jorch delegate ${base} --to TRY --file '${join(state, '../brief.md')}' --send\n`), shown);
+  assert.equal(runs(first).length, 1, 'nothing is sent without --send');
+  // By default the commit of before, then the one given, which is then the one of before.
+  const commits = [undefined, next, undefined, base, undefined];
+  const expected = [base, next, next, base, base];
+  for (const [at, given] of commits.entries()) {
+    const since = at === 1 ? ['--since', base] : [];
+    const said = ok(await delegate([...(given ? [given] : []), '--to', 'TRY', '--file', brief(`$ ls\nsay ${at}`), ...since, '--send']));
+    const names = expected[at] === next ? (since.length ? 'a.txt\nb.txt\njorch.diff\njorch.json' : 'a.txt\nb.txt\njorch.json') : 'a.txt\njorch.json';
+    assert.equal(said, `Answer of ${MODEL} on web at ${expected[at]}:\n${names}\n[0]\n${at}\n`);
+    const words = runs(first).at(-1);
+    assert.deepEqual([after(words, '-s'), after(words, '-m')], [id, MODEL]);
+    assert.ok(words.at(-1).startsWith('This follows what you were asked before, on a fresh copy: nothing that you changed is in it. '), words.at(-1));
+    assert.deepEqual([conversation(state).sent, conversation(state).commit], [at + 1, expected[at]]);
+  }
+  for (const send of [[], ['--send']]) refusal(await delegate(['--to', 'TRY', '--file', brief('x'), ...send]), 'follow-ups-spent');
+  for (const send of [[], ['--send']]) refusal(await delegate(['--file', brief('x'), '--name', 'TRY', ...send]), 'name-taken');
+  assert.equal(runs(first).length, 6);
+  assert.equal(ok(await delegate(['--forget', 'TRY'])), 'The conversation TRY is forgotten\n');
+  assert.ok(!existsSync(file));
+  answered(await delegate(['--file', brief('say again'), '--name', 'TRY', '--send']));
+  assert.notEqual(after(runs(first).at(-1), '-s'), id);
+  assertClean();
+});
+
+test('a turn counts only once OpenCode has answered, and a first one that it never answered names nothing', async (t) => {
+  const { delegate, brief, state, commit, git, assertClean } = setUp(t);
+  const send = async (text, ...args) => delegate([...args, '--file', brief(text), '--send']);
+  refusal(await send('fail 1 no model', '--name', 'TRY'), 'opencode-failed');
+  assert.ok(!existsSync(fileIn(state, 'TRY.json')));
+  refusal(await send('x', '--to', 'TRY'), 'no-conversation');
+  refusal(await send('say half\nfail 1 cut', '--name', 'TRY'), 'opencode-failed');
+  assert.deepEqual([conversation(state).answered, conversation(state).sent], [true, 0], 'it has answered, then failed');
+  const before = git('rev-parse', 'dev');
+  const next = commit({ 'b.txt': 'two\n' });
+  refusal(await send('fail 1 no model', next, '--to', 'TRY'), 'opencode-failed');
+  assert.deepEqual([conversation(state).sent, conversation(state).commit, conversation(state).holder], [0, before, null]);
+  refusal(await send('say half\nfail 1 cut', next, '--to', 'TRY'), 'opencode-failed');
+  assert.deepEqual([conversation(state).sent, conversation(state).commit, conversation(state).holder], [1, next, null]);
+  commit({ 'jorch.json': JSON.stringify({ ...PROJECT, prepare: ['false'] }) });
+  refusal(await send('say x', '--to', 'TRY'), 'prepare-failed');
+  assert.deepEqual([conversation(state).sent, conversation(state).holder], [1, null]);
+  assertClean();
+});
+
+test('a conversation that is unknown, cannot be read, or whose repository is no longer listed gets nothing', async (t) => {
+  const { delegate, file, set, state, first } = setUp(t);
+  for (const args of [['--to', 'NONE', '--file', file], ['--to', 'NONE', '--file', file, '--send'], ['--forget', 'NONE']]) {
+    refusal(await delegate(args), 'no-conversation');
+  }
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send']));
+  set({ model: MODEL, repos: ['other'] });
+  for (const send of [[], ['--send']]) refusal(await delegate(['--to', 'TRY', '--file', file, ...send]), 'not-listed');
+  set({ model: MODEL, repos: ['web'] });
+  refusal(await delegate(['--forget', 'TRY'], { CLAUDE_CODE_SESSION_ID: 'of-nobody' }), 'no-session');
+  refusal(await delegate(['--to', 'TRY', '--file', file, '--send'], { CLAUDE_CODE_SESSION_ID: 'of-nobody' }), 'no-session');
+  for (const text of ['{', '{}', 'null', '{"id":"ses_1","label":"web","model":"a/b"}']) {
+    writeFileSync(fileIn(state, 'TRY.json'), text);
+    refusal(await delegate(['--to', 'TRY', '--file', file, '--send']), 'bad-conversation');
+    refusal(await delegate(['--file', file, '--name', 'TRY', '--send']), 'bad-conversation');
+  }
+  assert.equal(runs(first).length, 1);
+  ok(await delegate(['--forget', 'TRY']));
+  assert.ok(!existsSync(fileIn(state, 'TRY.json')));
+});
+
+test('one turn at a time, as long as the process that plays it lives and no longer', async (t) => {
+  const { delegate, brief, root, state, calls, assertClean } = setUp(t);
+  const [over, begun] = [join(root, 'over'), join(root, 'begun')];
+  const held = () => `$ touch '${begun}'; for i in $(seq 600); do test -e '${over}' && break; sleep 0.05; done\nsay done`;
+  const other = join(root, 'other.md');
+  writeFileSync(other, 'say other');
+  const busy = async () => {
+    refusal(await delegate(['--to', 'TRY', '--file', other, '--send']), 'busy');
+    refusal(await delegate(['--forget', 'TRY']), 'busy');
+    refusal(await delegate(['--file', other, '--name', 'TRY', '--send']), 'name-taken');
+  };
+  // A first turn that is killed leaves a name that is free.
+  const lost = delegate(['--file', brief(held()), '--name', 'TRY', '--send']);
+  await until(() => existsSync(begun), 'never began');
+  await busy();
+  lost.child.kill('SIGKILL');
+  await lost;
+  refusal(await delegate(['--to', 'TRY', '--file', other, '--send']), 'no-conversation');
+  answered(await delegate(['--file', brief('say first'), '--name', 'TRY', '--send']));
+  rmSync(begun);
+  const running = delegate(['--to', 'TRY', '--file', brief(held()), '--send']);
+  await until(() => existsSync(begun), 'never began');
+  await busy();
+  writeFileSync(over, '');
+  answered(await running);
+  rmSync(over);
+  rmSync(begun);
+  const killed = delegate(['--to', 'TRY', '--file', brief(held()), '--send']);
+  await until(() => existsSync(begun), 'never began');
+  killed.child.kill('SIGKILL');
+  await killed;
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', other, '--send'])), 'other');
+  assert.equal(conversation(state).sent, 2);
+  dropSockets(calls);
+  assertClean();
+});
+
+test('one yes is for the whole conversation, of the session that got it and of the human', async (t) => {
+  const { delegate, registry, out, show, choose, brief, file, git, state, commit } = talk(t);
+  const first = git('rev-parse', 'dev');
+  const [env, other] = [IN_S2(out), { JORCH_SESSION: 'S3', JORCH_ATTEMPT: '1', JORCH_OUT: out }];
+  seed(registry, (tx) => void tx.run("INSERT INTO session (address, name, repo, type, state, attempt) SELECT 'S3', 'Y', repo, 'talk', 'active', 1 FROM session"));
+  const path = await show({ name: 'TRY' });
+  choose(path, 0);
+  refusal(await delegate(['--file', brief('Read a.txt.\nsay done'), '--name', 'TRY', '--send'], other), 'no-yes');
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send'], env));
+  const gates = () => registry.get('SELECT count(*) AS n FROM gate').n;
+  const next = commit({ 'b.txt': 'two\n' });
+  assert.equal(answered(await delegate([next, '--to', 'TRY', '--file', brief('say more'), '--send'], env)), 'more');
+  assert.equal(gates(), 1, 'no other question');
+  const questions = readdirSync(out).length;
+  const shown = ok(await delegate(['--to', 'TRY', '--file', brief('say x')], env));
+  assert.match(shown, /\nTo send it: jorch delegate .* --to TRY --file .* --send\n$/);
+  assert.equal(readdirSync(out).length, questions, 'a follow-up has no question to ask');
+  assert.match(refusal(await delegate(['--to', 'TRY', '--file', brief('say x'), '--send'], other), 'no-yes'), /was given in S2: S3 has none/);
+  refusal(await delegate(['--forget', 'TRY'], other), 'human-only');
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', brief('say human'), '--send'])), 'human');
+  // The last word of the human on that question counts, whoever sends.
+  const again = 'another look';
+  const send = () => delegate(['--to', 'TRY', '--file', brief('say x'), '--send'], env);
+  choose(path, 1, { again });
+  refusal(await send(), 'no-yes');
+  choose(path, 0, { again });
+  answered(await send());
+  ask(registry, TALK, 'arbitration', path, { again });
+  refusal(await send(), 'no-yes'); // a question that is open
+  choose(path, 0, { again });
+  assert.equal(conversation(state).sent, 3);
+
+  ok(await delegate(['--forget', 'TRY'], env));
+  assert.deepEqual(readdirSync(fileIn(state, '.')).filter((name) => name !== 'lock.db'), ['G1'], 'the number of the gate alone stays');
+  // The latest yes is another gate, which has opened nothing: it opens one.
+  brief('Read a.txt.\nsay done');
+  answered(await delegate([first, '--file', file, '--name', 'TRY', '--send'], env));
+  assert.equal(conversation(state).gate, registry.get('SELECT max(id) AS id FROM gate').id);
+});
+
+test('a gate opens one conversation, once OpenCode has answered, also after --forget', async (t) => {
+  const { delegate, out, show, choose, brief, state } = talk(t);
+  const env = IN_S2(out);
+  const file = brief('fail 1 no model');
+  choose(await show({ name: 'TRY' }), 0);
+  const send = () => delegate(['--file', file, '--name', 'TRY', '--send'], env);
+  refusal(await send(), 'opencode-failed');
+  refusal(await send(), 'opencode-failed'); // the same yes serves again
+  brief('say half\nfail 1 cut');
+  const second = await show({ name: 'TRY' });
+  choose(second, 0);
+  refusal(await send(), 'opencode-failed');
+  ok(await delegate(['--forget', 'TRY'], env));
+  assert.match(refusal(await send(), 'no-yes'), /G2 has opened its conversation: only a new yes opens another one, asked with --again/);
+  choose(second, 0, { again: 'once more' });
+  refusal(await send(), 'opencode-failed');
+  assert.equal(conversation(state).gate, 3);
+});
+
+test('what the human writes after the yes of a conversation holds its follow-ups back', async (t) => {
+  const { delegate, registry, out, show, choose, brief, state } = talk(t);
+  const env = IN_S2(out);
+  const file = brief('say done');
+  const path = await show({ name: 'TRY' });
+  choose(path, 0);
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send'], env));
+  const talked = join(state, 'talked.jsonl');
+  writeFileSync(talked, `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' },
+    message: { content: 'send no more of it' } })}\n`);
+  seed(registry, (tx) => void tx.run("INSERT INTO transcript VALUES ('S2', 'talked', ?)", talked));
+  await decide(registry, TALK, { about: 'S2', subject: JSON.parse(readFileSync(path, 'utf8')).subject, words: 'send no more of it' });
+  refusal(await delegate(['--to', 'TRY', '--file', file, '--send'], env), 'no-yes');
+});
+
+test('a conversation that the human has opened takes no follow-up of a session', async (t) => {
+  const { delegate, file, out } = setUp(t);
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send']));
+  refusal(await delegate(['--to', 'TRY', '--file', file, '--send'], IN_S2(out)), 'no-yes');
+  refusal(await delegate(['--forget', 'TRY'], IN_S2(out)), 'human-only');
+});
+
+// ---- The interface ----
+
+test('the interface keeps the session of its terminal only where the system itself holds keys back', async (t) => {
+  const { env, calls, repo, second } = setUp(t, { program: { quit: 0 } });
+  const before = { ...process.env };
+  const { readFileSync: read } = fs;
+  let held;
+  const mocked = t.mock.method(fs, 'readFileSync', (path, ...more) => {
+    if (path !== '/proc/sys/dev/tty/legacy_tiocsti') return read(path, ...more);
+    if (held instanceof Error) throw held;
+    return held;
+  });
+  t.after(() => {
+    Object.assign(process.env, before);
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
+  Object.assign(process.env, env, { TERM: 'tmux-256color' });
+  syncBuiltinESMExports();
+  for (const [value, isKept] of [['0\n', false], ['1\n', true], [new Error('no such file'), true]]) {
+    held = value;
+    await withOpencode((ask, open) => open({ path: repo }, 'ses_of-test'));
+    const { options, words } = calls().filter(({ words }) => words[1] === '--standalone').at(-1);
+    assert.deepEqual(words.slice(1), ['--standalone', '-s', 'ses_of-test']);
+    assert.equal(options.some(([option]) => option === '--new-session'), isKept, String(value));
+    assert.ok(options.some((one) => one.join(' ') === '--setenv TERM tmux-256color'));
+  }
+  // The first boxes of everything else keep it, and so do those of the commands.
+  assert.ok(calls().filter(({ words }) => words[1] !== '--standalone').every(({ options }) => options.some(([one]) => one === '--new-session')));
+  assert.deepEqual(second(), []);
+});
+
+// ---- The tab ----
+
+const noTmux = !available() && 'no tmux here';
+
+// A tab on the tmux server of the registry of the test, in no scope. `screen`: all that it has shown.
+function tabs(t, options, body) {
+  const made = setUp(t, options);
+  const scopes = falseScope(made, body);
+  const server = `jorch-${made.registry.id}`;
+  const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' });
+  stopAtEnd(t, () => void tmux('kill-server'));
+  const target = (name) => `=jorch:=OC ${name}`;
+  const screen = (name = 'TRY') => tmux('capture-pane', '-p', '-J', '-S', '-', '-t', target(name)).stdout;
+  const isOpen = (name = 'TRY') => tmux('list-panes', '-t', target(name)).status === 0;
+  const sees = async (text, times = 1) => {
+    for (const end = Date.now() + 10_000; screen().split(text).length <= times; await pause(30)) {
+      assert.ok(Date.now() < end, `not ${times} times "${text}" in:\n${screen()}`);
+    }
+  };
+  const type = (...keys) => void tmux('send-keys', '-t', target('TRY'), ...keys);
+  const enter = (text = '') => type(...(text ? [text] : []), 'Enter');
+  const exchange = () => readdirSync(fileIn(made.state, '.')).filter((name) => /\.(tab|turn|done|new)$/.test(name)).sort();
+  return { ...made, scopes, tmux, screen, isOpen, sees, type, enter, exchange };
+}
+const PROMPT = '-- Enter: go on in OpenCode. q: close this tab.';
+
+test('a tab shows a turn and its answer, plays the follow-ups, opens the interface on Enter and closes on q', { skip: noTmux }, async (t) => {
+  const { delegate, brief, commit, git, registry, first, second, state, scopes, screen, isOpen, sees, type, enter, exchange, assertClean } = tabs(t);
+  const base = git('rev-parse', 'dev');
+  const done = await delegate(['--file', brief('say one'), '--name', 'TRY', '--window', '--send']);
+  assert.equal(done.stdout, `Answer of ${MODEL} on web at ${base}:\none\n`, done.stderr);
+  assert.ok(done.stderr.includes(`The tab OC TRY: tmux -L jorch-${registry.id} attach\n`), done.stderr);
+  const [scope] = scopes();
+  assert.match(scope, new RegExp(`--user --scope .*--unit=jorch-${registry.id}-OC-TRY-\\d+ .*-- \\S+ \\S+/src/runner/delegate\\.mjs ${state} TRY$`));
+  await sees(PROMPT);
+  assert.ok(screen().includes(`== TRY: ${MODEL} on web at ${base}\n  > say one\n`), screen());
+  assert.ok(screen().includes('working\n'), screen());
+  assert.ok(screen().includes('== Answer\none\n'), screen());
+  assert.ok(screen().includes(`${PROMPT} A follow-up: jorch delegate --to TRY --file <brief> --send`), screen());
+  assert.deepEqual(exchange(), ['TRY.tab'], 'the answer has been taken');
+  assert.equal(statSync(fileIn(state, 'TRY.tab')).mode & 0o777, 0o600);
+  const id = after(runs(first)[0], '-s');
+
+  const next = commit({ 'b.txt': 'two\n' });
+  assert.equal(answered(await delegate([next, '--to', 'TRY', '--file', brief('$ cat b.txt\nsay two'), '--send'])), 'two\n[0]\ntwo');
+  await sees(PROMPT, 2);
+  assert.ok(screen().includes(`== TRY: ${MODEL} on web at ${next}\n  > $ cat b.txt\n  > say two\n`), screen());
+  assert.equal(scopes().length, 1, 'in the same tab');
+  assert.deepEqual([conversation(state).sent, after(runs(first)[1], '-s')], [1, id]);
+  // One that fails leaves the interface on the copy of the last answer.
+  const failed = await delegate([base, '--to', 'TRY', '--file', brief('fail 1 cut off'), '--send'], { TERM: 'of-the-caller' });
+  assert.match(refusal(failed, 'opencode-failed'), /it ended with 1: working cut off/);
+  await sees(PROMPT, 3);
+  assert.ok(screen().includes('refused: opencode-failed: it ended with 1'), screen());
+
+  enter();
+  await sees(`interface of ${id}, in a folder of 0 entries, on a `);
+  assert.ok(!screen().includes('of-the-caller'), 'the terminal of the tab is the one of tmux');
+  assert.ok(isOpen());
+  refusal(await delegate(['--to', 'TRY', '--file', brief('say no'), '--send']), 'human-writes');
+  refusal(await delegate(['--forget', 'TRY']), 'busy');
+  assert.equal(readdirSync(join(state, 'checkouts')).length, 1, 'the copy of the last turn');
+  enter('$ cat b.txt');
+  await sees('two\n[0]', 2);
+  assert.equal(second().at(-1).words.at(-1), 'cat b.txt');
+  enter('quit');
+  await sees(PROMPT, 4);
+  assert.deepEqual(readdirSync(join(state, 'checkouts')), []);
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', brief('say three'), '--send'])), 'three');
+  await sees(PROMPT, 5);
+
+  refusal(await delegate(['--forget', 'TRY']), 'busy');
+  type('q');
+  await until(() => !isOpen(), 'the tab stays');
+  await until(() => !exchange().length, `left: ${exchange()}`);
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', brief('say without'), '--send'])), 'without');
+  assert.equal(scopes().length, 1);
+  assert.equal(conversation(state).sent, 3);
+  ok(await delegate(['--forget', 'TRY']));
+  assertClean();
+});
+
+test('a turn in a tab is played at once, a second one is refused, and what is typed meanwhile is lost', { skip: noTmux }, async (t) => {
+  const { delegate, brief, root, state, isOpen, sees, type, assertClean } = tabs(t);
+  const over = join(root, 'over');
+  const running = delegate(['--file', brief(`say a\n$ echo on >&2; for i in $(seq 600); do test -e '${over}' && break; sleep 0.05; done`), '--name', 'TRY', '--window', '--send']);
+  await sees('Preparing the copy...');
+  await sees('working');
+  await until(() => existsSync(fileIn(state, 'TRY.tab')), 'no tab');
+  refusal(await delegate(['--to', 'TRY', '--file', brief('say no'), '--send']), 'busy');
+  refusal(await delegate(['--forget', 'TRY']), 'busy');
+  type('q', 'Enter');
+  await pause(300);
+  writeFileSync(over, '');
+  answered(await running);
+  await sees(PROMPT);
+  await pause(400);
+  assert.ok(isOpen(), 'a q typed during the turn has closed it');
+  type('C-c');
+  await until(() => !isOpen(), 'the tab stays');
+  assertClean();
+});
+
+test('a tab that is closed during a turn is refused at once, and nothing of it stays', { skip: noTmux }, async (t) => {
+  const { delegate, brief, tmux, state, bin, calls, exchange, assertClean } = tabs(t);
+  const mark = String(400_000 + process.pid);
+  answered(await delegate(['--file', brief('say first'), '--name', 'TRY', '--window', '--send']));
+  const running = delegate(['--to', 'TRY', '--file', brief(`$ sleep ${mark}`), '--send']);
+  await until(() => living(mark).length, 'never began');
+  tmux('kill-window', '-t', '=jorch:=OC TRY');
+  const done = await running;
+  assert.match(refusal(done, 'opencode-failed'), /the tab OC TRY was closed, or never started, before it gave an answer/);
+  await until(() => !living(mark).length && !living(join(bin, 'opencode')).length, 'something of the boxes still runs');
+  assert.deepEqual([conversation(state).sent, conversation(state).holder], [0, null]);
+  await until(() => !exchange().length, `left: ${exchange()}`);
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', brief('say after'), '--send'])), 'after');
+  dropSockets(calls);
+  assertClean(); // the copy went with that call
+});
+
+test('what a tab that was killed has left goes with the next command, and a killed command leaves its tab at work', { skip: noTmux }, async (t) => {
+  const { delegate, brief, root, state, calls, sees, isOpen, exchange, screen, assertClean } = tabs(t);
+  const [over, begun] = [join(root, 'over'), join(root, 'begun')];
+  const running = delegate(['--file', brief(`$ touch '${begun}'; for i in $(seq 600); do test -e '${over}' && break; sleep 0.05; done\nsay late`), '--name', 'TRY', '--window', '--send']);
+  await until(() => existsSync(begun), 'never began');
+  running.child.kill('SIGKILL');
+  await running;
+  assert.ok(isOpen());
+  writeFileSync(over, '');
+  await sees(PROMPT);
+  assert.ok(screen().includes('== Answer\n'), screen());
+  assert.deepEqual([conversation(state).answered, exchange()], [true, ['TRY.done', 'TRY.tab']]);
+  answered(await delegate(['--file', brief('say x')]).then((done) => (assert.deepEqual(exchange(), ['TRY.tab']), done)));
+  const { pid } = JSON.parse(JSON.parse(readFileSync(fileIn(state, 'TRY.tab'), 'utf8')).process);
+  process.kill(pid, 'SIGKILL');
+  await until(() => !isOpen(), 'the tab stays');
+  assert.deepEqual(exchange(), ['TRY.tab']);
+  ok(await delegate(['--file', brief('say x')]));
+  assert.deepEqual(exchange(), []);
+  dropSockets(calls);
+  assertClean();
+});
+
+test('a tab that never starts is refused at once, and the name stays free', { skip: noTmux }, async (t) => {
+  const { delegate, brief, state, exchange, bin, env } = tabs(t, {}, 'exit 1');
+  const args = ['--file', brief('say x'), '--name', 'TRY', '--window', '--send'];
+  const start = Date.now();
+  assert.match(refusal(await delegate(args), 'opencode-failed'), /never started/);
+  assert.ok(Date.now() - start < 8000, 'waited');
+  assert.ok(!existsSync(fileIn(state, 'TRY.json')));
+  assert.deepEqual(exchange(), []);
+  writeFileSync(join(bin, 'tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  refusal(await delegate(args, { PATH: env.PATH }), 'no-window');
+  assert.ok(!existsSync(fileIn(state, 'TRY.json')));
+  assert.deepEqual(exchange(), []);
+});
+
+// Loaded in the process of a tab. As it is about to show an answer, it waits while the file `gate` is there, and says so in `reached`.
+// As it puts what a command waits for, it notes in `owed` who has the conversation then.
+const watched = (gate, reached, owed) => `import fs, { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (to.endsWith('.done')) writeFileSync(${JSON.stringify(owed)}, readFileSync(to.replace(/done$/, 'json')));
+  return rename(from, to);
+};
+syncBuiltinESMExports();
+const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = (text, ...more) => {
+  if (String(text).includes('== Answer') && existsSync(${JSON.stringify(gate)})) {
+    writeFileSync(${JSON.stringify(reached)}, '');
+    while (existsSync(${JSON.stringify(gate)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  return write(text, ...more);
+};
+`;
+
+test('a turn is not over before its command is owed its answer, and no command takes the answer of another', { skip: noTmux }, async (t) => {
+  const made = tabs(t);
+  const { delegate, brief, root, state, exchange, calls, assertClean } = made;
+  const [hook, gate, reached, owed] = ['hook.mjs', 'gate', 'reached', 'owed.json'].map((name) => join(root, name));
+  writeFileSync(hook, watched(gate, reached, owed));
+  falseScope(made, `while [ "$1" != -- ]; do shift; done; shift; export NODE_OPTIONS='--import ${hook}'; exec "$@"`);
+  const other = join(root, 'other.md');
+  writeFileSync(other, 'say other');
+  answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--window', '--send']));
+
+  // OpenCode has answered, and the tab has not given the answer yet.
+  writeFileSync(gate, '');
+  const first = delegate(['--to', 'TRY', '--file', brief('say two'), '--send']);
+  await until(() => existsSync(reached), 'no answer to show');
+  let isOver = false;
+  const second = delegate(['--to', 'TRY', '--file', other, '--send']).finally(() => (isOver = true));
+  await until(() => isOver || existsSync(fileIn(state, 'TRY.turn')), 'the second command does nothing');
+  assert.ok(!existsSync(fileIn(state, 'TRY.turn')), 'a second turn is claimed before the first one is over');
+  refusal(await second, 'busy');
+  rmSync(gate);
+  assert.equal(answered(await first), 'two');
+  const tab = () => JSON.parse(readFileSync(fileIn(state, 'TRY.tab'), 'utf8')).process;
+  assert.equal(JSON.parse(readFileSync(owed, 'utf8')).holder, tab(), 'the conversation is free before its answer is owed');
+
+  // The tab is lost while the file of answers holds that of another command: this one.
+  rmSync(reached);
+  writeFileSync(gate, '');
+  const lost = delegate(['--to', 'TRY', '--file', brief('say three'), '--send']);
+  await until(() => existsSync(reached), 'no answer to show');
+  const foreign = JSON.stringify({ answer: 'foreign', waiter: identity() });
+  writeFileSync(fileIn(state, 'TRY.done'), foreign);
+  process.kill(JSON.parse(tab()).pid, 'SIGKILL');
+  assert.match(refusal(await lost, 'opencode-failed'), /was closed, or never started, before it gave an answer/);
+  assert.equal(readFileSync(fileIn(state, 'TRY.done'), 'utf8'), foreign);
+  assert.deepEqual(exchange(), ['TRY.done', 'TRY.tab']);
+  dropSockets(calls);
+  assertClean();
+});
+
+// A call in this process, as the human in a terminal: what it does before its first wait is done when it returns.
+function inProcess(t, { env, registry }) {
+  const before = { ...process.env };
+  t.after(() => Object.assign(process.env, before));
+  Object.assign(process.env, env);
+  delete process.env.CLAUDE_CODE_SESSION_ID; // of whoever runs the tests
+  return (asked) => delegate(registry, { name: 'H' }, { send: true, ...asked }).then(() => 'answered', (error) => error.code);
+}
+
+test('what has changed between the first look and the turn still counts', async (t) => {
+  const made = setUp(t);
+  const { brief, state } = made;
+  const send = inProcess(t, made);
+  const file = brief('say x');
+  assert.equal(await send({ file, name: 'TRY' }), 'answered');
+  const held = conversation(state);
+  const write = (value) => writeFileSync(fileIn(state, 'TRY.json'), JSON.stringify(value));
+  for (const [asked, change, code] of [
+    [{ name: 'OTHER' }, () => writeFileSync(fileIn(state, 'OTHER.json'), JSON.stringify(held)), 'name-taken'],
+    [{ to: 'TRY' }, () => rmSync(fileIn(state, 'TRY.json')), 'no-conversation'],
+    [{ to: 'TRY' }, () => write({ ...held, sent: 5 }), 'follow-ups-spent'],
+    // An answer that a command still waits for is not overwritten; one that nobody waits for is.
+    [{ to: 'TRY' }, () => writeFileSync(fileIn(state, 'TRY.done'), JSON.stringify({ waiter: identity(process.ppid) })), 'busy'],
+    [{ to: 'TRY' }, () => writeFileSync(fileIn(state, 'TRY.done'), '{}'), 'answered'],
+  ]) {
+    write(held);
+    const asking = send({ file, ...asked });
+    change();
+    assert.equal(await asking, code);
+  }
+  assert.ok(!existsSync(fileIn(state, 'TRY.done')));
+});
+
+test('a follow-up takes the repository of its conversation, wherever it is asked from', async (t) => {
+  const { delegate, jorch, registry, file, root, git, set, env } = setUp(t);
+  answered(await delegate(['--file', file, '--name', 'TRY', '--send']));
+  git('clone', '-q', '--branch', 'dev', '.', join(root, 'copy'));
+  seed(registry, (tx) => void tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'site')", join(root, 'copy')));
+  set({ model: MODEL, repos: ['web', 'site'] });
+  const shown = ok(await jorch(['delegate', '--to', 'TRY', '--file', file], { env, cwd: join(root, 'copy') }));
+  assert.ok(shown.includes('\nRepository: web\n'), shown);
+});
+
+test('a tab whose process says nothing is waited for 30 seconds, and what another has taken since stays', { skip: noTmux }, async (t) => {
+  const made = tabs(t, {}, 'exec sleep 60');
+  const { state, brief } = made;
+  const send = inProcess(t, made);
+  let at = Date.now();
+  t.mock.method(Date, 'now', () => at);
+  const still = (asked) => Promise.race([asked, pause(500, 'waits')]);
+  for (const [name, other] of [['TRY', identity(process.ppid)], ['OWN', null]]) {
+    const asked = send({ file: brief('say x'), name, window: true });
+    const file = fileIn(state, `${name}.json`);
+    for (let tries = 0; !existsSync(file) || conversation(state, name).holder === identity(); tries++) {
+      assert.ok(tries < 500, 'the turn is not the tab\'s');
+      await pause(20);
+    }
+    if (other) writeFileSync(file, JSON.stringify({ ...conversation(state, name), holder: other }));
+    assert.equal(await still(asked), 'waits');
+    at += 29_999;
+    assert.equal(await still(asked), 'waits');
+    at += 2;
+    assert.equal(await Promise.race([asked, pause(5000, 'waits')]), 'opencode-failed');
+    if (other) assert.equal(conversation(state, name).holder, other);
+    else assert.ok(!existsSync(file), 'the name stays taken');
+  }
+});
+
+test('a tab keeps the turn that it plays and the answer that it owes, however slow it or its command is', { skip: noTmux }, async (t) => {
+  const { delegate, brief, state, sees, isOpen, type, exchange } = tabs(t);
+  answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--window', '--send']));
+  await sees(PROMPT);
+  const tab = () => JSON.parse(readFileSync(fileIn(state, 'TRY.tab'), 'utf8')).process;
+  const { pid } = JSON.parse(tab());
+  // Stopped, the tab has not taken the turn yet: it is its already.
+  process.kill(pid, 'SIGSTOP');
+  const running = delegate(['--to', 'TRY', '--file', brief('say two'), '--send']);
+  await until(() => existsSync(fileIn(state, 'TRY.turn')), 'no turn left for the tab');
+  assert.equal(conversation(state).holder, tab());
+  // Stopped, the command has not taken its answer yet: the tab closes without it.
+  running.child.kill('SIGSTOP');
+  process.kill(pid, 'SIGCONT');
+  await sees(PROMPT, 2);
+  type('q');
+  await until(() => !isOpen(), 'the tab stays');
+  assert.deepEqual(exchange(), ['TRY.done']);
+  running.child.kill('SIGCONT');
+  assert.equal(answered(await running), 'two');
+  assert.deepEqual(exchange(), []);
+});
+
+test('a tab whose first turn had no answer offers nothing but q, and keeps the name from another tab', { skip: noTmux }, async (t) => {
+  const { delegate, brief, first, sees, screen, isOpen, type, enter } = tabs(t);
+  const done = await delegate(['--file', brief('fail 1 no model'), '--name', 'TRY', '--window', '--send']);
+  refusal(done, 'opencode-failed');
+  await sees('-- q: close this tab.');
+  assert.ok(!screen().includes('Enter: go on'), screen());
+  enter();
+  await pause(500);
+  assert.ok(!screen().includes('for OpenCode'), screen());
+  assert.equal(first('--standalone').length, 0);
+  for (const window of [[], ['--window']]) {
+    assert.match(refusal(await delegate(['--file', brief('say x'), '--name', 'TRY', ...window, '--send']), 'name-taken'), /the tab OC TRY is still open/);
+  }
+  refusal(await delegate(['--to', 'TRY', '--file', brief('say x'), '--send']), 'no-conversation');
+  type('q');
+  await until(() => !isOpen(), 'the tab stays');
+});
+
+test('nothing that OpenCode writes drives the terminal of the tab', { skip: noTmux }, async (t) => {
+  const { delegate, brief, tmux, screen, sees } = tabs(t);
+  const copied = `\u001b]52;c;${Buffer.from('taken').toString('base64')}\u0007`;
+  answered(await delegate(['--file', brief(`noise ${JSON.stringify(`seen${copied}${'\u009d'}52;c;eA==\u0007 end\n`)}\nsay ${copied}done`), '--name', 'TRY', '--window', '--send']));
+  await sees(PROMPT);
+  assert.ok(screen().includes('seen'), screen());
+  assert.equal(tmux('list-buffers').stdout, '');
+});
+
+test('the interface is refused where the repository is no longer listed, and says how it failed', { skip: noTmux }, async (t) => {
+  const { delegate, brief, set, first, sees, screen, enter, state } = tabs(t, { program: { quit: 3 } });
+  answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--window', '--send']));
+  await sees(PROMPT);
+  enter();
+  await sees('refused: opencode-failed: the interface of OpenCode ended with 3');
+  await sees(PROMPT, 2);
+  set({ model: MODEL, repos: ['other'] });
+  enter();
+  await sees('refused: not-listed');
+  await sees(PROMPT, 3);
+  assert.equal(first('--standalone').length, 1, screen());
+  // With one follow-up left, the tab still offers one; with none, it says so.
+  set({ model: MODEL, repos: ['web'] });
+  writeFileSync(fileIn(state, 'TRY.json'), JSON.stringify({ ...conversation(state), sent: 3 }));
+  answered(await delegate(['--to', 'TRY', '--file', brief('say four'), '--send']));
+  await sees(`${PROMPT} A follow-up: `, 4);
+  answered(await delegate(['--to', 'TRY', '--file', brief('say five'), '--send']));
+  await sees(`${PROMPT} Its 5 follow-ups are sent.`);
 });

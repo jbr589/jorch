@@ -1,18 +1,27 @@
 // A brief about a repository, handed to OpenCode, which works in a throwaway copy: what would leave, the yes of the human to it, and the
-// answer, a text that gives no right. The gate of that yes is the only trace of it in the registry.
+// answer, a text that gives no right. The gate of that yes is the only trace of it in the registry. A conversation that has a name is a file
+// of the state folder, and what passes between a command and the tab of the conversation too.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { git, loadAdapters, orRefuse, quoted, readProject, refuse, runGit, settingsOf, shellQuote, tryOr } from './config.mjs';
+import { cleanEnv, git, loadAdapters, orRefuse, quoted, readProject, refuse, runGit, settingsOf, shellQuote, tryOr } from './config.mjs';
 import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
 import { isModel, withOpencode } from './harness/opencode.mjs';
+import { identity, isAlive } from './hold.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
+import { wrap } from './runner/scope.mjs';
+import { openWindow, paneOf } from './runner/tmux.mjs';
 import { textIn } from './secrets.mjs';
 
 const LONGEST = 3000; // of a brief, in characters: the human reads it whole in a question
+export const FOLLOW_UPS = 5; // in one conversation, for one yes
+const CLAIM = 30_000; // for the process of a tab to say that it has started
 // As `jorch gate ask` records them, with the mark that it gives to the first one.
 const OPTIONS = [
   ['Send it (Recommended)', null, 'The brief leaves, and what OpenCode reads of this commit, for the provider of the model.'],
@@ -20,7 +29,7 @@ const OPTIONS = [
 ];
 
 // The model by default, for a repository that the human lets leave.
-function modelFor(dir, label) {
+export function modelFor(dir, label) {
   const { opencode } = settingsOf(dir);
   const { model, repos } = Object(opencode);
   const isRight = isModel(model) && Array.isArray(repos) && repos.every((name) => typeof name === 'string');
@@ -29,9 +38,10 @@ function modelFor(dir, label) {
   return repos?.includes(label) ? model : refuse('not-listed', `config.json does not list ${label} under "opencode": nothing of it leaves`);
 }
 
-// All that would leave, read once, with the question about it. `base`: where the diff starts, if one is asked.
-function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named }) {
-  const row = repoFor(registry, actor, named);
+// All that would leave, read once, with the question about it. `base`: where the diff starts, if one is asked. `held`: the conversation
+// that this follows up, which gives the repository, the model and the commit by default.
+function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named, name: called, to }, held) {
+  const row = repoFor(registry, actor, held?.label ?? named);
   const { path: repo, trunk, label } = row;
   const model = modelFor(registry.dir, label);
   checkTrunk(row);
@@ -40,15 +50,18 @@ function leaving(registry, actor, { commit: name, file, since, model: asked, rep
   if (length > LONGEST) refuse('brief-too-long', `${file} holds ${length} characters, ${LONGEST} at most`);
   // One full id and nothing else: for a range or `^a`, git gives several, or one to leave out.
   const known = (one) => commitOf(repo, one)?.match(/^[0-9a-f]{40,64}$/)?.[0] ?? refuse('unknown-commit', `${one} is no commit of ${label}`);
-  const commit = known(name ?? `refs/heads/${trunk}`);
+  const commit = known(name ?? held?.commit ?? `refs/heads/${trunk}`);
   const from = since && known(since);
   const base = from && (runGit(repo, ['merge-base', from, commit], [0, 1]).stdout.trim()
     || refuse('no-merge-base', `${since} and ${commit} have no common commit`));
 
-  const what = { label, commit, base, model: asked ?? model, brief };
+  const what = { label, commit, base, model: held?.model ?? asked ?? model, brief, ...(called && { name: called }) };
   const files = list(repo, ['ls-tree', '-r', '-z', '--name-only', commit]);
   const range = base && `Range: ${base}..${commit}, as a diff; files changed: ${changedFiles(repo, base, commit).length}`;
-  const text = [`Repository: ${label}`, `Commit: ${commit}; files: ${files.length}`, range, `Model: ${what.model}`,
+  const conversation = called ? `Conversation: ${called}. This yes is for it whole: up to ${FOLLOW_UPS} follow-ups, each with its own \
+brief and commit, in the same repository, with the same model, without another question.`
+    : held && `Conversation: ${to}, follow-up ${held.sent + 1} of ${FOLLOW_UPS}`;
+  const text = [`Repository: ${label}`, conversation, `Commit: ${commit}; files: ${files.length}`, range, `Model: ${what.model}`,
     `The brief, which follows a preface of jorch on the copy and its limits:\n${quoted(brief)}`].filter(Boolean).join('\n');
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
   return { ...what, repo, trunk, files, text, subject: `delegate-${digest.slice(0, 12)}`, question: `Send this to OpenCode?\n${text}` };
@@ -63,6 +76,7 @@ function checkYes(tx, { session }, { subject, question }, way) {
     && gate.options === JSON.stringify(OPTIONS) && gate.question === question + added()
     && !tx.get("SELECT 1 FROM notice WHERE kind = 'gate-unproven' AND object = ?", `G${gate.id}`);
   if (!isYes) refuse('no-yes', `the last word of the human in ${session} is no yes to this very question${gate ? ` (G${gate.id})` : ''}: ${way}`);
+  return gate.id;
 }
 
 // The checkout becomes a repository of its own, of one commit, which says nothing of the true one, whatever git is told on this machine.
@@ -90,7 +104,8 @@ function makeCopy(path, { repo, commit, base, files }) {
   return name;
 }
 
-const preface = ({ label, commit, base }, diff) => `You are given a throwaway copy of the repository ${label} at the commit ${commit}. \
+const preface = ({ label, commit, base, isFollowUp }, diff) => `${isFollowUp ? 'This follows what you were asked before, on a fresh \
+copy: nothing that you changed is in it. ' : ''}You are given a throwaway copy of the repository ${label} at the commit ${commit}. \
 Only your shell sees it. Each command starts at its root, without network: to work in a folder below, use cd in the command, not a parameter of \
 the tool. You may change the copy; nothing comes back from it but your answer.${diff ? ` The file ${diff}, at the root, holds the diff to read, \
 from ${base}.` : ''} Give your whole answer in your last message, in the language of the brief, and say what you did not check.`;
@@ -98,14 +113,211 @@ from ${base}.` : ''} Give your whole answer in your last message, in the languag
 // No line of it may pass for the verdict that `jorch integrate` reads in a review: with `m`, a line starts after U+2028 too.
 export const harmless = (answer) => stripVTControlCharacters(answer).replace(/\r\n?/g, '\n').trim().replace(/^(?=`?Verdict:)/gm, '> ');
 
+// The answer to the brief `what`, in a copy of its own. `run`: how to run OpenCode, in the place of the usual. Of a conversation, the turn
+// is counted as soon as OpenCode has answered. The caller frees the conversation, with `release`.
+export async function play(dir, what, run) {
+  const { repo, commit, prepare, label, model, name, id } = what;
+  return withOpencode((ask) => atCommit({ repo, dir, commit, prepare }, (checkout) => {
+    const diff = makeCopy(checkout.path, what);
+    const title = `jorch ${label} ${name ?? commit.slice(0, 12)}`;
+    const prompt = `${preface(what, diff)}\n\n${what.brief}`;
+    return ask(run ? { ...checkout, run: run(checkout.path) } : checkout, model, title, prompt, id, name && (() => answered(dir, name, commit)));
+  }));
+}
+
+// The interface of OpenCode on the conversation `id`, in the copy of its last turn `what`.
+export const show = (dir, what) => withOpencode((ask, open) => atCommit({ ...what, dir }, (checkout) => {
+  makeCopy(checkout.path, what);
+  return open(checkout, what.id);
+}));
+
+// ---- The files of a conversation ----
+
+const folder = (dir) => join(dir, 'delegate');
+// `json`: the conversation; `tab`: the process of its tab; `turn`: what the tab is to play; `done`: what has come of it.
+const fileOf = (dir, name, kind) => join(folder(dir), `${name}.${kind}`);
+const used = (dir, gate) => join(folder(dir), `G${gate}`); // a gate that has opened its conversation, forgotten or not
+
+export function put(dir, name, kind, value) {
+  const file = fileOf(dir, name, kind);
+  writeFileSync(`${file}.new`, JSON.stringify(value), { mode: 0o600 });
+  renameSync(`${file}.new`, file); // none is read half
+}
+// What a file of the exchange holds, null when it is not there or cannot be read.
+export const get = (dir, name, kind) => tryOr(() => JSON.parse(readFileSync(fileOf(dir, name, kind), 'utf8')), null);
+export const drop = (dir, name, kind) => rmSync(fileOf(dir, name, kind), { force: true });
+const alive = (known) => tryOr(() => isAlive(known ?? null), false);
+
+// `act()`, while no other call of jorch changes these files: the lock of SQLite, which a process that dies lets go.
+export function locked(dir, act) {
+  mkdirSync(folder(dir), { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(join(folder(dir), 'lock.db'), { timeout: 10_000 });
+  try {
+    lock.exec('BEGIN IMMEDIATE');
+    return act();
+  } finally {
+    lock.close();
+  }
+}
+
+// The conversation of this name, or null.
+export function conversationOf(dir, name) {
+  const file = fileOf(dir, name, 'json');
+  if (!existsSync(file)) return null;
+  const found = get(dir, name, 'json');
+  return found?.id && found.label && found.model && found.commit ? found
+    : refuse('bad-conversation', `${file} cannot be read: the human removes it, with jorch delegate --forget ${name}`);
+}
+
+// A first turn that OpenCode never answered, and that no process plays any more, names nothing.
+const inUse = (held) => Boolean(held) && (held.answered || alive(held.holder));
+
+// Under the lock, once OpenCode has answered.
+const answered = (dir, name, commit) => locked(dir, () => {
+  const held = conversationOf(dir, name);
+  if (!held) return;
+  if (!held.answered && held.gate) writeFileSync(used(dir, held.gate), '', { mode: 0o600 });
+  put(dir, name, 'json', { ...held, commit, answered: true, sent: held.answered ? held.sent + 1 : 0 });
+});
+
+// The turn is over, of this process or of its tab `tab`. What another one has taken since is left to it. `done`: what a tab gives to the
+// command that waits, put before the conversation is free: no other turn is claimed while it is owed.
+export const release = (dir, name, tab, done) => locked(dir, () => {
+  if (done) put(dir, name, 'done', done);
+  const held = conversationOf(dir, name);
+  if (alive(held?.holder) && ![identity(), tab].includes(held.holder)) return;
+  if (held?.answered) put(dir, name, 'json', { ...held, holder: null });
+  else if (held) drop(dir, name, 'json');
+});
+
+// What a tab that is gone, and a command that is gone, have left of their exchange.
+const sweep = (dir) => existsSync(folder(dir)) && locked(dir, () => {
+  for (const file of readdirSync(folder(dir))) {
+    const [, name, kind] = /^(.+)\.(tab|turn|done)$/.exec(file) ?? [];
+    if (!name) continue;
+    const isOpen = alive(get(dir, name, 'tab')?.process);
+    const isWaited = alive(get(dir, name, kind)?.waiter);
+    if (kind === 'tab' ? !isOpen : !isWaited && (kind === 'done' || !isOpen)) drop(dir, name, kind);
+  }
+});
+
+// Who is not a session of jorch is the human, but for a conversation of the harness.
+async function checkHuman(what) {
+  if ((await loadAdapters()).callerConversation()) refuse('no-session', what);
+}
+
+// Under the lock: the conversation is for this turn, or a refusal. With a tab, what it is to play is written too: returns its process.
+function claim(dir, actor, name, what, { gate, isFirst, viaTab, order }) {
+  return locked(dir, () => {
+    let held = conversationOf(dir, name);
+    const tab = get(dir, name, 'tab');
+    const open = alive(tab?.process) ? tab : null;
+    if (isFirst) {
+      if (inUse(held)) refuse('name-taken', `a conversation is named ${name} already: go on with --to ${name}, or give another name`);
+      if (open) refuse('name-taken', `the tab OC ${name} is still open: q in it closes it`);
+      if (gate && existsSync(used(dir, gate))) {
+        refuse('no-yes', `G${gate} has opened its conversation: only a new yes opens another one, asked with --again <reason>`);
+      }
+      const { label, commit, model, subject, question } = what;
+      held = { id: order.id, label, model, commit, session: actor.session ?? null, gate, sent: 0, answered: false, subject, question };
+    } else {
+      if (!inUse(held)) refuse('no-conversation', `no conversation is named ${name}`);
+      if (open?.writes) refuse('human-writes', `the human writes in the tab OC ${name}: wait until they have quit`);
+      // A turn whose answer its command has not taken yet is not over: the next one would take its place.
+      const isOwed = alive(get(dir, name, 'done')?.waiter);
+      if (isOwed || alive(held.holder)) refuse('busy', `a turn of ${name} is being played: run this again once it is over`);
+      if (held.sent >= FOLLOW_UPS) {
+        refuse('follow-ups-spent', `${name} has had its ${FOLLOW_UPS} follow-ups: another conversation, with another name, asks a new yes`);
+      }
+    }
+    put(dir, name, 'json', { ...held, holder: open?.process ?? identity() });
+    drop(dir, name, 'done');
+    if (open || viaTab) put(dir, name, 'turn', { ...order, id: held.id, waiter: identity() });
+    return open?.process ?? null;
+  });
+}
+
+// Has the tab of the conversation play the turn that `claim` has written, a new tab without `process`, and waits for what comes of it.
+// A tab that is closed, or that never starts, is refused at once. Killed, this leaves the tab at work.
+async function inTab(registry, name, open) {
+  const { dir } = registry;
+  let tab = open;
+  const end = (why) => {
+    drop(dir, name, 'turn');
+    release(dir, name, tab);
+    refuse('opencode-failed', why);
+  };
+  if (!tab) {
+    const session = { address: 'OC', name };
+    const runner = fileURLToPath(new URL('./runner/delegate.mjs', import.meta.url));
+    try {
+      const look = openWindow(registry, session, wrap(`jorch-${registry.id}-OC-${name}-${Date.now()}`, [process.execPath, runner, dir, name]));
+      console.error(`The tab OC ${name}: ${look}`);
+    } catch (error) {
+      drop(dir, name, 'turn');
+      release(dir, name);
+      throw error;
+    }
+    const pane = paneOf(registry, session);
+    tab = pane && identity(pane);
+    if (tab) {
+      locked(dir, () => {
+        const held = conversationOf(dir, name);
+        if (held?.holder === identity()) put(dir, name, 'json', { ...held, holder: tab }); // the turn is the tab's from here
+      });
+    }
+  }
+  for (const late = Date.now() + CLAIM; ; await pause(100)) {
+    // The process first: what it has written before it ended is there.
+    const isLost = !alive(tab) || (!get(dir, name, 'tab') && Date.now() > late);
+    const done = get(dir, name, 'done');
+    if (done?.waiter === identity()) { // that of another command is left to it
+      drop(dir, name, 'done');
+      return done.code ? refuse(done.code, done.message) : done.answer;
+    }
+    if (isLost) end(`the tab OC ${name} was closed, or never started, before it gave an answer`);
+  }
+}
+
+// The name is free again. What stays is that its gate has opened it.
+async function forget(registry, actor, name) {
+  const { dir } = registry;
+  if (!actor.session) await checkHuman('the human forgets it from a terminal, or the session that opened it');
+  locked(dir, () => {
+    let held;
+    try {
+      held = conversationOf(dir, name);
+    } catch (error) {
+      if (actor.session) throw error; // nobody can tell who opened it: the human does
+    }
+    if (held === null) refuse('no-conversation', `no conversation is named ${name}`);
+    if (actor.session && held.session !== actor.session) refuse('human-only', `only the session that opened ${name}, or the human, forgets it`);
+    if (alive(held?.holder)) refuse('busy', `a turn of ${name} is being played`);
+    if (alive(get(dir, name, 'tab')?.process)) refuse('busy', `the tab OC ${name} is open: q in it closes it`);
+    drop(dir, name, 'json');
+  });
+  return `The conversation ${name} is forgotten`;
+}
+
 export async function delegate(registry, actor, asked) {
-  const what = leaving(registry, actor, asked);
+  const { dir } = registry;
+  sweep(dir);
+  if (asked.forget !== undefined) return forget(registry, actor, asked.forget);
+  const { to, name: called, window } = asked;
+  const held = to === undefined ? undefined : conversationOf(dir, to);
+  if (to !== undefined && !inUse(held)) refuse('no-conversation', `no conversation is named ${to}`);
+  if (held?.sent >= FOLLOW_UPS) refuse('follow-ups-spent', `${to} has had its ${FOLLOW_UPS} follow-ups: a new yes opens another one`);
+  if (called !== undefined && inUse(conversationOf(dir, called))) {
+    refuse('name-taken', `a conversation is named ${called} already: go on with --to ${called}, or give another name`);
+  }
+  const what = leaving(registry, actor, asked, held);
   const { label, commit, base, model, repo, trunk, text, subject, question } = what;
-  const words = ['jorch delegate', commit, '--file', shellQuote(resolve(asked.file)), ...(base ? ['--since', base] : []),
-    '--model', shellQuote(model), '--repo', label];
+  const words = ['jorch delegate', commit, ...(to === undefined ? [] : ['--to', to]), '--file', shellQuote(resolve(asked.file)),
+    ...(base ? ['--since', base] : []), ...(to === undefined ? ['--model', shellQuote(model), '--repo', label] : []),
+    ...(called === undefined ? [] : ['--name', called])];
   if (!asked.send) {
     const shown = `Nothing is sent. This would leave:\n${text}\n\n`;
-    if (!actor.session) return `${shown}To send it: ${words.join(' ')} --send`;
+    if (!actor.session || to !== undefined) return `${shown}To send it: ${words.join(' ')} --send`;
     const file = join(process.env.JORCH_OUT ?? refuse('no-folder', 'JORCH_OUT is not set: the question has no place'), `${subject}.json`);
     const options = OPTIONS.map(([marked, , description]) => ({ label: marked.replace(' (Recommended)', ''), description }));
     const choice = JSON.stringify({ about: actor.session, subject, question, options }, null, 2);
@@ -114,14 +326,21 @@ export async function delegate(registry, actor, asked) {
 Once they have chosen to send it: ${words.join(' ')} --send`;
   }
 
-  if (actor.session) checkYes(registry, actor, what, `${words.join(' ')} gives the question`);
-  else if ((await loadAdapters()).callerConversation()) {
-    refuse('no-session', 'the human sends it from a terminal, or a session that jorch has started on their yes');
+  let gate = null;
+  if (!actor.session) await checkHuman('the human sends it from a terminal, or a session that jorch has started on their yes');
+  else if (to === undefined) gate = checkYes(registry, actor, what, `${words.join(' ')} gives the question`);
+  else {
+    if (held.session !== actor.session) refuse('no-yes', `the yes to ${to} was given in ${held.session ?? 'no session'}: ${actor.session} has none`);
+    checkYes(registry, actor, held, `without it, ${to} has no follow-up`);
   }
   const { prepare } = readProject(repo, `refs/heads/${trunk}`, projectOf(registry, repo));
-  const answer = await withOpencode((ask) => atCommit({ repo, dir: registry.dir, commit, prepare }, (checkout) => {
-    const diff = makeCopy(checkout.path, what);
-    return ask(checkout, model, `jorch ${label} ${commit.slice(0, 12)}`, `${preface(what, diff)}\n\n${what.brief}`);
-  }));
+  const name = to ?? called;
+  const order = { ...what, prepare, name, ...(to === undefined && name && { id: `ses_${randomBytes(12).toString('hex')}` }), isFollowUp: to !== undefined };
+  // What the tab needs of this caller: it has the environment of the tmux server.
+  const env = cleanEnv(process.env.XDG_DATA_HOME ? { XDG_DATA_HOME: process.env.XDG_DATA_HOME } : {});
+  delete env.TERM;
+  const tab = name && claim(dir, actor, name, what, { gate, isFirst: to === undefined, viaTab: window, order: { ...order, env } });
+  const answer = window || tab ? await inTab(registry, name, tab)
+    : await play(dir, { ...order, id: order.id ?? held?.id }).finally(() => name && release(dir, name));
   return `Answer of ${model} on ${label} at ${commit}:\n${harmless(answer)}`;
 }

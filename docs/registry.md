@@ -269,7 +269,10 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | --- | --- |
 | `slots` | how many runs may live at once: a whole number above 0, 3 without it |
 | `heavy` | the [heavy works](getting-started.md#heavy-commands-take-turns): `{ "places", "busy" }`. `places` is how many may be at work at once, a whole number above 0, 1 without it. `busy` is a command, a list of words, that prints something and ends with 0 when another program works on the machine. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
+| `opencode` | what [`jorch delegate`](opencode.md#the-setting) may send: `{ "model", "repos" }`. `model` is the one asked unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. Without it nothing leaves |
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
+
+`delegate/`, beside it, holds the [named conversations](opencode.md#go-on-with-a-conversation) of `jorch delegate`: they are no part of the registry.
 
 `heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
 is kept there once a work is over.

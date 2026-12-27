@@ -45,9 +45,66 @@ output, after one line that names the model and the commit. OpenCode has 30 minu
 
 **From a session**, the first command also prints the question to ask you. `--send` is refused (`no-yes`) until you have chosen `Send it`, and only for what
 you have read: another commit, range, model, brief or repository is another question. The same yes serves again for the very same thing, after a failure
-for example, until you answer otherwise. A Claude Code session that jorch did not start sends nothing (`no-session`).
+for example, until you answer otherwise; the yes of a [named conversation](#go-on-with-a-conversation) opens it once. A Claude Code session that
+jorch did not start sends nothing (`no-session`).
 
 jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, and to say what was not checked.
+
+## Go on with a conversation
+
+Give the first brief a name, by the rule of `jorch frame` (`OC-REVIEW`), and you can send what follows to a conversation that remembers it:
+"this is corrected, look again".
+
+```sh
+jorch delegate S12 --name OC-REVIEW --file brief.md --send
+jorch delegate S12 --to OC-REVIEW --file again.md --send
+```
+
+A follow-up is played on a fresh copy of the commit that you give, by default the one of the turn before, with `--since` as in the first one. It keeps the
+repository and the model of the conversation, so it takes neither `--repo` nor `--model`. Without `--send`, it shows what would leave. Each brief
+has the limits of the first one.
+
+**One yes is for the whole conversation.** The question of the first brief says its name and that up to 5 follow-ups go, each with its own brief and
+commit, in the same repository and with the same model, without another question. Only the session that got the yes sends them, or you in a terminal; a
+conversation that you have opened takes no follow-up of a session. Each follow-up reads the yes again: your latest answer to that question, and the
+list of the setting, still count. The sixth is refused (`follow-ups-spent`): only a new yes opens another conversation. A gate opens one, once
+OpenCode has answered, and never a second one, also after `--forget`.
+
+One turn is played at a time in a conversation (`busy`). A turn that fails counts as a follow-up only if OpenCode has answered.
+
+A name stays taken (`name-taken`) until the conversation is forgotten, however many follow-ups it has left:
+
+```sh
+jorch delegate --forget OC-REVIEW
+```
+
+The session that opened it does that, or you, once no turn is played and no tab is open. It keeps only the number of the gate, as used.
+
+**A conversation is no session of jorch**: no address, no slot, no report, no closure, and nothing in the registry but the gate. What names it is a
+file of the state folder, `delegate/<NAME>.json`, mode 600: the id of the conversation of OpenCode, the repository, the model, the commit, the session,
+the gate, the follow-ups sent, the first question, with its subject, by which the yes is read again, and the process that plays a turn. OpenCode keeps
+the conversation itself, in its data folder, which `--forget` does not touch.
+
+## Watch it in a tab
+
+```sh
+jorch delegate S12 --name OC-REVIEW --file brief.md --send --window
+```
+
+`--window`, with `--name` and `--send`, opens a tab `OC <NAME>` beside those of the sessions, in a systemd scope of its own: closing the session that
+opened it does not stop it. It needs tmux and a systemd user manager. The tab shows the work as it goes, then the answer, and waits. The command prints
+the answer as without a tab; when the tab is closed, or does not start, it is refused (`opencode-failed`). Killed, the command leaves the tab at work.
+
+The same `--to` serves with a tab or without: while the tab is open, a follow-up is played there, in sight.
+
+- **Enter** opens the conversation in the interface of OpenCode, in the same two boxes, on a copy of the commit of the last answer, and you write
+  there. Until you quit it, a follow-up is refused (`human-writes`). What you write there counts as no follow-up, and the copy goes when you quit.
+- **q** closes the tab. The conversation stays.
+
+The first box of the interface has no file of the repository either: nothing that you open there shows or runs one. Its commands are played in the
+second box, on the copy. It alone goes without the option `--new-session` of `bwrap`, so that it is drawn again when the window changes size, but only
+where `/proc/sys/dev/tty/legacy_tiocsti` holds 0: the system then keeps a program from pushing keys into your terminal by itself. Elsewhere it
+keeps the option, and keeps the size that it had when it was opened.
 
 ## What OpenCode can do
 
@@ -56,7 +113,7 @@ your environment, nor your own settings, agents and plugins of OpenCode.
 
 Its only tool is the shell, and each command is played in a second box: the copy, which it may change, the system and Node, and an empty temporary folder. There
 is no network there, no login, and nothing of the first box. The copy is a commit prepared as `jorch.json` says, in a git repository of its own, of
-one commit. All of it is removed at the end.
+one commit. All of it is removed at the end of the turn, or of the interface.
 
 Before anything leaves, jorch asks OpenCode what each of its agents may do, and refuses (`opencode-rights`) when one may do more than that.
 
@@ -71,9 +128,11 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
   which holds much more.
 - **A test that needs the network, tmux or systemd fails there.** So does a git command that needs the history.
 - **Dependencies that share their files with a cache**, as pnpm makes them, are those of the cache: a command that changes one changes it there too.
-- **OpenCode keeps the conversation** in its data folder, archived. jorch keeps no copy of the answer.
+- **OpenCode keeps the conversation** in its data folder, archived. jorch keeps no copy of the answer: what a tab gives to the command that waits is a
+  file that goes once read, or with the next call.
 - **It takes no turn** among the [heavy commands](getting-started.md#heavy-commands-take-turns), whatever OpenCode runs.
-- **A call that is killed** stops both boxes. Its copy goes at the next check, merge or call; a small folder `/tmp/jorch-*` stays until the system cleans `/tmp`.
+- **A call that is killed**, or a tab that is closed, stops both boxes. A call that waits for a tab is the exception: the tab goes on. The copy goes at
+  the next check, merge or call; a small folder `/tmp/jorch-*` stays until the system cleans `/tmp`.
 
 ## When it is refused
 
@@ -83,10 +142,18 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 | `bad-config` | correct the key `opencode` of `config.json` |
 | `brief-too-long` | shorten the brief: you read it whole in a question |
 | `unknown-commit`, `no-merge-base` | name a commit of that repository, and one that shares its history with it for `--since` |
-| `no-yes` | run the command without `--send`, and ask the question that it gives |
+| `no-yes` | run the command without `--send`, and ask the question that it gives; for a follow-up, only the session that got the yes sends it |
+| `name-taken` | go on with `--to`, or give another name; `q` closes a tab of that name that is still open |
+| `no-conversation` | no conversation has this name: open one with `--name` |
+| `follow-ups-spent` | open another conversation, under another name, or forget this one and ask a new yes |
+| `busy` | wait for the end of the turn; before `--forget`, close the tab with `q` |
+| `human-writes` | wait until the human has quit the interface in the tab |
+| `human-only` | only the session that opened the conversation, or you, forgets it |
+| `bad-conversation` | the file of the conversation is damaged: forget it from a terminal |
+| `no-window` | see that tmux works |
 | `no-session` | send it from a terminal |
 | `no-folder` | the session has lost its folder: `jorch resume` it |
 | `no-opencode` | install what is missing, or sign in: `opencode auth login` |
 | `opencode-rights` | nothing was sent: this version of OpenCode does not give up its tools as jorch asks |
-| `opencode-failed` | read the end of what OpenCode has written, then send it again |
+| `opencode-failed` | read the end of what OpenCode has written, then send it again; for a tab that closed or never started, see that `systemd-run --user` works |
 | `no-copy`, `prepare-failed` | see what the preparation does to the checkout |

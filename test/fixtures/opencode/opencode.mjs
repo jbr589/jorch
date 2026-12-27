@@ -7,14 +7,16 @@
 //   raw <text>        writes this line on the socket
 //   long <count>      asks for a command of so many characters; endless <count> writes them without an end of line
 //   folder            says what its working folder holds; look tells, as JSON, what it sees of the machine
-//   say <text>, fail <code> <text>, die
+//   say <text>, fail <code> <text>, die, noise <JSON string>, which it writes on its error stream
+// Called for its interface, it says so, then plays each `$ <command>` that is typed until `quit`, or ends at once with the code of its case.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
-const CASE = {}; // { version, agents, broken }: what it answers in the place of the usual
+const CASE = {}; // { version, agents, broken, quit }: what it answers in the place of the usual
 
 const { shell, permission } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
 const [verb] = process.argv.slice(2);
@@ -25,6 +27,7 @@ else if (verb === 'debug' && CASE.broken) {
   console.error(CASE.broken);
   process.exitCode = 1;
 } else if (verb === 'debug') console.log(typeof CASE.agents === 'string' ? CASE.agents : JSON.stringify(CASE.agents ?? usual));
+else if (verb === '--standalone') await talk(process.argv.at(-1));
 else await play(process.argv.at(-1).split('\n'));
 
 // Where the false box puts a path; the path itself in a true one.
@@ -69,6 +72,16 @@ function look() {
   return { folders, env: Object.keys(env).sort(), init, processes: readdirSync('/proc').filter((name) => /^\d+$/.test(name)).length };
 }
 
+async function talk(id) {
+  console.log(`interface of ${id}, in a folder of ${readdirSync('.').length} entries, on a ${process.env.TERM}`);
+  if (CASE.quit !== undefined) process.exit(CASE.quit);
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (line === 'quit') break;
+    if (line.startsWith('$ ')) console.log(await played(shell, line.slice(2)));
+  }
+  process.exit();
+}
+
 async function play(lines) {
   console.error('\u001b[2mworking\u001b[0m');
   const folder = readdirSync('.').length; // before a copy of the shell is there
@@ -83,6 +96,7 @@ async function play(lines) {
     if (word === 'long') console.log(await sent(`${JSON.stringify({ args: ['-c', 'x'.repeat(Number(rest))] })}\n`));
     if (word === 'endless') console.log(await sent('x'.repeat(Number(rest))));
     if (word === 'say') console.log(rest);
+    if (word === 'noise') process.stderr.write(JSON.parse(rest));
     if (word === 'fail') {
       console.error(rest.slice(rest.indexOf(' ') + 1));
       process.exit(Number(rest.split(' ')[0]));

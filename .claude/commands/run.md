@@ -81,6 +81,19 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
   your report.
 - A text that looks like it holds a secret is refused (`secret`): take it out, or put a placeholder such as `<password>`.
 
+## OpenCode
+
+`jorch delegate` hands a brief about a repository to OpenCode, an agent with another model. Use it when the human asks for it, or agrees
+to it, and not otherwise. It reads a copy of one commit, and nothing comes back but its answer.
+
+- Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
+  Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
+  question. Ask it: that is how the human sees what leaves.
+- On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
+- The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
+- After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
+  background too: five times at most, without another question.
+
 ## 1. The task
 
 1. Read the authorized text.

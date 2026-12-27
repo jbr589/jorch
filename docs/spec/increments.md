@@ -25,8 +25,8 @@ stays with the previous tooling, and the gap is recorded as a friction of the in
 ## Order
 
 Built so far: 1, 2a, 5a, 2b, 3 and the first public release; then, for the version 0.2.0, 4a, closing and ideas, the four pieces of items 6
-to 9 below, the go in writing, 6a-1, 6a-2 for its criteria 7 and 8, and the heavy commands of the agents, taken out of 5b. Next: 4b, 6b, then
-OpenCode.
+to 9 below, the go in writing, 6a-1, 6a-2 for its criteria 7 and 8, and the heavy commands of the agents, taken out of 5b, and of OpenCode what item 13
+says. Next: 4b, 6b, then the code that OpenCode would write.
 
 On 23 December 2026, H decided the order of what was left then: the first public release, **4a**, four pieces (items 6
 to 9 below), **6a**, **4b**, **6b**, then OpenCode. On 24 December, H added a small lot right after 4a, in the same release:
@@ -66,7 +66,9 @@ name the increments, not their rank. The order follows what the human misses eve
     as no revert is managed.
 12. **Revert (6b)**, its second half: it takes back what 4b writes, the finished tasks and the plans that depend on them, and carries
     C4.
-13. **OpenCode**, last: to be framed. Nothing waits for it.
+13. **OpenCode**, last. Built: `jorch delegate` hands a brief about a repository to it, from a terminal or a session, and prints its answer; a named
+    conversation takes follow-ups, shows in a tab and opens in its interface. Code written by OpenCode for a repository is still to be framed.
+    Nothing waits for it.
 14. **Without a date**: the rest of the queue (5b) but for its cost and for the heavy commands of the agents (T7), which came before the
     plans of several tasks, and publication and MR (7), replaceable until then by the final act of the human and a written procedure.
 15. **A go in writing**, right after items 6 and 7, whose files it changes, and before 6a-1: O announces the plans that are ready, H writes
