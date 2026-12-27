@@ -1,5 +1,5 @@
 import { makeRepo, run } from './helpers/repo.mjs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs, { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
   writeFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { git as gitIn, tryOr } from '../src/config.mjs';
+import { cleanEnv, git as gitIn, tryOr } from '../src/config.mjs';
 import * as jorch from '../src/git.mjs';
 import { identity } from '../src/hold.mjs';
 import { readJunit } from '../src/integrate.mjs';
@@ -24,7 +24,14 @@ function setUp(t, files) {
   const row = { path: join(realpathSync(base.root), 'S1'), branch: 'S1', base: base.git('rev-parse', 'dev'), state: 'owned' };
   jorch.createWorktree(base.repo, row);
   function work(changes, message = 'work') {
-    for (const [name, text] of Object.entries(changes)) writeFileSync(join(row.path, name), text);
+    for (const [name, text] of Object.entries(changes)) {
+      const file = join(row.path, name);
+      if (text === null) rmSync(file);
+      else {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      }
+    }
     gitIn(row.path, ['add', '-A']);
     gitIn(row.path, ['commit', '-q', '--allow-empty', '-m', message]);
     return jorch.commitOf(row.path, 'HEAD');
@@ -731,6 +738,317 @@ test('a conflict names its files', (t) => {
   const expected = commit({ 'é a.txt': '3', 'b.txt': '3' });
   assert.throws(() => prepare(head), (error) => refused('merge-conflict')(error) && /in: b\.txt, é a\.txt$/.test(error.message));
   assert.equal(dev(), expected);
+});
+
+const LOG = 'CHANGELOG.md';
+const changelog = (...entries) => `# Changes\n\n## [Unreleased]\n\n${entries.join('')}\n## [1.0]\n\n- one\n- two\n`;
+const OLD = '- old\n  See the guide.\n';
+const BASE = changelog(OLD);
+const HEAD = changelog('- mine\n', OLD);
+const TRUNK = changelog('- theirs\n', OLD);
+const fileAt = (repo, commit, path) => execFileSync('git', ['-C', repo, 'cat-file', 'blob', `${commit}:${path}`], { env: cleanEnv() });
+const trial = (repo, expected, head) =>
+  spawnSync('git', ['-C', repo, 'merge-tree', '--write-tree', expected, head], { env: cleanEnv() }).status;
+
+// A head and a trunk that have each changed the files of `base`, in a way that git does not merge by itself.
+function diverged(t, base, head, trunk) {
+  const made = setUp(t, base);
+  const mine = made.work(head);
+  const theirs = made.commit(trunk);
+  assert.equal(trial(made.repo, theirs, mine), 1, 'a conflict for git');
+  return { ...made, mine, theirs };
+}
+
+test('new entries of changelogs in conflict are put at the top of the same section of the trunk, byte for byte', async (t) => {
+  const two = '* first\n\n  more of it\n\twith a tab\n \n+ second\n   - inside\n\n';
+  const loose = '- mine\n\n  and why\n\n';
+  const borders = '  <<<<<<< mine\n  =======\n  >>>>>>> theirs\n';
+  const marked = changelog(OLD).replace('- two\n', '- two\n<<<<<<< a\n||||||| b\n=======\n>>>>>>> c\n');
+  const crlf = (text) => text.replaceAll('\n', '\r\n');
+  const latin = (text) => Buffer.from(text, 'latin1');
+  const later = (text) => text.replace('- one\n', '- one, corrected\n').replace('- two\n', '');
+  const cases = {
+    'one entry more on the trunk': [BASE, HEAD, TRUNK, changelog('- mine\n', '- theirs\n', OLD)],
+    'two more': [BASE, HEAD, changelog('- t1\n', '- t2\n', OLD), changelog('- mine\n', '- t1\n', '- t2\n', OLD)],
+    'another entry changed': [BASE, HEAD, changelog('- theirs\n', '- old, changed\n'),
+      changelog('- mine\n', '- theirs\n', '- old, changed\n')],
+    'another entry removed': [changelog(OLD, '- gone\n'), changelog('- mine\n', OLD, '- gone\n'), TRUNK,
+      changelog('- mine\n', '- theirs\n', OLD)],
+    'a later section changed': [BASE, HEAD, later(TRUNK), later(changelog('- mine\n', '- theirs\n', OLD))],
+    'two entries of the head': [BASE, changelog(two, OLD), TRUNK, changelog(two, '- theirs\n', OLD)],
+    'CRLF, with blank lines': [BASE, changelog(loose, OLD), TRUNK, changelog(loose, '- theirs\n', OLD)].map(crlf),
+    'a trunk whose entry starts with a plus': [BASE, HEAD, changelog('+ theirs\n', OLD), changelog('- mine\n', '+ theirs\n', OLD)],
+    'a byte that is not UTF-8': [BASE, changelog('- caf\xe9 \xff \xa0\n', OLD), changelog('- \x85 \xfe\n', OLD),
+      changelog('- caf\xe9 \xff \xa0\n', '- \x85 \xfe\n', OLD)].map(latin),
+    'lines like the borders of git': [marked, marked.replace('- old', `- mine\n${borders}- old`),
+      marked.replace('- old', `- theirs\n${borders}- old`), marked.replace('- old', `- mine\n${borders}- theirs\n${borders}- old`)],
+    // The last line of the new entry is also the one of the next: what the trunk adds to that one stays under it.
+    'an entry that ends like the next one': [BASE, changelog('- mine\n  See the guide.\n', OLD),
+      changelog('- theirs\n', `${OLD}  And more.\n`), changelog('- mine\n  See the guide.\n', '- theirs\n', `${OLD}  And more.\n`)],
+    'the first entry of a section': ['', '- mine\n\n', '- theirs\n\n', '- mine\n\n- theirs\n\n']
+      .map((entries) => `## [Unreleased]\n\n${entries}## [1.0]\n\n- one\n`),
+    'an entry that the trunk has, but further in a line': [BASE, HEAD, changelog('- theirs\n  - mine\n', OLD),
+      changelog('- mine\n', '- theirs\n  - mine\n', OLD)],
+  };
+  for (const [name, [base, head, trunk, merged]] of Object.entries(cases)) {
+    await t.test(name, (t) => {
+      const { repo, git, dev, prepare, mine, theirs } = diverged(t, { [LOG]: base }, { [LOG]: head }, { [LOG]: trunk });
+      const index = readFileSync(join(repo, '.git', 'index'));
+      const merge = prepare(mine);
+      assert.deepEqual(fileAt(repo, merge, LOG), Buffer.from(merged));
+      assert.equal(git('show', '-s', '--format=%P', merge), `${theirs} ${mine}`);
+      assert.equal(dev(), theirs, 'nothing has moved yet');
+      assert.deepEqual(readFileSync(join(repo, '.git', 'index')), index);
+      assert.equal(git('status', '--porcelain'), '');
+    });
+  }
+});
+
+test('changelogs in folders, two at once, and an executable one, are merged; the other files of both sides are kept', (t) => {
+  const paths = ['CHANGELOG.md', 'packages/caf\u00e9 a/CHANGELOG.md', 'packages/b,c/CHANGELOG.md'];
+  const all = (text) => Object.fromEntries(paths.map((path, at) => [path, text.replace('[1.0]', `[${at}.0]`)]));
+  const made = setUp(t, all(BASE));
+  for (const where of [made.row.path, made.repo]) gitIn(where, ['config', 'core.fileMode', 'true']);
+  chmodSync(join(made.row.path, paths[1]), 0o755);
+  gitIn(made.row.path, ['commit', '-q', '-a', '-m', 'executable']);
+  // On both sides already: the three stages have the same mode.
+  made.git('update-ref', 'refs/heads/dev', made.git('rev-parse', 'S1'));
+  const mine = made.work({ ...all(HEAD), 'mine.txt': 'm' });
+  const theirs = made.commit({ ...all(TRUNK), 'theirs.txt': 't' });
+  assert.equal(trial(made.repo, theirs, mine), 1);
+  const merge = made.prepare(mine);
+  for (const [path, text] of Object.entries(all(changelog('- mine\n', '- theirs\n', OLD)))) {
+    assert.equal(fileAt(made.repo, merge, path).toString(), text, path);
+  }
+  const entries = made.git('ls-tree', '-r', '-z', merge).split('\0').filter(Boolean);
+  const modes = entries.map((line) => line.replace(/ .*\t/, ' ')).filter((line) => line.endsWith(LOG));
+  assert.deepEqual(modes.sort(), [`100644 ${paths[0]}`, `100644 ${paths[2]}`, `100755 ${paths[1]}`]);
+  assert.deepEqual(['mine.txt', 'theirs.txt'].map((path) => fileAt(made.repo, merge, path).toString()), ['m', 't']);
+});
+
+test('every other conflict of a changelog is refused as before, and the trunk stays', async (t) => {
+  const log = (base, head, trunk) => [{ [LOG]: base }, { [LOG]: head }, { [LOG]: trunk }];
+  const head = (text, trunk = TRUNK, base = BASE) => log(base, text, trunk);
+  const trunk = (text, mine = HEAD, base = BASE) => log(base, mine, text);
+  const added = (entry) => head(changelog(entry, OLD));
+  const two = changelog(OLD, '- older\n');
+  const older = changelog('- theirs\n', OLD, '- older\n');
+  const bottom = (entry) => BASE.replace('- two\n', `- two\n${entry}`);
+  const tight = (text) => text.replace('[Unreleased]\n\n', '[Unreleased]\n');
+  const intro = (text) => text.replace('[Unreleased]\n\n', '[Unreleased]\n\nWhat comes next.\n\n');
+  // The entries under `## [Unreleased]`, then released: the only `### Added` left is the one of the version.
+  const release = (heading, sub) => {
+    const file = (between, ...entries) => `${heading('Unreleased')}${between}${sub}${entries.join('')}`;
+    return log(file('', '- old\n'), file('', '- mine\n', '- old\n'), file(heading('[1.0]'), '- theirs\n', '- old\n'));
+  };
+  const hashes = (name) => `## ${name}\n\n`;
+  const underlined = (name) => `${name}\n${'-'.repeat(name.length)}\n\n`;
+  const cases = {
+    'another file in conflict too': [{ [LOG]: BASE, 'a.txt': 'a' }, { [LOG]: HEAD, 'a.txt': 'b' }, { [LOG]: TRUNK, 'a.txt': 'c' },
+      /in: CHANGELOG\.md, a\.txt$/],
+    'one changelog of two that has no form': [{ [LOG]: BASE, 'b/CHANGELOG.md': BASE }, { [LOG]: HEAD, 'b/CHANGELOG.md': HEAD },
+      { [LOG]: TRUNK, 'b/CHANGELOG.md': TRUNK.replace('[Unreleased]', '[2.0]') }, /in: CHANGELOG\.md, b\/CHANGELOG\.md$/],
+    'an entry changed': head(changelog('- mine\n', '- old, changed\n', '- older\n'), older, two),
+    'an entry removed': head(changelog('- mine\n', OLD), older, two),
+    'an entry completed': head(changelog('- mine\n', OLD, '  And more.\n', '- older\n'), older, two),
+    'an entry added at the top and one in another section': head(HEAD.replace('- one\n', '- also\n- one\n')),
+    'the title rewritten, at the same length': head(HEAD.replace('# Changes', '# Changed')),
+    'another file in conflict with the same form': [{ [LOG]: BASE, 'NOTES.md': BASE }, { [LOG]: HEAD, 'NOTES.md': HEAD },
+      { [LOG]: TRUNK, 'NOTES.md': TRUNK }, /in: CHANGELOG\.md, NOTES\.md$/],
+    'the title changed on the trunk, at the same length': trunk(TRUNK.replace('# Changes', '# Changed')),
+    'an entry added at the bottom': head(bottom('- mine\n'), bottom('- theirs\n')),
+    'a section added': added('- mine\n\n## [9.9]\n\n- more\n'),
+    'a section added, its heading indented by one space': added('- mine\n\n ## [9.9]\n\n- more\n'),
+    'a section added, its heading underlined': added('- mine\n\nNine\n----\n\n- more\n'),
+    'a subsection added': added('- mine\n\n### Fixed\n\n- more\n'),
+    'a new line of an entry that is not indented': added('- mine\nand more\n'),
+    'a new line that starts no entry': added('  and more\n'),
+    'a paragraph': added('More soon.\n\n'),
+    'a paragraph between the heading and the first entry': log(intro(BASE), intro(HEAD), intro(TRUNK)),
+    'a new blank line below the heading': log(tight(BASE), HEAD, tight(TRUNK)),
+    'a new entry without its line feed': log('## [U]\n\n', '## [U]\n\n- mine', '## [U]\n\n- theirs\n'),
+    'a head that only removes': head(changelog(), changelog('- old, changed\n')),
+    'an entry added to a section without a heading': log('All:\n\n- old\n', 'All:\n\n- mine\n- old\n', 'All:\n\n- theirs\n- old\n'),
+    'the title changed on the trunk': trunk(TRUNK.replace('# Changes', '# All changes')),
+    'the heading changed on the trunk': trunk(TRUNK.replace('[Unreleased]', '[2.0]')),
+    'an earlier section changed on the trunk': trunk(TRUNK.replace('- one\n', '- one, corrected\n'),
+      BASE.replace('- one\n', '- mine\n- one\n'), BASE),
+    'no entry left on the trunk': trunk(changelog('Nothing.\n')),
+    'a release on the trunk': release(hashes, '### Added\n\n'),
+    'a release on the trunk, versions underlined': release(underlined, '### Added\n\n'),
+    'a release on the trunk, all headings underlined': release(underlined, underlined('Added')),
+    'an entry that the trunk has': trunk(changelog('- mine\n  Said otherwise.\n', OLD)),
+    'an entry that the trunk has, with another line end': trunk(changelog('- theirs\n', OLD).replace('- one\n', '- mine\r\n')),
+    'an entry that the trunk has, at its end without a line feed': trunk(`${TRUNK}- mine`),
+    'a file that the head deletes': [{ [LOG]: BASE }, { [LOG]: null }, { [LOG]: TRUNK }],
+    'a file that the trunk deletes': [{ [LOG]: BASE }, { [LOG]: HEAD }, { [LOG]: null }],
+    'a file that both create': [{}, { [LOG]: HEAD }, { [LOG]: TRUNK }],
+    'a binary file': log(`${BASE}\0`, `${HEAD}\0`, `${TRUNK}\0`),
+    ...Object.fromEntries(['NOTES.md', 'changelog.md', 'MY-CHANGELOG.md', 'CHANGELOG.md.orig', 'CHANGELOG.md/notes'].map((path) =>
+      [path, [{ [path]: BASE }, { [path]: HEAD }, { [path]: TRUNK }]])),
+  };
+  for (const [name, [base, mine, theirs, words = /conflicts with the trunk in: /]] of Object.entries(cases)) {
+    await t.test(name, (t) => {
+      const made = diverged(t, base, mine, theirs);
+      assert.throws(() => made.prepare(made.mine), (error) => refused('merge-conflict')(error) && words.test(error.message));
+      assert.equal(made.dev(), made.theirs);
+    });
+  }
+});
+
+test('a changelog whose stages git takes from another path, by its detection of renames, is refused', async (t) => {
+  const [a, b] = ['a/CHANGELOG.md', 'b/CHANGELOG.md'];
+  const text = (...entries) => `# Changes\n\nWhat changes in each version of this package.\n\n## [Unreleased]\n\n${entries.join('')}`;
+  const [first, fixed] = [text('- a: first\n'), text('- a: fix the crash of a\n', '- a: first\n')];
+  const [added, born] = [text('- a: more\n', '- a: first\n'), text('- b: the first version of b\n')];
+  const twin = text('- b: the first version of b\n', '- a: first\n');
+  const cases = {
+    'the trunk deletes it and adds another one': [{ [a]: first }, { [a]: fixed }, { [a]: null, [b]: born }, b],
+    'the head deletes it and adds another one': [{ [a]: first }, { [a]: null, [b]: born }, { [a]: fixed }, b],
+    // The other one ends with the same first entry: it reads as the one of `a` with an entry more.
+    'the head deletes it and adds one with the same first entry': [{ [a]: first }, { [a]: null, [b]: twin }, { [a]: fixed }, b],
+    'renamed by the trunk': [{ [a]: first }, { [a]: fixed }, { [a]: null, [b]: added }, b],
+    'renamed by the head': [{ [a]: first }, { [a]: null, [b]: added }, { [a]: fixed }, b],
+    'renamed by both to the same path': [{ [a]: first }, { [a]: null, [b]: fixed }, { [a]: null, [b]: added }, b],
+    'another name before the trunk renames it': [{ 'HISTORY.md': first }, { 'HISTORY.md': fixed },
+      { 'HISTORY.md': null, [LOG]: added }, LOG],
+    'another name before the head renames it': [{ 'HISTORY.md': first }, { 'HISTORY.md': null, [LOG]: added },
+      { 'HISTORY.md': fixed }, LOG],
+  };
+  for (const [name, [base, head, trunk, path]] of Object.entries(cases)) {
+    await t.test(name, (t) => {
+      const made = diverged(t, base, head, trunk);
+      const words = `conflicts with the trunk in: ${path}`;
+      assert.throws(() => made.prepare(made.mine), (error) => refused('merge-conflict')(error) && error.message.endsWith(words));
+      assert.equal(made.dev(), made.theirs);
+    });
+  }
+});
+
+// As a later git might say it: the stages of a path are not all those that its commits have there.
+test('each stage of a changelog must be the blob that its own commit has at that path', async (t) => {
+  const others = { 1: changelog('- older\n'), 2: changelog('- other\n', OLD), 3: changelog('- another\n', OLD) };
+  for (const [stage, side] of [[1, 'the merge base'], [2, 'the trunk'], [3, 'the head']]) {
+    await t.test(side, (t) => {
+      const made = diverged(t, { [LOG]: BASE }, { [LOG]: HEAD }, { [LOG]: TRUNK });
+      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+      const own = made.git('rev-parse', `${[made.git('merge-base', made.theirs, made.mine), made.theirs, made.mine][stage - 1]}:${LOG}`);
+      const other = execFileSync(real, ['-C', made.repo, 'hash-object', '-w', '--stdin'],
+        { env: cleanEnv(), input: others[stage], encoding: 'utf8' }).trim();
+      const bin = join(made.root, 'bin');
+      mkdirSync(bin);
+      const swap = `'${real}' "$@" | sed 's/${own} ${stage}/${other} ${stage}/'; exit 1`;
+      writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *merge-tree*) ${swap};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+      const { PATH } = process.env;
+      t.after(() => (process.env.PATH = PATH));
+      process.env.PATH = `${bin}:${PATH}`;
+      assert.throws(() => made.prepare(made.mine), refused('merge-conflict'));
+    });
+  }
+});
+
+// A trunk and a head that have each merged `one` and `two`: both are merge bases. Gives the call that prepares their merge.
+function crossed(t, one, two) {
+  const made = setUp(t, { [LOG]: BASE });
+  const commit = (files, ...parents) => {
+    made.git('checkout', '-q', '--detach', parents[0]);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(made.repo, name), text);
+    made.git('add', '-A');
+    const tree = made.git('write-tree');
+    made.git('reset', '-q', '--hard');
+    return made.git('commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', 'x');
+  };
+  const [left, right] = [one, two].map((files) => commit(files, 'dev'));
+  const both = { ...one, ...two };
+  const mine = commit({ ...both, [LOG]: (both[LOG] ?? BASE).replace('- old', '- mine\n- old') }, left, right);
+  const theirs = commit({ ...both, [LOG]: (both[LOG] ?? BASE).replace('- old', '- theirs\n- old') }, right, left);
+  assert.deepEqual(made.git('merge-base', '--all', theirs, mine).split('\n').sort(), [left, right].sort());
+  assert.equal(trial(made.repo, theirs, mine), 1);
+  return { ...made, prepare: () => made.prepare(mine, theirs) };
+}
+
+test('with several merge bases, a changelog is merged only when each one has the same there', async (t) => {
+  const changed = { [LOG]: BASE.replace('- two\n', '- two, corrected\n') };
+  await t.test('the same', (t) => {
+    const made = crossed(t, { 'one.txt': '1' }, { 'two.txt': '2' });
+    const merged = changelog('- mine\n', '- theirs\n', OLD);
+    assert.equal(fileAt(made.repo, made.prepare(), LOG).toString(), merged);
+  });
+  // In both orders: whichever base git would name alone, one of them has the blob of the first stage.
+  for (const [name, one, two] of [['changed in one', changed, { 'two.txt': '2' }], ['changed in the other', { 'one.txt': '1' }, changed]]) {
+    await t.test(name, (t) => {
+      const made = crossed(t, one, two);
+      assert.throws(() => made.prepare(), refused('merge-conflict'));
+    });
+  }
+});
+
+test('a changelog whose mode one side has changed, or in a folder whose name is not UTF-8, is refused', async (t) => {
+  await t.test('mode', (t) => {
+    const made = setUp(t, { [LOG]: BASE });
+    gitIn(made.row.path, ['update-index', '--chmod=+x', LOG]);
+    writeFileSync(join(made.row.path, LOG), HEAD);
+    chmodSync(join(made.row.path, LOG), 0o755);
+    const mine = made.work({});
+    made.commit({ [LOG]: TRUNK });
+    assert.match(made.git('ls-tree', mine, LOG), /^100755 /);
+    assert.throws(() => made.prepare(mine), refused('merge-conflict'));
+  });
+  await t.test('mode of the trunk', (t) => {
+    const made = setUp(t, { [LOG]: BASE });
+    const mine = made.work({ [LOG]: HEAD });
+    made.commit({ [LOG]: TRUNK });
+    made.git('checkout', '-q', '--detach', 'dev');
+    made.git('update-index', '--chmod=+x', LOG);
+    made.git('commit', '-q', '-m', 'executable');
+    made.git('branch', '-f', 'dev', 'HEAD');
+    made.git('checkout', '-q', '-f', 'main');
+    assert.match(made.git('ls-tree', 'dev', LOG), /^100755 /);
+    assert.equal(trial(made.repo, made.dev(), mine), 1);
+    assert.throws(() => made.prepare(mine), refused('merge-conflict'));
+  });
+  await t.test('name', (t) => {
+    const made = setUp(t);
+    // Written by git alone: the files of a test are named in UTF-8.
+    const commit = (parent, text) => {
+      const git = (args, input) => execFileSync('git', ['-C', made.repo, ...args], { env: cleanEnv(), input }).toString().trim();
+      const blob = git(['hash-object', '-w', '--stdin'], text);
+      const sub = git(['mktree'], `100644 blob ${blob}\tCHANGELOG.md\n`);
+      const tree = git(['mktree'], Buffer.from(`040000 tree ${sub}\tcaf\xe9\n`, 'latin1'));
+      return git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', 'x']);
+    };
+    const base = commit(null, BASE);
+    const [mine, theirs] = [commit(base, HEAD), commit(base, TRUNK)];
+    assert.equal(trial(made.repo, theirs, mine), 1);
+    assert.throws(() => made.prepare(mine, theirs), refused('merge-conflict'));
+  });
+});
+
+test('a conflict that names no file is refused, beside a changelog in conflict or alone', async (t) => {
+  const files = { 'd/a': 'a\n', 'd/b': 'b\n', 'd/c': 'c\n', 'd/e': 'e\n' };
+  const moved = { 'd/a': null, 'd/b': null, 'd/c': null, 'd/e': null, 'x/a': 'a\n', 'x/b': 'b\n', 'y/c': 'c\n', 'y/e': 'e\n' };
+  for (const [name, log, words] of [['beside', true, /in: CHANGELOG\.md$/], ['alone', false, /in: $/]]) {
+    await t.test(name, (t) => {
+      const made = diverged(t, { ...files, [LOG]: BASE }, { ...moved, ...(log && { [LOG]: HEAD }) },
+        { 'd/new': 'new\n', ...(log && { [LOG]: TRUNK }) });
+      assert.throws(() => made.prepare(made.mine), (error) => refused('merge-conflict')(error) && words.test(error.message));
+      assert.equal(made.dev(), made.theirs);
+    });
+  }
+  // As a later git might say it: no file, and no message that jorch does not know.
+  await t.test('no file and no message', (t) => {
+    const made = setUp(t);
+    const mine = made.work({ 'a.txt': 'a' });
+    const bin = join(made.root, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(bin);
+    const script = `#!/bin/sh\ncase "$*" in *merge-tree*) printf '%s\\0\\0' "$('${real}' -C "$2" rev-parse 'HEAD^{tree}')"; exit 1;; esac\n`;
+    writeFileSync(join(bin, 'git'), `${script}exec '${real}' "$@"\n`, { mode: 0o700 });
+    const { PATH } = process.env;
+    t.after(() => (process.env.PATH = PATH));
+    process.env.PATH = `${bin}:${PATH}`;
+    assert.throws(() => made.prepare(mine), refused('merge-conflict'));
+  });
 });
 
 test('a head without work, or whose work is already there, gives no merge', async (t) => {

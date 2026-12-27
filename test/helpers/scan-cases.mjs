@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanEnv } from '../../src/config.mjs';
+import { prepareMerge } from '../../src/git.mjs';
 import { scan } from '../../src/scan.mjs';
 import { noScripts } from './noexec.mjs';
 import { BINARY, OWN, RULE, excusing, planted, without } from './scanner.mjs';
@@ -113,6 +114,30 @@ export function playCases(test) {
       const rules = commit({ '.gitleaks.toml': excusing(name) }, `excuse ${name}`);
       await found(of(head, rules), ...names.filter((one) => one !== name).map((one) => findings[one]));
     }
+  });
+
+  test('a merge in which jorch puts both entries of a changelog is read: a secret of each is found, and nothing without one', async (t) => {
+    const changelog = (...entries) => `# Changes\n\n## [Unreleased]\n\n${entries.join('')}- old\n  See the guide.\n`;
+    const entry = (who, text = 'nothing to hide') => `- ${who}: ${text}.\n  See the guide.\n`;
+    const { repo, of, commit, beside, base } = setUp(t, { 'CHANGELOG.md': changelog() });
+    // What the trunk has landed since `base`, then what jorch merges into it: both add an entry at the same place.
+    const merged = (mine, theirs) => {
+      const head = beside({ 'CHANGELOG.md': changelog(mine) });
+      refs(repo, 'branch', '-f', 'dev', base);
+      const trunk = commit({ 'CHANGELOG.md': changelog(theirs) });
+      const merge = prepareMerge({ repo, expected: trunk, head, run: 1, attempt: 1 });
+      assert.equal(refs(repo, 'cat-file', 'blob', `${merge}:CHANGELOG.md`), changelog(mine, theirs).trimEnd());
+      return { head, trunk, merge };
+    };
+    const clean = merged(entry('mine'), entry('theirs'));
+    assert.deepEqual(await of(clean.merge, base, [], clean.trunk), { findings: [], said: undefined });
+    const secret = merged(entry('mine', planted()), entry('theirs'));
+    await found(of(secret.merge, base, [], secret.trunk), `${secret.head}:CHANGELOG.md:${RULE}:5`);
+    // Of the entry of the trunk, pushed already: the merge holds it after the one of the head, so it shows as one that it adds.
+    const known = merged(entry('mine'), entry('theirs', planted()));
+    const finding = `${known.merge}:CHANGELOG.md:${RULE}:7`;
+    await found(of(known.merge, base, [], known.trunk), finding);
+    await found(of(known.merge, base, [finding], known.trunk));
   });
 
   const UNPROVED = /^Error: the temporary folder runs no script, .* Set TMPDIR to a folder that runs scripts$/;

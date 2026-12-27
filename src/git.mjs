@@ -1,4 +1,5 @@
 // Everything jorch does to a repository. This module knows nothing of the registry: callers pass the values of its rows.
+import { isUtf8 } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync,
@@ -378,12 +379,90 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
   }
 }
 
+// The lines of a text, each with its end.
+const lines = (text) => text.split(/(?<=\n)/);
+const ENTRY = /^[-*+] /;
+// A line of a new entry: its first one, one that goes on with it, or a blank one. Two spaces at least: with one, `## x` is a heading.
+const OF_ENTRY = /^(?:(?:[-*+] |  |\t)[^\n]*|[ \t\r]*)\n$/;
+const BLANK = /^[ \t\r]*\n$/;
+
+// The text of a changelog when all that `head` has done to `base` is to add entries at the top of one section, which `trunk` has
+// too: `trunk` with these entries there. Null otherwise. No tool compares the lines: an entry could go under another one without a word.
+// Refused too, on purpose: a new blank line between the heading and the entry, a paragraph between the heading and the first entry,
+// a new line of an entry that is not indented.
+function withEntries(base, trunk, head) {
+  let before = '';
+  let under = false; // the last line that is not blank is a heading
+  for (const line of [...lines(base), '']) {
+    const after = base.slice(before.length);
+    // The top of a section, and all that `head` has more than `base` is there.
+    if (under && !BLANK.test(line) && head.startsWith(before) && head.endsWith(after)) {
+      const added = head.slice(before.length, head.length - after.length);
+      const held = new Set(lines(trunk).map((one) => one.replace(/\r?\n$/, '')));
+      const fits = ENTRY.test(added) && lines(added).every((one) => OF_ENTRY.test(one))
+        // The section is the same: nothing has changed above, and it still has an entry. Its heading alone would not tell it apart.
+        && trunk.startsWith(before) && ENTRY.test(trunk.slice(before.length))
+        && !lines(added).some((one) => ENTRY.test(one) && held.has(one.replace(/\r?\n$/, '')));
+      return fits ? before + added + trunk.slice(before.length) : null;
+    }
+    if (!BLANK.test(line)) under = line.startsWith('#');
+    before += line;
+  }
+  return null;
+}
+
+// By path, one character for each byte, the blob of each file of a commit.
+function blobsAt(repo, commit) {
+  const { stdout } = runGit(repo, ['ls-tree', '-r', '-z', '--full-tree', commit], [0], '', {}, 'latin1');
+  return new Map(stdout.split('\0').filter(Boolean).map((entry) => {
+    const tab = entry.indexOf('\t');
+    return [entry.slice(tab + 1), entry.slice(0, tab).split(' ')[2]];
+  }));
+}
+
+// The tree of a merge with conflicts that jorch solves: each one in a `CHANGELOG.md`, for new entries alone. Null for any other.
+// `tree`: the one of git. `info`: a field for each stage of each file in conflict; `messages`: what git says of the merge.
+function solved({ repo, expected, head: tip }, tree, info, messages) {
+  const files = new Map(); // by path, the mode and the blob of each stage: 1 the base, 2 the trunk, 3 the head
+  for (const field of info) {
+    const [, mode, id, stage, path] = /^(\d+) (\w+) (\d)\t([^]*)$/.exec(field);
+    files.set(path, Object.assign(files.get(path) ?? {}, { [stage]: { mode, id } }));
+  }
+  const types = []; // of each message: the number of its paths, the paths, its type, its text
+  for (let at = 0; at < messages.length - 1; at += Number(messages[at]) + 3) types.push(messages[at + Number(messages[at]) + 1]);
+  const usable = ([path, { 1: base, 2: trunk, 3: head }]) => path.split('/').at(-1) === 'CHANGELOG.md'
+    && isUtf8(Buffer.from(path, 'latin1')) // else it would be written elsewhere
+    && base && trunk && head && base.mode === trunk.mode && base.mode === head.mode;
+  // A conflict may name no file: the list is then empty, or another one stands beside the changelog, which only its type tells.
+  const known = types.every((type) => type === 'Auto-merging' || type === 'CONFLICT (contents)');
+  if (!files.size || !known || ![...files].every(usable)) return null;
+  // By its detection of renames, git may list under a path the stages of another one, and say no more: each stage must be what its
+  // own commit has at that very path, the first one in every merge base.
+  const bases = git(repo, ['merge-base', '--all', expected, tip]).split('\n');
+  const sides = [bases, [expected], [tip]].map((commits) => commits.map((commit) => blobsAt(repo, commit)));
+  const inPlace = ([path, stages]) => sides.every((held, side) => held.every((blobOf) => blobOf.get(path) === stages[side + 1].id));
+  if (![...files].every(inPlace)) return null;
+  const texts = blobs(repo, [...files.values()].flatMap((stages) => [stages[1].id, stages[2].id, stages[3].id]));
+  const merged = [...files].map(([path, stages], index) => {
+    const text = withEntries(...texts.slice(3 * index, 3 * index + 3));
+    return text && { path: Buffer.from(path, 'latin1').toString(), mode: stages[1].mode, text: Buffer.from(text, 'latin1') };
+  });
+  return merged.every(Boolean) ? treeWith(repo, tree, merged) : null;
+}
+
 // Creates the merge commit and returns it. No reference moves and no checkout is touched.
 export function prepareMerge({ repo, expected, head, run, session, attempt }) {
-  const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', expected, head];
-  const { status, stdout } = runGit(repo, args, [0, 1]);
-  const [tree, ...files] = stdout.split('\0').filter(Boolean);
-  if (status === 1) refuse('merge-conflict', `${head} conflicts with the trunk in: ${files.join(', ')}`);
+  const args = ['merge-tree', '--write-tree', '-z', expected, head];
+  // One character for each byte: a path that is not UTF-8 is told apart.
+  const { status, stdout } = runGit(repo, args, [0, 1], '', {}, 'latin1');
+  let [tree, ...fields] = stdout.split('\0');
+  if (status === 1) {
+    const end = fields.indexOf(''); // after the files, the messages
+    const info = fields.slice(0, end);
+    tree = solved({ repo, expected, head }, tree, info, fields.slice(end + 1));
+    const files = [...new Set(info.map((field) => Buffer.from(field.slice(field.indexOf('\t') + 1), 'latin1').toString()))];
+    if (!tree) refuse('merge-conflict', `${head} conflicts with the trunk in: ${files.join(', ')}`);
+  }
   // True of a head without work, already merged, or whose changes came by another commit: git would make an empty merge.
   if (tree === git(repo, ['rev-parse', `${expected}^{tree}`])) refuse('nothing-to-merge', `${head} brings nothing to the trunk`);
   const [of, id] = run ? ['Run', run] : ['Session', session]; // a framing has no run
@@ -403,21 +482,26 @@ export function blobs(repo, ids) {
   });
 }
 
-// A commit on top of `expected` that adds or replaces files, one or several, built in an index of its own: no checkout and no
-// index is touched. `mode` of a file: the one of a plain file when it is left out.
-export function addFile({ repo, expected, path, text, files = [{ path, text }], message }) {
+// The tree of `from` with files added or replaced, one or several, built in an index of its own: no checkout and no index is
+// touched. `mode` of a file: the one of a plain file when it is left out. `text`: a string, or the bytes as they are.
+function treeWith(repo, from, files) {
   const folder = mkdtempSync(join(tmpdir(), 'jorch-index-'));
   try {
     const run = (args, input) => git(repo, args, input, { GIT_INDEX_FILE: join(folder, 'index') });
-    run(['read-tree', expected]);
+    run(['read-tree', from]);
     for (const file of files) {
       const blob = run(['hash-object', '-w', '--stdin'], file.text);
       run(['update-index', '--add', '--cacheinfo', `${file.mode ?? '100644'},${blob},${file.path}`]);
     }
-    return run(['commit-tree', run(['write-tree']), '-p', expected, '-F', '-'], message);
+    return run(['write-tree']);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+// A commit on top of `expected` that adds or replaces files.
+export function addFile({ repo, expected, path, text, files = [{ path, text }], message }) {
+  return git(repo, ['commit-tree', treeWith(repo, expected, files), '-p', expected, '-F', '-'], message);
 }
 
 export function checkTrunkFree(repo, trunk) {

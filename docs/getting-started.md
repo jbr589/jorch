@@ -1092,6 +1092,10 @@ with a warning.
 Plans that share no file. Two that do are both launched, and jorch names the files: the second merge may conflict, and its run solves it. A
 plan that builds on another one names it in `requires`, and waits until it is done.
 
+Not for new entries at the top of a section of a `CHANGELOG.md`: jorch puts both there, the latest to land first, and the head is not
+checked, reviewed or accepted again. Where the run does anything else to that file, a rename by either side included, or
+another file is in conflict, the run solves it.
+
 Checks and merges [take turns](#heavy-commands-take-turns), for all runs: the others wait. A merge is also judged with what was merged since the branch was made,
 so two works that are green alone and red together are refused when one of the tests that ran shows it.
 

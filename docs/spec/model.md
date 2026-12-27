@@ -734,6 +734,9 @@ in its scope, acknowledged or not.
     `absent`; the work on the trunk through another commit is a `conflict`. A merge found `done` answers the request only if the
     head it merged is still the head of the branch; otherwise the later commits are a new request, with a merge of their own.
     Presence in the history says that the merge landed, not that its work is still there: `reverted` is read in the registry.
+  - **New entries of a changelog.** When only files named `CHANGELOG.md` are in conflict, none renamed, and the head does nothing to each
+    but add entries at the top of one section, T puts them at the top of the same section of the trunk, which has changed nothing above them
+    and still has an entry there, and refuses any other conflict.
   - **Green together.** The criterion has judged the head of the branch, not what landed beside it since. T plays on the merge
     commit the criterion too, when its files are not those of that head, and in every case the tests that others landed since
     the worktree was made, and those that the criteria of these runs name. The tests come first: they see what the preparation makes,

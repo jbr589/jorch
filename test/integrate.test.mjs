@@ -487,6 +487,38 @@ test('dirty, on another branch, in conflict, with the trunk checked out, or not 
   assert.equal(made.merges(), 0);
 });
 
+const changelog = (...entries) => `## [Unreleased]\n\n${entries.join('')}- old\n`;
+
+test('new entries of the changelog alone in conflict: the run lands with the head, the check and the review that it had', async (t) => {
+  const made = setUp(t, { 'CHANGELOG.md': changelog() });
+  // The test of the work is played on the merge: it is red on anything else than both entries.
+  const both = `import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('both', () => assert.equal(readFileSync('CHANGELOG.md', 'utf8'), ${JSON.stringify(changelog('- mine\n', '- theirs\n'))}));
+`;
+  const head = made.ready({ 'CHANGELOG.md': changelog('- mine\n'), 'test/new.test.mjs': both });
+  const trunk = made.commit({ 'CHANGELOG.md': changelog('- theirs\n') });
+  ok(await made.integrate());
+  const { expected, merge, evidence, state } = last(made);
+  assert.deepEqual([state, expected, merge, made.rows().length], ['integrated', trunk, made.dev(), 1]);
+  assert.equal(made.git('show', '-s', '--format=%P', merge), `${trunk} ${head}`);
+  assert.equal(made.git('show', 'dev:CHANGELOG.md'), changelog('- mine\n', '- theirs\n').trimEnd());
+  assert.deepEqual(evidence.review, { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` });
+  // Its files are not those of the head any more: the criterion is played on the merge too.
+  assert.deepEqual(evidence.tests, { files: ['test/new.test.mjs'], ran: 1, criterion: true });
+  assert.deepEqual(made.notices(), []);
+});
+
+test('a framing whose changelog entry is alone in conflict lands too', async (t) => {
+  const made = framing(t, { 'CHANGELOG.md': changelog() });
+  const head = made.ready({ 'CHANGELOG.md': changelog('- mine\n') });
+  const trunk = made.commit({ 'CHANGELOG.md': changelog('- theirs\n') });
+  ok(await made.integrate());
+  assert.equal(made.git('show', '-s', '--format=%P', made.dev()), `${trunk} ${head}`);
+  assert.equal(made.git('show', 'dev:CHANGELOG.md'), changelog('- mine\n', '- theirs\n').trimEnd());
+});
+
 test('only the live session, at its current attempt, integrates', async (t) => {
   const made = setUp(t);
   made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });

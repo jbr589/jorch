@@ -157,6 +157,23 @@ test('a yes holds for one commit and the last question counts; what others land 
   assert.deepEqual([git('rev-parse', 'dev^1'), (await gates()).length, project.merges()], [trunk, asked, 2]);
 });
 
+test('a yes given before another entry of the changelog landed is still the one that merges: no gate is asked again', async (t) => {
+  const changelog = (...entries) => `## [Unreleased]\n\n${entries.join('')}- old\n`;
+  const project = await startProject(t, { 'p.md': plan(), 'CHANGELOG.md': changelog() });
+  const { S, git } = project;
+  await project.launch();
+  const head = await project.ready({ ...WORK, 'CHANGELOG.md': changelog('- mine\n') });
+  await asking(project)(S, YES);
+  const gates = await project.rows('gate');
+  const trunk = project.commitOnTrunk({ 'CHANGELOG.md': changelog('- theirs\n') });
+  ok(await project.integrate());
+  assert.deepEqual([git('rev-parse', 'dev^1'), git('rev-parse', 'dev^2'), project.merges()], [trunk, head, 1]);
+  assert.equal(git('show', 'dev:CHANGELOG.md'), changelog('- mine\n', '- theirs\n').trimEnd());
+  assert.deepEqual(await project.rows('gate'), gates);
+  const landed = (await project.rows('integration')).filter(({ state }) => state === 'integrated');
+  assert.deepEqual(landed.map(({ evidence }) => JSON.parse(evidence).accepted), [`G${gates.at(-1).id}`]);
+});
+
 test('a doubt once the work is merged: jorch says that it is on the trunk; a later commit may still be asked', async (t) => {
   const project = await startProject(t, { 'p.md': plan() });
   const { S } = project;

@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Two new entries of a changelog no longer block a merge.** When only files named `CHANGELOG.md` are in conflict, none renamed, and a
+  run has done nothing to them but add entries at the top of one section, jorch puts them there above those of the trunk, and
+  lands: nothing is checked, reviewed or accepted again. No setting is needed. Any other conflict is refused as before. See "Which plans gain".
 - **Large work is said, and hard work asks you.** The go of a plan with 10 points or more in its definition of done says that it is
   large. A framing says first whether your need is small, medium or large: for a small one it offers a brief, for a large one a cut into
   several plans. After a second review with a critical or major finding, a run or a framing corrects nothing and asks you: go on,
