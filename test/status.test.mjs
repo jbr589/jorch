@@ -1,13 +1,13 @@
 // What waits for somebody without saying so: the silent session, the one that nothing reaches, and the status that shows both.
 // A delay passes by moving the recorded times back, or as the time given: none is waited for.
 import { makeRepo, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DELIVERY_DELAY as D, HOOKS, SILENCE_DELAY as S, VERSION } from '../src/config.mjs';
 import { dialogWaits } from '../src/harness/claude-code.mjs';
-import { ask } from '../src/gates.mjs';
 import { identity } from '../src/hold.mjs';
 import { acknowledge, evaluate, take } from '../src/pending.mjs';
 import { ack } from '../src/report.mjs';

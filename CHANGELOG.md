@@ -4,6 +4,12 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A text that cannot pass is refused before your go.** A question, a label or a description longer than Claude Code shows, 1,990
+  characters, is now refused with `question-too-long`, which says how many to take off. `jorch brief` refuses such a brief, and one whose
+  tier has no model, before it lands, and `jorch brief --check` says it without landing anything, which a framing now does. A project may
+  name in `jorch.json` a quick command, `texts`, played on a brief and on the documents of a framing: red there and green on the trunk,
+  nothing lands. A version of jorch without this key refuses it: update jorch before you add it. See "A small task" and "Your own
+  project".
 - **Read what was said, closed sessions included.** `jorch read <session>` prints its conversations, with one line for each tool call, and
   `--full` their inputs and results. In a terminal the text opens in `less`. It starts nothing, spends nothing and writes nothing. `jorch show`
   on a closed session now names it. See "Read a closed session".

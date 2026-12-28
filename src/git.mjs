@@ -382,8 +382,9 @@ export async function discardLeftovers(dir, held = null) {
   }
 }
 
-// Gives `fn` a temporary checkout of `commit`, prepared: { path, run }. `await run([command, ...args])` runs there and gives
-// { code, signal, stdout, stderr }. `dir` is the state folder. The commands see neither the session nor the real registry.
+// Gives `fn` a temporary checkout of `commit`, prepared unless there is no `prepare`: { path, run }. `await run([command, ...args])`
+// runs there and gives { code, signal, stdout, stderr }. `dir` is the state folder. The commands see neither the session nor the real
+// registry.
 export async function atCommit({ repo, dir, commit, prepare }, fn) {
   const checkouts = join(dir, 'checkouts');
   mkdirSync(checkouts, { recursive: true, mode: 0o700 });
@@ -405,9 +406,11 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
   };
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
-    const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);
-    const end = (stderr.trim() || stdout.trim()).slice(-500);
-    if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
+    if (prepare) {
+      const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);
+      const end = (stderr.trim() || stdout.trim()).slice(-500);
+      if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
+    }
     return await fn({ path, run });
   } finally {
     // What has left the group of its command too: a `jorch-heavy` that it has called, for instance. One that does not end keeps the checkout,

@@ -1,6 +1,7 @@
 // Criterion 10: a registry that the released increment 1 wrote is upgraded without losing a row, and a harness that was started
 // before can do nothing until it is started again. That a live run holds the upgrade back is in test/update.test.mjs.
 import { CLI, makeRepo, run, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +9,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { HOOKS } from '../src/config.mjs';
-import { ask } from '../src/gates.mjs';
 import { fingerprint } from '../src/harness/claude-code.mjs';
 import { isAlive, take } from '../src/hold.mjs';
 import { ok, refused, startProject, until } from './helpers/e2e.mjs';

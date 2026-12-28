@@ -1,11 +1,11 @@
 import { PROJECT, gitBehind, makeRepo, run, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, START_DELAY } from '../src/config.mjs';
-import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { identity, isAlive, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';

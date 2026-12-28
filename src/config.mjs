@@ -221,7 +221,7 @@ export const isTrusted = (path) => approved(path);
 
 const isWords = (value) => Array.isArray(value) && value.every((word) => typeof word === 'string' && word !== '');
 export const isList = (value) => isWords(value) && value.length > 0;
-const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords, documents: isWords };
+const PROJECT = { prepare: isList, 'test.command': isList, 'test.match': isList, notCode: isWords, documents: isWords, texts: isList };
 
 // Read at a commit, never in a worktree: a run must not be able to change what judges it. `where`: how a refusal names the file.
 export function readProject(repo, commit, where = `jorch.json at ${commit}`) {
@@ -232,8 +232,9 @@ export function readProject(repo, commit, where = `jorch.json at ${commit}`) {
   for (const [key, value] of Object.entries(Object(test))) flat[`test.${key}`] = value;
   const unknown = Object.keys(flat).find((key) => !Object.hasOwn(PROJECT, key) || (key in project && key.includes('.')));
   if (unknown !== undefined) refuse('bad-project-file', `${where}: unknown key ${unknown}`);
-  // `documents`, what a framing may land, may be left out.
-  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]) && (key !== 'documents' || key in flat));
+  // `documents`, what a framing may land, and `texts`, the command played on a text before it lands, may be left out.
+  const mayLack = (key) => ['documents', 'texts'].includes(key) && !(key in flat);
+  const wrong = Object.keys(PROJECT).find((key) => !PROJECT[key](flat[key]) && !mayLack(key));
   if (wrong) refuse('bad-project-file', `${where}: ${wrong} must be a list of non-empty strings`);
   // Accepted elsewhere, by a `.gitignore` for instance, these forms match nothing here: what they protect would not be protected.
   const globs = ['test.match', 'notCode', 'documents'].flatMap((key) => flat[key] ?? []);

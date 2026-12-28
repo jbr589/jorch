@@ -1,6 +1,7 @@
 // The real Claude Code, in a temporary repository: npm run check:host, on a workstation only. The test plays the
 // human: it types in the window of its own tmux server, which jorch never does. The prompts are tiny and the model small.
 import { makeRepo, seed } from '../helpers/repo.mjs';
+import { ask } from '../helpers/ask.mjs';
 import { assertPaid, hostSettings, trusting } from '../helpers/host.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +11,6 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
-import { ask } from '../../src/gates.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 

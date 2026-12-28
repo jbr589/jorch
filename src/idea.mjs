@@ -17,7 +17,7 @@ const utf8 = (bytes) => Buffer.from(bytes, 'latin1').toString();
 const typed = (name) => (/^[\p{L}\d._/-]+$/u.test(name) ? name : shellQuote(name));
 
 // Read again at each round: gone meanwhile, the repository or its trunk is refused.
-function tipOf(place) {
+export function tipOf(place) {
   checkTrunk(place);
   return commitOf(place.path, `refs/heads/${place.trunk}`);
 }

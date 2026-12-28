@@ -78,6 +78,16 @@ function setUp(t) {
   };
 }
 
+test('words too long for the question of their confirmation are refused, and make no gate', async (t) => {
+  const { registry, says, file, O } = setUp(t);
+  const words = 'no launch tonight '.repeat(120).trim();
+  says(words);
+  const result = await O('instruct', '--file', file({ words, scope: 'all', blocks: 'launch' }));
+  refused(result, 'question-too-long', /take \d+ characters off the question\. Shorten the text, then ask again/);
+  assert.deepEqual(registry.all('SELECT * FROM gate'), []);
+  assert.deepEqual(registry.all("SELECT act FROM event WHERE act = 'gate-ask'"), []);
+});
+
 // Every act, by the values of `blocks` that refuse it. An act added to ACTS without its line here is red.
 const CELLS = {
   'talk frame reopen launch resume claim handover': ['launch', 'all'],

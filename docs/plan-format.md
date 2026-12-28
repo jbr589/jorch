@@ -74,8 +74,8 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
 - **Task**: three fields, three more if they are needed, an empty line, then the prompt.
   - `role`: the typed agent that does the work, `implement`, `test` or `edit`. Never a model.
   - `tier`, optional: `fast`, `standard` or `deep`, when the tier of the role does not suit. The policy of jorch, its file
-    `setup/model-policy.toml`, gives a model to each: a tier without one is refused at the go with `plan-tier`, and a plan whose
-    tier has lost its model since then waits.
+    `setup/model-policy.toml`, gives a model to each: a tier without one is refused at the go, and by `jorch brief`, with
+    `plan-tier`, and a plan whose tier has lost its model since then waits.
   - `effort`, optional: `low`, `medium`, `high`, `xhigh` or `max`; else `plan-effort`.
   - `estimate`, optional: what the task should take, as `40 min, 3 $`: whole minutes, then dollars, with or without decimals. It
     is only shown: with the `go`, in `jorch status`, and beside the real figures at the closure and in `jorch cost`. Nothing decides
@@ -101,7 +101,8 @@ means one task, and is not the class, small, medium or large, that a framing giv
 A brief is the plan of a small task that needs no framing: the same format, about fifteen lines, in `docs/briefs/<id>.md`. The
 orchestrator writes it, or a framing that has found its need small.
 `jorch brief --file <file> [--repo <name>]`, typed by the orchestrator or by the human, adds it to the trunk by one commit, without
-a checkout, and prints the command that asks its `go`. Above 40 lines, header included, a warning says that a framing may serve
+a checkout, and prints the command that asks its `go`. With `--check`, it lands nothing: it gives the refusals and the warnings that it
+would give about this text now, and else says that it can land. A framing may run it that way, for its own repository. Above 40 lines, header included, a warning says that a framing may serve
 better, and the brief lands all the same.
 
 A brief that no test can prove says `acceptance: yes`. If it changes code, its criterion also names the closest test file that exists,
@@ -112,7 +113,12 @@ It is refused, and nothing is written:
 
 - with the code of the refusal, when this page refuses its text; with `bad-plan` when it holds a control character other than a tab
   or a line feed, or one that reverses a line;
-- with `secret` when it looks like it holds one, with `not-orchestrator` to a run, a talk or a framing;
+- with `secret` when it looks like it holds one, with `not-orchestrator` to a run, a talk or a framing, a framing with `--check` apart;
+- with `plan-tier` when its tier has no model;
+- with `question-too-long` when the question of its `go`, which holds the whole file and what jorch says above it, would be above the
+  1,990 characters that Claude Code shows: the reason says how many to take off;
+- with `texts-red` when the command `texts` of `jorch.json` on the trunk is red on it and green on the trunk. Red on both, or without a
+  result within a minute, it lands with a `warning:`;
 - with `plan-id-taken` when another file of the trunk has its id in its header, in capitals or not, whatever its status, or when
   `docs/briefs/<id>.md` is there with another id;
 - with `plan-held` when a plan with this id or this file has a `go` or a live run, or is `done` or `abandoned`.

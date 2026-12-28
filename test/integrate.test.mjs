@@ -1,12 +1,13 @@
 import { NOEXEC } from './helpers/noexec.mjs';
 import { PROJECT, gitBehind, makeRepo, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
-import { ask, answer as receive } from '../src/gates.mjs';
+import { answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends, ok, refused, startProject, until, planText as wholePlan } from './helpers/e2e.mjs';
 import { freeze, heavy } from './helpers/heavy.mjs';
@@ -696,6 +697,41 @@ test('a framing lands its documents on the review alone: no go, no task, no prep
   assert.deepEqual([session, run, state, merge], ['S2', null, 'integrated', made.dev()]);
   assert.deepEqual(evidence, { review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` } });
   assert.match(made.git('show', '-s', '--format=%B', merge), /^Merge session S2\n\nJorch-Session: S2\nJorch-Attempt: 1$/);
+});
+
+// The command of the texts: red while `docs/a.md` holds RED. It adds a line in the file `log` of the state folder at each run.
+const TEXTS = ['sh', '-c', 'echo played >> "$JORCH_STATE_DIR/../../../log"; ! grep RED docs/a.md 2>/dev/null'];
+const withTexts = (files = {}) => ({ 'jorch.json': project({ prepare: ['false'], documents: DOCUMENTS, texts: TEXTS }), ...files });
+
+test('a framing plays texts on the merge: red there and green on the trunk, nothing lands; green, it lands', async (t) => {
+  const made = framing(t, withTexts());
+  made.ready({ 'docs/a.md': 'RED\n' });
+  const result = await made.integrate();
+  refused(result, 'texts-red');
+  assert.match(result.stderr, /is red on this text and green on the trunk: correct what it names \(1\): RED\n$/);
+  assert.deepEqual([made.dev(), last(made).state, last(made).evidence.code, played(made)], [made.base, 'refused', 'texts-red', 2]);
+  // What the refusals of a framing say costs nothing, and comes first.
+  made.ready({ 'docs/a.md': 'RED\n', 'code.js': '2\n' });
+  refused(await made.integrate(), 'not-a-document');
+  assert.equal(played(made), 2);
+  made.ready({ 'docs/a.md': 'fine\n', 'code.js': '1\n' });
+  assert.equal(ok(await made.integrate()).stderr, '');
+  assert.deepEqual([made.merges(), played(made)], [1, 3]);
+});
+
+test('a framing whose texts is red on the trunk too lands, with a warning', async (t) => {
+  const made = framing(t, withTexts({ 'docs/a.md': 'RED\n' }));
+  made.ready({ 'docs/b.md': 'b\n' });
+  const { stderr } = ok(await made.integrate());
+  assert.match(stderr, /^warning: the command texts, sh -c .*, is red on this text and on the trunk \(1\): RED\n$/);
+  assert.equal(made.merges(), 1);
+});
+
+test('a run plays no texts: its criterion judges it', async (t) => {
+  const made = setUp(t, { 'jorch.json': project({ texts: TEXTS }) });
+  made.ready({ 'docs/a.md': 'RED\n' });
+  ok(await made.integrate());
+  assert.deepEqual([made.merges(), played(made)], [1, 0]);
 });
 
 test('a framing that takes out what another one has decided has it in its evidence, but not what it had landed itself', async (t) => {

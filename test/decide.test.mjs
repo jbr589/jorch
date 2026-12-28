@@ -1,11 +1,12 @@
 // What the human wrote freely in a session, recorded as a decision, and what it does to the next question.
 import { makeRepo, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decide } from '../src/decide.mjs';
-import { ask, pendingArbitration } from '../src/gates.mjs';
+import { pendingArbitration } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { fingerprint } from '../src/harness/claude-code.mjs';
 

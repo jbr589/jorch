@@ -94,7 +94,7 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
   "description": "..." }] }` in a file of `$JORCH_OUT`, with two to four options, the one you recommend first. Then
   `jorch gate ask arbitration --file <file>`. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
 - `jorch gate ask` prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as its input, and no other question
-  in the call. Changed, the answer decides nothing.
+  in the call. Changed, the answer decides nothing. Refused `question-too-long`: shorten the text and ask again.
 - No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
   line what waits for the human, and end your turn.
 
@@ -105,13 +105,12 @@ reason, in one line. A choice below is one of your own (see "Questions and decis
 
 - **Small**: one result, no choice of design left to the human, a few files. A brief is enough. Ask them with a choice: a brief,
   recommended, or a plan here all the same. For a brief, write its text in `$JORCH_OUT/brief.md`, in the plan format below, about
-  fifteen lines; land nothing; report `blocked` with `Plan: n/a`, and under `Open points` that the human chose a brief, with its
-  `G<n>` and the full path of that file. You cannot run `jorch brief`: the orchestrator does. Ask your closure as after any `blocked`
-  report.
+  fifteen lines. Run `jorch brief --check --file "$JORCH_OUT/brief.md"`, correct what it refuses, then report: land nothing; report
+  `blocked` with `Plan: n/a`, and under `Open points` that the human chose a brief, with its `G<n>` and the full path of that file.
+  Only the orchestrator adds it to the trunk. Ask your closure as after any `blocked` report.
   - Its criterion names a test. If it changes code, it also names the closest test file that exists, its path a word of its own:
     `["sh", "-c", "npm run check && node --test \"$1\"", "-", "test/old.test.mjs"]`. No test can prove it: say so in the definition of
     done, take the usual check of the project, and `acceptance: yes`.
-  - Keep the file under about 1,700 characters: the question of its go shows it whole, and Claude Code shows none above about 2,000.
 - **Medium**: one plan.
 - **Large**: 10 points or more in the definition of done. Never group points to pass under the limit. Say it, and propose a cut with a
   choice: several plans, recommended, each with a result of its own that can be merged alone; or one plan all the same. You land
@@ -212,6 +211,7 @@ only case in which a critical or major finding lands unfixed.
 | `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |
 | `plan-held` | that plan is not yours to change: tell the human what it says |
 | `bad-plan`, `plan-size`, or another `plan-` code whose reason begins with a file | jorch could not run that plan: correct the file it names, commit, review again |
+| `texts-red` | correct what the output names, commit, review again |
 | `no-documents` | `jorch.json` on the trunk has no `documents` key: tell the human, then report `blocked` |
 | `merge-conflict` | merge the trunk into your branch (see below), solve, keeping what others have written, commit, review again |
 | `unacknowledged` | `jorch ack I<n>`, then run the same command again |

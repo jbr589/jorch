@@ -124,6 +124,13 @@ refused.
 `jorch gate ask arbitration --file <choice> --again "<reason>"` asks a choice that is refused with `already-decided`, because the human
 has answered the same question. The reason is kept in the `detail` of the `gate-ask`.
 
+A question, or a label or a description of an option, above the 1,990 characters that Claude Code shows is refused with
+`question-too-long`, whoever has worded it, `jorch instruct` and the second failure of a task included: nothing is kept but the event
+`refused`, and an open gate stays as it was. An announcement shows no question, and is not refused for it.
+
+`jorch brief --check` records nothing but that `refused`. It and `jorch brief` play the command `texts` of `jorch.json`, as `jorch
+integrate` of a framing does: no event of its own, and `texts-red` is recorded as any refusal.
+
 ### In a handover
 
 Until it has taken over, the incoming session is refused every act with `not-yet`, but `claim`, `sign`, `listen`, `stopping`,

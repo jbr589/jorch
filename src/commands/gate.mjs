@@ -55,14 +55,14 @@ export async function run([act, what, ...rest], values) {
   const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
-  const { effortRival: rival } = await loadAdapters();
+  const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
   // The end of a yes given ahead: empty when it has none, undefined for any other gate.
   const end = ahead ? until?.trim() ?? '' : undefined;
   if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep, closable });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
-  const given = { ...asked, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
+  const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
   // Whether a finding is a secret, and an update of jorch, are arbitrations, which jorch words.
   const registry = openRegistry();
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what === 'update' ? 'arbitration' : what];

@@ -16,6 +16,7 @@ import { projectOf, refOf } from './repo.mjs';
 import { scan } from './scan.mjs';
 import { screened } from './secrets.mjs';
 import { redOutput } from './task.mjs';
+import { playTexts } from './texts.mjs';
 
 const { isRules } = await loadAdapters();
 
@@ -249,6 +250,11 @@ async function work(registry, actor, row, now, review, place) {
     const tests = await runTests(registry, repo, row, now, landed);
     save('prepared', { evidence: JSON.stringify({ ...evidence, tests }) }); // now, or a crash at the landing would lose it
   }
+  let warning = null;
+  if (type) {
+    checkFraming(registry, now, row); // these refusals cost nothing, and say more than the command of the texts
+    warning = await playTexts(registry, { repo, expected, commit: merge });
+  }
   save('integrated', {}, (tx) => {
     if (type) checkFraming(tx, now, row);
     else checkGo(tx, now);
@@ -256,6 +262,7 @@ async function work(registry, actor, row, now, review, place) {
     if (accepted) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.accepted', ?) WHERE id = ?", accepted, row.id);
     land({ repo, trunk, commit: merge, expected });
   });
+  if (warning) console.error(`warning: ${warning}`);
   return true;
 }
 

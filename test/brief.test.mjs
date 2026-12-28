@@ -2,7 +2,7 @@
 import { PROJECT, gitBehind, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
 import { WORK, addWeb, begun, deadlyGit, ends, ok, planText, refused, slowTest, startProject } from './helpers/e2e.mjs';
@@ -460,4 +460,167 @@ test('the briefs are private in the list of what is published', () => {
   const { public: shown, private: kept } = JSON.parse(readFileSync(new URL('../publish.json', import.meta.url), 'utf8'));
   assert.ok(kept.includes('docs/briefs/**'));
   assert.ok(shown.some((glob) => matchesGlob(FILE, glob)), 'else this line would hide nothing');
+});
+
+// A brief of `length` characters more, its lines above the estimate of the question: all of them are in the question of its go.
+const padded = (length) => text({ more: `${'x'.repeat(length)}\n` });
+const QUESTION = 'refused: question-too-long: Claude Code shows 1990 characters at most: take 1 character off the question. \
+Shorten the brief, which it holds whole, and give it again\n';
+
+test('a brief whose question of the go would be too long is refused before it lands, though its file is shorter', async (t) => {
+  // A setting that wins over the effort: the question says it, and it counts like the rest.
+  const rival = JSON.stringify({ env: { CLAUDE_CODE_EFFORT_LEVEL: 'low' } });
+  const project = await setUp(t, { '.claude/settings.json': rival });
+  const { brief, tip, ask, blob } = project;
+  ok(await brief(padded(1000)));
+  // The question of this go, as it is shown, says how many characters are left.
+  const longest = 1000 + 1990 - (await ask()).questions[0].question.length;
+  ok(await brief(padded(longest)));
+  const { question } = (await ask()).questions[0];
+  assert.equal(question.length, 1990);
+  assert.match(question, /CLAUDE_CODE_EFFORT_LEVEL/);
+  assert.ok(blob().length < 1990, 'the file alone is under the limit');
+  const [base, gates] = [tip(), await project.rows('gate')];
+  for (const more of [[], ['--check']]) {
+    const result = await brief(padded(longest + 1), project.main, ...more);
+    refused(result, 'question-too-long');
+    assert.equal(result.stderr, QUESTION);
+  }
+  assert.equal(tip(), base);
+  assert.deepEqual(await project.rows('gate'), gates);
+  // A tier without a model is refused by the same code, before the brief lands.
+  refused(await brief(text({ level: ['tier: nobody'] })), 'plan-tier');
+  assert.equal(tip(), base);
+  // With a second repository, the question names the plan with its repository: `repo:`, 5 characters more.
+  await addWeb(t, project);
+  refused(await brief(padded(longest - 1), project.main, '--repo', 'repo'), 'question-too-long', /take 4 characters off/);
+});
+
+test('--check says that a brief can land, or refuses and warns as brief would: it lands nothing, and leaves no event', async (t) => {
+  const project = await setUp(t, { 'p.md': planText(), 'jorch.json': JSON.stringify({ ...PROJECT, documents: ['docs/**'] }) });
+  const { repo, H, O, brief, tip, main } = project;
+  await project.launch();
+  ok(await H('talk', 'CHAT'));
+  await project.gate(O, GO, 'go', '--type', 'framing', '--name', 'READ-CI', '--need', 'x');
+  ok(await O.jorch('launch', '--gate', '2'));
+  await begun(project);
+  const web = await addWeb(t, project);
+  const [run, talk, framing] = ['S2', 'S3', 'S4'].map((address) => project.harness(address));
+  const events = async () => (await project.rows('event')).filter(({ act }) => act !== 'refused').length;
+  const check = (words, who, ...more) => brief(words, who, '--check', ...more);
+  const base = tip();
+  const before = await events();
+  const can = `This brief can land as ${FILE} on dev of ${repo}: --check has landed nothing\n`;
+  for (const who of [main, { jorch: H }]) assert.equal(ok(await check(text(), who, '--repo', 'repo')).stdout, can);
+  const own = ok(await check(text(), framing));
+  assert.deepEqual([own.stdout, own.stderr], [can, '']);
+  for (const who of [run, talk]) refused(await check(text(), who, '--repo', 'repo'), 'not-orchestrator', /does not hold the lease/);
+  refused(await check(text(), framing, '--repo', 'web'), 'not-orchestrator', /S4 is a framing: it checks a brief of its own repository only/);
+  refused(await framing.jorch('brief', '--file', project.text(text())), 'not-orchestrator');
+  // What brief would refuse, and warn of.
+  refused(await check(text({ status: 'draft' }), framing), 'plan-not-ready');
+  refused(await check(planText('hello'), framing), 'plan-id-taken');
+  assert.match(ok(await check(text({ more: 'line\n'.repeat(30) }), framing)).stderr,
+    /^warning: docs\/briefs\/tidy\.md has \d+ lines, above 40: a framing may serve better\n$/);
+  assert.equal(tip(), base);
+  assert.equal(web.git('ls-tree', '-r', '--name-only', 'dev', 'docs/briefs/'), '');
+  assert.equal(await events(), before);
+  assert.deepEqual((await project.rows('gate')).length, 2);
+
+  // The same text on the trunk already, and then a plan that somebody relies on.
+  ok(await brief(text(), main, '--repo', 'repo'));
+  assert.equal(ok(await check(text(), framing)).stdout,
+    `This brief can land as ${FILE} on dev of ${repo}, which dev has already, with this very text: --check has landed nothing\n`);
+  await project.gate(O, GO, 'go', `repo:${FILE}`);
+  refused(await check(OTHER, framing), 'plan-held');
+  // An instruction on what lands is no fault of the text: it is said.
+  await project.instruct({ words: 'nothing lands tonight', blocks: 'integration' });
+  const warned = 'warning: instruction I1 blocks every landing on the trunk: "nothing lands tonight": \
+jorch brief is refused to a session while it stands\n';
+  assert.ok(ok(await check(planText('later'), framing)).stderr.startsWith(warned));
+});
+
+// The command of the texts reads the briefs of its checkout. Every run of it adds a line in the file `log` of the state folder.
+const SCRIPT = `echo x >> "$JORCH_STATE_DIR/../../../log"
+if grep -q SLOW docs/briefs/*.md 2>/dev/null; then sleep 30; fi
+if grep -q RED docs/briefs/*.md 2>/dev/null; then printf '%0600d\\n' 0; printf '\\033[31mfound\\tRED\\342\\200\\256\\033[0m\\n'; exit 1; fi`;
+const TEXTS = ['sh', '-c', SCRIPT];
+const withTexts = (texts, more) => ({ 'jorch.json': JSON.stringify({ ...PROJECT, texts, ...more }) });
+const runs = ({ state }) => (existsSync(join(state, 'log')) ? readFileSync(join(state, 'log'), 'utf8').length / 2 : 0);
+// The minute of the command passes 600 times faster.
+const hurried = ({ root }) => ({
+  NODE_OPTIONS: `--import=${new URL('./helpers/hurry.mjs', import.meta.url).href}`,
+  DELAYS: join(root, 'delays'), OVER: '59999', TIMES: '600',
+});
+
+test('texts is played on what would land, without preparation: red there and green on the trunk, nothing lands', async (t) => {
+  const project = await setUp(t, withTexts(TEXTS, { prepare: ['false'] }));
+  const { brief, tip, main } = project;
+  const green = ok(await brief());
+  assert.deepEqual([green.stderr, runs(project)], ['', 1]);
+  ok(await brief());
+  assert.equal(runs(project), 1, 'the same text again plays nothing');
+  const base = tip();
+  for (const [more, times] of [[['--check'], 3], [[], 5]]) {
+    const result = await brief(text({ more: 'RED\n' }), main, ...more);
+    refused(result, 'texts-red');
+    const red = /, is red on this text and green on the trunk: correct what it names \(1\): (0+ found RED\uFFFD)\n$/;
+    assert.ok(result.stderr.startsWith('refused: texts-red: the command texts, sh -c '), result.stderr);
+    const [, end] = red.exec(result.stderr) ?? assert.fail(result.stderr);
+    assert.equal(end.length, 500, 'the end of the output, cleaned');
+    assert.deepEqual([tip(), runs(project)], [base, times], 'played on the text, then on the trunk');
+  }
+});
+
+test('texts red on both, or with no result, warns and lets the text land', async (t) => {
+  await t.test('red on both', async (t) => {
+    const project = await setUp(t, { ...withTexts(TEXTS), 'docs/briefs/old.md': planText('old', { more: 'RED\n' }) });
+    for (const more of [['--check'], []]) {
+      assert.match(ok(await project.brief(text(), project.main, ...more)).stderr,
+        /^warning: the command texts, [^]*, is red on this text and on the trunk \(1\): 0+ found RED\uFFFD\n$/);
+    }
+    assert.deepEqual(project.briefs(), [PATH('old'), FILE]);
+  });
+  await t.test('it cannot start', async (t) => {
+    const project = await setUp(t, withTexts(['no-such-command']));
+    assert.match(ok(await project.brief()).stderr,
+      /^warning: the command texts, no-such-command, gives no result on this text \(no start\): \S.*ENOENT\n$/);
+    assert.deepEqual(project.briefs(), [FILE]);
+  });
+  await t.test('no checkout can be made', async (t) => {
+    const project = await setUp(t, withTexts(TEXTS));
+    writeFileSync(join(project.state, 'checkouts'), '');
+    assert.match(ok(await project.brief()).stderr, /^warning: the command texts, [^]*, gives no result on this text \(no start\): \S/);
+    assert.deepEqual(project.briefs(), [FILE]);
+  });
+  await t.test('its output is a long run of spaces', async (t) => {
+    const project = await setUp(t, withTexts(['sh', '-c', "printf 'x%400000s' ''; echo end; exit 1"]));
+    assert.match(ok(await project.brief()).stderr, /, is red on this text and on the trunk \(1\): end\n$/);
+  });
+  await t.test('it does not end', async (t) => {
+    const project = await setUp(t, withTexts(TEXTS));
+    const { stderr } = ok(await project.brief(text({ more: 'SLOW\n' }), project.main, hurried(project)));
+    assert.match(stderr, /^warning: the command texts, [^]*, gives no result on this text \(SIGKILL, out of time\): no output\n$/);
+    assert.deepEqual([project.briefs(), runs(project)], [[FILE], 1], 'not played again');
+    assert.ok(readFileSync(join(project.root, 'delays'), 'utf8').split('\n').includes('60000'), 'a minute');
+  });
+  await t.test('it does not end on the trunk', async (t) => {
+    const project = await setUp(t, {
+      ...withTexts(['sh', '-c', 'test -e docs/briefs/tidy.md && exit 1; sleep 30']),
+    });
+    assert.match(ok(await project.brief(text(), project.main, hurried(project))).stderr,
+      /^warning: the command texts, [^]*, is red on this text and gives no result on the trunk \(1\): no output\n$/);
+    assert.deepEqual(project.briefs(), [FILE]);
+  });
+});
+
+test('texts is played once, though the trunk moves; a project file that cannot be read stops no brief', async (t) => {
+  const project = await setUp(t, withTexts(TEXTS));
+  ok(await project.brief(text(), project.main, moving(t, project, { 'late.md': 'x\n' })));
+  assert.equal(runs(project), 1);
+  project.commitOnTrunk({ 'jorch.json': '{' });
+  assert.match(ok(await project.brief(OTHER)).stderr, /^warning: texts was not played: jorch\.json at \w+ is not JSON: .*\n$/);
+  project.commitOnTrunk({ 'jorch.json': null });
+  assert.equal(ok(await project.brief()).stderr, '');
+  assert.equal(runs(project), 1);
 });

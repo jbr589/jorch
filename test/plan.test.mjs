@@ -1,10 +1,10 @@
 import { makeRepo, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { caller } from '../src/registry.mjs';
-import { ask } from '../src/gates.mjs';
 import { TESTED } from '../src/harness/claude-code.mjs';
 import { findPlan, locate, planAt, readPlan, revisionOf } from '../src/plan.mjs';
 import { refOf, repoFor, split } from '../src/repo.mjs';

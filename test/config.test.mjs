@@ -83,6 +83,15 @@ test('documents, what a framing may land, is a list that may be left out', (t) =
   for (const wrong of ['docs/**', [1], [''], null]) assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'));
 });
 
+test('texts, the command played on a text before it lands, is a command that may be left out', (t) => {
+  const { repo, commit } = makeRepo(t, { 'jorch.json': JSON.stringify(PROJECT) });
+  const at = (texts) => commit({ 'jorch.json': JSON.stringify({ ...PROJECT, texts }) }, JSON.stringify(texts));
+  assert.deepEqual(readProject(repo, at(['node', 'check.mjs'])).texts, ['node', 'check.mjs']);
+  for (const wrong of [[], 'node check.mjs', [1], [''], null]) {
+    assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'), JSON.stringify(wrong));
+  }
+});
+
 test('a pattern that no file can match is refused by name, not the forms that look like one', (t) => {
   const { repo, commit } = makeRepo(t);
   const at = (key, glob) => {

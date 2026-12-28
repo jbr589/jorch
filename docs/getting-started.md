@@ -133,7 +133,7 @@ END
 
 ### The project file
 
-`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents` are required.
+`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents` and [`texts`](#your-own-project) are required.
 
 ```sh
 cat > jorch.json <<'END'
@@ -566,8 +566,8 @@ From a terminal, the command takes you to its window: work with it there. Before
 is:
 
 - **small**: one result, no choice of design left to you, a few files. It asks whether a brief is enough, as for [a small
-  task](#a-small-task), or whether you want a plan all the same. It cannot add a brief to the trunk itself: it writes its text and
-  reports `blocked`, and the orchestrator adds it;
+  task](#a-small-task), or whether you want a plan all the same. It cannot add a brief to the trunk itself: it writes its text, checks it
+  with `jorch brief --check`, and reports `blocked`, and the orchestrator adds it;
 - **medium**: one plan. This one is medium, since how a group is welcomed is yours to choose;
 - **large**: 10 points or more in the definition of done. It proposes to cut it into several plans, each with a result that can be
   merged alone, or to write one plan all the same.
@@ -643,7 +643,13 @@ A brief that no test can prove says so, and has `acceptance: yes`: you [try the 
 proposes a framing or another brief. Either way, first end the run, in your own terminal: `jorch abandon S2`. Until then the brief cannot
 be written over.
 
+**A text that cannot pass is refused before your go.** The question of the go shows the whole file, and Claude Code shows none above 1,990
+characters: a longer one is refused with `question-too-long`, which says how many characters to take off, and nothing lands. The same holds
+for any question that jorch asks you. In a project with [`texts`](#your-own-project), a brief that turns that command red is refused too.
+The orchestrator then corrects its brief and adds it again.
+
 You can also write a brief yourself, in the [plan format](plan-format.md#briefs), and add it with `jorch brief --file <file>`.
+`jorch brief --check --file <file>` only says what would refuse it, or what it would warn of: it adds nothing.
 
 ## What it takes: estimate and cost
 
@@ -779,7 +785,8 @@ that you have.
 
 ### 1. The project file
 
-Write `jorch.json` at the root, as in the example. All its keys are required, but for `documents`: without it, a framing can merge nothing.
+Write `jorch.json` at the root, as in the example. All its keys are required, but for `documents`, without which a framing can merge nothing,
+and `texts`.
 
 | Key | Meaning |
 | --- | --- |
@@ -788,6 +795,7 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
 | `test.match` | which files are tests |
 | `notCode` | which files need no test: documentation, plans |
 | `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
+| `texts` | a quick command that checks texts, `["node", "scripts/check-content.mjs"]` for example. It is played on a [brief](#a-small-task) and on the documents of a framing before they are merged |
 
 - The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
   the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need,
@@ -798,6 +806,10 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
   those that other runs have merged meanwhile, these last in a second command. To have the whole suite run each time, make it the
   criterion.
 - `prepare` is killed after 10 minutes; a criterion, and each of the two commands of the tests of a merge, after 15.
+- `texts` is read on the trunk and runs on a fresh checkout of what would be merged, **without `prepare`**: it needs nothing that git
+  ignores, and ends within a minute. A text that turns it red, while it is green on the trunk, is refused with `texts-red`, and nothing is
+  merged. Red on both, or without a result, since it cannot start or does not end in time, a `warning:` line says so and the text is
+  merged. A run does not play it: its criterion judges its work.
 - Whatever `documents` says, a framing never merges `jorch.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`.
 - Write each pattern from the root, `docs/**`. One that starts with `!`, `./` or `/`, or ends with `/`, would match nothing, and is refused
   (`bad-project-file`): name what you want. A `!` leaves something out only as in `!(vendor)/**`.
@@ -1812,6 +1824,8 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `not-moved` | the former folder still holds the repository: move it, or put it elsewhere first |
 | `other-repository` | the new folder is another repository, a copy or a clone, or it lacks commits that jorch knows: give the true folder. If a commit that the reason names was undone there, add `--without <commit>` to `jorch repo move`, once for each |
 | `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
+| `question-too-long` | Claude Code would not show that question: take off the characters that the reason counts |
+| `texts-red` | the command `texts` of `jorch.json` is red on this text alone: correct what its output names |
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
 | `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
 | `no-chrome` | an API key pays for the session, and Chrome needs a subscription: start it without `--chrome`. For a go already given, ask it again without |

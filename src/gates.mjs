@@ -135,6 +135,19 @@ None is closed this way if you wrote there after its report or its note.'],
   ['Ask me each time', null, 'Nothing is closed without a question, and a yes given ahead before is over.'],
 ];
 
+// Claude Code shows no question, label or description above `limit` characters, and the human would wait for nothing. `options`: as
+// they are recorded. `way`: what shortens them.
+function checkShown(question, options, limit, way) {
+  const parts = [['the question', question], ...options.flatMap(([label, , description], rank) =>
+    [[`the label of option ${rank + 1}`, label], [`the description of option ${rank + 1}`, description]])];
+  const over = parts.filter(([, text]) => text.length > limit)
+    .map(([what, { length }]) => `${length - limit} character${length - limit > 1 ? 's' : ''} off ${what}`);
+  if (over.length) refuse('question-too-long', `Claude Code shows ${limit} characters at most: take ${over.join(', and ')}. ${way}`);
+}
+// What jorch words itself cannot be rewritten by who asks: the way out is to ask about less.
+const shorter = ({ findings, all, of }) => (findings ? 'Ask about the findings in several questions'
+  : all ? 'Leave sessions out with --keep' : of ? 'Name fewer sessions' : 'Shorten the text, then ask again');
+
 const liveRun = (tx, plan) => tx.get('SELECT * FROM run WHERE plan = ? AND live = 1', plan);
 const shown = (gate) => JSON.parse(gate.options).map(([label, , description]) => ({ label, description }));
 // A plan with the trunk of its repository, and its full name, `ref`.
@@ -409,10 +422,10 @@ function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
 
 // What the question of a go says of the level: who writes the work of a plan, and what this replaces; for a need, what is asked.
 function levelLine(tx, { plan: id, revision, repo }, asked) {
-  const text = id ? planAt(repo, revision) : {};
+  const text = revision ? planAt(repo, revision) : {}; // a need has no text
   const next = levelOf(tx, { id, revision }, text, asked);
   for (const level of [next, text]) modelOf(level); // refused before the human is asked, the text even when another one is given
-  if (!id) return next.tier ?? next.effort ? `\nThe session: ${levelText(next)}.` : '';
+  if (!revision) return next.tier ?? next.effort ? `\nThe session: ${levelText(next)}.` : '';
   const [what, was] = [next, levelOf(tx, { id, revision }, text)].map(levelText);
   const run = what !== was && liveRun(tx, id);
   const changed = `${what === was ? '' : `, instead of ${was}`}.${run ? ` ${run.session} has it from its next resume.` : ''}`;
@@ -427,6 +440,23 @@ function textLines({ repo, path }, revision) {
   const large = dod.length >= LARGE ? `\nLarge plan: ${dod.length} points in its definition of done. From ${LARGE} on, \
 it may be better cut into several plans.` : '';
   return `\nEstimate: ${estimateText(estimate)}.${large}${file}`;
+}
+
+// What the question of a go holds under its first line: the level, what wins over its effort, Chrome, and what the text of a plan says.
+function goLines(tx, gate, plan, { tier, effort, chrome, rival }) {
+  const line = levelLine(tx, gate, { tier, effort });
+  const wins = line && rival?.(gate.repo, tx.get('SELECT trunk FROM repo WHERE path = ?', gate.repo).trunk);
+  const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
+  return [line, wins && `\n${wins}`, browser, plan && textLines(plan, gate.revision)].filter(Boolean).join('');
+}
+
+// A brief whose go could not be shown is refused before it lands: by the whole question of this go, at the level of its text.
+// `revision`: its blob, which the trunk need not have yet.
+export function checkBrief(tx, { repo, path, name, revision }, { limit, rival }) {
+  const plan = { repo, path, ref: refOf(tx, { repo, name }) };
+  const [question, ...options] = TYPES.go;
+  const level = goLines(tx, { repo, plan: null, revision }, plan, { rival });
+  checkShown(question({ revision, level }, plan), options, limit, 'Shorten the brief, which it holds whole, and give it again');
 }
 
 // A go in writing would count for a text that the human has not read.
@@ -447,7 +477,8 @@ ${type === 'closure' ? 'session' : 'plan or need'} named earlier under another n
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
 // returns a text to say instead, and nothing is shown.
-export function ask(registry, actor, type, file, { announce, ...more } = {}) {
+export function ask(registry, actor, type, file, { announce, limit, ...more } = {}) {
+  if (!Number.isInteger(limit)) throw new Error('ask: the caller gives the limit of the harness on what it shows');
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
@@ -455,6 +486,7 @@ export function ask(registry, actor, type, file, { announce, ...more } = {}) {
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
     const row = record(tx, actor, type, file, { own, trial, announce, ...more });
+    if (!announce) checkShown(row.question, JSON.parse(row.options), limit, shorter(more)); // thrown, it takes all of this back
     event.object = `G${row.id}`;
     if (more.again) event.detail = { again: more.again };
     tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-unanswered' AND object = ?", event.object);
@@ -499,10 +531,7 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
   const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
-  const line = type === 'go' ? levelLine(tx, gate, { tier, effort }) : '';
-  const wins = line && rival?.(repo, tx.get('SELECT trunk FROM repo WHERE path = ?', repo).trunk);
-  const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
-  const level = [line, wins && `\n${wins}`, browser, type === 'go' && plan && textLines(plan, revision)].filter(Boolean).join('');
+  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, chrome, rival }) : '';
   const text = question({ ...gate, label: labelOf(tx, repo), level }, plan, trial);
   const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, chrome, asks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,

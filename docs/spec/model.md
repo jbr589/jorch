@@ -169,7 +169,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Brief.** A small task that H says to O needs no framing session: **O** writes it in the format of a plan, about fifteen
   lines (a framing that has classed its need as small writes it instead, lands nothing, and O gives it to T), and **T** adds it to
   the trunk by one commit, without a checkout, as it adds an idea. It is then a `ready` plan like any other, without a go. No plan review: H reads the whole file in the question of its go. O learns what it must know of the
-  code from a fresh agent that only reads. A brief that no test can prove says so, and asks the `acceptance`; the rule on code
+  code from a fresh agent that only reads. What could not pass is refused before it lands: a question of its go longer than the harness
+  shows, and a red of the command of the texts (see Integration). H, O and a framing can ask for these refusals alone, which lands
+  nothing. A brief that no test can prove says so, and asks the `acceptance`; the rule on code
   without a test does not change. T never writes over a plan that has a go, a live run or that is `done`. What goes beyond the
   brief under way is not added to it: S reports `blocked`, and H chooses between another brief and a framing.
 - **Attributes (repository).** Id, unique in its repository, which is the target; size S/M/L; DoD, each item proven by one or several
@@ -560,6 +562,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
   - The question of the `go` of a plan gives its estimate, or says that there is none; for a plan of 10 points or more, it says that
     it is large; for a brief, it holds the whole file.
+  - The harness shows no question, label nor description above a length, a constant of its adapter: T refuses one, whoever has worded
+    it, and keeps nothing of it. An announcement shows none, and is not refused for it.
   - The `go` of a framing or a talk is about a need, which has no state of its own: it holds until it is used once. When its session is
     to have Claude in Chrome, the question says so, and an announcement holds these words for a yes to count. It belongs to the
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
@@ -767,6 +771,10 @@ in its scope, acknowledged or not.
     declares: the project file, the rules that a harness reads in every session (`CLAUDE.md` and the like), which go through a plan,
     and a plan that is `queued`, `running` or `done` or that a live run carries. No plan `go` and no test evidence apply. A talk
     lands nothing: what it decides for the project goes through a framing.
+  - **The command of the texts.** A project may name in its project file, `texts`, a quick command. T reads it on the trunk and plays
+    it on what a framing or a brief would land, without preparation nor turn, a minute at most. Red there and green on the trunk:
+    refused, and nothing lands. Any other end that is not green: T warns, and the text lands. A run plays none: its criterion judges
+    it. An idea plays none either.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
     prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
     targeted tests selected and green (code without a test = refusal), review cited, clean worktree and, in a repository whose trunk T

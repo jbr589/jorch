@@ -147,7 +147,8 @@ propose the go of a framing. The human decides: when they want the brief all the
    never inside the command: `["sh", "-c", "npm run check && node --test \"$1\"", "-", "test/old.test.mjs"]`. There is none: a test
    to write, or a framing.
 4. `jorch brief --file <file>`, with `--repo <name>` when there are several, then ask the question that it names. This puts the
-   brief on the trunk: you still write nothing in this checkout.
+   brief on the trunk: you still write nothing in this checkout. Refused `question-too-long` or `texts-red`: shorten or correct your
+   brief, and run the command again.
 
 A framing reported `blocked` since the human chose a brief: read the file that its `Open points` name and land it with `jorch brief
 --file <path>`, with `--repo <name>` of that framing when there are several. No `Explore` agent: the framing has read the code. Its go

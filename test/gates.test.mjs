@@ -1,4 +1,5 @@
 import { PROJECT, gitBehind, makeRepo, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
-import { aheadOf, answer as receive, ask, freedIn, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
+import { aheadOf, ask as askWith, answer as receive, freedIn, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
 import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
@@ -125,6 +126,70 @@ test('a plan that this version does not run gets no go: refused with its own cod
     refusedCommand(await jorch(['gate', 'ask', 'go', `${code}.md`], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } }), code);
   }
   for (const table of ['plan', 'gate']) assert.deepEqual(registry.all(`SELECT * FROM ${table}`), [], table);
+});
+
+// A choice whose texts have these lengths: the question, then the label and the description of each option. The first label is
+// given the mark of the recommended one, which counts too.
+const MARK = ' (Recommended)';
+function sized(root, { question = 10, labels = [20, 20], descriptions = [10, 10] }) {
+  const path = join(root, 'choice.json');
+  const options = labels.map((length, rank) => ({
+    label: 'abcd'[rank].repeat(length - (rank ? 0 : MARK.length)),
+    description: 'd'.repeat(descriptions[rank]),
+  }));
+  writeFileSync(path, JSON.stringify({ about: 'S1', subject: 'length', question: 'q'.repeat(question), options }));
+  return path;
+}
+
+test('a question, a label or a description longer than the harness shows is refused, and nothing is kept', async (t) => {
+  const { jorch, registry, root } = setUp(t);
+  const env = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const asked = (lengths) => jorch(['gate', 'ask', 'arbitration', '--file', sized(root, lengths)], { env });
+  const cases = [
+    [{ question: 1991 }, 'take 1 character off the question'],
+    [{ question: 2400 }, 'take 410 characters off the question'],
+    [{ labels: [20, 1993] }, 'take 3 characters off the label of option 2'],
+    [{ labels: [1991, 20] }, 'take 1 character off the label of option 1'],
+    [{ descriptions: [1992, 10] }, 'take 2 characters off the description of option 1'],
+    [{ question: 1991, descriptions: [10, 1995] }, 'take 1 character off the question, and 5 characters off the description of option 2'],
+  ];
+  for (const [lengths, take] of cases) {
+    const { code, stderr } = await asked(lengths);
+    assert.deepEqual([code, stderr], [3, `refused: question-too-long: Claude Code shows 1990 characters at most: ${take}. \
+Shorten the text, then ask again\n`]);
+  }
+  assert.deepEqual(registry.all('SELECT * FROM gate'), []);
+  const acts = registry.all('SELECT act FROM event').map(({ act }) => act).filter((act) => act !== 'sign');
+  assert.deepEqual(acts, cases.map(() => 'refused'));
+  assert.equal((await asked({ question: 1990, labels: [1990, 1990], descriptions: [1990, 1990] })).code, 0);
+});
+
+test('a refusal for length leaves an open question and an announcement as they were; an announcement is never refused', (t) => {
+  const { registry, root, gate } = setUp(t);
+  const need = 'x'.repeat(3000);
+  const asked = { kind: 'talk CHAT', need };
+  assert.match(ask(registry, MAIN, 'go', undefined, { ...asked, announce: true }), /^G1 is announced/);
+  ask(registry, MAIN, 'arbitration', sized(root, {}));
+  const before = [gate(1), gate(2)];
+  assert.throws(() => ask(registry, MAIN, 'go', undefined, asked), refused('question-too-long'));
+  assert.throws(() => ask(registry, MAIN, 'arbitration', sized(root, { question: 1991 })), refused('question-too-long'));
+  assert.deepEqual([gate(1), gate(2), gate(3)], [...before, undefined]);
+});
+
+test('a question that jorch words says how to ask about less; a caller that gives no limit fails', (t) => {
+  const { registry, repo, git, fixture } = setUp(t);
+  const commit = git('rev-parse', 'dev');
+  assert.throws(() => askWith(registry, MAIN, 'go', 'p.md'), /the limit of the harness/);
+  assert.equal(registry.get('SELECT count(*) AS n FROM gate').n, 0);
+  const says = (way) => (error) => error.code === 'question-too-long' && error.message.endsWith(`. ${way}`);
+  const findings = [`${commit}:src/a.txt:some-rule:1`];
+  assert.throws(() => ask(registry, MAIN, 'arbitration', undefined, { limit: 100, findings, repo: 'repo' }),
+    says('Ask about the findings in several questions'));
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S3', 'T', ?, 'talk', 'reported', 1)", repo);
+  fixture("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S3', 1, 'done', '{}', 'x', 'OK')");
+  const closure = { limit: 30, closable: () => undefined, ownYes: () => undefined };
+  assert.throws(() => ask(registry, MAIN, 'closure', undefined, { ...closure, all: true }), says('Leave sessions out with --keep'));
+  assert.throws(() => ask(registry, MAIN, 'closure', undefined, { ...closure, of: 'S3' }), says('Name fewer sessions'));
 });
 
 test('who may ask what', async (t) => {

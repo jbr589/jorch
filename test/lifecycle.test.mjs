@@ -1,4 +1,5 @@
 import { PROJECT, gitBehind, makeRepo, seed, tempDir } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import {
   appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
@@ -9,7 +10,6 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DELIVERY_DELAY } from '../src/config.mjs';
-import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { holds, identity, isAlive } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';

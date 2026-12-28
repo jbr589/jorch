@@ -157,12 +157,12 @@ ${Object.keys(BLOCKED).join(', ')}; and, unless it holds until lifted, end: a da
 // Asks the gate that confirms an instruction, from its file, or that lifts one. Returns the input of the question tool.
 export async function instruct(registry, actor, { file, lift }) {
   if (!actor.session) refuse('no-session', 'an instruction is asked by a session, where the human answers it');
+  const { humanSaid, QUESTION_LIMIT: limit } = await loadAdapters();
   if (lift !== undefined) {
     const row = inForce(registry).find((one) => one.id === lift) ?? refuse('instruction-over', `I${lift} is not in force`);
     const question = `Lift instruction I${lift}?\n${quoted(row.words)}\n${terms(registry, row)}`;
-    return ask(registry, actor, 'instruction', null, { proposal: { target: `I${lift}`, subject: '', question, lift: true } });
+    return ask(registry, actor, 'instruction', null, { limit, proposal: { target: `I${lift}`, subject: '', question, lift: true } });
   }
-  const { humanSaid } = await loadAdapters();
   const row = read(registry, actor, file);
   const all = (column, table) =>
     registry.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
@@ -171,7 +171,7 @@ export async function instruct(registry, actor, { file, lift }) {
   }
   const question = `Confirm this instruction?\n${quoted(row.words)}\n${terms(registry, row)}`;
   const { words, ...subject } = row;
-  return ask(registry, actor, 'instruction', null, { proposal: { target: words, subject: JSON.stringify(subject), question } });
+  return ask(registry, actor, 'instruction', null, { limit, proposal: { target: words, subject: JSON.stringify(subject), question } });
 }
 
 // What the gate of an instruction can no longer do: [code, reason].

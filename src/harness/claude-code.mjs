@@ -97,6 +97,9 @@ export function effortRival(repo, trunk) {
   }
 }
 
+// Above it, the question tool shows nothing: of a question, and of the label or the description of an option, as `length` counts them.
+export const QUESTION_LIMIT = 1990;
+
 // The files that every session reads as its rules, at any depth: a framing never lands them. Whatever the letter case, since a
 // file system that ignores it would give the harness the same file.
 export const isRules = (path) => /(^|\/)(claude(\.local)?\.md|agents\.md|\.claude)(\/|$)/i.test(path);

@@ -2,6 +2,7 @@
 // ones show is in test/host/opencode.test.mjs. The tabs are on a true tmux, on the server of the registry of each test, with a false
 // `systemd-run`: without tmux, these are skipped.
 import { CLI, PROJECT, run, seed } from './helpers/repo.mjs';
+import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,7 +17,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
 import { delegate, harmless } from '../src/delegate.mjs';
-import { answer as receive, ask } from '../src/gates.mjs';
+import { answer as receive } from '../src/gates.mjs';
 import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
 import { available } from '../src/runner/tmux.mjs';

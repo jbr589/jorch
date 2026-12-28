@@ -22,7 +22,7 @@ const src = (name) => fileURLToPath(new URL(`../../src/${name}`, import.meta.url
 
 export {
   answeredBy, archive, callerConversation, contextSize, costOf, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules,
-  readConversations, typedSince, whoWrote,
+  QUESTION_LIMIT, readConversations, typedSince, whoWrote,
 } from '../../src/harness/claude-code.mjs';
 
 export function preflight(repo, permissionMode, keyFile, warn) {

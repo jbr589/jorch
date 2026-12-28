@@ -3,7 +3,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { CHECK_DELAY, git, oneLine, readProject, refuse, tryOr } from './config.mjs';
+import { CHECK_DELAY, git, loadAdapters, oneLine, readProject, refuse, tryOr } from './config.mjs';
 import { foresee } from './foresee.mjs';
 import { ask, pendingArbitration } from './gates.mjs';
 import { atCommit, headOf, inFlight, touchedFiles } from './git.mjs';
@@ -13,6 +13,8 @@ import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
 import { outDir } from './runner/tmux.mjs';
 import { strays } from './scan.mjs';
+
+const { QUESTION_LIMIT: limit } = await loadAdapters();
 
 const taskOf = (tx, run) => tx.get('SELECT * FROM task WHERE run = ?', run.id);
 const fail = (tx, run) => tx.run("UPDATE task SET state = 'failed', failures = failures + 1 WHERE run = ?", run.id);
@@ -169,6 +171,6 @@ function next(registry, actor, run, head, refusal) {
   if (failures < 2) return 'First failure. Next: jorch task start, then a last try by a fresh agent.';
   const decided = pendingArbitration(registry, actor.session);
   if (decided) return `Second failure, and the human has decided: ${decided.answer}. The orchestrator carries it out.`;
-  const question = JSON.stringify(ask(registry, actor, 'arbitration'), null, 2);
+  const question = JSON.stringify(ask(registry, actor, 'arbitration', undefined, { limit }), null, 2);
   return `Second failure. Next: ask the human this, unchanged, with the question tool, then report blocked.\n${question}`;
 }
