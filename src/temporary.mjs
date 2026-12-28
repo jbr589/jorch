@@ -94,6 +94,9 @@ function removeOne(folder, aside, closed) {
   renameSync(aside, folder);
 }
 
+// Where the folder of a session is, and where a removal that was cut may have left it.
+export const tmpPathsOf = (registry, address) => [address, `${address}.gone`].map((name) => join(parentOf(registry), name));
+
 // Removes the folders of the closed sessions of this registry, once nothing runs there: the one of a closure, `closing`, and those
 // that a killed command has left. Each path is built from the registry and an address. It never throws: a closure stands.
 export async function removeTmps(registry, closing) {
@@ -108,7 +111,7 @@ export async function removeTmps(registry, closing) {
       if (closing && isClosed(closing)) warn(registry, `the temporary folder of ${closing} is not removed: ${error.message}`);
       return;
     }
-    const pathsOf = (address) => [join(parent, address), join(parent, `${address}.gone`)];
+    const pathsOf = (address) => tmpPathsOf(registry, address);
     const left = registry.all("SELECT address FROM session WHERE state = 'closed'")
       .map(({ address }) => address).filter((address) => pathsOf(address).some(exists));
     const running = left.length ? (await loadAdapters()).living(registry) : [];

@@ -19,14 +19,16 @@ export function isAncestor(repo, commit, name) {
   return runGit(repo, ['merge-base', '--is-ancestor', commit, name], [0, 1]).status === 0;
 }
 
-const worktrees = (repo) =>
+// `locked`: the reason, maybe empty, when it is locked.
+export const worktrees = (repo) =>
   git(repo, ['worktree', 'list', '--porcelain', '-z'])
     .split('\0\0')
     .filter(Boolean)
     .map((entry) => {
       const value = (key) => new RegExp(`(?:^|\0)${key} ([^\0]*)`).exec(entry)?.[1];
       const [path, branch] = [value('worktree'), value('branch')?.replace('refs/heads/', '')];
-      return { path, head: value('HEAD'), branch, making: value('locked') === 'initializing' }; // a git still fills the folder
+      const [, locked] = /(?:^|\0)locked(?: |(?=\0|$))([^\0]*)/.exec(entry) ?? [];
+      return { path, head: value('HEAD'), branch, locked, making: locked === 'initializing' }; // a git still fills the folder
     });
 export const isMaking = (repo, path) => worktrees(repo).some((one) => one.path === path && one.making);
 
@@ -46,6 +48,20 @@ function placeOf(path) {
   const args = ['--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir', '--symbolic-full-name', 'HEAD'];
   return runGit(path, ['rev-parse', ...args], [0, 128]).stdout.split('\n');
 }
+
+// Whether this very folder is the root of a checkout. Without its `.git`, git would answer for a repository around it.
+export const isRoot = (path) => placeOf(path)[0] === realpathSync(path);
+
+// Whether this very folder is this worktree of the repository: a checkout whose git folder is the one that the repository keeps for
+// this path. A repository made there, or a clone, has its own.
+export function isWorktreeOf(repo, path) {
+  const [top, own] = placeOf(path);
+  const real = realpathSync(path);
+  if (top !== real || dirname(own) !== join(realpathSync(commonOf(repo)), 'worktrees')) return false;
+  return resolve(own, readFileSync(join(own, 'gitdir'), 'utf8').trim()) === join(real, '.git');
+}
+
+export const commonOf = (path) => git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
 
 export function mainCheckout(path) {
   const [top, own, common] = placeOf(path);
@@ -67,7 +83,14 @@ export function headOf(worktree) {
   return commitOf(worktree.path, 'HEAD');
 }
 
-export const list = (target, args, end = '\0', input = '') => git(target, args, input).split(end).filter(Boolean);
+// How many times git has said something beside an answer that it gave, as of a folder or a ref that it has passed over: whoever
+// takes such an answer for all there is looks at whether this has grown. Its words are not read: they are translated.
+export let warnings = 0;
+export function list(target, args, end = '\0', input = '', env = {}) {
+  const done = runGit(target, args, [0], input, env);
+  if (done.stderr) warnings++;
+  return done.stdout.replace(/\n$/, '').split(end).filter(Boolean);
+}
 const DIFF = ['diff-tree', '-r', '--no-renames', '--ignore-submodules=none']; // a setting could hide one
 export const changedFiles = (repo, from, to) => list(repo, [...DIFF, '--name-only', '-z', from, to]);
 
@@ -95,7 +118,7 @@ export function linesOf(repo, from, to, signs, file) {
 }
 
 // A checkout and those of its initialised submodules, nested ones included. `whole`: one that git cannot read is not left out.
-function checkouts(path, whole) {
+export function checkouts(path, whole) {
   const links = list(path, ['ls-files', '--stage', '-z']).filter((line) => line.startsWith('160000'));
   const folders = links.map((line) => join(path, line.slice(line.indexOf('\t') + 1)));
   const paths = folders.filter((one) => tryOr(() => readdirSync(one), []).length); // empty: not initialised
@@ -106,7 +129,7 @@ function checkouts(path, whole) {
 
 // The folders, one in fact, that git keeps for a worktree in its repository. They stay when the worktree is gone.
 function keptFolders(repo, path) {
-  const known = join(git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'worktrees');
+  const known = join(commonOf(repo), 'worktrees');
   const files = (existsSync(known) ? readdirSync(known) : []).map((name) => join(known, name, 'gitdir')).filter(existsSync);
   return files.filter((file) => resolve(dirname(file), readFileSync(file, 'utf8').trim()) === join(path, '.git')).map(dirname);
 }
@@ -137,7 +160,7 @@ function statusOf(tree, status = STATUS) {
     const copy = { GIT_INDEX_FILE: join(folder, 'index') };
     spawnSync('cp', ['-p', git(tree, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), copy.GIT_INDEX_FILE]);
     git(tree, ['update-index', '-z', '--no-assume-unchanged', '--stdin'], marked.join('\0'), copy);
-    return git(tree, status, '', copy).split('\0').filter(Boolean);
+    return list(tree, status, '\0', '', copy);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -152,6 +175,20 @@ function changesIn(tree) {
   const isTwin = (name) => tracked.some((one) => one === name || (name.endsWith('/') && `${one}/`.startsWith(name))); // or a submodule
   const exact = statusOf(tree, ['-c', 'core.ignoreCase=false', ...STATUS]).filter((line) => !seen.includes(line));
   return [...seen, ...exact.filter((line) => line.startsWith('?? ') && isTwin(line.slice(3).toLowerCase()))];
+}
+
+// What git ignores there and in each submodule, a folder in one name: a removal takes it away without a word.
+const IGNORED = [...SHOWN, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=normal', '--ignored',
+  '--ignore-submodules=all'];
+export const ignoredIn = (path) => checkouts(path, false).flatMap((tree) =>
+  list(tree, IGNORED).filter((line) => line.startsWith('!! ')).map((line) => join(relative(path, tree), line.slice(3))));
+
+// What a worktree is in the middle of, by the files of its git folder, which stays when its folder is gone.
+const OPERATIONS = { 'rebase-merge': 'a rebase', 'rebase-apply': 'a rebase', MERGE_HEAD: 'a merge', MERGE_AUTOSTASH: 'a merge',
+  CHERRY_PICK_HEAD: 'a cherry-pick', REVERT_HEAD: 'a revert', BISECT_LOG: 'a bisect' };
+export function operationsIn(repo, path) {
+  const found = (name) => keptFolders(repo, path).some((dir) => existsSync(join(dir, name)));
+  return [...new Set(Object.keys(OPERATIONS).filter(found).map((name) => OPERATIONS[name]))];
 }
 
 // What this one worktree and branch would lose: { files, commits }. Either of the two may be gone already. A commit of a submodule

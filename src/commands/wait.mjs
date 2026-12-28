@@ -5,6 +5,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { Refusal, refuse } from '../config.mjs';
 import { settle } from '../handover.mjs';
 import { identity, isAlive } from '../hold.mjs';
+import { tellLeftovers } from '../leftovers.mjs';
 import { evaluate, render, take } from '../pending.mjs';
 import { startDue } from '../push.mjs';
 import { caller, isNewer, openRegistry } from '../registry.mjs';
@@ -34,7 +35,7 @@ export async function run(words, { hook }) {
   let { since } = kept;
   // For a hook, the text goes to the error stream, with the exit code that wakes the session.
   const give = (text) => (hook ? void (console.error(text), (process.exitCode = 2)) : text);
-  let [registry, listening, later] = [undefined, false, 0];
+  let [registry, listening, later, weekly] = [undefined, false, 0, 0];
   for (;; await pause(1000)) { // no statement is open meanwhile: the others can write
     try {
       registry ??= openRegistry();
@@ -50,6 +51,8 @@ export async function run(words, { hook }) {
       if (items.length) return give(render(items));
       showStates(registry); // the signs of the tabs, of every session: what is due already has gone first
       startDue(registry); // started and not awaited: it delays no item, and it throws nothing, or this wait would end
+      // It throws nothing either. With nothing worth telling, or after a failure, it is looked at again an hour later.
+      if (Date.now() >= weekly && !tellLeftovers(registry, actor)) weekly = Date.now() + 60 * 60_000;
       // After its own items: this may wait for the end of a group. One that does not end is left alone for a minute.
       if (Date.now() >= later && (await settle(registry)).length) later = Date.now() + 60_000;
       if (Date.now() >= end) return give(render(take(registry, actor, Date.now(), true)) || 'nothing is pending, end your turn');

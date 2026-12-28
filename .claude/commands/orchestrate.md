@@ -225,6 +225,7 @@ only they close those, never you.
 | `updated` | read the file that it names, whole: it replaces this sheet. Then `jorch ack <n>`, and go on |
 | `context` | hand over (see "When your context is full") |
 | `handover-failed` | you keep the job: go on with it, and hand over again once the reason that it gives is gone |
+| `leftovers` | run `jorch leftovers` and give its text to the human, unchanged; then `jorch ack <n>`. Ask nothing. Never remove any of it, even on their word: that is their own act |
 
 ## Requests, notes, instructions, ideas
 

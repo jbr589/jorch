@@ -322,7 +322,7 @@ export const KINDS = [
   'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
-  'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated',
+  'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated', 'leftovers',
 ];
 
 const newerThanThis = (way) => `, newer than ${VERSION}: if jorch was updated meanwhile, run the same command again. To go back to an older version, ${way}`;

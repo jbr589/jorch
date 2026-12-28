@@ -558,6 +558,8 @@ test('a decided gate wakes up an orchestrator that waits, and everybody can writ
   const question = JSON.parse(ok(await made.O('gate', 'ask', 'go', 'p.md')));
   tell(made, 'S0', 'gate-decided', 'G9', 'over', 'x');
   ok(await made.O('ack', '1'));
+  // S2 has left its worktree: told already this week, it is not what wakes this wait.
+  made.fixture("INSERT INTO notice (recipient, kind, object, text, handled) VALUES ('S0', 'leftovers', '9999-12-31', 'told', 1)");
   const waiting = made.O('wait');
   await quiet(waiting, 100);
   // It polls from now on. A writer that does not wait at all is refused during the instants when `wait` reads; were anything left
@@ -577,7 +579,7 @@ test('a decided gate wakes up an orchestrator that waits, and everybody can writ
   assert.ok(refusals < 30, `${refusals} refusals out of 60`);
   give(made, question);
   await pause(OWN_DELAY); // it is the window of the orchestrator that was answered
-  assert.match(ok(await ends(waiting)), /^notice 2: gate-decided G1\n.*\nNext: run jorch launch hello\n/);
+  assert.match(ok(await ends(waiting)), /^notice 3: gate-decided G1\n.*\nNext: run jorch launch hello\n/);
 });
 
 test('a registry that is busy for longer than a command waits does not end a wait', async (t) => {

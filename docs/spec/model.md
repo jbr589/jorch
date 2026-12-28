@@ -481,6 +481,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   none: O is shown them in full with the report, the closure says them again, and they hold no closure back.
 - **Looked back on.** `jorch lessons` gathers the frictions of the last reports, the findings of reviews and the refusals of jorch over a
   period, for a talk that draws the lessons with H; it writes nothing, and nothing decides on them.
+- **Left behind.** `jorch leftovers` lists what closed sessions have left, the other worktrees and branches of the known repositories, and the
+  temporary folder of the machine, with what a removal would lose. It writes nothing, removes nothing and shows no command. From each Friday
+  on, T tells **O**, once for the week and when something is worth it, to give that list to H. Only the `wait` of O looks: no timer, and no
+  session started for it. Removing any of it is an act of H.
 
 ## Gate
 

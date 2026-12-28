@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **See what the sessions leave behind.** `jorch leftovers` lists what closed sessions have left, the other worktrees and branches of your
+  repositories and what fills the temporary folder of the machine, with what a removal would lose. It removes nothing. From each Friday on, the
+  orchestrator shows it to you, if something is worth it. See "What the sessions leave behind".
 - **A closed session leaves no temporary files.** Each session now has a temporary folder of its own, in `$TMPDIR`, which jorch removes
   when the session is closed: on many machines `/tmp` is in memory. A file to keep goes in `$JORCH_OUT`. What a command writes elsewhere
   in `/tmp` is not removed. See "Temporary files".

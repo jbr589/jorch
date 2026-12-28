@@ -88,7 +88,7 @@ refused.
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
 | `integration-refused` | the integration stops; `detail.code` says why. A merge that has lost its place among the heavy works leaves no such event |
-| `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `lessons` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
+| `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `lessons`, `leftovers` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
 | `push-failed` | what holds the push back is told; `detail.code` says why |
@@ -447,6 +447,7 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `push-blocked` | orchestrator | the trunk of a repository, the `object`, does not leave: the code, why, and what to do next. Told once for each text; a new one closes the former, and so does the next success. A silence, `no-answer`, closes none, and ends with the next answer |
 | `trunk-red` | orchestrator | the CI of a pushed commit of the trunk is red: see [the CI of a trunk](#the-ci-of-a-trunk) for its `object`, its text and what closes it |
+| `leftovers` | orchestrator | once for each week, from its Friday on, when something is worth showing: the list of `jorch leftovers` is to be given to the human, unchanged. The `object` is the date of that Friday on this machine, as year, month and day. A new one closes the former one |
 | `updated` | a session at work | jorch was updated and its session sheet has changed, or may have: its text says which file to read. The object is the first 12 characters of the id of the commit, and each session is told once of each. Of a session that has not acknowledged it, a `done` report is refused with `pending`. See [the update of jorch](#the-update-of-jorch) |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |

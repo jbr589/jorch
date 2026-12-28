@@ -11,8 +11,9 @@ const folder = new URL('./commands/', import.meta.url);
 const [verb = '', ...args] = process.argv.slice(2);
 // What is due waits for another command. `eta` hands over no notice: nobody would read them in what it shows. `version` opens no
 // registry at all: it has to answer when none can be opened. `update` opens it in its own way: any other opening upgrades it, and a
-// refused update would leave a new registry to the former code. `lessons` only reads. A refusal of one of these is not recorded.
-const APART = ['hook', 'export', 'wait', 'version', 'update', 'eta', 'lessons'];
+// refused update would leave a new registry to the former code. `lessons` and `leftovers` only read. A refusal of one of these
+// is not recorded.
+const APART = ['hook', 'export', 'wait', 'version', 'update', 'eta', 'lessons', 'leftovers'];
 
 // A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
 async function checkConversation() {

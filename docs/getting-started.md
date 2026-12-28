@@ -706,11 +706,63 @@ Its limits:
 - Refusals are recorded from this version on. Before, only those of integrations are there, with their code alone, and `jorch lessons` says
   so.
 - None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`,
-  `lessons` or a hook, nor while the registry still waits for its upgrade.
+  `lessons`, `leftovers` or a hook, nor while the registry still waits for its upgrade.
 - A session that is still open and has not reported is not counted yet.
 - A review written over by a later one of the same name is lost, and so are all of them without the output folders, `out/` in the state
   folder of jorch: keep them.
 - A finding that two reviews of a session give is counted twice.
+
+## What the sessions leave behind
+
+A closure keeps what holds work that is not on the trunk, says it once, then forgets it. This lists what is left, with what a removal would
+lose:
+
+```sh
+jorch leftovers
+```
+
+```
+left by closed sessions of jorch:
+S183 (web): worktree <state folder>/worktrees/S183, 388 MB; branch S183
+  would be lost: 1 commit missing from dev: d16509f Open the README with the whale (the same change is on dev)
+S185 (web): worktree <state folder>/worktrees/S185, 390 MB; branch S185
+  would be lost: 1 file not committed: notes.md
+S193 (api): worktree <state folder>/worktrees/S193, 322 MB; branch S193
+  nothing would be lost but ignored files: node_modules/, dist/
+
+other worktrees and branches:
+web: worktree <folder>/web-old, 1.5 GB, at f35d39f, on no branch
+  would be lost: 3 files not committed: a.txt, b.txt, c.txt
+web: 36 branches wholly on dev, 4 pushed but not on dev, 1 with commits that are only here
+  only here: feat/old, 1 commit, last on 2026-03-10
+
+temporary folder /tmp: 7.3 GB in 4612 entries
+6.2 GB  claude-1000, changed on 2026-03-10
+120 MB  jorch-test-*, 304 entries, changed on 2026-03-10
+40 MB in 28 other families
+
+As it is now. jorch removes none of it.
+```
+
+It has three parts: what closed sessions of jorch have left, worktree, branch and temporary folder; the other worktrees and branches of each
+repository; and the temporary folder of the machine, its twelve largest families first. It shows no command, removes nothing and writes
+nothing. "The same change is on dev" means that the commit was copied there as another one. Where a folder or a file cannot be
+read, or the folder of a worktree now holds another repository, it says that what would be lost cannot be told.
+
+From each Friday on, the orchestrator that is open tells you once, by giving you this list, if something is worth it: anything left by a
+closed session, another worktree, a branch wholly on the trunk or only here, or 1 GB or more in the temporary folder. There is no timer: an
+orchestrator opened on Monday tells you then.
+
+Its limits:
+
+- It is as of now.
+- It knows only the repositories that `jorch repo list` prints, and no remote branch is listed.
+- In the temporary folder, nothing says whether a living program still uses an entry: look before you remove it. Only your own entries are
+  counted.
+- Under "nothing would be lost", an ignored folder may still hold a repository of its own, and a commit left behind by a change of branch,
+  which only the log of HEAD of the worktree still names, is not counted. Neither is a rebase or another operation under way inside a
+  submodule.
+- The output folders, `out/` in the state folder of jorch, are kept on purpose and are not there.
 
 ## Your own project
 
