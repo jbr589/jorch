@@ -18,12 +18,27 @@ const FORMS = [
     /:\/\/[^\s/?#@:'"`]*:(?!(?:\$\{?\w+\}?|<[^\s<>]*>|\{+\w*\}+|\*+|x+|\.{3}|password|token)@)[^\s/?#@'"`]+@/i],
 ];
 
+const formOf = (line) => FORMS.find(([, pattern]) => pattern.test(line))?.[0];
+const KEY_MARKS = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+
+// For what is read, not recorded: hides instead of refusing. Returns what one entry goes through, text by text: each line that has a
+// form is replaced by its name, and all that follows the first line of a private key, up to its end line.
+export function hider() {
+  let inKey = false;
+  return (text) => String(text).split(/\r\n|\r|\n/).map((line) => {
+    const form = inKey ? FORMS[0][0] : formOf(line);
+    const mark = [...line.matchAll(KEY_MARKS)].at(-1)?.[1];
+    if (mark) inKey = mark === 'BEGIN';
+    return form ? `<hidden: looks like ${form}>` : line;
+  }).join('\n');
+}
+
 // Returns the text, or refuses it by the form and the line: never by what it holds, not even a part of it.
 export function screened(text, where) {
   // SQLite would keep what precedes it alone, without a word: a file in UTF-16, for example.
   if (String(text).includes('\0')) refuse('no-text', `${where} holds a NUL character: write it as plain text, in UTF-8`);
   for (const [index, line] of String(text).split(/\r\n|\r|\n/).entries()) {
-    const [form] = FORMS.find(([, pattern]) => pattern.test(line)) ?? [];
+    const form = formOf(line);
     if (form) refuse('secret', `line ${index + 1} of ${where} looks like ${form}: jorch records no secret, take it out`);
   }
   return text;

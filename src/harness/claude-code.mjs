@@ -153,9 +153,16 @@ export function launchArgs(session, dir, prompt, level) {
 // How a prompt sent by jorch is recognized later: the harness records it as typed by the human.
 export const fingerprint = (prompt) => createHash('sha256').update(prompt.trim()).digest('hex');
 
-// The rows of a conversation, null for each that cannot be read; undefined when its file cannot.
-const rowsOf = (path) =>
-  tryOr(() => readFileSync(path, 'utf8').split('\n').map((line) => tryOr(() => JSON.parse(line), null)));
+// The rows of a conversation, null for each that cannot be read and undefined for an empty line; when its file cannot be read,
+// what `failed` makes of the error.
+const rowsOf = (path, failed = () => undefined) => {
+  try {
+    const row = (line) => (line.trim() ? tryOr(() => JSON.parse(line), null) : undefined);
+    return readFileSync(path, 'utf8').split('\n').map(row);
+  } catch (error) {
+    return failed(error);
+  }
+};
 const folderOf = (path) => path.replace(/\.jsonl$/, '');
 
 // The first prompt of a conversation, its first row of type `user`, when jorch sent it: not of one that the human opened with
@@ -413,4 +420,114 @@ export function typedSince(transcripts, sentPrompts, words, asked = [], since = 
     }
   }
   return latest && { ...latest, shown: latest.at > first };
+}
+
+// The output of a command typed with `!` or of a `/` command, which the harness writes as an input.
+const OUTPUT = /^<(?:bash|local-command)-std(?:out|err)>/;
+
+// The text of a block: what is not one, as an image, is named.
+const textOf = ({ type, text, tool_name: tool }) =>
+  (type === 'text' ? text : type === 'tool_reference' ? `[tool: ${tool}]` : `[${type}]`);
+
+// Throws on a content that cannot be read.
+function blocksOf(content) {
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+  const readable = (it) => typeof it?.type === 'string' && (it.type !== 'text' || typeof it.text === 'string');
+  if (!Array.isArray(blocks) || !blocks.every(readable)) throw new Error('unreadable content');
+  return blocks;
+}
+
+// The first string of a value, at any depth.
+const firstText = (value) =>
+  (typeof value === 'string' ? value : Object.values(Object(value)).map(firstText).find(Boolean)) || '';
+
+function callOf({ name, input }) {
+  if (typeof name !== 'string') throw new Error('a call without a tool');
+  const { description, summary, questions } = Object(input);
+  const what = [description, summary].find((it) => typeof it === 'string' && it) ?? firstText(input);
+  const asked = name === 'AskUserQuestion' && Array.isArray(questions) && questions.every((it) => typeof it?.question === 'string');
+  const names = (options) => [options ?? []].flat().map((option) => String(option?.label ?? option));
+  const given = asked ? questions.map(({ question, options }) => ({ question, options: names(options) })) : undefined;
+  return { name, what, input, questions: given };
+}
+
+// What was answered in a dialog, numbered as the questions are when there are several, each answer with its note.
+// Nothing when the dialog closed without anybody.
+function answersOf({ toolUseResult }) {
+  const { questions, answers, annotations } = Object(toolUseResult);
+  if (!questions) return [];
+  const asked = [questions].flat();
+  return asked.flatMap((item, nth) => {
+    const [answer, note] = [answers?.[item?.question], annotations?.[item?.question]?.notes];
+    const number = asked.length > 1 ? `${nth + 1}. ` : '';
+    const given = answer === undefined ? [] : [`${number}${[answer].flat().join(', ')}`];
+    return note ? [...given, `${number}note: ${note}`] : given;
+  });
+}
+
+// What one row gives to read: entries { who, at, parts }. `who` is null for what nobody says. A part is { text }, { call },
+// { notice }, { summarized } or { output: { error, texts } }. `calls` holds those made before, by their id, and takes their results.
+function entriesOfRow(row, sent, calls) {
+  const at = Date.parse(row.timestamp);
+  const entry = (who, ...parts) => (parts.length ? [{ who, at, parts }] : []);
+  if (row.type === 'system') return row.subtype === 'compact_boundary' ? entry(null, { summarized: true }) : [];
+  if (row.isSidechain) return []; // what an agent of the session said
+  if (row.type === 'assistant') {
+    return entry('Claude', ...blocksOf(row.message.content).flatMap((block) => {
+      if (block.type.endsWith('thinking')) return [];
+      if (block.type !== 'tool_use') return textOf(block).trim() ? [{ text: textOf(block) }] : [];
+      const call = callOf(block);
+      calls.set(block.id, call);
+      return [{ call }];
+    }));
+  }
+  const queued = row.type === 'attachment' && row.attachment?.type === 'queued_command';
+  if (row.type !== 'user' && !queued) return [];
+  const blocks = blocksOf(queued ? row.attachment.prompt : row.message.content);
+  const before = sent.length;
+  const who = whoWroteRow(row, [], sent, []); // no gate answer: the one of the human to a gate is theirs
+  const results = blocks.filter(({ type }) => type === 'tool_result');
+  if (!results.length) {
+    const text = blocks.map(textOf).join('\n');
+    if (who !== 'human' && OUTPUT.test(text)) return entry(null, { output: { texts: [text] } });
+    if (who === 'machine' && sent.length === before) return entry(null, { notice: text });
+    return entry({ human: 'you', machine: 'jorch' }[who] ?? 'unknown', { text });
+  }
+  const orphans = [];
+  for (const { tool_use_id: id, content = [], is_error: error } of results) {
+    const output = { error: Boolean(error), texts: blocksOf(content).map(textOf) };
+    const call = calls.get(id);
+    if (call && !call.result) call.result = output;
+    else orphans.push({ output });
+  }
+  const answers = answersOf(row);
+  const hook = answers.length > 0 && row.permissionDecision?.source === 'hook';
+  const speaker = hook ? 'a hook' : { human: 'you', unknown: 'unknown' }[who];
+  const beside = blocks.filter(({ type }) => type !== 'tool_result').map(textOf);
+  const feedback = row.userFeedback ? [String(row.userFeedback)] : [];
+  let words = [...(answers.length ? [answers.join('\n')] : []), ...feedback, ...beside];
+  // A refusal whose words are only in the result, which whoever cannot tell is given whole.
+  if (!words.length && who === 'unknown') words = results.flatMap(({ content = [] }) => blocksOf(content).map(textOf));
+  return [...entry(null, ...orphans), ...(speaker ? entry(speaker, ...words.map((text) => ({ text }))) : [])];
+}
+
+// Each conversation of a session, in order, to be read: { path, entries, broken }, `broken` being the lines and rows that cannot
+// be read, or { path, failed } with the code of why its file cannot. `sentPrompts`: fingerprints.
+export function readConversations(paths, sentPrompts) {
+  const sent = [...sentPrompts];
+  return paths.map((path) => {
+    let failed;
+    const why = (error) => void (failed = error.code ?? error.message);
+    // Looked at before it is read: a FIFO would hang.
+    const rows = tryOr(() => statSync(path).isFile(), true) ? rowsOf(path, why) : why(new Error('not a regular file'));
+    if (!rows) return { path, failed };
+    const [entries, calls] = [[], new Map()];
+    let broken = 0;
+    for (const row of rows.filter((it) => it !== undefined)) {
+      const made = row && tryOr(() => entriesOfRow(row, sent, calls), null);
+      if (made) entries.push(...made);
+      else broken += 1;
+    }
+    return { path, entries, broken };
+  });
 }

@@ -8,7 +8,7 @@ import * as tmux from './runner/tmux.mjs';
 
 export {
   answeredBy, archive, callerConversation, contextSize, costOf, dialogWaits, effortRival, fingerprint, hasWords, humanSaid, isRules,
-  isTrusted, typedSince, whoWrote,
+  isTrusted, readConversations, typedSince, whoWrote,
 } from './harness/claude-code.mjs';
 export { apart, living, stop } from './runner/scope.mjs';
 export { markTab, show, takeFailure, wasKilled } from './runner/tmux.mjs';

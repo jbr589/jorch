@@ -95,7 +95,7 @@ refused.
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
 | `integration-refused` | the integration stops; `detail.code` says why. A merge that has lost its place among the heavy works leaves no such event |
-| `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `lessons`, `leftovers` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
+| `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `lessons`, `leftovers`, `read` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
 | `push-failed` | what holds the push back is told; `detail.code` says why |

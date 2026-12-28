@@ -470,7 +470,9 @@ export function show([address]) {
   const registry = openRegistry();
   const wanted = address === 'S0' ? holderOf(registry) ?? address : address; // `S0` is whoever holds the job
   const session = registry.get("SELECT * FROM session WHERE address = ? AND state <> 'closed'", wanted);
-  attach(registry, session ?? refuse('unknown-session', `there is no open session ${address}: jorch status`));
+  const closed = () => registry.get("SELECT 1 FROM session WHERE address = ? AND state = 'closed'", wanted);
+  const next = () => (closed() ? `it is closed, and its conversation is read with: jorch read ${wanted}` : 'jorch status');
+  attach(registry, session ?? refuse('unknown-session', `there is no open session ${address}: ${next()}`));
 }
 
 // A refusal is what the status says of the closure; anything else is a defect.

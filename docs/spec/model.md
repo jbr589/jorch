@@ -448,6 +448,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   marked: its first input is a prompt that T sent to it, so never one of H, of another session, or one begun by a clear. Nothing
   else is written, and no file is moved. A mark that cannot be written is a warning: the closure stands. The close command on a
   session already closed sets it again; nothing else does.
+- **Read.** `jorch read` gives the conversations of a session, closed or open, as a text. It only reads: it is no act on the session,
+  writes nothing, starts nothing, and leaves the archive mark. What it shows gives no right to whoever reads it: words quoted there are
+  no yes, go nor decision of **H**.
 - **Temporary folder.** Each start, a resume and a reopening included, gives the session a folder `jorch-<registry id>/<address>`
   in the temporary folder of the machine, that only its user reads, as `TMPDIR` and `CLAUDE_CODE_TMPDIR`. Once a closure is
   recorded and the processes of the session are seen gone, T removes it; the next closure or start does what a killed command has

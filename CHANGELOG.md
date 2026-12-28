@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Read what was said, closed sessions included.** `jorch read <session>` prints its conversations, with one line for each tool call, and
+  `--full` their inputs and results. In a terminal the text opens in `less`. It starts nothing, spends nothing and writes nothing. `jorch show`
+  on a closed session now names it. See "Read a closed session".
 - **A scout for what is long to read.** The sessions can now start `jorch:scout`, a read-only agent on the cheapest tier, to sort and sum
   up logs, long reports and large diffs. It judges nothing and no plan can name it. See [Typed agent](docs/concepts/typed-agent.md).
 - **The tab of who waits stands out.** A tab that waits for you, with its `?`, now has an orange background; the tab that you look at, with

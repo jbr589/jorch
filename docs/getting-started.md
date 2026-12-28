@@ -484,7 +484,8 @@ next closure of its session, or `jorch close <address>`, which also archives a s
 What stays in the lists: a conversation that you began with `/clear` in the window of a session, which you archive yourself with
 `Ctrl+E`; and maybe one that you opened there with `/resume`. jorch never marks a conversation of yours. One of another session of jorch
 is marked by the closure of the session that began it only: if that one is closed already, run `jorch close` on it again.
-[Reopening](#reopen-a-session) a session brings back its last conversation only.
+[Reopening](#reopen-a-session) a session brings back its last conversation only. To
+[read one](#read-a-closed-session), bring nothing back.
 
 ## A first talk
 
@@ -713,7 +714,7 @@ Its limits:
 - Refusals are recorded from this version on. Before, only those of integrations are there, with their code alone, and `jorch lessons` says
   so.
 - None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`,
-  `lessons`, `leftovers` or a hook, nor while the registry still waits for its upgrade.
+  `lessons`, `leftovers`, `read` or a hook, nor while the registry still waits for its upgrade.
 - A session that is still open and has not reported is not counted yet.
 - A review written over by a later one of the same name is lost, and so are all of them without the output folders, `out/` in the state
   folder of jorch: keep them.
@@ -1220,9 +1221,51 @@ the same: change its state by hand. An idea set aside is not taken back: capture
 jorch refuses to record a text that looks like it holds a secret, and names the line and the form. It is a guard against a mistake, not
 against malice.
 
+## Read a closed session
+
+To see what was said in a session, closed or open, without starting anything:
+
+```sh
+jorch read S3
+jorch read S3 --full
+```
+
+It prints every conversation that jorch knows for the session, in the order in which they came:
+
+```
+S7 LOAN-REMINDERS, talk, library: closed
+
+you, 2026-03-10 09:12
+  Should late borrowers get the email too?
+
+Claude, 2026-03-10 09:12
+  I look at how the loans are stored.
+  - Bash: List the loan files
+  - Agent: Review the reminder
+```
+
+- **A heading** stands at the start of a line, and says who speaks and when, in the time of this machine: `you`, `jorch` for a prompt that
+  jorch sent, `Claude`, `a hook` for a question that a hook answered, or `unknown` when it cannot be told. All that comes from the
+  conversation is indented.
+- **Shown:** your messages and the answers of Claude, whole, a branch that a rewind has left included; each question with the names of
+  its options, and your answer; the words that you added when you refused or approved a tool; one line for each tool call, and one in
+  parentheses for what nobody typed, such as a notice or the end of a background task.
+- **Left out:** the thinking of Claude, the input and the result of the tools, the output of a command that you typed with `!` or `/`,
+  and the conversations of the agents that the session started.
+- **`--full`** adds the whole input and result of each call, and the output of those commands. The last answer of an agent is the result of
+  its call. A result that Claude Code found too long stays as Claude was given it: its beginning, and the file that holds the rest.
+- **In a terminal** the text opens in `less`: `/` then a word searches it, `n` goes to the next one, `q` leaves. A text that fits on the
+  screen is just printed. Without `less`, or piped, or run by a session, it is printed plainly.
+- **Hidden:** a line that looks like it holds a secret. jorch knows a few forms of secret only: read what you
+  show to others. No control character of a conversation reaches the terminal.
+
+Nothing is started, spent or written: the session stays as it is, and so does an archived conversation. What cannot be read is said.
+Claude Code deletes old conversations by itself after the days of its setting `cleanupPeriodDays`: jorch keeps no copy of them.
+
 ## Reopen a session
 
-A closed talk, framing or run can be opened again, at the same address and with its conversation:
+A closed talk, framing or run can be opened again, at the same address and with its conversation. To only
+[read it](#read-a-closed-session), use `jorch read`:
 
 ```sh
 jorch reopen S3
