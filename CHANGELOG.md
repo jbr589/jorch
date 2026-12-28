@@ -4,6 +4,8 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A scout for what is long to read.** The sessions can now start `jorch:scout`, a read-only agent on the cheapest tier, to sort and sum
+  up logs, long reports and large diffs. It judges nothing and no plan can name it. See [Typed agent](docs/concepts/typed-agent.md).
 - **The tab of who waits stands out.** A tab that waits for you, with its `?`, now has an orange background; the tab that you look at, with
   its `▶`, a white one; the others have grey text, or violet with their `◆`. The sign of a session that works beats, `●` then `○`. The help of
   the shortcuts is gone from the bar. With many sessions, the tabs get narrower, and the end of the second line counts those that are still

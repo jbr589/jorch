@@ -826,13 +826,14 @@ in its scope, acknowledged or not.
 
 ## Typed agent
 
-- Roles: implement, review, test, plan, explore, edit, architect. Tier: closed vocabulary `fast | standard | deep | apex |
-  inherit`, set by the policy (**H**), which also says the model of each tier. The plan picks the role (framing **S**); never a
-  concrete model in a plan or a prompt.
+- Roles: implement, test, edit, review, scout. A plan gives its task to `implement`, `test` or `edit` only: `scout`, like the
+  reviewer, is started by a session and commits nothing. A scout reads in volume, read-only. Tier: closed vocabulary `fast |
+  standard | deep | apex | inherit`, set by the policy (**H**), which also says the model of each tier. The plan picks the role
+  (framing **S**); never a concrete model in a plan or a prompt.
 - **Level.** The role gives the tier. A task may ask another one, among those to which the policy gives a model, and an effort (`low |
   medium | high | xhigh | max`). It is the level of the role of the task in this run, and the agents of that role write everything there,
-  a second try and a fix included. It applies neither to the session that leads the run nor to the reviewer. H sees it at the go and may
-  change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
+  a second try and a fix included. It applies neither to the session that leads the run, nor to the reviewer, nor to a scout. H sees it
+  at the go and may change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
 - Review: always a fresh agent that did not write the work. In a run, critical and major findings are fixed before the merge. Minor
   ones alone never send the work back: it is integrated, and each one left, of an earlier review too, is under the open points of the
   report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix

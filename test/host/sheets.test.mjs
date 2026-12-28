@@ -14,12 +14,12 @@ import { take } from '../../src/hold.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const SHEETS = ['orchestrate', 'run', 'talk', 'frame'];
-const AGENTS = ['edit', 'implement', 'reviewer', 'test'];
+const AGENTS = ['edit', 'implement', 'reviewer', 'scout', 'test'];
 // The words of the start prompts of src/launch.mjs, but for the last ones: here nobody follows a sheet.
 const PROMPT = `${SHEETS.map((name) => `Load the session sheet jorch:${name} with the Skill tool.`).join('\n')}
 This is a test of the loading alone: do nothing of what they say, use no other tool, then answer with the single word ok.`;
 
-test('a session started by jorch sees the four sheets and the four typed agents, and loads the sheets', async (t) => {
+test('a session started by jorch sees the four sheets and the five typed agents, and loads the sheets', async (t) => {
   const { repo, registry: open } = makeRepo(t);
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings());

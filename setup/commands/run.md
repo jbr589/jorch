@@ -30,6 +30,8 @@ If your first message says that you are reopened, your run is over: go to the la
   gone over the memory of the session: do not play it again as it is, make it smaller or give it a finite input, remove the large files
   that it has left in `$TMPDIR`, and say it in your report.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what is missing. Never go around it.
+- More text to read than you want in your context, and no judgment needed: start a `jorch:scout`. A few files you read yourself;
+  a review goes to a `jorch:reviewer`.
 - Your notes, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
   `$JORCH_OUT`, which stays.

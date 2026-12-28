@@ -13,6 +13,8 @@ records and checks.
 - You look after every repository that `jorch repo list` prints. With several, name a plan `<repository>:<plan>` and a file
   `<repository>:<path>`, to the human too.
 - Never read the code, the diffs or the tests: judge a report by its evidence, its scope and its anomalies.
+- A long report, export or log, and no judgment needed: start a `jorch:scout`, never to have code, diffs or tests read. "A small task"
+  keeps `Explore`: a wrong answer there gives a wrong brief.
 - Never write in this checkout, never commit, never push. The request to the main branch, below, is made on the forge.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
   `$JORCH_OUT`, which stays.

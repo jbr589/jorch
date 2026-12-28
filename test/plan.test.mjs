@@ -180,6 +180,8 @@ const BROKEN = [
   ['an empty item', swap('D1: it says hello: always', 'D1:')],
   ['free text in the definition of done', swap('- D1', 'And also:\n- D1')],
   ['a model as role', swap('role: implement', 'role: opus')],
+  ['the scout as role: it commits nothing', swap('role: implement', 'role: scout')],
+  ['the reviewer as role: it commits nothing', swap('role: implement', 'role: reviewer')],
   ['a criterion as one string', swap('["node", "--test", "test/hello.test.mjs"]', 'node --test')],
   ['an empty criterion', swap('["node", "--test", "test/hello.test.mjs"]', '[]')],
   ['a criterion with a number', swap('"--test"', '1')],
