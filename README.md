@@ -145,11 +145,18 @@ in your own words, and the end of the output of red tests, which may show a secr
 It has no dependency.
 
 ```sh
-npm run check        # content, size of the core, tests
+npm run check        # content, size of the core, the tests tied to your change
+npm run check:all    # content, size of the core, every test
 npm run check:host   # on a workstation: the real Claude Code, OpenCode, tmux and systemd
 ```
 
-`npm run check` starts no real session and costs nothing. `check:host` does: it needs `HOST_CHECK_KEY_FILE`, the absolute path of a file
+`check` plays the test files that your change touches, those named after a file of `src/` that it changes, and a short list that is always
+played, written in `scripts/check.mjs`. It says which ones, and `npm run check -- --list` says it without playing anything. Your change is
+what differs from where your branch left `dev` (else `origin/dev`, `main` or `origin/main`), committed or not. Without a change, or when it
+cannot be told, everything is played. So `check` can be green while `check:all` is red: every merge of a run plays everything, or only
+`check` when it changes nothing but Markdown at the root or under `docs/`.
+
+`check` and `check:all` start no real session and cost nothing. `check:host` does: it needs `HOST_CHECK_KEY_FILE`, the absolute path of a file
 that holds an Anthropic API key. That key pays for its sessions, about 0.30 $ for all the files, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 

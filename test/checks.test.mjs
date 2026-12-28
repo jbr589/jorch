@@ -2,13 +2,17 @@
 // be findings of the real check in this very file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts');
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:GIT_|JORCH_|CI$)/.test(name)));
+// Without NODE_TEST_CONTEXT, a `node --test` started from here plays its files. The git settings of the user do not reach the tests.
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:GIT_|JORCH_|CI$|NODE_TEST_CONTEXT$)/.test(name))),
+  GIT_CONFIG_GLOBAL: '/dev/null',
+};
 
 function repo(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'jorch-checks-'));
@@ -179,4 +183,231 @@ test('publication gate: green only with a public license, listed files and clean
     assert.match(red.output, reason);
   }
   assert.equal(gate({}, false).status, 1, 'private terms that cannot be checked');
+});
+
+// `npm run check`, scripts/check.mjs.
+const FIXED = [
+  'test/agents.test.mjs', 'test/checks.test.mjs', 'test/concepts.test.mjs', 'test/e2e/coverage.test.mjs', 'test/e2e/nominal.test.mjs',
+  'test/e2e/red.test.mjs', 'test/names.test.mjs', 'test/plan.test.mjs', 'test/version.test.mjs',
+];
+// A test that says by its name that its file has been played.
+const played = (file, body = '') => `import { test } from 'node:test';\ntest('ran ${file}', () => {${body}});\n`;
+const suite = (...files) => Object.fromEntries(files.map((file) => [file, played(file)]));
+
+function write(dir, files) {
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  }
+}
+
+const gitIn = (dir) => (...args) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+
+// A repository on the branch `work`, made from `dev`, with the files of the fixed list and `files`.
+function project(t, files = {}) {
+  const dir = repo(t, {});
+  const git = gitIn(dir);
+  const commit = (changes = {}) => {
+    write(dir, changes);
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'change');
+    return git('rev-parse', 'HEAD');
+  };
+  const config = { 'user.name': 'test', 'user.email': 'test', 'commit.gpgsign': 'false', 'core.hooksPath': '/dev/null' };
+  for (const [key, value] of Object.entries(config)) git('config', key, value);
+  git('checkout', '-q', '-b', 'dev');
+  commit({ ...suite(...FIXED), ...files });
+  git('checkout', '-q', '-b', 'work');
+  return { dir, git, commit };
+}
+
+// What `check.mjs` says, and the test files that it has played, as their tests say.
+function check(dir, args = [], extra = {}) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(SCRIPTS, 'check.mjs'), ...args], {
+    cwd: dir, env: { ...env, LC_ALL: 'C', ...extra }, encoding: 'utf8', timeout: 60_000,
+  });
+  const ran = [...new Set([...stdout.matchAll(/ran (test\/[\w./-]+\.test\.mjs)/g)].map(([, file]) => file))].sort();
+  const listed = [...stdout.matchAll(/^  (test\/\S+\.test\.mjs)$/gm)].map(([, file]) => file);
+  return { status, stdout, stderr, output: stdout + stderr, ran, listed };
+}
+const short = (sha) => sha.slice(0, 12);
+
+test('check: it plays the tests tied to the change, committed or not, and says which and what no test is named after', (t) => {
+  const code = (name) => `export const ${name} = 1;\n`;
+  const src = ['alpha', 'sub/beta', 'gamma', 'loose', 'moved'].map((name) => [`src/${name}.mjs`, code(name.split('/').at(-1))]);
+  const { dir, git, commit } = project(t, {
+    '.gitignore': 'test/ignored.test.mjs\n', 'src/runner/tabs.conf': 'one\n', ...Object.fromEntries(src),
+    ...suite('test/alpha.test.mjs', 'test/alpha-more.test.mjs', 'test/alphabet.test.mjs', 'test/e2e/alpha-run.test.mjs'),
+    ...suite('test/beta.test.mjs', 'test/e2e/beta.test.mjs', 'test/gamma.test.mjs', 'test/delta.test.mjs', 'test/moved.test.mjs'),
+    ...suite('test/edited.test.mjs', 'test/removed.test.mjs', 'test/epsilon.test.mjs', 'test/trunk.test.mjs', 'test/untouched.test.mjs'),
+    ...suite('test/host/alpha.test.mjs', 'test/host/edited.test.mjs'),
+  });
+  const left = git('rev-parse', 'HEAD');
+  // The trunk has moved since: what it holds is not of this change.
+  git('checkout', '-q', 'dev');
+  commit({ 'src/trunk.mjs': code('trunk') });
+  git('checkout', '-q', 'work');
+  commit({ 'src/alpha.mjs': code('other'), 'test/host/alpha.test.mjs': played('test/host/alpha.test.mjs', ' ') });
+  write(dir, { 'src/sub/beta.mjs': code('staged') });
+  git('add', 'src/sub/beta.mjs');
+  git('mv', 'src/gamma.mjs', 'src/delta.mjs'); // under both names
+  write(dir, {
+    'src/moved.mjs': code('unstaged'), 'src/loose.mjs': code('changed'), 'src/runner/tabs.conf': 'two\n',
+    'src/epsilon.mjs': code('untracked'), ...suite('test/ignored.test.mjs', 'test/e2e/new.test.mjs'),
+    'test/edited.test.mjs': played('test/edited.test.mjs', ' '), 'test/host/edited.test.mjs': played('test/host/edited.test.mjs', ' '),
+  });
+  unlinkSync(join(dir, 'test/removed.test.mjs'));
+
+  const chosen = [...FIXED, 'test/alpha.test.mjs', 'test/alpha-more.test.mjs', 'test/e2e/alpha-run.test.mjs', 'test/beta.test.mjs',
+    'test/e2e/beta.test.mjs', 'test/gamma.test.mjs', 'test/delta.test.mjs', 'test/moved.test.mjs', 'test/epsilon.test.mjs',
+    'test/edited.test.mjs', 'test/e2e/new.test.mjs'].sort();
+  const said = [
+    `check: the tests tied to the change since ${short(left)}, where HEAD left dev`,
+    `check: ${chosen.length} of 24 test files:`, ...chosen.map((file) => `  ${file}`),
+    'check: changed in src/, with no test file named after it: src/loose.mjs, src/runner/tabs.conf',
+    'check: the whole suite is `npm run check:all`', '',
+  ].join('\n');
+  const listed = check(dir, ['--list']);
+  assert.deepEqual([listed.status, listed.stdout, listed.stderr], [0, said, '']);
+  const run = check(dir);
+  assert.equal(run.status, 0, run.output);
+  assert.ok(run.stdout.startsWith(said), run.stdout);
+  assert.match(run.stdout, /^check-content: \d+ files, 0 findings/m);
+  assert.match(run.stdout, / total, ceiling /);
+  assert.deepEqual(run.ran, chosen);
+});
+
+test('check: a red test, content check or size of the core ends it, and nothing is played after', (t) => {
+  const red = (file) => played(file, " throw new Error('red'); ");
+  const { dir } = project(t, { 'src/a.mjs': '\n', 'test/other.test.mjs': red('test/other.test.mjs') });
+  write(dir, { 'src/a.mjs': '// changed\n' });
+  const green = check(dir);
+  assert.equal(green.status, 0, `a red test that is not chosen: ${green.output}`);
+  write(dir, { 'test/a.test.mjs': red('test/a.test.mjs') });
+  const failed = check(dir);
+  assert.equal(failed.status, 1, failed.output);
+  assert.ok(failed.ran.includes('test/a.test.mjs'));
+  write(dir, { 'test/a.test.mjs': played('test/a.test.mjs'), 'note.txt': `/ho${'me/someone'}` });
+  const content = check(dir);
+  assert.equal(content.status, 1, content.output);
+  assert.match(content.output, /^note\.txt:1: home-path$/m);
+  assert.doesNotMatch(content.output, / total, ceiling /);
+  assert.deepEqual(content.ran, []);
+  unlinkSync(join(dir, 'note.txt'));
+  // The parent of a test file is the `node --test` that check.mjs has started.
+  write(dir, { 'test/a.test.mjs': played('test/a.test.mjs', " process.kill(process.ppid, 'SIGKILL'); ") });
+  const killed = check(dir);
+  assert.equal(killed.status, 1, `a command killed by a signal: ${killed.output}`);
+  write(dir, { 'src/folder.mjs/inside': '' }); // the size of the core cannot read it
+  const size = check(dir);
+  assert.equal(size.status, 1, size.output);
+  assert.match(size.output, /EISDIR/);
+  assert.deepEqual(size.ran, []);
+});
+
+test('check: the trunk is the first of dev, origin/dev, main and origin/main', (t) => {
+  const trunks = ['dev', 'origin/dev', 'main', 'origin/main'];
+  const { dir, git, commit } = project(t);
+  git('branch', '-q', '-D', 'dev');
+  const bases = trunks.map((name, index) => commit({ [`src/c${index}.mjs`]: '\n' })).reverse();
+  commit({ 'src/last.mjs': '\n' });
+  const ref = (name) => (name.startsWith('origin/') ? `refs/remotes/${name}` : `refs/heads/${name}`);
+  trunks.forEach((name, index) => git('update-ref', ref(name), bases[index]));
+  git('tag', 'dev', 'HEAD'); // a tag is not a trunk
+  for (const [index, name] of trunks.entries()) {
+    const { stdout } = check(dir, ['--list']);
+    assert.ok(stdout.startsWith(`check: the tests tied to the change since ${short(bases[index])}, where HEAD left ${name}\n`), stdout);
+    git('update-ref', '-d', ref(name));
+  }
+  assert.match(check(dir, ['--list']).stdout, /^check: everything is played: the change cannot be told: none of dev, origin\/dev, main, origin\/main exists$/m);
+});
+
+test('check: without a change, or when it cannot be told, everything but test/host is played, and it says why', (t) => {
+  const { dir, git } = project(t, suite('test/untouched.test.mjs', 'test/host/paid.test.mjs'));
+  const all = [...FIXED, 'test/untouched.test.mjs'].sort();
+  const everything = (why, args, extra) => {
+    const said = check(dir, args, extra);
+    assert.match(said.stdout, why);
+    assert.deepEqual(said.listed, all, said.output);
+    return said;
+  };
+  const none = everything(/^check: everything is played: there is no change since [0-9a-f]{12}, where HEAD left dev$/m);
+  assert.equal(none.status, 0, none.output);
+  assert.deepEqual(none.ran, all);
+  const unknown = everything(/^check: everything is played: the change cannot be told: git rev-parse: spawnSync git ENOENT$/m, ['--list'], { PATH: dir });
+  assert.equal(unknown.status, 0, unknown.output);
+  assert.doesNotMatch(unknown.stdout, /changed in src/);
+  git('checkout', '-q', '--orphan', 'alone');
+  git('commit', '-q', '-m', 'alone');
+  everything(/^check: everything is played: the change cannot be told: HEAD and dev have no common commit$/m, ['--list']);
+  renameSync(join(dir, '.git'), join(dir, '..', 'away'));
+  everything(/^check: everything is played: the change cannot be told: git rev-parse: fatal: not a git repository/m, ['--list'], { GIT_CEILING_DIRECTORIES: dirname(dir) });
+});
+
+test('check --merge: everything, unless the merge changes only texts from its first parent', (t) => {
+  const { dir, git, commit } = project(t, { 'src/a.mjs': 'export const a = 1;\n', ...suite('test/a.test.mjs', 'test/untouched.test.mjs') });
+  const all = [...FIXED, 'test/a.test.mjs', 'test/untouched.test.mjs'].sort();
+  const start = git('rev-parse', 'HEAD');
+  // The merge of a branch made of `changes` into a trunk that has meanwhile changed its code: only the first parent gives the work.
+  const merged = (changes, then = () => {}) => {
+    git('checkout', '-q', '-B', 'work', start);
+    then();
+    commit(changes);
+    git('checkout', '-q', '-B', 'trunk', start);
+    commit({ 'tools/theirs.mjs': '\n' });
+    git('merge', '-q', '--no-ff', '-m', 'merge', 'work');
+    return check(dir, ['--merge', '--list']);
+  };
+  const texts = merged({ 'README.md': 'new\n', 'docs/deep/page.md': 'new\n' });
+  assert.match(texts.stdout, /^check: the tests tied to the change since the first parent of HEAD$/m);
+  assert.deepEqual(texts.listed, FIXED, texts.output);
+  // What a criterion has changed on the disk is not of the merge.
+  write(dir, { 'src/a.mjs': 'export const a = 2;\n' });
+  const played = check(dir, ['--merge']);
+  assert.equal(played.status, 0, played.output);
+  assert.deepEqual(played.ran, FIXED);
+  git('checkout', '-q', '--', 'src/a.mjs');
+  const more = (said, why = 'the merge changes more than texts') => {
+    assert.match(said.stdout, new RegExp(`^check: everything is played: ${why}`, 'm'));
+    assert.deepEqual(said.listed, all, said.output);
+  };
+  for (const file of ['src/a.mjs', 'docs/script.mjs', '.claude/sheet.md', 'test/fixtures/page.md', 'docs/page.mdx', 'docs/page-md', 'notes.txt']) {
+    more(merged({ 'README.md': 'new\n', [file]: 'new\n' }));
+  }
+  more(merged({}, () => {
+    mkdirSync(join(dir, 'docs'), { recursive: true });
+    git('mv', 'src/a.mjs', 'docs/a.md');
+  }));
+  git('checkout', '-q', '-B', 'work', start);
+  commit({ 'README.md': 'one parent\n' });
+  more(check(dir, ['--merge', '--list']), 'the change cannot be told: HEAD is not a merge commit');
+  git('checkout', '-q', '-B', 'other', start);
+  commit();
+  git('merge', '-q', '--no-ff', '-s', 'ours', '-m', 'nothing', 'work');
+  more(check(dir, ['--merge', '--list']), 'there is no change since the first parent of HEAD');
+});
+
+test('check: a file of the fixed list that is gone is an error, and so is an unknown option', (t) => {
+  const { dir } = project(t);
+  const wrong = check(dir, ['--mrege']);
+  assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [2, '', 'usage: node scripts/check.mjs [--list] [--merge]\n']);
+  unlinkSync(join(dir, 'test/e2e/red.test.mjs'));
+  for (const args of [[], ['--list'], ['--merge']]) {
+    const gone = check(dir, args);
+    assert.deepEqual([gone.status, gone.stdout], [1, '']);
+    assert.equal(gone.stderr, 'check: in the fixed list of scripts/check.mjs, and gone: test/e2e/red.test.mjs\n');
+  }
+});
+
+test('the repository names its checks: the short one, the whole one, the suite of a merge and the two ways of the CI', () => {
+  const read = (file) => readFileSync(join(SCRIPTS, '..', file), 'utf8');
+  const { scripts } = JSON.parse(read('package.json'));
+  assert.equal(scripts.check, 'node scripts/check.mjs');
+  assert.equal(scripts['check:all'],
+    'node scripts/check-content.mjs && node scripts/core-size.mjs && node --test "test/*.test.mjs" "test/e2e/*.test.mjs"');
+  assert.deepEqual(JSON.parse(read('jorch.json')).suite, ['node', 'scripts/check.mjs', '--merge']);
+  // Private (publish.json): the published repository does not hold it.
+  if (!existsSync(join(SCRIPTS, '..', '.gitlab-ci.yml'))) return;
+  const ci = read('.gitlab-ci.yml');
+  assert.match(ci, /^ +node scripts\/check-content\.mjs\n +node --test test\/concepts\.test\.mjs test\/names\.test\.mjs test\/plan\.test\.mjs test\/version\.test\.mjs test\/e2e\/coverage\.test\.mjs\n +else\n +npm run check:all\n +fi$/m);
 });

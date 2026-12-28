@@ -4,6 +4,8 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **In the repository of jorch, `npm run check` now plays only the tests tied to your change**, and `npm run check:all` plays every test,
+  as `check` did. When you take one fix without the rest, check it with `check:all`. See "One fix without the rest".
 - **A conversation that jorch has not started no longer acts for you.** A conversation of Claude Code that you opened by yourself could set
   an idea aside, withdraw a go, abandon a session, start an orchestrator, update jorch or make a first push. It may now only read, record
   an idea and bring the orchestrator back with `jorch resume`, without an address. Everything else is refused with `human-only`, a command

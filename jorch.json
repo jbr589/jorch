@@ -4,6 +4,7 @@
     "command": ["node", "--test", "--test-reporter=junit"],
     "match": ["test/*.test.mjs", "test/e2e/*.test.mjs"]
   },
+  "suite": ["node", "scripts/check.mjs", "--merge"],
   "notCode": ["docs/**", "*.md", "LICENSE", "test/host/**", "test/fixtures/**"],
   "documents": ["docs/**/*.md", "*.md"]
 }

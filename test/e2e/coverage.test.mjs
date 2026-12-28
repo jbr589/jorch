@@ -1,5 +1,5 @@
 // The tables of docs/coverage.md name every failure class of the increments so far, and scenarios C, F, U, V, W, X, Y and Z,
-// and tests that are there, neither skipped nor to do, in files that `npm run check` plays. That they pass is what it says.
+// and tests that are there, neither skipped nor to do, in files that `npm run check:all` plays. That they pass is what it says.
 import '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,9 +44,9 @@ const runs = (rest) => /^(async\b|\(|function\b)/.test(rest) || /^\{(?![^{}]*(\.
 
 test('every test named there is in a file that the check plays, under that very name, neither skipped nor to do', () => {
   const { scripts } = JSON.parse(readFileSync(`${ROOT}package.json`, 'utf8'));
-  const played = [...scripts.check.split('node --test ')[1].matchAll(/"([^"]+)"/g)].map(([, glob]) => glob);
+  const played = [...scripts['check:all'].split('node --test ')[1].matchAll(/"([^"]+)"/g)].map(([, glob]) => glob);
   for (const { file, name } of rows.flatMap(([, , , tests]) => named(tests))) {
-    assert.ok(played.some((glob) => matchesGlob(file, glob)), `${file} is not played by npm run check: ${name}`);
+    assert.ok(played.some((glob) => matchesGlob(file, glob)), `${file} is not played by npm run check:all: ${name}`);
     const source = readFileSync(`${ROOT}${file}`, 'utf8');
     const found = [...source.matchAll(DECLARED)].filter(([, , quote, written]) => names(quote, written).test(name));
     assert.equal(found.length, 1, `${file} has no test "${name}"`);
