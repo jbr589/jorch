@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A closed session leaves no temporary files.** Each session now has a temporary folder of its own, in `$TMPDIR`, which jorch removes
+  when the session is closed: on many machines `/tmp` is in memory. A file to keep goes in `$JORCH_OUT`. What a command writes elsewhere
+  in `/tmp` is not removed. See "Temporary files".
 - **One command brings the orchestrator back, and takes you to it.** `jorch resume` needs no address: it resumes the session that holds
   the job, or, if that one runs already, only takes you to its window. Typed in a terminal, `jorch start`, `resume`, `reopen`, `talk` and
   `frame` now end in the window of the session; `Ctrl-b d` leaves it. Piped or run by a script, they do as before. From the tmux of jorch,

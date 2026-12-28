@@ -134,6 +134,16 @@ proof.
   its row, or because its conversation cannot be read before the end of its turn: the gate lapses with it, and the go is asked
   again. A handover does not lose it: the answer is judged before the transfer.
 
+**Temporary files**
+
+- What a command writes elsewhere than in the temporary folder of its session, straight in `/tmp` for example, is not removed.
+- The folder is looked for under the `TMPDIR` of whoever closes, or starts: another one than at the start of the session, and it
+  stays.
+- A session reopened at the very moment of the removal, or whose removal was killed, may leave a folder `<address>.gone`: it goes
+  once the session is closed again.
+- The folder of a closed session stays while a process of it runs, without a word, or while jorch cannot tell what runs or cannot
+  remove it, with a `warning:` line. Each later closure or start looks again.
+
 **Task**
 
 - The criterion is the authorized one, but a script of the repository that it calls is the one of the branch: a run can

@@ -1186,6 +1186,19 @@ test('a tab that never starts is refused at once, and the name stays free', { sk
   assert.deepEqual(exchange(), []);
 });
 
+test('a tab opened from a session, its server and what it plays, do not use the temporary folder of the session', { skip: noTmux }, async (t) => {
+  const made = tabs(t);
+  const { delegate, brief, state, registry, root } = made;
+  const [seen, turn] = [join(root, 'seen'), join(root, 'turn.json')];
+  falseScope(made, `echo "$TMPDIR" > '${seen}'; cp '${fileIn(state, 'TRY.turn')}' '${turn}'; exit 1`);
+  const machine = process.env.TMPDIR;
+  const own = join(machine, `jorch-${registry.id}`, 'S2');
+  mkdirSync(own, { recursive: true });
+  refusal(await delegate(['--file', brief('say x'), '--name', 'TRY', '--window', '--send'], { TMPDIR: own }), 'opencode-failed');
+  assert.equal(readFileSync(seen, 'utf8'), `${machine}\n`);
+  assert.equal(JSON.parse(readFileSync(turn, 'utf8')).env.TMPDIR, machine);
+});
+
 // Loaded in the process of a tab. As it is about to show an answer, it waits while the file `gate` is there, and says so in `reached`.
 // As it puts what a command waits for, it notes in `owed` who has the conversation then.
 const watched = (gate, reached, owed) => `import fs, { existsSync, readFileSync, writeFileSync } from 'node:fs';

@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { cleanEnv, refuse, tryOr } from '../config.mjs';
+import { temporaryEnv } from '../harness/claude-code.mjs';
+import { makeTmp, outsideTmp } from '../temporary.mjs';
 import { groupName } from './scope.mjs';
 
 export const available = () => spawnSync('tmux', ['-V'], { env: cleanEnv() }).status === 0;
@@ -25,7 +27,10 @@ export function launchFile(registry, session, { cwd, command, env = {} }) {
   Object.assign(identity, { JORCH_STATE_DIR: registry.dir, JORCH_OUT: out });
   if (process.env.JORCH_ADAPTERS) identity.JORCH_ADAPTERS = resolve(process.env.JORCH_ADAPTERS);
   for (const old of [file, join(out, FAILURE)]) rmSync(old, { force: true });
-  writeFileSync(file, JSON.stringify({ cwd, command, env: cleanEnv({ ...identity, ...env }) }), { mode: 0o600, flag: 'wx' });
+  const folder = makeTmp(registry, session.address); // without it, as before, but never in the folder of whoever starts
+  const temporary = folder ? temporaryEnv(folder) : outsideTmp(registry);
+  const text = JSON.stringify({ cwd, command, env: cleanEnv({ ...identity, ...temporary, ...env }) });
+  writeFileSync(file, text, { mode: 0o600, flag: 'wx' });
   return file;
 }
 
@@ -84,7 +89,7 @@ export function openWindow(registry, session, command) {
   const server = `jorch-${registry.id}`;
   // tmux may ask systemd to move a new pane into a scope of its own, after the command has entered ours: the harness would then
   // live outside its group. A server that does not know where the user manager is cannot; only the window is told.
-  const { XDG_RUNTIME_DIR: bus, ...env } = cleanEnv();
+  const { XDG_RUNTIME_DIR: bus, ...env } = cleanEnv(outsideTmp(registry)); // the server outlives the session that asks
   const tmux = (...args) => spawnSync('tmux', ['-L', server, '-f', '/dev/null', ...args], { env, encoding: 'utf8', timeout: 5000 });
   const name = windowName(session).replaceAll('#', '##'); // tmux would run the command of a `#(...)`
   const window = ['-d', '-n', name, '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];

@@ -11,6 +11,8 @@ You talk with the human: answer, explain, explore. Nothing of your work goes to 
 
 - Write only in your worktree, on your branch. Never push, never move the trunk, never change branch.
 - Your notes, choice files and the report go in the folder `$JORCH_OUT`, never in the worktree.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - A talk lands nothing: `jorch integrate` is refused. A decision that changes the project goes through a framing: tell the human to type
   `jorch frame <NAME> "<need>"` in a terminal, with `--repo <name>` when there are several repositories. When it is small, one result
   with no choice of design left, they can say it to the orchestrator instead, which makes a small task of it.

@@ -21,6 +21,9 @@ export function checkMode(mode) {
   if (!MODES.includes(mode)) refuse('permission-mode', `${mode} is not one of ${MODES.join(', ')}`);
 }
 
+// The temporary folder of a session: what it runs takes TMPDIR, and Claude Code puts its own files under the other one.
+export const temporaryEnv = (folder) => ({ TMPDIR: folder, CLAUDE_CODE_TMPDIR: folder });
+
 // The setting by which the harness gets a key: it runs the command itself, so the key is in no environment.
 export const keySettings = (file) => ({ apiKeyHelper: `cat ${shellQuote(file)}` });
 

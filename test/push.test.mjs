@@ -1277,6 +1277,25 @@ test('the exit code of git proves nothing: what the remote holds is said pushed,
   assert.notEqual(made.file.read().commit, made.dev());
 });
 
+test('a push that a session asks for, or that its wait starts, does not use its temporary folder', async (t) => {
+  const made = setUp(t);
+  const { forge, state } = made;
+  made.merge();
+  await made.begin();
+  const machine = process.env.TMPDIR;
+  const own = join(machine, `jorch-${made.registry.id}`, 'S1');
+  mkdirSync(own, { recursive: true });
+  t.after(() => (process.env.TMPDIR = machine));
+  const seen = join(made.root, 'seen');
+  forge.on('git', `case " $* " in *' push '*) echo "$TMPDIR" >> '${seen}';; esac`);
+  made.merge();
+  ok(await made.O('push', 'repo', { TMPDIR: own }));
+  made.merge();
+  process.env.TMPDIR = own; // the `wait` of a session
+  await made.after(() => made.look());
+  assert.equal(readFileSync(seen, 'utf8'), `${machine}\n${machine}\n`);
+});
+
 test('git asks nobody, but in the terminal of H, where the agent of ssh is lent too', async (t) => {
   const made = setUp(t);
   const { forge } = made;

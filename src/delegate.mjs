@@ -18,6 +18,7 @@ import { checkTrunk, projectOf, repoFor } from './repo.mjs';
 import { wrap } from './runner/scope.mjs';
 import { openWindow, paneOf } from './runner/tmux.mjs';
 import { textIn } from './secrets.mjs';
+import { outsideTmp } from './temporary.mjs';
 
 const LONGEST = 3000; // of a brief, in characters: the human reads it whole in a question
 export const FOLLOW_UPS = 5; // in one conversation, for one yes
@@ -337,7 +338,7 @@ Once they have chosen to send it: ${words.join(' ')} --send`;
   const name = to ?? called;
   const order = { ...what, prepare, name, ...(to === undefined && name && { id: `ses_${randomBytes(12).toString('hex')}` }), isFollowUp: to !== undefined };
   // What the tab needs of this caller: it has the environment of the tmux server.
-  const env = cleanEnv(process.env.XDG_DATA_HOME ? { XDG_DATA_HOME: process.env.XDG_DATA_HOME } : {});
+  const env = cleanEnv({ ...outsideTmp(registry), ...(process.env.XDG_DATA_HOME && { XDG_DATA_HOME: process.env.XDG_DATA_HOME }) });
   delete env.TERM;
   const tab = name && claim(dir, actor, name, what, { gate, isFirst: to === undefined, viaTab: window, order: { ...order, env } });
   const answer = window || tab ? await inTab(registry, name, tab)

@@ -15,6 +15,8 @@ trunk, then report.
   `CLAUDE.local.md`, `AGENTS.md` or `.claude/**`, nor a plan that is queued, running or done or that a run carries. Code and those files
   change through a plan.
 - Your notes, choice files, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never

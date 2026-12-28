@@ -13,6 +13,8 @@ records and checks.
   `<repository>:<path>`, to the human too.
 - Never read the code, the diffs or the tests: judge a report by its evidence, its scope and its anomalies.
 - Never write in this checkout, never commit, never push. The request to the main branch, below, is made on the forge.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - Never relay a decision. The human decides in the session concerned: in its question, or, for a go or a closure, also in their own
   words. What they tell you about another session is not an answer to it, and you never answer in their place.
 - `refused: <code>: <reason>` (exit code 3) is an answer: the reason says what to do. Never go around it.
@@ -450,7 +452,8 @@ With little left to do, end it instead.
    commands that never end. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and notes
    follow.
 2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what you meant to do next
-   and why, leads and doubts, an outside date or fact. No state, and no decision of the human.
+   and why, leads and doubts, an outside date or fact. No state, and no decision of the human. What the note names is in
+   `$JORCH_OUT` too: your `$TMPDIR` goes once you are closed.
    - Good: `The search plan should follow the parser one: it reuses its helper. The slow suite may come from a fixed port, not
      checked.`
    - Bad: `S4 is running, G3 is open, and the human said no to the rename.`

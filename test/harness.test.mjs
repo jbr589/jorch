@@ -1,5 +1,7 @@
 import { makeRepo, run, tempDir, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { once } from 'node:events';
@@ -868,4 +870,133 @@ test('a harness that ends before its start leaves why, with the last lines of it
 
   // Its start is reported: what the window shows is the conversation, which is kept nowhere else.
   assert.equal(await ends(reserve('S1'), does("UPDATE session SET holder = NULL WHERE address = 'S1'")), null);
+});
+
+// ---- The temporary folder of a session ----
+
+// `start(from)`: the TMPDIR and CLAUDE_CODE_TMPDIR that a session gets from a start made with this TMPDIR. `said`: the warnings.
+function temporary(t) {
+  const { registry } = setup(t);
+  const machine = tempDir(t);
+  const { TMPDIR } = process.env;
+  t.after(() => (process.env.TMPDIR = TMPDIR));
+  const said = t.mock.method(console, 'error', () => {});
+  const start = (from, address = 'S1', attempt = 1) => {
+    process.env.TMPDIR = from;
+    const file = tmux.launchFile(registry, { address, attempt }, { cwd: '/', command: ['true'] });
+    const { env } = JSON.parse(readFileSync(file, 'utf8'));
+    return [env.TMPDIR, env.CLAUDE_CODE_TMPDIR];
+  };
+  const parent = join(machine, `jorch-${registry.id}`);
+  return { registry, machine, parent, start, warnings: () => said.mock.calls.map(({ arguments: [text] }) => text) };
+}
+const mode = (path) => statSync(path).mode & 0o777;
+
+test('each start gives a session a folder that only its user reads, and a resume finds what was left there', (t) => {
+  const { machine, parent, start, warnings } = temporary(t);
+  const own = join(parent, 'S1');
+  assert.deepEqual(start(relative(process.cwd(), machine)), [own, own]); // the harness runs elsewhere
+  assert.deepEqual([mode(parent), mode(own)], [0o700, 0o700]);
+  writeFileSync(join(own, 'left'), 'x');
+  for (const path of [parent, own]) fs.chmodSync(path, 0o755);
+  assert.deepEqual(start(machine, 'S1', 2), [own, own]);
+  assert.deepEqual([mode(parent), mode(own), readFileSync(join(own, 'left'), 'utf8')], [0o700, 0o700, 'x']);
+  assert.deepEqual(warnings(), []);
+});
+
+test('a session started from another one gets its folder beside it; any other TMPDIR is a temporary folder as it is', (t) => {
+  const { registry, machine, parent, start } = temporary(t);
+  const [first] = start(machine);
+  const beside = join(parent, 'S2');
+  for (const from of [first, `${first}/`]) assert.deepEqual(start(from, 'S2'), [beside, beside], from);
+  // Below the folder of a session, a session of another registry, and names that are no address.
+  const others = [join(first, 'below'), join(machine, 'jorch-other', 'S1'), join(parent, 'S1x'), join(parent, 'xS1')];
+  for (const from of others) {
+    mkdirSync(from, { recursive: true });
+    const nested = join(from, `jorch-${registry.id}`, 'S2');
+    assert.deepEqual(start(from, 'S2'), [nested, nested], from);
+  }
+});
+
+test('a link or what another user owns in the place of a folder is not used, and one warning says why', (t) => {
+  const made = temporary(t);
+  const { registry, start, warnings } = made;
+  const elsewhere = tempDir(t);
+  fs.chmodSync(elsewhere, 0o755);
+  const cases = {
+    folder: (parent) => [mkdirSync(parent), symlinkSync(elsewhere, join(parent, 'S1'))],
+    parent: (parent) => symlinkSync(elsewhere, parent),
+    dangling: (parent) => [mkdirSync(parent), symlinkSync(join(elsewhere, 'gone'), join(parent, 'S1'))],
+    file: (parent) => [mkdirSync(parent), writeFileSync(join(parent, 'S1'), 'x')],
+  };
+  let count = 0;
+  for (const [name, put] of Object.entries(cases)) {
+    const machine = tempDir(t);
+    put(join(machine, `jorch-${registry.id}`));
+    assert.deepEqual(start(machine), [machine, undefined], name);
+    assert.equal(warnings().length, ++count, name);
+    assert.match(warnings().at(-1), /^warning: S1 has no temporary folder of its own: \S+ is not a folder of yours$/, name);
+  }
+  assert.deepEqual([mode(elsewhere), readdirSync(elsewhere)], [0o755, []]);
+
+  const machine = tempDir(t);
+  start(machine);
+  const uid = process.getuid();
+  const mocked = t.mock.method(process, 'getuid', () => uid + 1);
+  assert.deepEqual(start(machine, 'S1', 2), [machine, undefined]);
+  assert.match(warnings().at(-1), /jorch-\S+ is not a folder of yours$/);
+  mocked.mock.restore();
+});
+
+test('a folder that cannot be made: the session starts as before, never in the folder of the session that starts it', (t) => {
+  const { machine, parent, start, warnings } = temporary(t);
+  const file = join(machine, 'file');
+  writeFileSync(file, '');
+  assert.deepEqual(start(file), [file, undefined]);
+  assert.match(warnings().join('\n'), /^warning: S1 has no temporary folder of its own: [^\n]*ENOTDIR[^\n]*$/);
+  const [first] = start(machine);
+  writeFileSync(join(parent, 'S2'), '');
+  assert.deepEqual(start(first, 'S2'), [machine, undefined]);
+});
+
+test('the parent taken by the removal of its last folder, just as this one is made: made again', (t) => {
+  const { machine, parent, start, warnings } = temporary(t);
+  const { mkdirSync: make } = fs;
+  let taken = false;
+  const mocked = t.mock.method(fs, 'mkdirSync', (path, ...more) => {
+    if (path === join(parent, 'S1') && !taken) {
+      taken = true;
+      fs.rmdirSync(parent);
+    }
+    return make(path, ...more);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
+  assert.deepEqual(start(machine), [join(parent, 'S1'), join(parent, 'S1')]);
+  assert.deepEqual([taken, warnings()], [true, []]);
+});
+
+// A `tmux` of the test, which writes the TMPDIR that it is given.
+test('a tmux server that a session starts has the temporary folder of the machine', (t) => {
+  const { registry, machine, parent, start } = temporary(t);
+  const [own] = start(machine);
+  const dir = tempDir(t);
+  const log = join(dir, 'log');
+  writeFileSync(join(dir, 'tmux'), `#!/bin/sh\necho "$TMPDIR" >> '${log}'\n`, { mode: 0o700 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  const session = { address: 'S2', name: 'P', type: 'run', attempt: 1 };
+  const given = (from) => {
+    process.env.TMPDIR = from;
+    tmux.openWindow({ id: registry.id, dir, all: () => [session] }, session, ['true']);
+    const found = [...new Set(readFileSync(log, 'utf8').trim().split('\n'))];
+    rmSync(log);
+    return found;
+  };
+  assert.deepEqual(given(own), [machine]);
+  assert.deepEqual(given(join(parent, 'S1', 'below')), [join(parent, 'S1', 'below')]);
 });

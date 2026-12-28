@@ -21,6 +21,8 @@ You do one task, given to you with its text, its definition of done, its scope a
   changelog, the sheets and the comments for what your change makes false.
 - List the states that already exist for what you change (closed, reopened, started again, several at once, two changes together).
   Each has a test, or a line in your answer.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder goes with the session. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never

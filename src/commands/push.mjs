@@ -8,6 +8,7 @@ import { Refusal, cleanEnv, heldOf, loadAdapters, oneLine, pushOf, refuse, tryOr
 import { CLI, checkCaller, failed, hide, isKnown, push, unread } from '../push.mjs';
 import { TOOL, caller, checkOrchestrator, openRegistry } from '../registry.mjs';
 import { repoFor } from '../repo.mjs';
+import { outsideTmp } from '../temporary.mjs';
 
 const TAKEN = '75'; // what flock ends with when another push holds the lock
 
@@ -53,7 +54,7 @@ async function work([name], { first, due, read, apart }, call) {
   const command = [...(terminal ? [] : ['setsid', '-w']), process.execPath, CLI, 'push', label, ...flags];
   const locked = ['flock', '-n', '-o', '-E', TAKEN, join(dir, 'push', `${label}.lock`), ...command];
   const { JORCH_ADAPTERS: adapters, SSH_AUTH_SOCK, JORCH_SESSION, JORCH_ATTEMPT } = process.env;
-  const env = cleanEnv({ JORCH_STATE_DIR: dir, JORCH_ADAPTERS: adapters && resolve(adapters),
+  const env = cleanEnv({ ...outsideTmp(registry), JORCH_STATE_DIR: dir, JORCH_ADAPTERS: adapters && resolve(adapters),
     ...(!due && { JORCH_SESSION, JORCH_ATTEMPT }), ...(terminal && { SSH_AUTH_SOCK }) });
   const [start, ...args] = (await loadAdapters()).apart(registry, label, minutes * 60_000, locked);
   const began = Date.now();

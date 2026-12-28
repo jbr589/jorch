@@ -16,6 +16,7 @@ import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
 import { checkFolder, checkNew, checkTrunk, projectOf, record, refOf, repoFor, split } from './repo.mjs';
 import { voidRequests } from './request.mjs';
 import { shares, waits } from './slots.mjs';
+import { removeTmps } from './temporary.mjs';
 
 const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present one and all the former ones
 const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
@@ -46,18 +47,18 @@ export function looked(tx, row, dialogWaits) {
   return { ...seen(row), awaits: dialogWaits(transcriptOf(tx, row), JSON.parse(row.dialog).since) };
 }
 
-// Marks as archived the conversations that jorch began for a closed session. Called once the closure is recorded, outside of
-// any transaction; it never throws, since the closure stands.
+// Marks as archived the conversations that jorch began for a closed session, then removes its temporary folder. Called once the
+// closure is recorded and its processes are stopped, outside of any transaction; it never throws, since the closure stands.
 export async function archiveClosed(registry, address) {
   try {
     const { archive } = await loadAdapters();
     const closed = () => sessionOf(registry, address).state === 'closed';
-    if (!closed()) return;
-    const [paths, sent] = heard(registry, address);
+    const [paths, sent] = closed() ? heard(registry, address) : [[]];
     for (const path of paths) archive(path, sent, closed);
   } catch (error) {
     console.error(`warning: ${address} is closed, but its conversation is not marked as archived: ${error.message}`);
   }
+  await removeTmps(registry, address);
 }
 
 // What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
@@ -148,6 +149,7 @@ export async function startHarness(registry, actor, act, condition, target) {
       await stop(registry, { address, attempt: session.attempt });
       if (address === replaced) await archiveClosed(registry, address); // the one that this very start has closed
     }
+    await removeTmps(registry); // what a command killed after a closure has left
     checkMine(registry, 'session', session);
     const cwd = ownFolder(registry, session);
     look = open(registry, session, { cwd, prompt, level });

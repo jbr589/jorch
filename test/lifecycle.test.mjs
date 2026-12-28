@@ -1,16 +1,20 @@
-import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
+import { PROJECT, makeRepo, seed, tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { DELIVERY_DELAY } from '../src/config.mjs';
 import { ask } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { holds, identity, isAlive } from '../src/hold.mjs';
 import { observedState } from '../src/launch.mjs';
+import { removeTmps } from '../src/temporary.mjs';
 import { evaluate } from '../src/pending.mjs';
 import { KEPT, MODELS, NOTHING, addWeb, planText as leveled, startProject } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
@@ -1925,4 +1929,363 @@ test('a run whose text is lost is not resumed at another level than the one seen
   ok(await H('abandon', 'S2'));
   assert.match(ok(await H('reopen', 'S2')).stderr, new RegExp(`^warning: S2 starts at the usual level: cannot read the plan ${revision}`));
   assert.deepEqual(project.level(), ROLE);
+});
+
+// ---- The temporary folder of each session ----
+
+// `fill`: what a session leaves in its folder, folders without their rights of writing included. `there`: the folders of the project.
+function folders(project) {
+  const parent = join(process.env.TMPDIR, `jorch-${project.registry().id}`);
+  const of = (address) => join(parent, address);
+  return {
+    parent,
+    of,
+    there: () => (existsSync(parent) ? readdirSync(parent).sort() : []),
+    fill(...addresses) {
+      for (const address of addresses) {
+        const sealed = join(of(address), 'cache', 'sealed');
+        mkdirSync(sealed, { recursive: true });
+        writeFileSync(join(sealed, 'module'), 'x');
+        for (const folder of [sealed, dirname(sealed)]) chmodSync(folder, 0o500);
+      }
+    },
+  };
+}
+async function talks(project, ...names) {
+  for (const [rank, name] of names.entries()) {
+    ok(await project.H('talk', name));
+    await heard(project, `S${rank + 2}`);
+  }
+}
+
+test('a closure, one about several, and an abandon remove the folder of their session, and no other', async (t) => {
+  const project = await startProject(t);
+  const { there, fill, of } = folders(project);
+  await talks(project, 'ONE', 'TWO', 'THREE', 'FOUR');
+  assert.deepEqual(there(), ['S1', 'S2', 'S3', 'S4', 'S5']);
+  fill('S2', 'S3', 'S4', 'S5');
+  ok(await project.H('abandon', 'S2'));
+  assert.deepEqual(there(), ['S1', 'S3', 'S4', 'S5']);
+  for (const address of ['S3', 'S4']) {
+    await says(project, address, { Verdict: 'done', 'Open points': 'none' });
+    await project.harness(address).endTurn();
+  }
+  await project.gate(project.O, 'Close them (Recommended)', 'closure', '--all');
+  ok(await close(project, 'S3'));
+  assert.deepEqual(there(), ['S1', 'S4', 'S5']);
+  ok(await close(project, 'S4'));
+  assert.deepEqual(there(), ['S1', 'S5']);
+  assert.ok(existsSync(join(of('S5'), 'cache', 'sealed', 'module')));
+  await says(project, 'S5');
+  await agree(project, 'S5');
+  await project.harness('S5').endTurn();
+  ok(await close(project, 'S5'));
+  assert.deepEqual(there(), ['S1']);
+});
+
+test('a start that failed removes the folder of its session', async (t) => {
+  const project = await startProject(t);
+  const { there, fill } = folders(project);
+  project.fake.set({ start: 'silent' });
+  const starting = project.H('talk', 'CHAT');
+  await until('the harness', () => project.startedIn('S2').length === 1);
+  fill('S2');
+  seed(project.registry(), (tx) => void tx.run("UPDATE session SET deadline = 0 WHERE address = 'S2'"));
+  refused(await starting, 'start-failed');
+  assert.deepEqual(there(), ['S1']);
+});
+
+test('an orchestrator that is replaced, one that is relieved then closed, and a run that is relieved lose their folder', async (t) => {
+  const project = await startProject(t);
+  const { there, fill } = folders(project);
+  const { H, harness, repo } = project;
+  await project.launch();
+  fill('S1', 'S2');
+  await relieve(project, 'S2', 'S3');
+  assert.deepEqual(there(), ['S1', 'S3']);
+  fill('S3');
+  await relieve(project, 'S1', 'S4');
+  assert.deepEqual(there(), ['S1', 'S3', 'S4'], 'relieved, it goes on until it is closed');
+  ok(await H('close', 'S1'));
+  assert.deepEqual(there(), ['S3', 'S4']);
+  fill('S4');
+  ok(await H('start', repo, '--permission-mode', 'manual', '--replace'));
+  assert.deepEqual(there(), ['S3', 'S5']);
+  await harness('S3').endTurn();
+});
+
+test('a resume finds what was left, and a reopening makes the folder again', async (t) => {
+  const project = await startProject(t);
+  const { of, fill } = folders(project);
+  await talks(project, 'CHAT');
+  fill('S2');
+  await project.dies();
+  ok(await project.H('resume', 'S2'));
+  assert.ok(existsSync(join(of('S2'), 'cache', 'sealed', 'module')));
+  ok(await project.H('abandon', 'S2'));
+  assert.equal(existsSync(of('S2')), false);
+  await reopen(project);
+  assert.deepEqual(readdirSync(of('S2')), []);
+});
+
+test('what a command killed after a closure has left goes with the next start, or the next closure', async (t) => {
+  const project = await startProject(t);
+  const { there, fill } = folders(project);
+  const killed = async (address) => {
+    fill(address);
+    assert.equal((await project.H('abandon', address, { POINT: 'archive:SIGKILL' })).signal, 'SIGKILL');
+    assert.ok(there().includes(address), 'killed before the removal');
+  };
+  await talks(project, 'ONE', 'TWO', 'THREE');
+  await killed('S2');
+  ok(await project.H('talk', 'FOUR'));
+  assert.deepEqual(there(), ['S1', 'S3', 'S4', 'S5']);
+  await killed('S3');
+  ok(await project.H('abandon', 'S4'));
+  assert.deepEqual(there(), ['S1', 'S5']);
+  assert.equal(await stored(project, 'S3'), 'closed');
+});
+
+test('a takeover killed after the transfer, run again, removes the folder of the former run', async (t) => {
+  const project = await startProject(t);
+  const { there, fill } = folders(project);
+  await project.launch();
+  fill('S2');
+  ok(await project.harness('S2').jorch('handover', '--note', project.text('x')));
+  await project.harness('S2').endTurn();
+  await heard(project, 'S3');
+  const { attempt } = await project.session('S3');
+  const N = project.as({ JORCH_SESSION: 'S3', JORCH_ATTEMPT: String(attempt) });
+  assert.equal((await N('takeover', { POINT: 'archive:SIGKILL' })).signal, 'SIGKILL');
+  assert.deepEqual(there(), ['S1', 'S2', 'S3']);
+  ok(await N('takeover'));
+  assert.deepEqual(there(), ['S1', 'S3']);
+});
+
+test('a folder that is closed in the registry stays as long as something runs for its session', async (t) => {
+  const project = await startProject(t);
+  const { there } = folders(project);
+  await talks(project, 'ONE');
+  // As `jorch start --replace` does, which records the closure before it stops the processes.
+  seed(project.registry(), (tx) => void tx.run("UPDATE session SET state = 'closed' WHERE address = 'S2'"));
+  ok(await project.H('talk', 'TWO'));
+  assert.deepEqual(there(), ['S1', 'S2', 'S3']);
+  await project.dies();
+  ok(await project.H('talk', 'THREE'));
+  assert.deepEqual(there(), ['S1', 'S3', 'S4']);
+});
+
+// Each of these commands sweeps twice, and the second sweep meets what the first one has left.
+test('a command that sweeps several times names each folder left once', async (t) => {
+  const project = await startProject(t);
+  const { of } = folders(project);
+  const { repo } = project;
+  const stick = (address) => {
+    rmSync(of(address), { recursive: true });
+    symlinkSync(project.root, of(address));
+  };
+  const named = (result) => result.stderr.split('\n').filter((line) => line.startsWith('warning: the temporary folder'))
+    .map((line) => line.split(', ')[0]).sort();
+  const lines = (...addresses) => addresses.map((address) => `warning: the temporary folder of ${address} is not removed`);
+  await talks(project, 'ONE');
+  stick('S2');
+  ok(await project.H('abandon', 'S2'));
+  stick('S1');
+  // The replaced orchestrator is swept as it is closed, then with all the others.
+  assert.deepEqual(named(ok(await project.H('start', repo, '--permission-mode', 'manual', '--replace'))), lines('S1', 'S2'));
+
+  project.fake.set({ start: 'silent' });
+  const starting = project.H('talk', 'TWO');
+  await until('the harness', () => project.startedIn('S4').length === 1);
+  seed(project.registry(), (tx) => void tx.run("UPDATE session SET deadline = 0 WHERE address = 'S4'"));
+  // Before it starts, then once it is released.
+  const failed = await starting;
+  assert.match(failed.stderr, /^refused: start-failed: /m);
+  assert.deepEqual(named(failed), lines('S1', 'S2'));
+});
+
+test('an abandon that also gives up a handover names each folder left once', async (t) => {
+  const project = await startProject(t);
+  const { of } = folders(project);
+  await project.launch();
+  ok(await project.harness('S2').jorch('handover', '--note', project.text('x')));
+  rmSync(of('S2'), { recursive: true });
+  symlinkSync(project.root, of('S2'));
+  const { stderr } = ok(await project.H('abandon', 'S2'));
+  assert.equal(await stored(project, 'S3'), 'closed');
+  assert.deepEqual(stderr.split('\n').filter((line) => line.startsWith('warning:')),
+    [`warning: the temporary folder of S2 is not removed, ${of('S2')}: ${of('S2')} is not a folder of yours`]);
+});
+
+test('a folder that cannot be removed, or a link in its place: closed all the same, with one warning that names it', async (t) => {
+  const project = await startProject(t);
+  const { there, fill, parent, of } = folders(project);
+  await talks(project, 'ONE', 'TWO');
+  const warnings = (result) => ok(result).stderr.split('\n').filter((line) => line.startsWith('warning:'));
+  fill('S2');
+  chmodSync(parent, 0o500);
+  const [kept, ...more] = warnings(await project.H('abandon', 'S2'));
+  assert.ok(kept.startsWith(`warning: the temporary folder of S2 is not removed, ${of('S2')}: `), kept);
+  assert.deepEqual([more, await stored(project), there()], [[], 'closed', ['S1', 'S2', 'S3']]);
+  chmodSync(parent, 0o700);
+
+  const target = join(project.root, 'target');
+  mkdirSync(target);
+  writeFileSync(join(target, 'kept'), 'x');
+  rmSync(of('S3'), { recursive: true });
+  symlinkSync(target, of('S3'));
+  assert.deepEqual(warnings(await project.H('abandon', 'S3')),
+    [`warning: the temporary folder of S3 is not removed, ${of('S3')}: ${of('S3')} is not a folder of yours`]);
+  assert.deepEqual([await stored(project, 'S3'), there(), readdirSync(target)], ['closed', ['S1', 'S3'], ['kept']]);
+});
+
+// By the registry itself, which the sweep asks again: the reopening lands between its list and its removal.
+test('a session reopened once the sweep has listed it as closed keeps its folder', async (t) => {
+  const project = await startProject(t);
+  const { there, fill, of } = folders(project);
+  await talks(project, 'ONE');
+  fill('S2');
+  assert.equal((await project.H('abandon', 'S2', { POINT: 'archive:SIGKILL' })).signal, 'SIGKILL');
+  const reopening = join(project.root, 'reopening.mjs');
+  writeFileSync(reopening, `import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+export * from ${JSON.stringify(FAKE)};
+export const living = ({ dir }) => {
+  const db = new DatabaseSync(join(dir, 'registry.db'), { timeout: 5000 });
+  db.exec("UPDATE session SET state = 'launched' WHERE address = 'S2'");
+  db.close();
+  return [];
+};
+`);
+  const { JORCH_ADAPTERS } = process.env;
+  process.env.JORCH_ADAPTERS = reopening;
+  t.after(() => {
+    if (JORCH_ADAPTERS === undefined) delete process.env.JORCH_ADAPTERS;
+    else process.env.JORCH_ADAPTERS = JORCH_ADAPTERS;
+  });
+  await removeTmps(project.registry());
+  assert.deepEqual([there(), existsSync(join(of('S2'), 'cache', 'sealed', 'module'))], [['S1', 'S2'], true]);
+});
+
+const MACHINE = process.env.TMPDIR; // a test may call `alone` several times
+// The registry of `removeTmps` alone, with one session, `S1`, whose state `closed()` gives each time it is asked.
+function alone(t, closed) {
+  const registry = { id: 'x1', get: () => (closed() ? {} : undefined), all: () => [{ address: 'S1' }] };
+  const root = tempDir(t);
+  const parent = join(root, 'jorch-x1');
+  const [folder, aside] = [join(parent, 'S1'), join(parent, 'S1.gone')];
+  const before = { ...process.env };
+  Object.assign(process.env, { TMPDIR: root, JORCH_ADAPTERS: fileURLToPath(FAKE) });
+  t.after(() => {
+    process.env.TMPDIR = MACHINE;
+    if (before.JORCH_ADAPTERS === undefined) delete process.env.JORCH_ADAPTERS;
+    else process.env.JORCH_ADAPTERS = before.JORCH_ADAPTERS;
+  });
+  const said = t.mock.method(console, 'error', () => {});
+  const put = (path, name) => [mkdirSync(path, { recursive: true }), writeFileSync(join(path, name), 'x')];
+  const holds = () => (existsSync(parent) ? readdirSync(parent).sort().map((name) => [name, ...readdirSync(join(parent, name))]) : null);
+  const warnings = () => said.mock.calls.map(({ arguments: [text] }) => text);
+  return { registry, root, parent, folder, aside, put, holds, warnings, sweep: (closing) => removeTmps(registry, closing) };
+}
+
+test('the folder renamed aside by a killed command goes with the next call, but not while the session is reopened', async (t) => {
+  let closed = false;
+  const { folder, aside, put, holds, sweep, warnings } = alone(t, () => closed);
+  put(aside, 'former');
+  put(folder, 'present'); // a reopening has made it again
+  await sweep();
+  assert.deepEqual(holds(), [['S1', 'present'], ['S1.gone', 'former']]);
+  closed = true;
+  await sweep();
+  assert.deepEqual([holds(), warnings()], [null, []], 'both, and their parent with the last one');
+  put(aside, 'former');
+  await sweep();
+  assert.equal(holds(), null, 'the aside name alone is looked for too');
+});
+
+test('a session reopened while its folder is removed keeps it', async (t) => {
+  // Closed when listed, reopened when the sweep comes to it, then while its folder is renamed aside.
+  for (const [answers, more] of [[[false], () => {}], [[true, false], () => {}]]) {
+    let asked = 0;
+    const { folder, put, holds, sweep, warnings } = alone(t, () => (more(), answers[asked++]));
+    put(folder, 'present');
+    await sweep();
+    assert.deepEqual([holds(), warnings(), asked], [[['S1', 'present']], [], answers.length]);
+  }
+  // Its new folder has something already: what was renamed stays aside, until the next closure.
+  let [asked, closed] = [0, true];
+  const made = alone(t, () => {
+    if (++asked !== 2) return closed;
+    made.put(made.folder, 'new');
+    return (closed = false);
+  });
+  made.put(made.folder, 'former');
+  await made.sweep();
+  assert.deepEqual(made.holds(), [['S1', 'new'], ['S1.gone', 'former']]);
+  assert.equal(made.warnings().length, 1);
+  assert.ok(made.warnings()[0].startsWith(`warning: the temporary folder of S1 is not removed, ${made.folder} and ${made.aside}: `));
+  closed = true;
+  await made.sweep();
+  assert.equal(made.holds(), null);
+});
+
+// One registry object for each command: what one has said silences no other, and no removal.
+test('a later sweep of the same command still tries, and a later command says again what is left', async (t) => {
+  const { registry, folder, aside, put, holds, sweep, warnings } = alone(t, () => true);
+  put(tempDir(t), 'theirs');
+  mkdirSync(dirname(folder), { recursive: true });
+  symlinkSync(tempDir(t), folder);
+  const line = `warning: the temporary folder of S1 is not removed, ${folder}: ${folder} is not a folder of yours`;
+  await sweep();
+  await sweep('S1');
+  assert.deepEqual(warnings(), [line]);
+  await removeTmps({ ...registry });
+  assert.deepEqual(warnings(), [line, line]);
+  rmSync(folder);
+  put(aside, 'former');
+  await sweep();
+  assert.equal(holds(), null);
+});
+
+test('nothing is removed through a link, of another user, or while nobody can tell what runs', async (t) => {
+  let closed = true;
+  const made = alone(t, () => closed);
+  const { root, parent, folder, aside, put, holds, sweep, warnings } = made;
+  const elsewhere = tempDir(t);
+  put(join(elsewhere, 'S1'), 'theirs');
+  symlinkSync(elsewhere, parent);
+  await sweep();
+  assert.deepEqual(warnings(), [], 'a start says it once, when it cannot make its folder');
+  closed = false; // a relieved orchestrator, which its takeover names
+  await sweep('S1');
+  assert.deepEqual(warnings(), []);
+  closed = true;
+  await sweep('S1');
+  assert.deepEqual(warnings(), [`warning: the temporary folder of S1 is not removed: ${parent} is not a folder of yours`]);
+  assert.deepEqual(readdirSync(join(elsewhere, 'S1')), ['theirs']);
+  rmSync(parent);
+
+  for (const link of [folder, aside]) {
+    mkdirSync(parent, { recursive: true });
+    symlinkSync(join(elsewhere, 'S1'), link);
+    await sweep();
+    assert.ok(warnings().at(-1).endsWith(`${link}: ${link} is not a folder of yours`), warnings().at(-1));
+    assert.deepEqual(readdirSync(join(elsewhere, 'S1')), ['theirs']);
+    rmSync(parent, { recursive: true });
+  }
+
+  put(folder, 'present');
+  const uid = process.getuid();
+  const mocked = t.mock.method(process, 'getuid', () => uid + 1);
+  await sweep('S1');
+  assert.deepEqual(holds(), [['S1', 'present']]);
+  mocked.mock.restore();
+
+  const silent = join(root, 'silent.mjs');
+  writeFileSync(silent, `export * from ${JSON.stringify(FAKE)};\nexport const living = () => null;\n`);
+  process.env.JORCH_ADAPTERS = silent;
+  const before = warnings().length;
+  await sweep();
+  assert.deepEqual(holds(), [['S1', 'present']]);
+  assert.deepEqual(warnings().slice(before), [`warning: the temporary folder of S1 is not removed, ${folder}: cannot see its processes gone`]);
 });

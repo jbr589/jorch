@@ -436,6 +436,12 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   marked: its first input is a prompt that T sent to it, so never one of H, of another session, or one begun by a clear. Nothing
   else is written, and no file is moved. A mark that cannot be written is a warning: the closure stands. The close command on a
   session already closed sets it again; nothing else does.
+- **Temporary folder.** Each start, a resume and a reopening included, gives the session a folder `jorch-<registry id>/<address>`
+  in the temporary folder of the machine, that only its user reads, as `TMPDIR` and `CLAUDE_CODE_TMPDIR`. Once a closure is
+  recorded and the processes of the session are seen gone, T removes it; the next closure or start does what a killed command has
+  left. T builds its path from the registry and the address, goes through no link, touches nothing of another user, and says in a
+  `warning:` what it cannot make or remove: the start and the closure stand. What T starts from a session and may outlive it, a push
+  or a tmux server, gets the folder of the machine. What is written elsewhere is not removed; `$JORCH_OUT` stays.
 - **Nothing in flight** (computed by T): no agent, command or act running (its own `wait` excepted), no modified or untracked file in the worktree
   (ignored files excluded, whatever the settings of git say of the others), no repository made in a tracked folder, no commit of the branch missing from the trunk, and no commit in a
   submodule of the worktree that no remote has: its repository goes with the worktree, while the trunk only holds the number of
@@ -684,7 +690,8 @@ in its scope, acknowledged or not.
 - **Content.** The incoming session **reads** the state in the registry (sessions, queue, open gates, open requests, notes, active
   instructions); the outgoing one writes only a **short note** of what is nowhere else (intentions, leads), never a copy of state.
   T warns both sessions of a note that is too long, and of a line that gives the state of an object of the registry. It refuses neither:
-  what protects is that a note is never read to decide, and that T shows the state itself, read at the transfer, before it.
+  what protects is that a note is never read to decide, and that T shows the state itself, read at the transfer, before it. A file
+  that the note names is in `$JORCH_OUT`: the temporary folder of the former session goes with it.
 - **Transitions.** Trigger: **T** signals (200k), the outgoing **S** chooses the moment; start the incoming session: outgoing
   **S**, **one** command, which records the note; confirm: the incoming **S**, by its first act, which shows that its agent works
   and not only its harness; transfer the lease (orchestrator) or the ownership of the worktree and plan (`run`): **T**, the

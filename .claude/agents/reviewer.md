@@ -11,6 +11,8 @@ You review a change that you did not write. Try to refute that it does what its 
 - Read the task, the definition of done and the whole diff that you are given before you judge. Name the commit that you reviewed.
 - Given a fix only, judge that fix and what it makes wrong elsewhere, not the rest of the work again.
 - Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder goes with the session. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never

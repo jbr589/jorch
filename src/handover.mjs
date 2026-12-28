@@ -14,6 +14,7 @@ import { askGo, isBrief } from './plan.mjs';
 import { LINE, TOOL, checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, refOf } from './repo.mjs';
 import { textIn } from './secrets.mjs';
+import { removeTmps } from './temporary.mjs';
 
 const { dialogWaits, preflight, stop, takeFailure } = await loadAdapters();
 const TAKEOVER_WAIT = 90_000; // the harness gives two minutes to a command
@@ -258,6 +259,7 @@ export async function takeover(registry, actor) {
     }
   }
   if (relieved) await archiveClosed(registry, relieved); // a run is closed by its transfer, an orchestrator is not
+  else await removeTmps(registry); // the call that made the transfer may have been killed before it removed the folder
   jobOf(registry, actor); // it may have been relieved since
   return ready(registry, session);
 }

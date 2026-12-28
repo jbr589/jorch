@@ -454,6 +454,19 @@ lost then: see [the machine has restarted](#when-something-goes-wrong).
 To stop the orchestrator, type `/exit` in its window. `jorch resume` brings it back, with its conversation, and takes you to it. You need
 no address: it is the session that holds the job. While it runs, the same command starts nothing and takes you to its window.
 
+### Temporary files
+
+Each session has a temporary folder of its own, `jorch-<id>/<address>` in that of the machine: `/tmp/jorch-1a2b3c4d/S2` for
+example. Only you can read it. Its agents are told to write there, by `$TMPDIR`, and Claude Code puts its own temporary files
+there too. A resume finds what was left. Once the session is closed, whatever the way, jorch stops its processes, then removes the
+folder: on many machines `/tmp` is in memory. A file that you want to keep goes in `$JORCH_OUT`, the folder of the session in the
+state folder, which stays.
+
+What a command writes elsewhere in `/tmp` is not removed. A session started by an earlier version gets its folder at its next
+resume. A folder that cannot be made or removed gives one `warning:` line, and the session starts or is closed all the same. When a
+command is killed before the removal, the next closure or start does it. jorch looks for the folder under the `TMPDIR` of whoever
+closes: started and closed from terminals that set another `TMPDIR`, a folder stays.
+
 ### Closed conversations leave the lists
 
 When jorch closes a session, it marks its conversation as archived, so that it leaves the lists of `claude --resume` and of Claude
@@ -1858,6 +1871,7 @@ two commands for [an abandoned run](#when-something-goes-wrong).
    ```
 
    `git branch -D <branch>` deletes one. The trunk, `jorch.json` and the plans are yours.
-4. Delete the folder of jorch and, if a key paid, `~/.config/jorch`, then the key itself in the Console of Anthropic.
+4. Delete the folder `jorch-<id>` of `/tmp`, or of your `TMPDIR`, which holds the temporary files of the orchestrator.
+5. Delete the folder of jorch and, if a key paid, `~/.config/jorch`, then the key itself in the Console of Anthropic.
 
 Claude Code keeps the conversations of the sessions in its own folder, `~/.claude`, like all the others.

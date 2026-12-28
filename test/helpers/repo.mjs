@@ -13,6 +13,14 @@ import { killAtEnd, removeAtEnd } from './cleanup.mjs';
 for (const name of Object.keys(process.env)) if (/^(JORCH|GIT)_/.test(name)) delete process.env[name];
 // A test that forgets its state folder must fail, not write in the registry of the user.
 process.env.XDG_STATE_HOME = '/dev/null';
+// Each file has a temporary folder of its own: the sessions of the tests make theirs there, and none reaches those of this machine.
+const temporary = mkdtempSync(join(tmpdir(), 'jorch-tests-'));
+process.env.TMPDIR = temporary;
+process.on('exit', () => {
+  try {
+    rmSync(temporary, { recursive: true, force: true });
+  } catch {} // what a failed test has left without its rights stays
+});
 
 export const CLI = fileURLToPath(new URL('../../src/cli.mjs', import.meta.url));
 export const PROJECT = {

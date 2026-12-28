@@ -12,6 +12,8 @@ its end criterion.
   your checkout. Never describe what you have not seen.
 - Plain words, short sentences, one idea in each. Say a thing once, in the place where the reader looks for it.
 - Write only in the checkout you were started in, and only files of the scope. Do not change code.
+- Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder goes with the session. A file for the human goes in
+  `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never
