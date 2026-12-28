@@ -529,8 +529,8 @@ closes it. Nobody closes the notice of another: `jorch ack` refuses with `not-yo
 | --- | --- | --- |
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
-| `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
-| `gate-lapsed` | the session that asked, the orchestrator for a `go` or the question about the ceiling of the day | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
+| `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a ceiling set for a later day or one that holds the queue, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
+| `gate-lapsed` | the session that asked, the orchestrator for a `go` or a question about the ceiling of the day | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories. `jorch gate withdraw <plan>` on a go not given yet writes it too: the command is refused (`no-go`, or `unknown-plan`), and words that the human typed before give no go. A bare name counts for every plan of this name that has no go |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
@@ -585,6 +585,15 @@ year, month and day, and whose options have the acts `over` and `wait`, one of w
 reset of the week after it. An answer given after that day, or after a reset of the week later than the question, lapses it
 (`too-late`); unanswered, it lapses once its day is over. A new one lapses the former ones still open. The `gate-lapsed` goes to the
 orchestrator.
+
+`jorch gate ask usage --day <date> --to <percent>`, of the orchestrator alone too, asks them to [correct the ceiling of one
+day](getting-started.md#correct-the-ceiling-of-one-day), whether or not anything is held: the same type and `subject`, a `target` that
+is the day, a space, then the percentage, and options with the acts `set` and `keep`. Before any question it is refused with `bad-day`
+for what is not a date from today to 7 days ahead, and with `bad-percent` for what is not a number from 0 to 100. The last decided one
+about a day counts. A `set` holds on its day, from its answer when the day has begun, until a reset of the week later than both the
+answer and the midnight that begins the day; a `keep` leaves no correction. It takes the place of an `over` or a `wait` decided before
+it, which count again once no correction holds. It lapses as the other question does, but for a reset, which only lapses it when later than both
+the question and that midnight. A new one lapses the former ones still open about the same day; neither question lapses the other.
 
 ## The status (`jorch status --json`)
 

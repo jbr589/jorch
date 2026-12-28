@@ -280,6 +280,14 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   reset since): it warns. A no of H wins over such a failure. Nothing holds H, a talk, a framing, a resume, a session at work or a
   merge: above the ceiling, T warns H at a launch, and **O** at the start of a talk or a framing. H takes it out by a setting; a
   session paid with an API key knows none. The payer is the one of the session to start.
+- **Correction of one day.** H may set the ceiling of today or of one of the 7 days after it, from 0 to 100; 100 takes it out, even
+  with the whole share used. **O** asks H, by an `arbitration` that T words, whose subject is `usage` and whose target is `<date>`
+  then the percentage: H confirms, or keeps the computed one. Confirmed, it takes the place of the computed ceiling on that day, from
+  its midnight, or from the answer when the day has begun, until the next midnight, or a reset of the week later than both. The other
+  days are computed as before. It comes too late after the end of its day, or after a reset later than both the question and the
+  beginning of the day. It takes the place of a yes or a no given before it on that day; one given after it counts. Keeping the
+  computed one only takes back a former correction. A new one lapses the former open ones about the same day. What T cannot know, it
+  does not hold back.
 - **What T refuses to everybody.** No go; for a run, a revision that is not the authorized one, a prerequisite not `done`, a competing
   holder or reservation on the plan; an active instruction that blocks the launch.
 - **Heavy commands.** A heavy command waits for its turn; it is never refused, and it has a limit of time. The check of a task
@@ -521,7 +529,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice, whether what the scanner has found is a secret, or whether to launch above the ceiling of the day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
+  (design or scope choice, whether what the scanner has found is a secret, or whether to launch above the ceiling of the day, or what that ceiling is on one day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved, or ahead, each finished one of these);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
@@ -903,7 +911,7 @@ in its scope, acknowledged or not.
   reset, when it was read, and the window of 5 hours when there is one. The sessions that T started give it the figures of the harness after
   their turns; T keeps the last reading beside the registry, not in it. A session paid with an API key gives none and takes none away. None, a file that cannot be
   read, a week reset since, or turns ended well after the reading are said in place of what is not known. With it comes the ceiling of
-  the day (see Queue), whether it is passed, and what H has said of the day.
+  the day (see Queue), corrected by H if so, whether it is passed, and what H has said of the day.
 - The estimate of a plan stays one figure (K1): the range is **computed** at each call, from the sessions of the past or from that
   estimate, and never written. A session that waits for H has no clock time, only what is left after their answer, and the time spent
   waiting for H counts nowhere. Too little to go by gives no range, and says so.

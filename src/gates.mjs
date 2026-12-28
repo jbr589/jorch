@@ -1,7 +1,7 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
-import { ceilingOf, dayKey, figures, isUsage, quotaAt } from './ceiling.mjs';
+import { ceilingOf, correctionIn, dayKey, dayName, figures, isCorrection, isUsage, quotaAt } from './ceiling.mjs';
 import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { foresee } from './foresee.mjs';
@@ -9,6 +9,7 @@ import { commitOf, headOf, inFlight, touchedFiles } from './git.mjs';
 import { decided, holding, outdated, said } from './instruction.mjs';
 import { LARGE, askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
+import { midnight } from './quota.mjs';
 import { checkOrchestrator, notify, ownRun } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
 import { strayFiles } from './scan.mjs';
@@ -114,34 +115,68 @@ const USAGE = [
   ['Launch until midnight (Recommended)', 'over', 'Every plan with its go may start until midnight.'],
   ['Wait until tomorrow', 'wait', 'Nothing starts, and what runs goes on.'],
 ];
-const usagesOpen = (tx) =>
-  tx.all("SELECT * FROM gate WHERE type = 'arbitration' AND subject = 'usage' AND state = 'asked' ORDER BY id").filter(isUsage);
+// Those of jorch about the ceiling that are open and not answered, `kind` telling which.
+const unanswered = (tx, kind) => tx.all(`SELECT * FROM gate WHERE type = 'arbitration' AND subject = 'usage' AND state = 'asked'
+  AND tool_use IS NULL ORDER BY id`).filter(kind);
+const dayIn = ({ target }) => correctionIn(target).day;
 // A question that nobody has answered is void once its day is over.
-export const voided = (tx, now) => usagesOpen(tx).filter(({ tool_use: call, target }) => call === null && target < dayKey(now))
-  .map((gate) => (own) => lapse(own, gate, `its day, ${gate.target}, is over`));
+export const voided = (tx, now) => unanswered(tx, (gate) => (isUsage(gate) || isCorrection(gate)) && dayIn(gate) < dayKey(now))
+  .map((gate) => (own) => lapse(own, gate, `its day, ${dayIn(gate)}, is over`));
 
 // What the question about the ceiling is about. Refused while nothing is held.
 function usageOf(tx, actor) {
   checkOrchestrator(tx, actor);
   const now = Date.now();
-  const { quota, off, yes, unknown, held } = ceilingOf(tx, tx.dir, now);
+  const { quota, off, set, yes, unknown, held } = ceilingOf(tx, tx.dir, now);
   const known = quota.why ? unknown : figures(quota);
-  const given = yes && `, and G${yes.id} lets every plan start until midnight`;
+  const given = yes ? `, and G${yes.id} lets every plan start until midnight`
+    : set?.to === 100 && `, and G${set.id} takes the ceiling out today`;
   if (!held) refuse('nothing-held', `nothing is held: ${off ?? unknown ?? `${known}${given || ''}`}`);
   // One of the same day too: its row, used again, would keep the time of the former question.
-  for (const { id, tool_use: call } of usagesOpen(tx)) {
-    if (call === null) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", id);
-  }
+  for (const { id } of unanswered(tx, isUsage)) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", id);
   const worded = `The ceiling of the day holds the queue: ${known}. May the plans start until midnight?`;
   return { target: dayKey(now), subject: 'usage', worded, options: USAGE };
 }
 
+// The question about the ceiling of one day, `day`, which the human has said to be `to` percent. Refused before it is asked for a
+// day that is past or more than 7 days ahead, and for what is no share.
+function correctionOf(tx, actor, day, to) {
+  checkOrchestrator(tx, actor);
+  const now = Date.now();
+  const [today, last] = [dayKey(now), dayKey(midnight(now, 7))];
+  // A day that does not exist, such as 30 February, is read as another one.
+  if (dayKey(Date.parse(`${day}T12:00`)) !== day || day < today || day > last) {
+    refuse('bad-day', `--day takes a date from ${today} to ${last}, written as these are, not ${JSON.stringify(day)}`);
+  }
+  if (!/^\d+(\.\d+)?$/.test(to) || Number(to) > 100) refuse('bad-percent', `--to takes a number from 0 to 100, not ${JSON.stringify(to)}`);
+  for (const gate of unanswered(tx, (one) => isCorrection(one) && dayIn(one) === day)) {
+    tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
+  }
+  const share = Number(to);
+  const { off, wrong } = ceilingOf(tx, tx.dir, now);
+  const idle = off ?? wrong;
+  const note = idle ? `\nNo ceiling is applied now: ${idle.replace(/\s*\n\s*/g, ' ')}.` : '';
+  const named = day === today ? `today (${dayName(day)})` : dayName(day);
+  const worded = `Set the ceiling of ${named} to ${share}% of the week used, in place of the computed one?${note}`;
+  let effect = `Plans start on that day as long as less than ${share}% of the week is used.`;
+  if (share === 0) effect = 'The orchestrator launches no plan on that day without another yes of yours, while the share used is known.';
+  if (share === 100) effect = 'There is no ceiling on that day, even with the whole week used.';
+  const options = [
+    ['Set it (Recommended)', 'set', effect],
+    ['Keep the computed one', 'keep', 'A former correction of that day is taken back. A yes or a no of that day still holds.'],
+  ];
+  return { target: `${day} ${share}`, subject: 'usage', worded, options };
+}
+
 // An answer about the ceiling that comes too late: after the day of its target, or after a reset of the week since the question.
-function tooLate(tx, { target, asked_at: asked, decided_at: decided }) {
-  const at = decided ?? Date.now();
-  if (dayKey(at) > target) return ['too-late', `its day, ${target}, was over when it was answered`];
+// For a correction, only a reset during its day: one before it changes nothing.
+function tooLate(tx, gate) {
+  const { asked_at: asked, decided_at: decided } = gate;
+  const [day, at] = [dayIn(gate), decided ?? Date.now()];
+  if (dayKey(at) > day) return ['too-late', `its day, ${day}, was over when it was answered`];
   const { reset } = quotaAt(tx, tx.dir, at);
-  return reset > asked && reset <= at ? ['too-late', 'the week was reset between the question and its answer'] : null;
+  const since = isCorrection(gate) ? Math.max(asked, midnight(Date.parse(`${day}T12:00`))) : asked;
+  return reset > since && reset <= at ? ['too-late', 'the week was reset between the question and its answer'] : null;
 }
 
 // The closure of a session without a run.
@@ -351,7 +386,7 @@ const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, proposal, of, until, ...list }) {
+function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -367,7 +402,7 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
     }
     return { target: update.commit, subject: 'update', worded: update.question, options: UPDATE };
   }
-  if (usage) return usageOf(tx, actor);
+  if (usage) return day === undefined ? usageOf(tx, actor) : correctionOf(tx, actor, day, to);
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
@@ -422,7 +457,7 @@ export const pendingArbitration = (tx, session) =>
 function obstacle(tx, gate) {
   const { type, session, plan: id, revision, target, subject } = gate;
   // Not before it is asked: it has no time yet.
-  if (gate.asked_at && isUsage(gate)) return tooLate(tx, gate);
+  if (gate.asked_at && (isUsage(gate) || isCorrection(gate))) return tooLate(tx, gate);
   if (type === 'instruction') return outdated(tx, { target, subject });
   if (type === 'closure' && target === 'S0') {
     return Date.parse(subject) <= Date.now() ? ['bad-end', `its end, ${subject}, has passed`] : null;
@@ -855,6 +890,13 @@ function apply(tx, gate, decision) {
     return decision === 'over' ? 'launch what can start until midnight: jorch status gives the queue'
       : 'nothing starts before midnight: launch nothing, and ask again only if the human speaks of it';
   }
+  if (isCorrection(gate)) {
+    const [day, now] = [dayIn(gate), Date.now()];
+    if (day !== dayKey(now)) return day > dayKey(now) ? 'nothing to do before that day' : 'nothing to do: that day is over';
+    // What it frees starts at once; what it holds is told by `slot-free`.
+    return ceilingOf(tx, tx.dir, now).held ? 'nothing to launch: the ceiling of the day holds the queue'
+      : 'launch what can start: jorch status gives the queue';
+  }
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
     // Whatever the answer, it replaces the ones given before on the same need, there.
@@ -907,11 +949,16 @@ function apply(tx, gate, decision) {
 function lapse(tx, gate, reason) {
   const id = `G${gate.id}`;
   tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
-  const usage = isUsage(gate); // the question of the role, not of the session that asked it
-  const [to, what] = [gate.type === 'go' || usage ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
+  const [usage, correction] = [isUsage(gate), isCorrection(gate)]; // questions of the role, not of the session that asked them
+  const [to, what] = [gate.type === 'go' || usage || correction ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
   const same = gate.type === 'instruction' ? 'jorch instruct' : 'jorch gate ask';
-  const next = usage ? 'look at the queue again (jorch status), and ask only if a plan is still held: jorch gate ask usage'
-    : `if the question still stands, ask it again with ${same}`;
+  let next = `if the question still stands, ask it again with ${same}`;
+  if (usage) next = 'look at the queue again (jorch status), and ask only if a plan is still held: jorch gate ask usage';
+  if (correction) {
+    const { day, to: share } = correctionIn(gate.target);
+    next = day < dayKey(Date.now()) ? 'that day is over: ask again only if the human speaks of another day'
+      : `if the human still wants it, ask again: jorch gate ask usage --day ${day} --to ${share}`;
+  }
   notify(tx, to, 'gate-lapsed', id, what, next);
 }
 

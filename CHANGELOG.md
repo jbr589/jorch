@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Correct the ceiling of one day.** Tell the orchestrator "60% tomorrow": it asks you to confirm, with
+  `jorch gate ask usage --day <date> --to <percent>`, for today or up to 7 days ahead. Your figure then takes the place of the computed
+  one on that day; 100 takes the ceiling out. See "Correct the ceiling of one day".
 - **jorch asks you before a day uses up your week.** A ceiling of the day, computed from what is left of your week, now holds the
   orchestrator back: above it, it asks you, with `jorch gate ask usage`, whether to launch until midnight or to wait until tomorrow.
   Your own launches, talks, framings, resumes and the sessions at work are never held, and a quota that cannot be read only gives a

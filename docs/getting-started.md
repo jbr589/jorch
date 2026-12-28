@@ -1133,8 +1133,8 @@ ready, wait for your go: easy-resume, lessons
 - The command takes no option, changes nothing and decides nothing.
 
 The paragraph between the sessions and the queue is the Claude quota of your subscription, with [the ceiling of the
-day](#the-ceiling-of-the-day). It then says whether the ceiling is passed, and what you have said today: to go on until midnight, or
-to wait, with the number of the question.
+day](#the-ceiling-of-the-day). It then says whether the ceiling is passed, and what you have said today: [the ceiling that you have
+set](#correct-the-ceiling-of-one-day), to go on until midnight, or to wait, with the number of the question.
 
 - **The figures** are the ones that Claude Code gives to its status line, in whole numbers, and always what is used, never what is left:
   the share of the week, the part of it used since midnight, when the week is reset, when jorch read this, and the window of 5 hours when
@@ -1390,6 +1390,30 @@ may be passed without any work.
 
 To take the ceiling out, add `"quota": "none"` to `config.json` in the state folder, keeping its other keys. The share used is still
 shown.
+
+#### Correct the ceiling of one day
+
+Tell the orchestrator, for example "60% tomorrow". It asks you to confirm, with
+`jorch gate ask usage --day <date> --to <percent>`: the date is written as year, month and day, today or up to 7 days ahead, and the
+percentage is a number from 0 to 100, on the scale of the share used. With 60, plans start on that day as long as less than 60% of
+the week is used. With 100, there is no ceiling on that day, even with the whole week used.
+
+- **Set it**: this figure takes the place of the computed one on that day, in `jorch launch`, in the queue and in `jorch eta`, which
+  names the question.
+- **Keep the computed one**: a former correction of that day is taken back.
+
+It holds from the midnight that begins its day, or from your answer when that day has begun, to the next midnight. A reset of the week
+during that time ends it sooner, since your figure was meant for the former week; a reset before its day changes nothing. The other
+days are computed as before, from what is then left. An answer given after the end of its day counts for nothing, as does one given
+after a reset of the week that came, since the question, during its day.
+
+Beside your other answers of the same day:
+
+- A correction set after your yes or your no takes its place. Above it, the orchestrator may then ask you once more.
+- A yes or a no given after a correction counts, as without it.
+- **Keep the computed one** leaves a yes or a no of that day in force.
+
+When what is used is unknown, a correction holds nothing back either.
 
 ### Which plans gain
 

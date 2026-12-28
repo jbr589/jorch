@@ -17,11 +17,11 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate ask acceptance --file <what to try>
   | gate ask secret <finding>... [--repo <name>]
   | gate ask update <commit>
-  | gate ask usage
+  | gate ask usage [--day <date> --to <percent>]
   | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
-const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep'];
+const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep', 'day', 'to'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
   ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
@@ -46,6 +46,7 @@ export function valid([act, what, ...rest], values) {
   }
   if (what === 'secret') return rest.length > 0 && only('repo');
   if (what === 'update') return rest.length === 1 && !given.length;
+  if (what === 'usage' && given.length) return !rest.length && only('day', 'to') && given.length === 2;
   if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
   if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
@@ -53,7 +54,7 @@ export function valid([act, what, ...rest], values) {
   return !given.length && !rest.length;
 }
 export async function run([act, what, ...rest], values) {
-  const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, ...either } = values;
+  const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, day, to, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
@@ -63,7 +64,7 @@ export async function run([act, what, ...rest], values) {
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
-  const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
+  const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes, day, to };
   // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.
   const registry = openRegistry();
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [['update', 'usage'].includes(what) ? 'arbitration' : what];

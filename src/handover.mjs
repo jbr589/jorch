@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr } from './config.mjs';
 import { described } from './decide.mjs';
-import { isUsage } from './ceiling.mjs';
+import { correctionIn, isCorrection, isUsage } from './ceiling.mjs';
 import { pendingArbitration, planOf } from './gates.mjs';
 import { inFlight } from './git.mjs';
 import { MINE, asks, forget, holds, isAlive, seen, takeRights } from './hold.mjs';
@@ -280,7 +280,11 @@ function question(tx, gate) {
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
   const plan = gate.type === 'go' && gate.plan && planOf(tx, gate.plan);
   const level = ['tier', 'effort'].map((key) => (gate[key] ? ` --${key} ${gate[key]}` : '')).join('');
-  const usage = isUsage(gate) && '  ask it again only if a plan is still held: jorch gate ask usage';
+  let usage = isUsage(gate) && '  ask it again only if a plan is still held: jorch gate ask usage';
+  if (isCorrection(gate)) {
+    const { day, to } = correctionIn(gate.target);
+    usage = `  ask it again only if the human still wants it: jorch gate ask usage --day ${day} --to ${to}`;
+  }
   const again = isBrief(plan?.path) ? `  ask it only once the human has written in this window, since a question on screen holds back \
 the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && '  announce it again at once: jorch gate ask go, as before, with --announce';
   return [described(tx, gate), ...options, ...(how || again || usage ? [how || again || usage] : [])].join('\n');

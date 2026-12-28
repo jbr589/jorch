@@ -1,6 +1,6 @@
 // The sessions at work, when each should end, the Claude quota and the queue of the plans: `jorch eta`. All of it is computed from what
 // is there, at each call: it is only shown. Nothing is written, started or stopped, and nothing of jorch decides on this text.
-import { ceilingOf, dated, percent } from './ceiling.mjs';
+import { ceilingOf, ceilingShare, dated, percent } from './ceiling.mjs';
 import { loadAdapters, oneLine, refuse, tryOr } from './config.mjs';
 import { LAST } from './cost.mjs';
 import { checkAccepted } from './gates.mjs';
@@ -329,10 +329,12 @@ function queueText(tx, now, several, seen) {
 const NOT_READ = 'Claude quota: not read yet. It comes after the first turn of a session started or resumed since the update';
 
 // What the ceiling of the day adds to the line: its share, whether it is passed, and what the human has said of today.
-function ceilingText({ quota, off, wrong, yes, no, above }) {
+function ceilingText({ quota, off, wrong, set, yes, no, above }) {
   if (off) return '';
   if (wrong) return `; no ceiling is applied: ${oneLine(wrong)}`;
-  const share = quota.ceiling === undefined ? '' : `; today's ceiling: ${percent(quota.ceiling)}${above ? ', passed' : ''}`;
+  let share = quota.ceiling === undefined ? '' : `; today's ceiling: ${ceilingShare(quota)}`;
+  if (set) share = set.to === 100 ? `; no ceiling today, as you set (G${set.id})` : `${share}, as you set (G${set.id})`;
+  if (above) share += ', passed';
   if (yes) return `${share}; you said to go on until midnight (G${yes.id})`;
   if (no) return `${share}; you said to wait until tomorrow (G${no.id})`;
   return above ? `${share}: the orchestrator asks you before a launch` : share;

@@ -168,7 +168,10 @@ A plan with its go waits in the queue until a slot is free and its prerequisites
 - A refusal or a wait `over-quota`: the ceiling of the day of the Claude quota is passed, and the plan keeps its go. In the very
   turn where the human has written, `jorch gate ask usage`, at once. Else one line says that the ceiling is passed, and the question
   shows when they next write in your window: on screen, it holds back every report. Never propose to go over it, never ask twice in
-  a day unless they speak of it, never stop a session for it. After their no, wait: `slot-free` names the plans again.
+  a day unless they speak of it or have set a ceiling since, never stop a session for it. After their no, wait: `slot-free` names
+  the plans again.
+- They name the ceiling of a day ("60% tomorrow", a share of the week used): `jorch gate ask usage --day <date> --to <percent>`, at
+  once, for today or up to 7 days ahead; 100 takes it out on that day. Only on their words.
 - A repository gone or not approved (`moved`, `not-trusted`, or `jorch status` says it `waits for you`): tell the human what it
   says. `jorch repo move` and the approval are theirs.
 - `jorch launch` or `jorch resume` refused `unacknowledged`: `jorch ack I<n>`, then run it again. Refused `instructed`: an instruction
