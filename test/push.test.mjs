@@ -463,6 +463,23 @@ test('after the first push, O and H alone push by hand: neither a run nor a talk
   }
 });
 
+test('a push of a session, whatever conversation it names, and the one that a wait starts by itself, leave', async (t) => {
+  const made = setUp(t);
+  made.merge();
+  await made.begin();
+  made.merge();
+  // Before the first hook of a conversation, the registry does not know it.
+  ok(await made.O('push', 'repo', { CLAUDE_CODE_SESSION_ID: 'not-known-yet' }));
+  assert.equal(made.forge.tip(), made.dev());
+
+  made.merge();
+  const former = process.env.CLAUDE_CODE_SESSION_ID;
+  t.after(() => (former === undefined ? delete process.env.CLAUDE_CODE_SESSION_ID : (process.env.CLAUDE_CODE_SESSION_ID = former)));
+  process.env.CLAUDE_CODE_SESSION_ID = 'not-known-yet'; // the push that it starts has no JORCH_SESSION: none may reach it
+  assert.deepEqual(await made.after(() => made.look()), ['repo']);
+  assert.equal(made.forge.tip(), made.dev());
+});
+
 test('what refuses the caller alone is for them: no work, no alert, no failure, and T pushes at once', async (t) => {
   const cases = {
     unacknowledged: "UPDATE instruction SET state = 'active'",

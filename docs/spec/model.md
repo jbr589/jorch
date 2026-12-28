@@ -927,7 +927,9 @@ in its scope, acknowledged or not.
 2. No secret in the repository, or in a request, a note, an instruction or a report; secret scan before any push and, where T pushes the
    trunk, before any merge. What excuses a secret never comes with it: the remote holds it already, or H says it.
 3. An act reserved to H (start or replace the orchestrator, withdraw a go or a yes given ahead, abandon, set an idea aside) is refused from
-   a session that T started, unless it executes a decided gate. This stops a mistake, not a malicious agent.
+   a session that T started, unless it executes a decided gate. A conversation of the harness that T has not started may only read,
+   capture an idea and bring the orchestrator back (`resume` without an address): every other command is refused to it, one added
+   later too. This stops a mistake, not a malicious agent.
 4. A guard hook is best-effort: it doubles an invariant of the model, it does not replace it.
 
 ## Out of model (explicitly)

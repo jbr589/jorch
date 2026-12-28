@@ -312,7 +312,8 @@ test('a switch that git refuses, a copy that fails and a COMMIT that fails: all 
   assert.deepEqual(all(), before);
 
   assert.deepEqual(gate(), ['decided  0', 'decided update 0']);
-  ok(await O.jorch('update', commit));
+  // The command starts the code of the new commit, which looks at the caller again, with the same environment.
+  ok(await as({ ...ID('S1'), CLAUDE_CODE_SESSION_ID: 'not-known-yet' })('update', commit));
   assert.deepEqual([gate().at(-1), place(), sql('SELECT schema FROM meta')], ['decided update 1', ['', commit, ''], [{ schema: 9 }]]);
 });
 

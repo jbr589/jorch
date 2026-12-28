@@ -12,6 +12,8 @@ are there to stop the common ones.
 - **Secrets**, such as passwords and access keys, stay out of the project and out of what sessions write to each other.
 - The code is searched for secrets before it is sent to a server.
 - A session cannot, on its own, do what is yours to decide, such as taking back your go.
+- A conversation of Claude Code that you open by yourself may read, note an idea and bring the orchestrator back. The rest
+  you type in a terminal.
 
 jorch checks the operations that it manages. A **hook**, a small check run by the program that hosts the agent, can
 catch some of the rest. Guards are made to catch mistakes, not to hold off someone who sets out to get round them.

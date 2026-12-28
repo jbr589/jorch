@@ -98,6 +98,10 @@ None of these merges work twice. Four of them can lose work: they say so.
   `deaf`, `late`, `request-overdue`) is given twice, then only when the wait of its session ends, once a day.
 - A permission or a question that still waits may be hidden by what a call made in parallel writes in the conversation: it is
   then no longer shown as waiting.
+- **The acts of the human.** The guard catches a mistake, not malice. A conversation of Claude Code is known by
+  `CLAUDE_CODE_SESSION_ID` alone: an agent that takes it out of the environment of a command passes for the human, and so does an agent
+  of another harness, which does not set it. A tmux server that was started from a conversation gives it to all its windows: a true
+  terminal there is refused.
 
 **Gates**
 

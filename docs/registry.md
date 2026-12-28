@@ -10,6 +10,20 @@ jorch export | grep '"table":"event"'
 jorch export | grep '"table":"notice"'
 ```
 
+## Who types a command
+
+jorch tells it by the environment of the command:
+
+- with `JORCH_SESSION`, the session of that address, whatever conversation it names;
+- else, with `CLAUDE_CODE_SESSION_ID`, a conversation of Claude Code. One that `transcript` holds is one of a session, resumed by hand: every
+  command is refused to it with `resumed-by-hand`. One that it does not hold, jorch has not started: it may run only `status`, `read`,
+  `show`, `export`, `eta`, `cost`, `lessons`, `leftovers`, `gate list`, `repo list`, `request --list`, `brief --check`, `idea` without
+  `--drop`, `resume` without an address or with `S0`, and `delegate`, which refuses by itself what sends or forgets. Every other command,
+  one added later included, is refused with `human-only`. What it may do there is an act of `H`;
+- without either, the human, `H`.
+
+`hook` and `version` are not looked at. Before the first start, a refusal makes no registry.
+
 ## Tables
 
 | Table | One row for |

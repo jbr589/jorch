@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A conversation that jorch has not started no longer acts for you.** A conversation of Claude Code that you opened by yourself could set
+  an idea aside, withdraw a go, abandon a session, start an orchestrator, update jorch or make a first push. It may now only read, record
+  an idea and bring the orchestrator back with `jorch resume`, without an address. Everything else is refused with `human-only`, a command
+  typed there with `!` included: type it in a terminal. See "From a conversation of Claude Code".
 - **Have your whole suite played on every merge.** A project may name it in `jorch.json`, `suite`: every merge of a run plays it last, on
   what would be merged, in place of the test files of others. Red, nothing lands. A plan can then keep its criterion to the tests of its
   change. A version of jorch without this key refuses it: update jorch before you add it. See "Your own project".

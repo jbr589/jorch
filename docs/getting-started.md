@@ -1867,6 +1867,25 @@ yes given ahead G3: each finished talk, framing and former orchestrator may be c
   wrote;
 - a session that you have said to keep open, even once it has reported again, or about which you answered in words of your own.
 
+## From a conversation of Claude Code
+
+You may open Claude Code by yourself, in any folder, and ask it about your work, from a tablet for example. jorch has not started such a
+conversation, and lets it do three things only:
+
+- **read**: `jorch status`, `read`, `show`, `export`, `version`, `eta`, `cost`, `lessons`, `leftovers`, `gate list`, `repo list`,
+  `request --list`, `brief --check`, and `jorch delegate` [without `--send`](#ask-another-model);
+- **record an idea**: `jorch idea "<title>"`. The list says `by the human`, since jorch cannot tell who has typed;
+- **bring the orchestrator back**: `jorch resume`, without an address. When it is gone, `jorch status` prints `jorch resume S1`, or the
+  number that it has: leave that address out there. The second command that it prints, `jorch start`, is for a terminal.
+
+Every other command is refused with `human-only`: type it in a terminal. A command that you type there with `!` is refused too: it runs in
+the same environment, and nothing can tell the two apart. A conversation of a session that you resume by hand is another matter: jorch
+refuses it every command but `jorch version`, with `resumed-by-hand`.
+
+jorch knows such a conversation by the variable `CLAUDE_CODE_SESSION_ID`. A tmux server that was started from a conversation gives it to
+all its windows, and a terminal there is refused like the conversation. `echo $CLAUDE_CODE_SESSION_ID` then prints something: open another
+terminal, outside that tmux.
+
 ## Stop everything now
 
 Each session runs in a group of systemd, with all that it has started. This lists the groups:
@@ -1923,6 +1942,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `no-copy` | the registry could not be copied, so nothing was upgraded: look at the free space and at the right to write in the state folder |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
+| `human-only` | the command is yours: type it in a terminal. From a [conversation of Claude Code](#from-a-conversation-of-claude-code) that jorch has not started, most commands are |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume`. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
 | the orchestrator is gone | `jorch resume` brings it back with its conversation. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |
 | the orchestrator forgets what you said or repeats itself | say `Hand over` in its window. If it cannot, start a new one with that `--replace` command. The plans, the gos, the runs and their questions are in the registry; only a question of the former one itself is lost: name that plan again |
@@ -1940,7 +1960,8 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 
 `jorch start`, `jorch talk`, `jorch frame`, `jorch update`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
-out what you have decided in a question.
+out what you have decided in a question. To a [conversation of Claude Code](#from-a-conversation-of-claude-code) that it has not
+started, it refuses more, but allows `jorch resume` without an address.
 
 An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them
 (after a handover, the branch has the address of the first session):

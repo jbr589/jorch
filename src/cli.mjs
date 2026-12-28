@@ -15,14 +15,36 @@ const [verb = '', ...args] = process.argv.slice(2);
 // refusal of one of these is not recorded.
 const APART = ['hook', 'export', 'wait', 'version', 'update', 'eta', 'usage', 'lessons', 'leftovers', 'read'];
 
-// A conversation of a session that was resumed by hand shows no rights: T would take it for the human.
-async function checkConversation() {
-  if (process.env.JORCH_SESSION || !existsSync(`${stateDir()}/registry.db`)) return;
+// What a conversation that jorch has not started may run, by verb, with the condition of those that are only open in part: the
+// human reads, records an idea and brings the orchestrator back. `delegate` refuses there by itself what sends or forgets. Any
+// other command, one added later included, is refused. `hook` and `version` are not looked at.
+const OUTSIDE = {
+  status: true, read: true, show: true, export: true, eta: true, cost: true, lessons: true, leftovers: true, delegate: true,
+  gate: ([act]) => act === 'list',
+  repo: ([act]) => act === 'list',
+  request: (words, { list }) => list,
+  brief: (words, { check }) => check,
+  idea: (words, { drop }) => !drop,
+  resume: ([address]) => address === undefined || address === 'S0',
+};
+
+const registryIsThere = () => existsSync(`${stateDir()}/registry.db`);
+
+// Without JORCH_SESSION the caller would be taken for the human: T looks at the conversation that the harness names. One of a
+// session that was resumed by hand shows no rights, and one that jorch has not started is open to `OUTSIDE` alone.
+async function checkConversation(words, values) {
+  if (process.env.JORCH_SESSION) return;
   const id = (await loadAdapters()).callerConversation();
+  if (!id) return;
   const sql = 'SELECT session.* FROM transcript JOIN session ON address = session WHERE transcript.harness_id = ?';
-  const registry = id && (await import('./registry.mjs')).openRegistry({ readOnly: true });
+  const registry = registryIsThere() && (await import('./registry.mjs')).openRegistry({ readOnly: true });
   const found = registry && registry.get(sql, id);
-  if (!found) return;
+  if (!found) {
+    const open = OUTSIDE[verb];
+    if (open === true || open?.(words, values)) return;
+    const way = verb === 'resume' ? '. From here, jorch resume without an address brings the orchestrator back' : '';
+    refuse('human-only', `CLAUDE_CODE_SESSION_ID names a conversation of Claude Code that jorch has not started: the human types this in a terminal, outside Claude Code${way}`);
+  }
   const { address, type, state } = found;
   // A new start would close whoever holds the job now, and a relieved session never comes back. A registry not upgraded yet
   // knows no run that was handed over.
@@ -47,7 +69,7 @@ try {
   // What an argument says may be recorded (a reason, a need, a title, words): each one is read, before any command sees it.
   for (const word of positionals) screened(word, 'an argument');
   for (const [name, value] of Object.entries(values)) screened(value, `--${name}`);
-  if (!['hook', 'version'].includes(verb)) await checkConversation();
+  if (!['hook', 'version'].includes(verb)) await checkConversation(positionals, values);
   if (!APART.includes(verb)) (await import('./pending.mjs')).prove();
   const done = await run(positionals, values);
   opens = done?.show;
@@ -68,8 +90,9 @@ try {
     await import('./lessons.mjs').then(({ recordRefusal }) => recordRefusal(verb, error.code, line)).catch(() => {});
   }
 }
-// Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did.
-if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb)) {
+// Whatever the command, done or refused, what is due is looked at, and its session is told. Nothing here undoes what it did. Before
+// the first start nothing is, and no registry is made to look.
+if ([undefined, 3].includes(process.exitCode) && !APART.includes(verb) && registryIsThere()) {
   await (await import('./pending.mjs')).handOver();
 }
 // The window comes last, since attaching lasts until the human leaves it, and only takes a terminal of theirs: no session has one.
