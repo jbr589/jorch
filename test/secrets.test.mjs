@@ -61,6 +61,92 @@ test('a text with a NUL character is refused: the registry would keep its beginn
   for (const text of ['a\0b', cut]) assert.throws(() => screened(text, 'the text'), { code: 'no-text' });
 });
 
+// One of each family of terminal sequences, by the CSI, the other escapes, the string ones, and their 8-bit forms.
+const SEQUENCES = ['\x1b[31m', '\x1b[0K', '\x1b[?25l', '\x1b[38:2::1:2:3m', '\x1b[1 q', '\x1b[3~', '\x9b31m', '\x1b7', '\x1bM',
+  '\x1b(B', '\x1b]0;a title\x07', '\x1b]8;;https://example.com\x1b\\', '\x1bP1$r\x1b\\', '\x1bXs\x1b\\', '\x1b^p\x1b\\',
+  '\x1b_a\x1b\\', '\x9d0;t\x9c', '\x900\x9c', '\x98s\x07', '\x9ep\x9c', '\x9fa\x9c', '\x85'];
+
+const found = (text, form, message) => assert.throws(() => screened(text, 'the text'),
+  { code: 'secret', message: `line 1 of the text looks like ${form}: jorch records no secret, take it out` }, message);
+
+test('a secret that follows a terminal sequence, or that one cuts, is refused', () => {
+  for (const sequence of SEQUENCES) {
+    const name = JSON.stringify(sequence);
+    found(`key${sequence}${TOKEN}`, 'a GitLab token', `after ${name}`);
+    found(`key ${TOKEN.slice(0, 3)}${sequence}${TOKEN.slice(3)}`, 'a GitLab token', `cut by ${name}`);
+  }
+  for (const [form, samples] of Object.entries(FORMS)) {
+    for (const secret of samples) {
+      found(`key\x1b[31m${secret}\x1b[0m`, form);
+      found(`${secret.slice(0, 3)}\x1b[1m${secret.slice(3)}`, form);
+    }
+  }
+});
+
+test('a secret that one sequence glues to the word before or after it, and another cuts, is refused', () => {
+  const [t1, t2] = [TOKEN.slice(0, 10), TOKEN.slice(10)];
+  const key = 'AKIA' + upper;
+  const [a1, a2] = [key.slice(0, 10), key.slice(10)];
+  found(`key\x1b[31m${t1}\x1b[0m${t2}`, 'a GitLab token');
+  found(`token\x1b[1C\x1b[7mg\x1b[27m${TOKEN.slice(1)}`, 'a GitLab token');
+  // No end is asked of a GitLab token: more letters may follow it.
+  found(`key\x1b[31m${t1}\x1b[0m${t2}foo`, 'a GitLab token');
+  // Glued at its end, then at its start and followed by nothing, then by a blank.
+  found(`${a1}\x1b[1m${a2}\x1b[0mfoo`, 'an AWS access key id');
+  found(`key\x1b[31m${a1}\x1b[1m${a2}`, 'an AWS access key id');
+  found(`key\x1b[31m${a1}\x1b[1m${a2} foo`, 'an AWS access key id');
+});
+
+test('a match that no sequence bounds hides neither a later one nor one that overlaps it', () => {
+  const cut = `\x1b[31m${TOKEN.slice(0, 2)}\x1b[0m${TOKEN.slice(2)}`;
+  found(`x${TOKEN} key${cut}`, 'a GitLab token', 'a later one');
+  found(`xglpat-abc${cut}`, 'a GitLab token', 'one that overlaps it');
+});
+
+test('a sequence elsewhere in a word bounds no form', () => {
+  const key = 'AKIA' + upper;
+  const text = [`x${TOKEN.slice(0, 3)}\x1b[1m${TOKEN.slice(3)}`, `${key.slice(0, 10)}\x1b[1m${key.slice(10)}foo`,
+    `x\x1b[1my${key}`].join('\n');
+  assert.equal(screened(text, 'the text'), text);
+});
+
+test('a secret in the text of a string sequence is refused, even just after its introducer, with or without its end', () => {
+  for (const introducer of ['\x1b]', '\x1bP', '\x1bX', '\x1b^', '\x1b_', '\x9d']) {
+    for (const end of ['\x07', '\x1b\\', '']) {
+      found(`key ${introducer}${TOKEN}${end}`, 'a GitLab token', JSON.stringify(introducer + end));
+    }
+  }
+  found(`\x1b]8;;${url('hunter2')}\x07the link\x1b]8;;\x07`, 'a password in a URL');
+});
+
+test('a string sequence without its end takes nothing of what follows it', () => {
+  const cut = (sequence) => `${TOKEN.slice(0, 3)}${sequence}${TOKEN.slice(3)}`;
+  for (const [open, sequence, end] of [['\x1b]', '\x1b[1m', '\x07'], ['\x9d', '\x9b1m', '\x9c']]) {
+    found(`${open}title ${cut(sequence)}${end}`, 'a GitLab token');
+  }
+  found(`${cut('\x1b]0;t\x07')} and a bell\x07`, 'a GitLab token');
+});
+
+test('a long line of sequences without their end is read in a time that grows with its length alone', () => {
+  // The last one matches a form at each repeat, never at a bound.
+  for (const open of ['\x1b]', '\x9d', '\x1b[1;', '\x9b', '\x1b ', `xglpat-${body(20)}\x1b[m`]) {
+    const line = open.repeat(100_000);
+    const start = performance.now();
+    assert.equal(screened(line, 'the text'), line);
+    assert.ok(performance.now() - start < 2000, JSON.stringify(open));
+  }
+});
+
+test('a token whose first letter reads as the end of a sequence is still refused', () => {
+  for (const open of ['\x1b', '\x1b[', '\x1b ', '\x9b']) found(`${open}${TOKEN}`, 'a GitLab token', JSON.stringify(open));
+});
+
+test('a text with colours and no secret is accepted', () => {
+  const text = ['\x1b[32mok\x1b[0m 12 tests', '\x1b[1mthe task-runner\x1b[22m, ghp_ and \x1b[38:5:1mAKIA\x1b[m are prefixes',
+    '\x1b]8;;https://example.com/a\x1b\\a link\x1b]8;;\x1b\\', '\x1b7\x1b(B\x9b2Kdone'].join('\n');
+  assert.equal(screened(text, 'the text'), text);
+});
+
 // `S1` is the orchestrator, whose transcript holds the words of the human, `S4` a talk with a worktree.
 function setUp(t) {
   const made = makeRepo(t, { 'p.md': planText() });
@@ -141,6 +227,20 @@ test('refused in every kind of text, from a file or an option, and nothing of it
   ok(await O('instruct', '--file', rule({ words: 'nothing starts tonight' })));
   assert.ok(!ok(await made.jorch(['export'])).stdout.includes(TOKEN));
   assert.equal(made.git('ls-tree', '--name-only', 'dev', 'docs/ideas/'), '');
+});
+
+test('a coloured token is refused in a note, a report, a request and an argument', async (t) => {
+  const made = setUp(t);
+  const { O, K, H, file } = made;
+  const text = () => file(`\x1b[1mthe key\x1b[0m\nkey\x1b[31m${TOKEN}\x1b[0m\n`);
+  const cases = [
+    [() => K('request', 'JORCH', 'question', '--file', text()), /line 2 of .*text-\d+ looks like a GitLab token/],
+    [() => H('note', 'hello', '--file', text()), /line 2/],
+    [() => K('report', text()), /line 2/],
+    [() => O('brief', '--file', text()), /line 2 of .*text-\d+/],
+    [() => O('decide', '--about', 'S1', '--subject', 'key', '--words', `\x1b[31m${TOKEN}`), /--words/],
+  ];
+  for (const [command, where] of cases) await kept(made, command(), TOKEN, where);
 });
 
 test('the verdict of a review is a text too, and a secret in it lands nothing', async (t) => {

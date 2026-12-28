@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A coloured secret is seen.** A secret that directly follows a terminal sequence, such as a colour, or that one cuts, passed the
+  scanner. It is now refused where a text is recorded, and hidden by `jorch read --full`, like the private key whose first or last line
+  holds a sequence. See "Read a closed session".
 - **Correct the ceiling of one day.** Tell the orchestrator "60% tomorrow": it asks you to confirm, with
   `jorch gate ask usage --day <date> --to <percent>`, for today or up to 7 days ahead. Your figure then takes the place of the computed
   one on that day; 100 takes the ceiling out. See "Correct the ceiling of one day".

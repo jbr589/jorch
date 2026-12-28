@@ -248,6 +248,30 @@ test('a line that looks like a secret is hidden wherever it stands, before any c
   assert.ok(whole.includes(lines(`      ${HIDDEN}:`, '        v', '    result:', `      ${KEY_HIDDEN}`, `      ${KEY_HIDDEN}`)));
 });
 
+test('a secret next to or cut by a terminal sequence is hidden, and so is a key whose first or last line is coloured', async (t) => {
+  const cut = (mark) => mark.replace('PRIVATE', 'PRIV\x1b[0mATE');
+  const made = setUp(t, [[
+    said(`key\x1b[31m${SECRET}\x1b[0m\n${SECRET.slice(0, 8)}\x1b[1m${SECRET.slice(8)}\n\x1b[32mok\x1b[0m`),
+    said(`\x1b[31m${cut(BEGIN)}\x1b[0m\nAAAA\n${END}\nfirst`),
+    said(`${BEGIN}\nBBBB\n\x1b[31m${cut(END)}\x1b[0m\nsecond`),
+    said(`${BEGIN} CCCC ${cut(END)}\nthird`),
+    said(`${END} ${cut(BEGIN)}\nDDDD`),
+    said(`\x1b]0;${BEGIN}\x07\nEEEE`),
+    claude([use('a', 'Bash', { command: `echo \x1b[31m${SECRET}` })]),
+    result('a', `key\x1b[31m${SECRET}`),
+  ]]);
+  assert.doesNotMatch(await made.read('S7', '--full'), /AKIA|0{8}|AAAA|BBBB|CCCC|DDDD|EEEE/);
+  const at = 'you, 2026-03-10 09:12';
+  const shown = await made.read('S7');
+  assert.equal(shown.split('\n\nClaude, ')[0], lines(HEAD,
+    '', at, `  ${HIDDEN}`, `  ${HIDDEN}`, '  \uFFFD[32mok\uFFFD[0m',
+    '', at, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`, '  first',
+    '', at, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`, '  second',
+    '', at, `  ${KEY_HIDDEN}`, '  third',
+    '', at, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`,
+    '', at, `  ${KEY_HIDDEN}`, `  ${KEY_HIDDEN}`));
+});
+
 test('no control character reaches the reader, and no line of a conversation stands at the start of a line', async (t) => {
   const forged = 'ok\r\nyou, 2026-03-10 09:00\rS9 X, talk, y: closed\n\u001b[2J\u009b\u202eend\tof';
   const safe = ['  ok', '  you, 2026-03-10 09:00', '  S9 X, talk, y: closed', '  \uFFFD[2J\uFFFD\uFFFDend    of'];

@@ -18,7 +18,39 @@ const FORMS = [
     /:\/\/[^\s/?#@:'"`]*:(?!(?:\$\{?\w+\}?|<[^\s<>]*>|\{+\w*\}+|\*+|x+|\.{3}|password|token)@)[^\s/?#@'"`]+@/i],
 ];
 
-const formOf = (line) => FORMS.find(([, pattern]) => pattern.test(line))?.[0];
+// A terminal sequence: a string one (OSC, DCS, SOS, PM, APC) with its text, a CSI, another escape, or an 8-bit control alone. No
+// class holds an introducer, so that one without its end costs nothing.
+const SEQUENCE =
+  /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])([^\x07\x1b\x80-\x9f]*)(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|[\x80-\x9f]/g;
+
+// The last letter of a sequence takes the word boundary before a token, and a sequence may cut one: a line is read as it is, with a
+// space for each sequence, which keeps the text of a string one, and without them. In the last reading, `cuts` are the places where
+// one stood.
+function readings(line) {
+  const cuts = new Set();
+  let taken = 0;
+  const bare = line.replace(SEQUENCE, (sequence, _, at) => {
+    cuts.add(at - taken);
+    taken += sequence.length;
+    return '';
+  });
+  return { seen: [...new Set([line, line.replace(SEQUENCE, ' $1 '), bare])], bare, cuts };
+}
+
+// One sequence may glue a token to the word before it while another cuts it: without them, such a place bounds a word too, at each
+// end where the form asks `\b`. Every start is tried, so that a match without its bounds hides no other.
+function boundedByCut({ source, flags }, { bare, cuts }) {
+  const bounds = (asked, at, beside) => !asked || cuts.has(at) || !/\w/.test(bare.charAt(beside));
+  const everywhere = new RegExp(`(?=(${source.replace(/^\\b|\\b$/g, '')}))`, `${flags}g`);
+  for (const { index, 1: found } of bare.matchAll(everywhere)) {
+    const end = index + found.length;
+    if (bounds(source.startsWith('\\b'), index, index - 1) && bounds(source.endsWith('\\b'), end, end)) return true;
+  }
+  return false;
+}
+
+const formOf = (read) =>
+  FORMS.find(([, pattern]) => read.seen.some((one) => pattern.test(one)) || boundedByCut(pattern, read))?.[0];
 const KEY_MARKS = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 
 // For what is read, not recorded: hides instead of refusing. Returns what one entry goes through, text by text: each line that has a
@@ -26,8 +58,11 @@ const KEY_MARKS = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 export function hider() {
   let inKey = false;
   return (text) => String(text).split(/\r\n|\r|\n/).map((line) => {
-    const form = inKey ? FORMS[0][0] : formOf(line);
-    const mark = [...line.matchAll(KEY_MARKS)].at(-1)?.[1];
+    const read = readings(line);
+    const form = inKey ? FORMS[0][0] : formOf(read);
+    // Of the reading that shows the most marks, the last one decides.
+    const marks = read.seen.map((one) => [...one.matchAll(KEY_MARKS)]).reduce((most, more) => (more.length > most.length ? more : most));
+    const mark = marks.at(-1)?.[1];
     if (mark) inKey = mark === 'BEGIN';
     return form ? `<hidden: looks like ${form}>` : line;
   }).join('\n');
@@ -38,7 +73,7 @@ export function screened(text, where) {
   // SQLite would keep what precedes it alone, without a word: a file in UTF-16, for example.
   if (String(text).includes('\0')) refuse('no-text', `${where} holds a NUL character: write it as plain text, in UTF-8`);
   for (const [index, line] of String(text).split(/\r\n|\r|\n/).entries()) {
-    const form = formOf(line);
+    const form = formOf(readings(line));
     if (form) refuse('secret', `line ${index + 1} of ${where} looks like ${form}: jorch records no secret, take it out`);
   }
   return text;
