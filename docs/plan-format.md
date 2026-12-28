@@ -59,8 +59,10 @@ A plan is launched once every plan of its `requires` is done; until then, the la
 
 With `acceptance: yes`, the run asks the human to try its work, in its worktree, once checked green and reviewed. It is merged only
 after a yes to that very commit: until then, the merge is refused with `not-accepted`. The question is refused, with `no-tests` or
-`merge-conflict`, as long as the merge would refuse the commit so. Another commit, a new `go` or a later no ends
-the yes, and the question is asked again. The plans that require this one wait.
+`merge-conflict`, as long as the merge would refuse the commit so. It is also refused to a plan that does not ask for it
+(`no-acceptance`), for a head not checked or with files not committed (`not-checked`), and for a commit already merged
+(`already-merged`). Another commit, a new `go` or a later no ends the yes, and the
+question is asked again. The plans that require this one wait.
 
 ## Body
 
@@ -101,6 +103,10 @@ orchestrator writes it, or a framing that has found its need small.
 `jorch brief --file <file> [--repo <name>]`, typed by the orchestrator or by the human, adds it to the trunk by one commit, without
 a checkout, and prints the command that asks its `go`. Above 40 lines, header included, a warning says that a framing may serve
 better, and the brief lands all the same.
+
+A brief that no test can prove says `acceptance: yes`. If it changes code, its criterion also names the closest test file that exists,
+its path a word of its own: else the merge is refused with `no-tests`, as for every plan. In a project without any test file, such
+a brief brings one.
 
 It is refused, and nothing is written:
 

@@ -2,7 +2,13 @@
 
 The tables of the registry and the names written in them. The lists of acts and of kinds are closed: a name that is not here
 does not exist in this version. `jorch export` prints every row, one JSON object per line. A column named `at` or ending with
-`_at` is a time in milliseconds; it is empty for what was written before the registry kept it.
+`_at` is a time in milliseconds; it is empty for what was written before the registry kept it. These two commands keep the
+history, and what the sessions were told:
+
+```sh
+jorch export | grep '"table":"event"'
+jorch export | grep '"table":"notice"'
+```
 
 ## Tables
 
@@ -34,6 +40,7 @@ does not exist in this version. `jorch export` prints every row, one JSON object
 
 One event for each act that was accepted, written with its effect. `actor` is `H` for the human, `T` for the tool, or the
 address of a session. A refused act leaves no event of its own, but `refused` says it when a command of jorch was refused.
+Besides `at`, `actor` and `act`, a row has the `attempt` that the command presented, the `object` of the act and its `detail`.
 
 An instruction refuses acts by its `blocks`: `launch` refuses `launch`, `resume`, `talk`, `frame`, `reopen`, `claim` and `handover`, but
 never the resume, the claim and the handover of the orchestrator;
@@ -114,6 +121,9 @@ refused.
 | `update` | another commit of jorch is installed; the object is its full id. `detail` gives the commits `from` and `to`, and `schemas`: the schema of the registry before, then after |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
 
+`jorch gate ask arbitration --file <choice> --again "<reason>"` asks a choice that is refused with `already-decided`, because the human
+has answered the same question. The reason is kept in the `detail` of the `gate-ask`.
+
 ### In a handover
 
 Until it has taken over, the incoming session is refused every act with `not-yet`, but `claim`, `sign`, `listen`, `stopping`,
@@ -122,6 +132,10 @@ as to any session. Once it has, a relieved orchestrator is refused every act wit
 are recorded and give no right; a relieved run, whose processes are gone, is refused as any closed session. `takeover` is refused
 with `outgoing-busy` as long as the outgoing session is in a turn or about to begin one, shows a question, or has an answer that is
 not judged yet: the same command is run again.
+
+A session has one open handover at most, but the orchestrator and each run may have theirs at the same time. A note of more than 40
+lines or 4,000 characters is too long: a warning says so, and nothing is refused. While a handover is open, the outgoing session is
+not told to ask an unanswered gate again: the dialog would hold the transfer back.
 
 A handover is given up when its `deadline` has passed, when the incoming session has not started or is gone, or when the outgoing
 one has reported, or been resumed, replaced or closed, never because the outgoing one is dead. Every live `jorch wait`, `jorch status`, `resume`,
@@ -142,7 +156,8 @@ at least; from there on a go withdrawn is not looked at any more, and `takeover`
 the rest once more, in another `stopping`, before it stops anything. The processes of the outgoing session are stopped between the
 two. `takeover` gives the incoming session, under its own address, what was under the former one: the `session` of `run`, of
 `worktree` and of every `integration`; the `sender` and the `addressee` of every `request`; the `recipient` of the open notices, and
-the `object` of the open `integration-blocked`. Reports, gates, acknowledgements and conversations stay with their author.
+the `object` of the open `integration-blocked`. The notices about the outgoing session alone are closed instead: `context`,
+`gate-unanswered`, `closure-needed`, `instruction`, `instruction-again`, and a `turn-failed` or a `handover-failed` about it. Reports, gates, acknowledgements and conversations stay with their author.
 `interactive` is set when the human wrote in the former session, or when nobody can tell. The former one is `closed`, without a
 `run` or a `worktree` row: its run goes on.
 
@@ -155,6 +170,15 @@ given to a `closure` question about other sessions, under `--keep` too, set its 
 about each session that it names, even once lapsed, and holds back a yes given before them; `close` typed by the human still
 closes on their yes in the window of the session. A question without any answer holds nothing back. The report of such a
 session says to the orchestrator to announce the closure, or gives `jorch close` with the number of the yes given ahead.
+
+In a go or a closure given in writing, `not-said` means that no message that the human has typed in this session holds the quoted
+words: what they chose in a dialog is none. `not-shown` means that their message does not come after a text of the session that
+announces it, so they may not have read what they say yes to. For a go, that text says the number of the gate first, then the plan and the
+level asked, or the need, the name of its session, the level if one was asked and `Claude in Chrome` if the session is to have it, all
+before the number of another gate; for a closure, it holds what the next paragraph gives. A go by the name of a plan is refused with
+`not-last` when this go was asked, answered, withdrawn or lapsed since the message; when a question of this version of the plan, in
+this session, was asked twice or got free words, and no later go of this plan was decided, in any way; and when a go of the plan,
+open or in force, has a level of its own. It is refused with `gate-over` when that same message has already given this go.
 
 The same command with `--announce` records the closure with `asks` 0 and prints a text to say: its number, then the address of each
 session listed or kept, none of them earlier under another number. `jorch gate yes G<n> --words "<words>" [--keep <addresses>]`
@@ -246,6 +270,17 @@ handed over is one entry, at its last session.
 | `estimate` | for a run: `{ minutes, usd }` of the text that ran, whatever the trunk says since; null without any, the text itself when it cannot be read as an estimate. Absent when the plan cannot be read |
 | `total` | for a run: `{ runs, cost }`, all the runs of the plan that began, this one included; null when it is the only one |
 
+## The ideas (`jorch idea --list --json`)
+
+A list of the open ideas of the trunk, the oldest first. With `--all`, those set aside are in it too.
+
+| Key | What it is |
+| --- | --- |
+| `name` | the path of its file under `docs/ideas/`, without `.md` |
+| `title`, `source` | what the capture wrote, `source` being `human` or `session`; both `null` for a file of another form |
+| `state` | `open` or `abandoned`; a file of another form counts as open |
+| `at` | when the file came to the trunk, in milliseconds |
+
 ## No secret in a text
 
 Every text that a command records is read first: each argument (a reason, a need, a title, words), each file that it takes (a
@@ -273,6 +308,8 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | `opencode` | what [`jorch delegate`](opencode.md#the-setting) may send: `{ "model", "repos" }`. `model` is the one asked unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. Without it nothing leaves |
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
+`push` is here and not in `jorch.json`: a plan could then change where the code goes.
+
 `delegate/`, beside it, holds the [named conversations](opencode.md#go-on-with-a-conversation) of `jorch delegate`: they are no part of the registry.
 
 `heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
@@ -291,6 +328,11 @@ another file, or cannot be read, the rules of the scanner itself are used, witho
 too, and `.gitleaksignore` still counts. A line that begins with `warning:`, on the error stream, says so in these cases, and also says
 `not scanned` when `commit` is not known, when `gitleaks` is missing or fails, when it does not say that it has read the whole of such a text,
 or after 2 minutes: the merge then goes on.
+
+The scanner reads from an empty repository that borrows the objects, so that no setting, attribute or `git replace` hides a text from
+it. An error line is a failed scan, whatever the exit code. A scan that has read nothing is a failed one only when git counts an added
+line: a rename or a deletion alone passes. Of a merge, only what it brings itself is read, but one of three parents or more is read
+against each.
 
 Two limits. The scanner reads a long text of a commit in pieces: each ends at the first blank line after 100,000 bytes, or after 125,000 bytes when
 there is none before. A secret that such an end without a blank line cuts in two is not found, and nothing says so. Where the temporary
@@ -335,9 +377,14 @@ every act with `old-hooks`, but `update`, until it is resumed.
 neither a tag nor a submodule. The first one, for a folder, a trunk and an address, is for the human: it shows what would leave and where,
 and sends nothing; with `--first` it sends, and makes the branch when it is missing. Then every live `jorch wait` looks every 10 seconds,
 for the whole machine, and starts one push when the trunk has moved since the last try, or 10 minutes after one that failed. It sends the
-newest merge that jorch has landed; the human sends the head of the trunk. Only what the remote is then seen to hold is `pushed`. With
+newest merge that jorch has landed; the human sends the head of the trunk. Once what the remote holds is merged into the trunk by hand,
+the push of `wait` still sends that newest merge if it contains what the remote holds, else the head of the trunk. When the remote already
+holds the newest merge of jorch, that push sends nothing until the next one. Only what the remote is then seen to hold is `pushed`. With
 nothing to send, the push of `wait` calls no network, unless the last try has failed: only the remote says whether its cause is over. Its CI
 is read apart, below.
+
+At a push, when the trunk branch is not on the remote, the [scan for secrets](#no-secret-in-a-text) leaves out what the remote was last seen
+to hold and what its main branch holds. It takes `.gitleaks.toml` and `.gitleaksignore` from the former, else from the latter.
 
 The work is done in a process group of its own, under the lock `push/<name>.lock`, within 10 minutes, one hour for a first push. In
 `push/<name>.json`, `began` and `ends` are there as long as it lasts: found there past `ends`, that try was killed. `head` is the
@@ -433,9 +480,27 @@ commit of the trunk after the last green, or, before any green, the first one fo
 is the last green or before it, or is no longer on the trunk, and, without any call, when its repository is renamed, taken out of the setting
 or given the forge `none`. Nothing is held back by a red.
 
+## The delays
+
+The published values. [The model](spec/model.md#pending-items) says how they are counted.
+
+| Delay | Value | What it covers | Why this value |
+| --- | --- | --- | --- |
+| Delivery delay | 10 minutes | an item still pending is given again; an item never delivered is signalled; an idle session without a live `jorch wait` is `deaf` | in the trials, a session that had read an item acted in the same turn, 20 seconds at most, and a `wait` that ended to wake its session was replaced in less than a second. 10 minutes without either is a failure, not a slow agent |
+| Twice the delivery delay | 20 minutes | an item given and still pending is signalled: two deliveries, each with its delay. So is an instruction that waits for its acknowledgement, given or not | for a session at rest it comes before the deadline of a request, so that the orchestrator can act in time |
+| Silence delay | 2 hours | a silent session; a turn whose end was never recorded; a gate without an answer; an item signalled and given again to the orchestrator | twice the longest reserved act. It closes nothing: it is told |
+| Deadline of a request | 60 minutes | a request still `open` is signalled | an addressee that is reachable answers within seconds, and what can hold it back longest is one reserved act, of 60 minutes at most |
+| Deadline of a handover | 10 minutes | from its command to the transfer, after which it is given up | in the trial, an incoming session took over in 2 seconds once the outgoing one was at rest. A start may last 2 minutes and the last turn of the outgoing session a few more. Giving up costs one start: the outgoing session has kept the job |
+
 ## Kinds of notice (`notice.kind`)
 
 The recipient `S0` is the orchestrator, whichever session holds the role, and `H` the human.
+
+A notice has a `kind`, an `object`, then a text that ends with what to do next. A session gets it on the error stream after a `jorch`
+command (not after `eta`, `export` and a few others), or is woken by it. It stays until the act that settles it, or `jorch ack
+<notice>`. Still pending, it is given a second time, and to the orchestrator once more at each silence delay after it has been
+signalled as late: see [the delays](#the-delays). `jorch status` says of each notice that it shows to whom it is addressed and what
+closes it. Nobody closes the notice of another: `jorch ack` refuses with `not-yours`.
 
 | `kind` | To | Meaning |
 | --- | --- | --- |
@@ -443,13 +508,13 @@ The recipient `S0` is the orchestrator, whichever session holds the role, and `H
 | `sent-back` | the session | the orchestrator sends its report back |
 | `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
-| `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories |
+| `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories. `jorch gate withdraw <plan>` on a go not given yet writes it too: the command is refused (`no-go`, or `unknown-plan`), and words that the human typed before give no go. A bare name counts for every plan of this name that has no go |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
 | `push-blocked` | orchestrator | the trunk of a repository, the `object`, does not leave: the code, why, and what to do next. Told once for each text; a new one closes the former, and so does the next success. A silence, `no-answer`, closes none, and ends with the next answer |
 | `trunk-red` | orchestrator | the CI of a pushed commit of the trunk is red: see [the CI of a trunk](#the-ci-of-a-trunk) for its `object`, its text and what closes it |
 | `leftovers` | orchestrator | once for each week, from its Friday on, when something is worth showing: the list of `jorch leftovers` is to be given to the human, unchanged. The `object` is the date of that Friday on this machine, as year, month and day. A new one closes the former one |
-| `updated` | a session at work | jorch was updated and its session sheet has changed, or may have: its text says which file to read. The object is the first 12 characters of the id of the commit, and each session is told once of each. Of a session that has not acknowledged it, a `done` report is refused with `pending`. See [the update of jorch](#the-update-of-jorch) |
+| `updated` | a session at work | jorch was updated and its session sheet has changed, or may have: its text says which file to read. The object is the first 12 characters of the id of the commit, and each session is told once of each. One that has reported is not told: it would be woken for nothing. Of a session that has not acknowledged it, a `done` report is refused with `pending`. See [the update of jorch](#the-update-of-jorch) |
 | `worktree-kept` | orchestrator | a failed start left a worktree that only the human removes |
 | `turn-failed` | orchestrator; the human for a session without a live run that a key pays | a turn of a run ended on an error of the model, or was stopped by the human; a turn that a key pays ended on an error, and the text then names the key file. It ends as soon as a turn begins |
 | `interrupted` | orchestrator | the agent of a session is gone; when it ended by `SIGKILL` within 5 seconds of a kill for lack of memory in its group, the text says that this is most likely why. When only its closure is left to do, it is told if none has come after the delivery delay. A talk or a framing that can be closed is not told at all, unless the human keeps it open |

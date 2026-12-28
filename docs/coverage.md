@@ -81,6 +81,8 @@ None of these merges work twice. Four of them can lose work: they say so.
   folder is only a part of the work: `git worktree remove -f -f <path>`, and the reopening makes it again.
 - `jorch` and git killed together while git creates the worktree: git may leave the folder locked, and jorch cannot remove
   it. The orchestrator is told that it is kept, and `git worktree remove -f -f <path>` removes it.
+- A plan delivered without jorch, whose file has an `id` and says `status: ready`, is listed as ready, and a plan that requires it
+  never starts. Any other word than `ready` takes it off the list.
 
 **Conversation**
 
@@ -109,7 +111,8 @@ A go given in writing is judged by facts, not by meaning.
   text: "G1 `cache`, which needs `schema`"; a need whose text is inside that of the other; a name or a level that is a word of the need,
   or of a sentence after the last number, "the deep one goes first".
 - For a go given by the name of a plan, git says what the trunk had when you wrote, from the date of each of its moves. A move made with a
-  forced date (`GIT_COMMITTER_DATE`) makes this wrong.
+  forced date (`GIT_COMMITTER_DATE`) makes this wrong. When git has no log of the trunk, or one that begins after your message, the go
+  by name is refused (`revision-changed`): the question is the way.
 - By number, an announcement that takes back a level chosen at a former go shows the standard level in the text of jorch, which does not
   check that the orchestrator said so.
 - A repository name given to another repository after your message counts for the new one.
@@ -232,6 +235,7 @@ proof.
 - A commit taken off the remote is known by its identifier: the same change brought back by a rebase or a cherry-pick is not seen as
   `taken-off`. Where git has pruned the last commit seen on the remote before a try has seen it taken off, the older ones taken off with it
   are not known. Another folder, trunk or address forgets them all, and so does a `push/<name>.json` that is lost.
+- What you push by hand, then take off the remote before jorch has looked, is not seen as `taken-off`.
 - Only the project that the address names is asked about. One that its forge copies to a public project is pushed to.
 - The limits of the [scan](registry.md#the-settings-and-the-secrets-of-a-branch) and of [Git LFS](registry.md#the-push-of-a-trunk) hold.
   Two more: a custom transfer agent (`lfs.standalonetransferagent`) is not looked for, and nor are the attributes that only earlier commits
@@ -317,6 +321,7 @@ That a real Claude Code still follows a `jorch wait` that has replaced itself, a
 
 - After a `jorch repo move`, the submodules inside a worktree are not repaired: `git worktree repair` leaves them, and git
   cannot read them there. Nothing is lost: their commits follow the folder, and jorch refuses to remove such a worktree.
+- `jorch repo move` cannot see that the new folder lacks a commit that jorch has never seen, such as one not checked yet.
 - `jorch repo move` does not check the ideas that jorch has landed or set aside: the log does not say in which repository. An
   old copy that lacks only that is accepted as the true folder.
 - A repository that is lost for good stays in `jorch repo list`: no command forgets one. `jorch gate withdraw` and `jorch abandon` end
@@ -327,6 +332,10 @@ That a real Claude Code still follows a `jorch wait` that has replaced itself, a
   stays in the status as long.
 - A repository whose folder could not be read at the upgrade is known by its folder alone, whatever stands there, until `jorch repo
   add` is given again on it.
+
+**Cost**
+
+- A session killed, then resumed by hand outside jorch: when its agents hide the gap, the amount passes for whole, without `at least`.
 
 **Chrome**
 

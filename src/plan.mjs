@@ -173,7 +173,8 @@ export function checkPlans(repo, commit, files) {
 export const askGo = (tx, { repo, path }) =>
   `jorch gate ask go ${isBrief(path) ? refOf(tx, { repo, name: path }) : '<plan file> --announce'}`;
 
-// The plans of a trunk that are ready and have no go, as docs/spec/increments.md says. One that cannot be read gives none.
+// The plans of a trunk that are ready and have no go: the key `ready` of "The status" in docs/registry.md. One that cannot be read
+// gives none.
 export function readyPlans(tx, row) {
   const state = (id) => tx.get('SELECT state FROM plan WHERE repo = ? AND name = ?', row.path, id)?.state;
   const done = (ids) => ids.split(',').every((id) => !id.trim() || state(id.trim()) === 'done');

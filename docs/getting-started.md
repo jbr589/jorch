@@ -924,7 +924,9 @@ It prints the name, the folder and the trunk:
 farewells: <your home>/farewells, trunk dev
 ```
 
-The name is the one of the folder; give another with `--name`, and another trunk with `--trunk`. A line that starts with
+The name is the one of the folder; give another with `--name`, and another trunk with `--trunk`. When the name of a folder is taken,
+the second one gets `-2`; only a name asked with `--name` is refused (`name-taken`). `jorch repo add` again on the same folder, with
+`--name` or `--trunk`, changes them, the trunk not while a run of that repository is live (`run-live`). A line that starts with
 `warning:` says what a launch would miss there. `jorch repo list` prints them all.
 
 From then on, jorch writes a plan `<repository>:<plan>` in its texts, and `jorch status` puts the repository after each session:
@@ -1212,7 +1214,8 @@ set aside on dev of <repository>, commit <commit>: greet-in-other-languages, col
 ```
 
 One commit changes the state of each file, and the files stay on the trunk. It is all or none: a wrong name, or an idea set aside
-already, stops the whole line. A session cannot run it.
+already, stops the whole line. A session cannot run it. `--drop` also refuses a file that jorch did not write, which the list shows all
+the same: change its state by hand. An idea set aside is not taken back: capture it again.
 
 jorch refuses to record a text that looks like it holds a secret, and names the line and the form. It is a guard against a mistake, not
 against malice.
@@ -1420,7 +1423,8 @@ list` shows. Keep the other keys of the file.
 
 - `remote`: the name that git has for it;
 - `address`: what `git remote get-url --push origin` prints, with the name of your remote. With a forge, it is ssh, or https on port 443;
-- `forge`: `gitlab`, `github` or `none`.
+- `forge`: `gitlab`, `github` or `none`. With `none`, no forge can say whether the project is private: the setting is your word
+  that the remote is private.
 
 ### The first push
 
@@ -1440,7 +1444,8 @@ Nothing was sent. If this is the right project, and all of it may leave: jorch p
 ```
 
 Read the three: is this the project, private and copied to no public one; are its branches the ones that you expect; may all these files and
-commits leave. What has left cannot be taken back. Then:
+commits leave. The line `its branches:` says, for each branch of the remote, whether this repository knows its last commit: a clue
+that the address is the right one, which proves nothing in a folder made by a copy. What has left cannot be taken back. Then:
 
 ```sh
 jorch push greetings --first
@@ -1760,7 +1765,9 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | --- | --- |
 | `which-repository` | add `--repo <name>`, or run the command from the folder of a repository |
 | `ambiguous-plan` | write the plan with its repository, as the reason gives it |
-| `moved` | the folder of a repository is gone: `jorch repo move <name> <new path>` |
+| `moved` | the folder of a repository is gone: `jorch repo move <name> <new path>`. Until then a session at work there cannot use git, and its files stay. If another repository stands in the former folder now, add it under a name of its own: `jorch repo add <path> --name <its name>` |
+| `not-moved` | the former folder still holds the repository: move it, or put it elsewhere first |
+| `other-repository` | the new folder is another repository, a copy or a clone, or it lacks commits that jorch knows: give the true folder. If a commit that the reason names was undone there, add `--without <commit>` to `jorch repo move`, once for each |
 | `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |
 | `no-key` | the file of the key is missing, empty or unreadable: correct it, then run the same command again |
@@ -1808,7 +1815,7 @@ git worktree remove --force <path>
 git branch -D S2
 ```
 
-`jorch export` prints the whole registry as text, history included: see [events and notices](events-and-notices.md).
+`jorch export` prints the whole registry as text, history included: see [the registry](registry.md).
 
 ## Limits worth knowing
 

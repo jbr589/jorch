@@ -120,10 +120,9 @@ each run from its go to its closure. It only reads. It is a separate project, an
 - [Hand a task to OpenCode](docs/opencode.md): `jorch delegate`, for a review or a question by another model, with follow-ups and a tab to
   watch it.
 - [Concepts](docs/concepts/README.md): the ideas, one short page each, including some that are not built yet.
-- [Events and notices](docs/events-and-notices.md) and [the registry](docs/registry.md): what is recorded, for a program or a curious
-  reader.
+- [The registry](docs/registry.md): what is recorded, for a program or a curious reader.
 - The specification: [the model](docs/spec/model.md), [the scenarios](docs/spec/scenarios.md) that it must pass, [the
-  increments](docs/spec/increments.md) in which it is built, and [the coverage](docs/coverage.md) of the known failures by the tests. It
+  increments](docs/spec/increments.md) that are left to build, and [the coverage](docs/coverage.md) of the known failures by the tests. It
   also describes what is not built yet.
 
 ## Report a problem

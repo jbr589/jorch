@@ -3,7 +3,8 @@
 This is the specification of jorch, the orchestrator built in this repository: concepts, relations, states, transitions and
 the decider of every transition. Where the commands, guides or comments of jorch disagree with it, this file wins. It contains
 no code. It was tested on paper against a set of real failures and an adversarial review
-([`scenarios.md`](scenarios.md)); it is built in increments ([`increments.md`](increments.md)).
+([`scenarios.md`](scenarios.md)); it is built in increments, and [`increments.md`](increments.md) has the order and the detail of what
+is left.
 
 **Purpose.** Take four jobs away from the human who runs the agents: managing **sessions** (launch, follow, close), managing
 **context** (hand over at the threshold), managing the **order of work** (prerequisites) and managing **execution queues**
@@ -100,7 +101,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   sessions (resource, prerequisite, conflict). **Substantive** questions go to the human in the session that has them.
 - **Attributes.** `S0` is an alias of the lease holder; each holder keeps its own address `Sn`. The session is named `JORCH` by
   default: in capitals it is the session, in small letters `jorch` is the tool. `MAIN` is its former name, still accepted by
-  `jorch request`, which the older plans and `docs/spec/increments.md` use. Slots belong to the Queue.
+  `jorch request`, which the older plans use. Slots belong to the Queue.
 - **Repositories.** One orchestrator looks after every repository that jorch leads, in one window, with one queue and common slots
   (decision N1).
   - Each has a **name**, unique, that **H** gives once by adding it (`jorch repo add`); the start of an orchestrator adds the one it is
@@ -118,6 +119,12 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     merges, the authorized texts, the commits of each session whose work is kept, and its worktree. A copy or a clone would
     lose work. H may confirm that a commit was undone there, never that the repository or a worktree is another one. Then every row
     and every worktree follows.
+  - When another repository stands in the former folder of one that has moved, H adds it under a name of its own: the former one keeps
+    its work and waits for its new path. Added again under its former name, it is the same repository with its history made again,
+    which T refuses while work begun on the former history is open. With an old copy only, H adds it under another name, abandons what
+    was open under the former one, and the worktrees are kept.
+  - Two repositories with the same first commit are both accepted. While one is gone, adding the other asks for `--name`, and a start
+    there is refused with `moved`.
 - **Lease** (one holder, one attempt number; independent of the session's waiting state). `active` → `handing-over` → `relieved` →
   `closed`.
   - start: **H** (first start) or outgoing **S** (handover); **T** sets the lease.
@@ -483,7 +490,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   `OK | ANOMALY`, recorded in the registry); **O** reads only the
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
   for the role. An anomaly is what T finds, or a verdict other than `done`. The deviations and the open points that S declares are
-  none: O is shown them in full with the report, the closure says them again, and they hold no closure back.
+  none: O is shown them in full with the report, the closure says them again, and they hold no closure back. A `done` report of a framing
+  names its plan: T refuses it until that plan can be read on the trunk, something that the session has landed touches it, and
+  nothing is left to land.
 - **Looked back on.** `jorch lessons` gathers the frictions of the last reports, the findings of reviews and the refusals of jorch over a
   period, for a talk that draws the lessons with H; it writes nothing, and nothing decides on them.
 - **Left behind.** `jorch leftovers` lists what closed sessions have left, the other worktrees and branches of the known repositories, and the
@@ -523,7 +532,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a
     message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
     same revision of it when H wrote, and that no question, answer or withdrawal of this go came since. Unclear words, another level, or a
-    refusal of T: the question shows, as another gate. No other type of gate is given in writing but a `closure`, nor is the go of a
+    refusal of T: the question shows, as another gate. A go that the same session announces again at the same revision and level keeps its
+    number. Another revision or level, or the question after the announcement, gives another number, and so does, for the go of a need,
+    Claude in Chrome added or taken out: the former one lapses and takes no yes. No other type of gate is given in writing but a `closure`, nor is the go of a
     **brief**: H has not read its text, which only its question holds, so T refuses to announce it or to take its name for a go.
   - **A closure in writing.** It goes the way of a go. O announces the sessions as text: T decides `close` on words typed after a text
     that says the number of the gate first, then the address of each session listed or kept, none of them named earlier under another
@@ -556,7 +567,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     commit for missing tests or for a conflict. It is about one commit; the last
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
-    again; what goes beyond the plan is a replan. The run keeps its slot meanwhile.
+    again; what goes beyond the plan is a replan. A no counts as no failure of the task. The run keeps its slot meanwhile.
   - The question about a **secret** is worded by T and asked by the session whose merge it stops, or by O for a push. It names each finding
     by its commit, file, rule and line, never the text. "It is none" frees these findings in this repository, whoever asked, and nothing
     else; any other answer frees nothing.
@@ -577,7 +588,11 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   a session is **recorded by S** as a decided gate, quoting the human and naming its target, otherwise it does not exist for the system;
   when the target is not clear, S asks the gate. T cannot tell what the words were about: such a decision is shown with the next question on
   its subject, and never replaces that question, a `go` given in writing apart. Only an answer to a question refuses the same question
-  again. **O** reads the gate log before asking or relaying a question. Publication: the final act is executed by **H**.
+  again, in two cases. An `arbitration` whose options the session wrote is refused for the same target, subject and revision; on another
+  revision it is asked. The one that T words after a second failure is refused as long as the decision is not carried out. No answer ever
+  stops a `go` or a `closure` from being asked again. T refuses a free decision whose words are in no
+  entry of the human in that session, dialog answers included. **O** reads the gate log before asking or relaying a question.
+  Publication: the final act is executed by **H**.
 
 ## Message
 
@@ -694,7 +709,7 @@ in its scope, acknowledged or not.
 - **Definition.** Relief of a session at the context threshold, for the orchestrator as for a long `run`. A talk or a framing is not
   relieved: T signals the threshold to it too, it reports where it stands, and H opens another one.
 - **Threshold.** T reads the size of the context in what the harness records. At 200k tokens, and again at every 50k above, it
-  leaves the session an item. S chooses the moment, or acknowledges the item when its work is about to end. Left pending, it is
+  leaves the session an item. Its sub-agents do not count. S chooses the moment, or acknowledges the item when its work is about to end. Left pending, it is
   signalled like any other item.
 - **Content.** The incoming session **reads** the state in the registry (sessions, queue, open gates, open requests, notes, active
   instructions); the outgoing one writes only a **short note** of what is nowhere else (intentions, leads), never a copy of state.
@@ -719,7 +734,8 @@ in its scope, acknowledged or not.
 - **The former orchestrator.** The new one always proposes to close it. T says how at the end of the transfer, and in the status as
   long as the former one is open. With a yes given ahead, or a yes about it, O closes it and says so in its window. Else O announces its
   closure at once, whatever runs: an announcement holds nothing back. A gate already open is named, not opened again. The gates that
-  lapsed always wait for the words of H, but for a `go`, which O announces again at once unless it is the one of a brief. Once H has
+  lapsed always wait for the words of H, but for a `go`, which O announces again at once unless it is the one of a brief. A lapsed
+  question about the yes given ahead is not to be asked again once a later one was: it would end the yes in force. Once H has
   chosen to keep it open, T says that it is their choice, and O does not ask again.
 - **A run.** Its files are not protected by the attempt number, so T stops the processes of the outgoing session, and observes that
   they are gone, before the transfer. Everything that could refuse the transfer is checked before that stop, never first after it:
@@ -755,7 +771,9 @@ in its scope, acknowledged or not.
     again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
     After a refusal S corrects and asks again.
   - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
-    The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again.
+    The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again. So do an
+    idea and a brief, which land without waiting for the turn of a merge. T prepares and tests a merge three times at most, and tries to
+    land an idea or a brief ten times, then refuses with `trunk-moved`.
   - **Prepared, tested, then landed.** T computes the merge without touching any checkout, creates the merge commit with the run (or
     the session, for a framing) and attempt numbers in its message, and records that commit (`prepared`). It runs the tests on that
     very commit, in a temporary checkout, then moves the trunk to it in one act that fails if the trunk is no longer the expected
@@ -955,8 +973,7 @@ request, tag), carried by the increment that publishes.
   give the yes once. Until then the question waited in every case until H was there, and no yes could be given ahead. The rest is a
   proposal of the plan of that lot, which H accepts with it: how that yes is worded, shown and taken back, which orchestrators it covers,
   what "nothing runs" means, and that one kept open is not proposed again. **Revised by H on 26 December 2026**: a closure is
-  announced and given in writing, as a go, and a yes ahead covers every finished session. "Nothing runs" no longer matters (see
-  [the plan](../plans/written-closure.md)).
+  announced and given in writing, as a go, and a yes ahead covers every finished session. "Nothing runs" no longer matters.
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a
   hook).
 - **E1** A command of its own, `jorch eta` (rejected: more lines in `jorch status`, which stays as it is).

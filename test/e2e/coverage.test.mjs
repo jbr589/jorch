@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, increment 3, version 4a, the version of
-// several repositories, the small task and the cost.
+// Declared here, as of increment 1, versions 2a, 2b and 5a, increment 3, version 4a, the version of several repositories, the
+// small task and the cost.
 const CLASSES = {
   ...{ F1: 'full', F2: 'full', F3: 'full', F4: 'full', F5: 'full', F6: 'full', F7: 'partial' },
   ...{ F9: 'full', F11: 'full', F12: 'full', F13: 'partial' },
