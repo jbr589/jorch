@@ -107,8 +107,15 @@ None of these merges work twice. Four of them can lose work: they say so.
 
 A go given in writing is judged by facts, not by meaning.
 
-- jorch cannot tell what words mean: "yes, but not this one" passes its checks. The orchestrator says which plans the words are about, the
-  whole message is kept with the gate, and the orchestrator says in one line what it launches.
+- jorch cannot tell what words mean. The orchestrator says which plans the words are about, the whole message is kept with the gate, and
+  the orchestrator says in one line what it launches.
+- The closed list of words of refusal, in French and in English, stops a mistake and does not understand a sentence: "hello can sleep"
+  passes, and so does "no, do not close them, S3 is still useful" given with `--keep S3`. Neither "but", "mais", "if" nor "si" is on it.
+- A short paste is not marked by Claude Code: jorch cannot tell it from what is typed, and reads it as their words.
+- In a line with ` -> `, a refusal typed before the first arrow is not seen: "G145 non, G146 -> oui" passes.
+- A line that begins with "-> " answers a text on the lines above, which are not taken out: they count as typed.
+- An arrow in a sentence of your own, as in "Rename foo -> bar everywhere", takes the words before it out, for a written yes, `jorch gate
+  keep`, `jorch decide` and `jorch instruct` alike: they are refused `not-said`.
 - Only a message that Claude Code signs as typed by you counts. One that it does not sign brings the question back.
 - A level is looked for in the announcement only when the plan or the go asks one. One said wrongly for a plan that asks none is not seen.
 - The announcement is cut at each number of a gate, and the first piece that holds the plan or the need is judged. A swap is not seen in a

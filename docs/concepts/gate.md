@@ -42,11 +42,12 @@ The kind says what sort of decision is asked of you.
 
 ### `go`
 
-May this piece of work start, in this project and with an agent of this strength? Your yes, picked or written in your own
-words once the [orchestrator](orchestrator.md) has named the work or with the name of a [plan](plan.md), with the expected
-[cost](cost.md) in view, is what people mean by "giving the go" (a [brief](plan.md) has its go in its question only, not in your own words nor by
-its name), and a later "not now" takes it back: work already under
-way is kept, but does not join the shared code.
+May this piece of work start, in this project and with an agent of this strength? Your yes, picked or typed in your own
+words (not pasted or quoted, and in a message without a word such as "no" or "wait", which brings a question) once the
+[orchestrator](orchestrator.md) has named the work or with the name of a [plan](plan.md), with the expected
+[cost](cost.md) in view, is what people mean by "giving the go" (a [brief](plan.md) has its go in its question only, not
+in your own words nor by its name), and a later "not now" takes it back: work already under way is kept, but does not
+join the shared code.
 
 ### `arbitration`
 
@@ -64,9 +65,10 @@ May something be shown to the outside world, such as a new release of your softw
 
 ### `closure`
 
-May a session be closed, or several finished ones at once, when the [orchestrator](orchestrator.md) says so in text and your written
-"yes" is enough, or in a question when your words are not? Your yes is about the last report of each, so a new one asks again, but
-you may also say yes ahead for every finished talk, framing and former orchestrator, up to a time, keeping some open.
+May a session be closed, or several finished ones at once, when the [orchestrator](orchestrator.md) says so in text and
+your written "yes", in a message without a no unless it names what stays open, is enough, or in a question when your
+words are not? Your yes is about the last report of each, so a new one asks again, but you may also say yes ahead for
+every finished talk, framing and former orchestrator, up to a time, keeping some open.
 
 ### `instruction`
 

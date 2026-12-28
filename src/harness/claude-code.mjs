@@ -371,6 +371,17 @@ function humanTexts(row, sent) {
   return known < 0 ? [text] : void sent.splice(known, 1) ?? [];
 }
 
+// What the human pastes or quotes in a typed message: a pasted block, which only the closing tag of its id ends, else it goes to
+// the end; a comment, and a line that begins with `>`, as a reply from another screen. The blocks go first, in a pass of their
+// own: a comment or a `>` line that opens before one would else take its opening tag, and leave the rest as typed. Each leaves a
+// mark, so that what stands on both sides is never read as words written together. In a line that holds ` -> `, the text that they
+// answer comes first: it goes up to the last arrow, or to the first one for a refusal.
+const PASTED = /<pasted_content id="([^"]*)">[\s\S]*?(?:<\/pasted_content id="\1">|(?![\s\S]))/g;
+const QUOTED = /<!--[\s\S]*?-->|^>.*/gm;
+const UP_TO_LAST_ARROW = /^.*(?= -> )/gm;
+const UP_TO_FIRST_ARROW = /^.*?(?= -> )/gm;
+const theirs = (text, answered = UP_TO_LAST_ARROW) => text.replace(PASTED, '\0').replace(QUOTED, '\0').replace(answered, '');
+
 // The whole latest entry of the human that holds `words`, as { text, at }, or null. Strict where `whoWrote` is careful, since
 // here "human" gives a right: what is not recognized is not theirs.
 export function humanSaid(transcripts, sentPrompts, words) {
@@ -379,7 +390,8 @@ export function humanSaid(transcripts, sentPrompts, words) {
     const row = tryOr(() => Object(JSON.parse(line)), {});
     const at = Date.parse(row.timestamp);
     for (const text of tryOr(() => humanTexts(row, sent), [])) {
-      if (words && text.includes(words) && at >= (latest?.at ?? 0)) latest = { text, at };
+      const own = row.toolUseResult ? text : theirs(text); // what they chose in a dialog is theirs as it is
+      if (words && own.includes(words) && at >= (latest?.at ?? 0)) latest = { text, at };
     }
   }
   return latest;
@@ -392,6 +404,16 @@ const flat = (it) => it.normalize('NFC').replace(/[‘’]/g, "'").replace(/[“
 const whole = (pattern) => `(?<![\\p{L}\\p{N}][-:]?)${pattern}(?![-:]?[\\p{L}\\p{N}])`;
 const exact = (words) => whole(flat(words).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 export const hasWords = (text, words) => flat(words) !== '' && new RegExp(exact(words), 'iu').test(flat(text));
+
+// The words of refusal, in French and in English: `dont` is none, a common word in French. Read whole, but not as `hasWords`
+// does: a colon ends one, as in `G1:no`, and so does the pronoun of `annule-le`; any other hyphen makes a longer name.
+const NO = `(?:no|not|nope|never|cannot|\\p{L}*n't|stop|wait|hold|cancel|later|pause|non|pas|ne|jamais|rien|aucune?\
+|attends?|attendre|arrêtes?|annules?|plus tard)`;
+const PRONOUN = '(?:-(?:le|la|les|moi|toi|nous|vous|lui|leur|y|en|tout))';
+const REFUSAL = new RegExp(`(?<![\\p{L}\\p{N}]-?)(?:n'(?=\\p{L})|${NO}(?=${PRONOUN}*(?!-?[\\p{L}\\p{N}])))`, 'iu');
+
+// The first word of refusal in what is theirs of a typed message, or undefined.
+export const refusalIn = (message) => REFUSAL.exec(flat(theirs(message, UP_TO_FIRST_ARROW)))?.[0];
 
 // The text is cut at each number of a gate, those inside a plan or a need hidden. The first piece that holds the plan or the need,
 // and with `each` the first that holds any of the texts, begins with the number of this gate, and holds all the rest.
@@ -419,7 +441,7 @@ export function typedSince(transcripts, sentPrompts, words, asked = [], since = 
       if (asked.length && announces(said, asked, each)) first = Math.min(first, at);
     }
     for (const text of tryOr(() => (row.toolUseResult ? [] : humanTexts(row, sent)), [])) {
-      if (hasWords(text, words) && at >= (latest?.at ?? 0)) latest = { text, at };
+      if (hasWords(theirs(text), words) && at >= (latest?.at ?? 0)) latest = { text, at };
     }
   }
   return latest && { ...latest, shown: latest.at > first };

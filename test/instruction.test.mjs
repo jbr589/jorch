@@ -192,8 +192,9 @@ test('the gate confirms what the human has said, and states what it applies to a
   const made = setUp(t);
   const { O, H, says, file, decide, rows, items, registry } = made;
   const proposal = { words: WORDS, scope: 'all', blocks: 'push' };
-  says(`Please note: ${WORDS}.`);
-  refused(await O('instruct', '--file', file({ ...proposal, words: 'nothing ever' })), 'not-said');
+  says(`Please note: ${WORDS}.\n> nothing ever\n<pasted_content id="82bf">\nnothing ever\n</pasted_content id="82bf">`);
+  refused(await O('instruct', '--file', file({ ...proposal, words: 'nothing ever' })), 'not-said',
+    /an instruction is in their words, so quote what they typed themselves/);
   for (const wrong of [{ scope: 'S2' }, { scope: [] }, { blocks: 'merge' }, { words: ' ' }, { end: 'never' },
     { end: '2000-01-01' }]) {
     refused(await O('instruct', '--file', file({ ...proposal, ...wrong })), 'bad-instruction');

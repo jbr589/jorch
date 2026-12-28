@@ -2102,6 +2102,41 @@ test('a yes under an instruction that blocks launches gives the go, and says wha
   assert.equal(made.plan().state, 'queued');
 });
 
+const PASTED = (text) => `<pasted_content id="82bf">\n${text}\n</pasted_content id="82bf">`;
+const MAYBE = (word) => says('maybe-no', `their message holds "${word}", which may be a refusal: show the question`);
+const NOT_SAID = says('not-said', 'no message that the human has typed in this session holds these words, whole: quote what they typed \
+themselves, not what they pasted or quoted');
+
+test('the three cases of the audit give no go: a no, a no cut out of the words, and either in a pasted text', async (t) => {
+  for (const [message, words, refusal] of [
+    ['No, do not start hello', 'start hello', MAYBE('No')],
+    ['I do not give you the go for hello', 'give you the go for hello', MAYBE('not')],
+    [`See:\n${PASTED('No, do not start hello')}`, 'start hello', NOT_SAID],
+    [`See:\n${PASTED('I do not give you the go for hello')}`, 'give you the go for hello', NOT_SAID],
+  ]) {
+    for (const name of ['G1', 'hello']) {
+      const made = written(t);
+      made.announce();
+      made.say('G1 hello');
+      made.type(message);
+      const before = made.rows();
+      await assert.rejects(made.yes(name, words), refusal);
+      assert.deepEqual(made.rows(), before);
+    }
+  }
+});
+
+test('words typed beside a pasted text give the go, which keeps the whole message', async (t) => {
+  const made = written(t);
+  made.announce();
+  made.say('G1 hello');
+  const message = `yes, go\n${PASTED('No, do not start hello')}\n> not now`;
+  made.type(message);
+  await assert.rejects(made.yes('G1', 'yes, go No'), NOT_SAID);
+  assert.match(await made.yes('G1', 'yes, go'), /^G1: go given to plan hello\./);
+  assert.partialDeepStrictEqual(made.gate(1), { answer: 'yes, go', entry: message });
+});
+
 // ---- A go by name ----
 
 test('a plan that the human names has its go, never announced: a row without a question, at the level of the plan', async (t) => {

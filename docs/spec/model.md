@@ -553,7 +553,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words,
     when it comes after a text of O that says the number of the gate first, then the plan and the level asked, or the need and the name of
     its session, before the number of another gate, the plan or the need being named under no other number before, and
-    when all that the question would check still holds. T cannot tell what words mean: it keeps the whole message with the gate, and O
+    when all that the question would check still holds. What H pasted or quoted in a message holds no words of H: a pasted block, a line
+    that begins with `>`, a comment, and in a line with ` -> ` what is before the last arrow. And T takes no written yes from a message
+    whose typed part, after the first arrow of each line, holds a word of refusal of its closed list, whatever words O quotes: the
+    question shows. T cannot tell what words mean: it keeps the whole message with the gate, and O
     says in one line what it launches. Words that the
     harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a
     message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
@@ -565,7 +568,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - **A closure in writing.** It goes the way of a go. O announces the sessions as text: T decides `close` on words typed after a text
     that says the number of the gate first, then the address of each session listed or kept, none of them named earlier under another
     number. The yes may keep some of the list open, which narrows this yes and no other: so O first records the same words to
-    keep those sessions, as below. An announcement that another one or another list has
+    keep those sessions, as below. A yes that so names at least one session to keep open is not refused for a word of refusal. An announcement that another one or another list has
     replaced still takes the yes typed after its text, so that a report never costs a second yes. A session about which H has answered
     since that text is left out. A session that H names by themselves ("close S98"), announced or not, is closed on that message,
     unless it has filed a report since, or its closure was answered then or since. A run is never closed this way. H also **keeps**
@@ -619,7 +622,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   again, in two cases. An `arbitration` whose options the session wrote is refused for the same target, subject and revision; on another
   revision it is asked. The one that T words after a second failure is refused as long as the decision is not carried out. No answer ever
   stops a `go` or a `closure` from being asked again. T refuses a free decision whose words are in no
-  entry of the human in that session, dialog answers included. **O** reads the gate log before asking or relaying a question.
+  entry of the human in that session, dialog answers included, what is pasted or quoted in a typed one apart, as for a go in writing;
+  a word of refusal does not stop it. **O** reads the gate log before asking or relaying a question.
   Publication: the final act is executed by **H**.
 
 ## Message
@@ -1000,7 +1004,8 @@ tag), carried by the increment that publishes.
 - **Y1** A `go` that was announced may be given in writing: O says what the words mean, T checks who wrote them, when, and that nothing has
   changed. So may the `go` of a plan that H names, without an announcement (rejected: the dialog for each go, which takes two turns of H; a
   question that shows without a word of H, which holds the reports back). Decided by H on 24 December 2026. The other rules of "A go in
-  writing" were proposed by its plan, and accepted with it, the exception of a brief included.
+  writing" were proposed by its plan, and accepted with it, the exception of a brief included. **Revised by H on 28 December 2026**: with a
+  word of refusal in the message, T takes no written yes, and the question shows; pasted and quoted texts are not the words of H.
 - **W1** A framing classes a need first, small, medium or large, and large starts at 10 points of the definition of done. Decided by H
   on 27 December 2026.
 - **W2** After two reviews with a serious finding, runs and framings ask H, wait with nothing corrected, and ask again after each

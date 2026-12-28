@@ -78,7 +78,8 @@ export async function decide(registry, actor, { about, subject, words }) {
   return registry.write(actor, 'decide', (tx, event) => {
     const { target, plan, revision, repo = null } = targetOf(tx, about);
     const found = humanSaid(...heard(tx, actor.session), words);
-    if (!found) refuse('not-said', 'no entry of the human in this session holds these words: ask the gate instead');
+    const why = 'no entry of the human in this session holds these words: quote what they typed themselves, or ask the gate';
+    if (!found) refuse('not-said', why);
     screened(found.text, 'your entry'); // kept whole, so read whole
     const sql = `INSERT INTO gate (session, type, plan, revision, target, subject, source, entry, question, options, state,
       answer, decided_at, repo) VALUES (?1, 'arbitration', ?, ?, ?, ?, 'free', ?, '', '[]', 'decided', ?, ?,

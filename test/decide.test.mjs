@@ -60,6 +60,16 @@ test('a free decision is recorded with its target, the whole entry and its time,
   assert.equal((await jorch(['gate', 'list', '--about', 'S2'])).stdout, 'no gate\n');
 });
 
+test('what the human pastes or quotes is not recorded, and a no is: the refusal of a written yes does not hold a decision', async (t) => {
+  const { registry, write, gates } = setUp(t);
+  write('S1', human('> use red\n<pasted_content id="82bf">\nuse red\n</pasted_content id="82bf">'));
+  await assert.rejects(decide(registry, MAIN, said('use red')), { code: 'not-said',
+    message: 'no entry of the human in this session holds these words: quote what they typed themselves, or ask the gate' });
+  assert.deepEqual(gates(), []);
+  write('S1', human('No, do not use red.'));
+  assert.equal(await decide(registry, MAIN, said('do not use red')), 'G1');
+});
+
 test('words that the human did not write in this session, or about nothing known, are refused', async (t) => {
   const { registry, fixture, write, gates } = setUp(t);
   const prompt = 'Follow the plan: use red.';

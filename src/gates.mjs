@@ -714,12 +714,16 @@ function giveClosure(tx, event, gate, { text, words, at, keep, numbered }) {
   return [...done, `Next: ${next}`].join('\n');
 }
 
+const NOT_SAID = 'no message that the human has typed in this session holds these words, whole: quote what they typed \
+themselves, not what they pasted or quoted';
+
 // The yes that the human has written: to a go or a closure announced, by its number; for a plan or a session that they name; or
-// ahead, `until` its end, empty when it has none. The model says what the words mean; jorch checks who typed them, when, and what
-// could be read then. A refusal leaves everything as it was.
+// ahead, `until` its end, empty when it has none. The model says what the words mean; jorch checks who typed them, when, what
+// could be read then, and that their message holds no word of refusal, unless `keep` names what stays open. A refusal leaves
+// everything as it was.
 export async function yes(registry, actor, name, words, { rival, until, keep, closable } = {}) {
   if (!actor.session) refuse('no-session', 'a yes is given by the orchestrator, in whose window the human wrote it');
-  const { hasWords, typedSince } = await loadAdapters();
+  const { hasWords, refusalIn, typedSince } = await loadAdapters();
   return registry.write(actor, 'gate-answer', (tx, event) => {
     checkOrchestrator(tx, actor);
     const [numbered, ahead] = [/^G[1-9]\d*$/.test(name), until !== undefined];
@@ -734,10 +738,12 @@ export async function yes(registry, actor, name, words, { rival, until, keep, cl
     if (!numbered && !ahead && !hasWords(words, name)) refuse('not-named', `these words do not hold ${name}: quote those that do`);
     const held = numbered ? mustHold(tx, gate) : [];
     const message = typedSince(...heard(tx, actor.session), words, held, gate.asked_at, gate.type === 'closure');
-    if (!message) refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
+    if (!message) refuse('not-said', NOT_SAID);
     const { text, at, shown: read } = message;
     if (!read) refuse('not-shown', `typed before your text with ${listed(held)} (${order(gate)}), so without having read it: ask the question`);
     screened(text, 'your message'); // kept whole, so read whole
+    const refusal = !given(keep).length && refusalIn(text);
+    if (refusal) refuse('maybe-no', `their message holds "${refusal}", which may be a refusal: show the question`);
     const why = numbered && obstacle(tx, gate);
     if (why) refuse(...why);
     gate ||= ahead ? aheadGiven(tx, actor, at, until)
@@ -749,8 +755,8 @@ export async function yes(registry, actor, name, words, { rival, until, keep, cl
     Object.assign(event, { object: `G${gate.id}`, detail: { words } });
     const next = conclude(tx, { ...gate, answer: words, decided_at: at }, 'go');
     const [, ...level] = gate.question.split('\n'); // and the need
-    const given = gate.plan ? `plan ${planOf(tx, gate.plan).ref}` : 'this need';
-    return [`G${gate.id}: go given to ${given}.`, ...level, `Next: ${next}`].join('\n');
+    const to = gate.plan ? `plan ${planOf(tx, gate.plan).ref}` : 'this need';
+    return [`G${gate.id}: go given to ${to}.`, ...level, `Next: ${next}`].join('\n');
   });
 }
 
@@ -765,7 +771,7 @@ export async function keep(registry, actor, name, words) {
     const gate = /^G[1-9]\d*$/.test(name) && (tx.get(sql, Number(name.slice(1)), actor.session)
       ?? refuse('unknown-gate', `${name} is not a closure that this session has announced`));
     const { text, at } = typedSince(...heard(tx, actor.session), words)
-      ?? refuse('not-said', 'no message that the human has typed in this session holds these words, whole');
+      ?? refuse('not-said', NOT_SAID);
     screened(text, 'your message');
     const isYes = (said, address) => said?.decision === 'close' && addresses(said.target).includes(address);
     const yesTo = (address) => [closureSaid(tx, address)].find((said) => isYes(said, address));

@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { callerConversation, fingerprint, hasWords, humanSaid, typedSince, whoWrote } from '../src/harness/claude-code.mjs';
+import { callerConversation, fingerprint, hasWords, humanSaid, refusalIn, typedSince, whoWrote } from '../src/harness/claude-code.mjs';
 
 const folder = new URL('./fixtures/transcripts/', import.meta.url);
 const file = (name) => fileURLToPath(new URL(`${name}.jsonl`, folder));
@@ -280,5 +280,116 @@ test('an announcement says each number with its own text, in the first piece tha
     `G1: ${need} (READ-B, high) G2: Sweep the code. (READ-A, deep)`]) {
     said(false, text, ...first);
     said(false, text, ...second);
+  }
+});
+
+// ---- What is theirs, and the words of refusal ----
+
+const pasted = (text, id = '82bf') => `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`;
+
+// What both readers of a message find of `words` in it: the whole message, or null.
+function found(t, message, words = 'start hello', sent = []) {
+  const path = join(tempDir(t), 'c.jsonl');
+  writeFileSync(path, JSON.stringify(user(1, message)));
+  const [said, typed] = [humanSaid([path], sent, words), typedSince([path], [...sent], words)];
+  assert.equal(said?.text ?? null, typed?.text ?? null, message);
+  return said?.text ?? null;
+}
+
+test('what the human pastes or quotes holds no words of theirs', (t) => {
+  for (const message of [
+    pasted('start hello'),
+    `Look:\n${pasted('start hello')}\nthanks`,
+    pasted('a </pasted_content id="aaaa">\nstart hello'), // only the tag of the same id ends it
+    pasted('a </pasted_content>\nstart hello'),
+    '<pasted_content id="82bf">\nnever ends\nstart hello',
+    '<!-- start hello -->',
+    'a reply\n<!-- from another screen\nstart hello\n-->',
+    '> start hello',
+    'thanks\n>start hello',
+    'start hello -> fine',
+    'one -> two\nstart hello -> fine', // each line by itself
+    'a -> start hello -> fine', // up to the last arrow
+    `${pasted('a')}\n> start hello`, // every one of them
+    `<!--\n\n${pasted('a -->\nstart hello')}\n`, // a comment that opens before a block does not take its tag
+    `> ${pasted('start hello')}`, // nor does a quoted line
+  ]) {
+    assert.equal(found(t, message), null, message);
+  }
+});
+
+test('what they type beside it counts, and the whole message comes back', (t) => {
+  for (const message of [
+    `${pasted('a')}\nstart hello\n${pasted('b')}`,
+    `${pasted('a', '1111')} start hello ${pasted('b', '2222')}`,
+    '<!-- a --> start hello <!-- b -->',
+    '> what they quote\nstart hello',
+    'a > start hello', // no line that begins with it
+    'do you agree? -> start hello',
+    'one -> two\nstart hello',
+    '<pasted_content> start hello', // no block of the harness
+    'start hello <!-- never ends',
+    `<!--\n${pasted('a -->')}\nstart hello`,
+    `> ${pasted('a')}\nstart hello`,
+  ]) {
+    assert.equal(found(t, message), message, message);
+  }
+});
+
+test('no word of refusal is read in a block that a comment or a quoted line opens before', () => {
+  for (const message of [`<!--\n\n${pasted('a -->\nNo, do not start hello')}\n`, `> ${pasted('No, do not start hello')}`]) {
+    assert.equal(refusalIn(message), undefined, message);
+  }
+});
+
+test('what is taken out never joins what stands on both sides', (t) => {
+  for (const message of [`start ${pasted('a')} hello`, 'start <!-- a --> hello', 'start\n> a\nhello', 'start\nwhich one? -> hello']) {
+    assert.equal(found(t, message), null, message);
+  }
+});
+
+test('a choice in a dialog is left as it is; a prompt of jorch is known by its whole text', (t) => {
+  for (const value of ['> drop it', 'drop it -> later', '<!-- drop it -->']) assert.equal(said(t, [answer(1, value)]).text, value);
+  const prompt = '> the plan\ndrop it';
+  assert.equal(found(t, prompt, 'drop it'), prompt);
+  assert.equal(found(t, prompt, 'drop it', [fingerprint(prompt)]), null);
+});
+
+test('who wrote is judged on the whole message: a pasted or quoted text is the human writing', (t) => {
+  for (const message of [pasted('start hello'), '> start hello', '<!-- start hello -->']) {
+    const path = join(tempDir(t), 'c.jsonl');
+    writeFileSync(path, JSON.stringify(user(1, message)));
+    assert.equal(whoWrote([path], [], []), 'human', message);
+  }
+});
+
+test('the words of refusal, in French and in English, read whole', () => {
+  const words = ['no', 'not', 'nope', 'never', 'cannot', 'stop', 'wait', 'hold', 'cancel', 'later', 'pause', 'non', 'pas', 'ne', 'jamais',
+    'rien', 'aucun', 'aucune', 'attends', 'attend', 'attendre', 'arrête', 'arrêtes', 'annule', 'annules', 'plus tard', "don't", "can't",
+    "won't", "shouldn't", "isn't"];
+  for (const word of words) {
+    assert.equal(refusalIn(`yes, ${word}.`), word, word);
+    assert.equal(refusalIn(word.toUpperCase()), word.toUpperCase(), word);
+  }
+  for (const pronoun of ['le', 'la', 'les', 'moi', 'toi', 'nous', 'vous', 'lui', 'leur', 'y', 'en', 'tout']) {
+    assert.equal(refusalIn(`annule-${pronoun}`), 'annule', pronoun);
+  }
+  for (const [message, word] of [['annule-le-moi', 'annule'], ['annule‑le', 'annule'], ['arrête-la!', 'arrête'], ['attends-moi', 'attends'],
+    ['G145:no', 'no'], ['no: G145', 'no'], ["n'y va", "n'"], ['N’est', "N'"], ['don’t', "don't"], ['arre\u0302te', 'arrête'],
+    ['plus\n  tard', 'plus tard'], ['yes, but no', 'no'], ['not no', 'not']]) {
+    assert.equal(refusalIn(message), word, message);
+  }
+  for (const message of ['yes', 'dont', 'but', 'mais', 'if', 'si', 'no-sheet-compiler', 'know-to-stop', 'G145-no', 'stop-gap', 'pas‑de',
+    'annule-lex', 'note', 'casino', 'passe', 'attendu', 'arrêté', 'G1no', 'no2', "rock n' roll", "lovin'it", 'plus', 'tard']) {
+    assert.equal(refusalIn(message), undefined, message);
+  }
+});
+
+test('a word of refusal is looked for in what is theirs, after the first arrow of a line only', () => {
+  for (const message of [`yes ${pasted('no')}`, 'yes\n> no', 'yes <!-- no -->', 'no thanks? -> yes', 'G1 not G2, G3 -> oui', 'ok -> yes\nno? -> yes']) {
+    assert.equal(refusalIn(message), undefined, message);
+  }
+  for (const message of ['G145 -> non, G146 -> oui', 'ok?\nG145 -> non, G146 -> oui', `no ${pasted('yes')}`, '> yes\nno']) {
+    assert.equal(refusalIn(message)?.slice(0, 2), 'no', message);
   }
 });

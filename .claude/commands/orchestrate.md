@@ -79,6 +79,9 @@ former orchestrator still open.
   `jorch gate yes schema-6 --words "I give you the go for schema-6"`, then `jorch launch schema-6`. The name is as they wrote
   it, and the words hold it. Announced, use its number; refused `not-shown`, its name. Two plans named: one call each.
 - The words go between double quotes, with a backslash before a backquote, a `$` or a `"` that they hold.
+- Quote what they typed themselves: what they pasted or quoted is not their words (`not-said`).
+- A word of refusal anywhere in their message, such as "no", "not", "wait" or "pas", takes no yes (`maybe-no`), whatever words
+  you give. A message with a yes and a no, such as "yes for G145, not for G146", goes by the questions.
 - Then one line: what starts, and that they may stop it. By name, also the level that `gate yes` prints.
 - An order between plans is followed. A condition that you can check, such as a session closed: wait for it, then give the yes
   on the same words.
@@ -341,7 +344,9 @@ A `done` report of a talk or a framing means that it can be closed. It asks noth
 - They name a session by themselves ("close S98", alone or beside a go): `jorch gate yes S98 --words "..."`, then `jorch close S98`,
   without announcing or asking. One call for each. Refused because its turn runs or something is in its background: the same a
   minute later, in the background. Refused `not-last`: announce it.
-- The question, without `--announce`, only when they have just written and their words are not enough, as for a go.
+- The question, without `--announce`, only when they have just written and their words are not enough, or when `gate yes` is
+  refused and no line above says what to do, as for a go. A message with a yes and a no goes by the questions; `--keep` with the
+  address that it names, as in "yes, but not S3", is not refused `maybe-no`.
 
 A session kept open is announced again after a new report, or on their words with `--session <address>,<address> --announce`.
 `--all` names each session that it leaves out with the reason:
@@ -392,7 +397,8 @@ yes: `jorch gate yes`, then `jorch close <address>`.
 `2030-01-31T08:00`. They give none: leave `--until` out. Say in one line what it covers, what it leaves out, until when, and how to
 take it back. Then run each `jorch close` that the `closure` lines of `jorch status` give for a talk, a framing or a former
 orchestrator, and later those that the reports give. "All but S3", or later "leave S3 open":
-`jorch gate keep S3 --words "<their exact words>"`, before any `jorch close`. They say to stop:
+`jorch gate keep S3 --words "<their exact words>"`, before any `jorch close`. That yes refused `maybe-no`: ask
+`jorch gate ask closure --ahead`. They say to stop:
 `jorch gate ask closure --ahead`, asked, which ends the former yes.
 
 Once a session is closed or abandoned, say in one line what was integrated, give the line `used:` that was printed, without a

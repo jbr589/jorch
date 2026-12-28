@@ -338,6 +338,15 @@ It then launches the run in the same turn, and says in one line what starts and 
 `go greet-by-name`. The orchestrator says which plans your words are about. `jorch` checks the rest: that you typed them in that window,
 after the announcement, and that the plan has not changed. It keeps your whole message with the go: `jorch gate list` shows it.
 
+**Your words are what you type.** A text that you paste, a line that begins with `>`, a comment `<!-- ... -->` and, in a line that holds
+` -> `, what is before the last arrow hold no words of yours: this goes for a go, a closure, a decision and an instruction. Claude Code
+does not mark a short paste, which `jorch` takes as typed.
+
+**A no brings the question back.** When what you typed in the message holds a word of refusal, such as `no`, `not`, `wait`, `pas` or
+`plus tard`, wherever it is, `jorch` takes no written yes from it, for a go or a closure. So `yes for G1, not for G2` goes by the
+questions. Only a closure still takes it when the orchestrator names what stays open, as for `yes, but not S4`. In a line with ` -> `, the
+word is looked for after the first arrow. This stops a mistake, and does not understand a sentence: see [coverage](coverage.md#known-limits).
+
 You can also give the go **by the name of the plan**, announced or not:
 
 ```text

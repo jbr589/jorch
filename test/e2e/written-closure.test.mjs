@@ -511,8 +511,8 @@ test('a question ahead that keeps no time of its free words, or of being asked a
   await refuses(() => ahead('yes, close them yourself'), 'not-last');
   await O.answer(question, 'Ask me each time');
   ok(await project.H('gate', 'list'));
-  await type('no, close them yourself');
-  ok(await ahead('no, close them yourself'));
+  await type('so, close them yourself');
+  ok(await ahead('so, close them yourself'));
   // Asked before the message and answered after it: taken back since.
   const other = await ask('--ahead');
   await type('once more, close them yourself');
@@ -934,3 +934,39 @@ for (const [name, { listed = 'S3,S4', before, late, first = 'G1', refusal }] of 
     assert.deepEqual([await stateOf('S2'), await stateOf('S3'), await stateOf('S4')], ['closed', 'reported', 'closed']);
   });
 }
+
+const maybe = (word) => new RegExp(`their message holds "${word}", which may be a refusal: show the question`);
+
+test('a word of refusal takes no written yes to a closure, by number, by name or ahead: only that it was refused is kept', async (t) => {
+  const project = await start(t);
+  const { announce, type, say, yes, ahead, keep, refuses, rows } = project;
+  await announce('--all');
+  await say('G1: S2, S3.');
+  await type('yes, but not S3. close S2');
+  const events = async () => (await rows('event')).length;
+  for (const act of [() => yes('G1', 'yes'), () => yes('S2', 'close S2'), () => ahead('yes'), () => yes('G1', 'yes', '--keep', ','),
+    () => yes('G1', 'yes', '--keep', ' , ')]) {
+    const before = await events();
+    await refuses(act, 'maybe-no', maybe('not'));
+    assert.equal(await events(), before + 1);
+    assert.partialDeepStrictEqual((await rows('event')).at(-1), { act: 'refused' });
+  }
+  // `--keep` with a name, and what keeps, are not held by it.
+  ok(await keep('S3', 'yes, but not S3'));
+  assert.match(ok(await yes('G1', 'yes', '--keep', 'S3')).stdout, /^G1: closure given for S2\./);
+});
+
+test('a pasted text closes nothing and keeps nothing; what is typed beside it does', async (t) => {
+  const project = await start(t);
+  const { announce, type, say, yes, keep, refuses, rows } = project;
+  await announce('--all');
+  await say('G1: S2, S3.');
+  await type('see\n<pasted_content id="82bf">\nclose S2, leave S3 open\n</pasted_content id="82bf">');
+  const reason = /quote what they typed themselves, not what they pasted or quoted/;
+  await refuses(() => yes('S2', 'close S2'), 'not-said', reason);
+  await refuses(() => keep('S3', 'leave S3 open'), 'not-said', reason);
+  const message = 'yes\n> no, leave them open';
+  await type(message);
+  ok(await yes('G1', 'yes'));
+  assert.partialDeepStrictEqual((await rows('gate'))[0], { target: 'S2 S3', entry: message });
+});

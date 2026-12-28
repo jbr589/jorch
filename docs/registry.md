@@ -193,7 +193,12 @@ closes on their yes in the window of the session. A question without any answer 
 session says to the orchestrator to announce the closure, or gives `jorch close` with the number of the yes given ahead.
 
 In a go or a closure given in writing, `not-said` means that no message that the human has typed in this session holds the quoted
-words: what they chose in a dialog is none. `not-shown` means that their message does not come after a text of the session that
+words: what they chose in a dialog is none, nor what they pasted or quoted. `maybe-no` means that what they typed in that message holds
+a word of refusal, in French or in English, whatever words are quoted: a `gate yes` whose `--keep` names a session is not held by it, nor
+are `gate keep` and `decide`. For `gate yes`, `gate keep`, `decide` and `instruct`, whose `not-said` says so, this is what is pasted or
+quoted in a typed message: a `<pasted_content id="...">` block, to the closing tag of the same id or to the end; each line that begins with `>`;
+the comments `<!-- ... -->`; and in a line that holds ` -> `, what is before the last one (for `maybe-no`, before the first one). The
+whole message is still what is kept, and who wrote in a session is judged on it. `not-shown` means that their message does not come after a text of the session that
 announces it, so they may not have read what they say yes to. For a go, that text says the number of the gate first, then the plan and the
 level asked, or the need, the name of its session, the level if one was asked and `Claude in Chrome` if the session is to have it, all
 before the number of another gate; for a closure, it holds what the next paragraph gives. A go by the name of a plan is refused with

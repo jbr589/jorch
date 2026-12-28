@@ -193,28 +193,28 @@ test('a yes by name typed before the words and recorded after them leaves nothin
   refused(await close('S3'), 'closure-needed', /keeps S3 open/);
 });
 
-// A no, then a yes by name, in one message: the yes stands against the announcement that its row is newer than.
+// A keep, then a yes by name, from one message: the yes stands against the announcement that its row is newer than.
 test('a yes by name in the message of the words stays the last one against the number of the no', async (t) => {
   const project = await start(t);
   const { announce, type, say, yes, keep, close } = project;
   await announce('--all');
   await say('G1: S2, S3.');
-  await type('no, only close S3');
+  await type('only close S3');
   ok(await yes('S3', 'close S3'));
-  assert.match(ok(await keep('G1', 'no')).stdout,
+  assert.match(ok(await keep('G1', 'only')).stdout,
     /^Kept open on their words: S2\. [^\n]*\nS3 is left out: G2 is a yes about it, given with these words or later\.$/m);
   ok(await close('S3'));
   refused(await close('S2'), 'closure-needed');
 });
 
-// The announcement is the newer row: of one message, its no is the last word on the session.
+// The announcement is the newer row: of one message, what keeps is the last word on the session.
 test('an announcement made after a yes by name keeps its session by its number, on the words of that message', async (t) => {
   const project = await start(t);
   const { announce, type, yes, keep, close } = project;
-  await type('close S3, no');
+  await type('close S3 alone');
   ok(await yes('S3', 'close S3'));
   await announce('--session', 'S3');
-  assert.match(ok(await keep('G2', 'no')).stdout, /^Kept open on their words: S3\. [^\n]*$/m);
+  assert.match(ok(await keep('G2', 'alone')).stdout, /^Kept open on their words: S3\. [^\n]*$/m);
   refused(await close('S3'), 'closure-needed', /keeps S3 open/);
 });
 

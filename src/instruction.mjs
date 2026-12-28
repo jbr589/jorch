@@ -167,7 +167,8 @@ export async function instruct(registry, actor, { file, lift }) {
   const all = (column, table) =>
     registry.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
   if (!humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), row.words)) {
-    refuse('not-said', 'no entry of the human in this session holds these words: an instruction is in their words');
+    const why = 'no entry of the human in this session holds these words: an instruction is in their words, so quote what they';
+    refuse('not-said', `${why} typed themselves`);
   }
   const question = `Confirm this instruction?\n${quoted(row.words)}\n${terms(registry, row)}`;
   const { words, ...subject } = row;
