@@ -719,7 +719,7 @@ Its limits:
 
 - Refusals are recorded from this version on. Before, only those of integrations are there, with their code alone, and `jorch lessons` says
   so.
-- None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`,
+- None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`, `usage`,
   `lessons`, `leftovers`, `read` or a hook, nor while the registry still waits for its upgrade.
 - A session that is still open and has not reported is not counted yet.
 - A review written over by a later one of the same name is lost, and so are all of them without the output folders, `out/` in the state
@@ -1095,7 +1095,8 @@ If it stays, on a session that does nothing, type something in its window. Below
 
 ## See when it should end: `jorch eta`
 
-`jorch status` says in which state things are. `jorch eta` says where the sessions stand and when each should end, then the queue:
+`jorch status` says in which state things are. `jorch eta` says where the sessions stand and when each should end, then how much of your Claude
+quota is used, then the queue:
 
 ```
 sessions at work, at 14:25
@@ -1108,6 +1109,8 @@ sessions at work, at 14:25
 | S9 talk IDEAS      | 14:11 | when you say                | talks with you                   |                                                    |
 
 finished, or stopped by a report: S4: see jorch status
+
+Claude quota, read at 14:21: 35% of the week used, 4 points of it today; reset Thu 31 Dec at 12:00. 5 hours: 12% used; reset at 15:00
 
 queue, in the order of your gos: 3 of 3 slots taken
 
@@ -1127,6 +1130,19 @@ ready, wait for your go: easy-resume, lessons
 - **Held by** begins with `waits for you` when only you can end the wait. A plan that is ready and has no go has no rank: only a go
   gives one.
 - The command takes no option, changes nothing and decides nothing.
+
+The paragraph between the sessions and the queue is the Claude quota of your subscription. It is only shown: jorch holds
+nothing back and asks you nothing for it.
+
+- **The figures** are the ones that Claude Code gives to its status line, in whole numbers, and always what is used, never what is left:
+  the share of the week, the part of it used since midnight, when the week is reset, when jorch read this, and the window of 5 hours when
+  there is one.
+- **Each session that jorch started gives them** after a turn, once it was started or resumed since the update. jorch calls no address, reads
+  no token and costs no turn for it. A session paid with an API key has no such figures: it gives none, and leaves the last ones.
+- **When the line cannot say it all**, it says why: `not read yet`; `unknown`, with what is wrong with `usage.json` in the state folder, which
+  the next new figure replaces; the week `was reset` since the reading, with no figure until the next one. `not read since` means that sessions
+  without an API key have ended turns more than an hour after the reading: the figure is the old one, and the part of today is left out
+  when it was read on a former day. A figure that is old because nobody has worked is right, and says nothing more.
 
 In a session that jorch started, type `/jorch:status`: it shows the same text, without a turn of the agent and at no cost. It works on a
 tablet too, by Remote Control. Typed while a turn runs, it is answered at the end of that turn. A session has it from its first start or

@@ -662,7 +662,7 @@ starts when the plan can. A signal is itself never signalled: H sees at the top 
 dead or that nothing reaches. After a start, a resume, a compaction or a clear, T also gives a session every active instruction
 in its scope, acknowledged or not.
 
-1. **At work**: every command of T run by a session hands over what is not marked yet, but `jorch eta`, whose text nobody reads for that.
+1. **At work**: every command of T run by a session hands over what is not marked yet, but `jorch eta`, whose text nobody reads for that, and `jorch usage`, which a hook runs.
 2. **At a start, at each prompt and at the end of a turn**: a background hook of T starts a `wait` if none lives for the current
    attempt. T asks nothing of the session, and a hook never holds back the end of a turn.
 3. **Idle, or during a turn**: `wait` returns at once for a pending item not marked yet, then on a new one, between two turns on one
@@ -885,11 +885,16 @@ in its scope, acknowledged or not.
 
 - `jorch eta` shows the sessions at work, each with its step and when it should end, then the queue: what holds each plan that has its
   go, and whether that is H. `/jorch:status` shows the same text inside a session, without a turn: the model never reads it.
+- Between the sessions and the queue, it gives the share of the Claude quota that is used: of the week, the part of it used since midnight, its
+  reset, when it was read, and the window of 5 hours when there is one. The sessions that T started give it the figures of the harness after
+  their turns; T keeps the last reading beside the registry, not in it. A session paid with an API key gives none and takes none away. None, a file that cannot be
+  read, a week reset since, or turns ended well after the reading are said in place of what is not known. The figure is **only shown**: T
+  decides nothing on it, and no other command reads it.
 - The estimate of a plan stays one figure (K1): the range is **computed** at each call, from the sessions of the past or from that
   estimate, and never written. A session that waits for H has no clock time, only what is left after their answer, and the time spent
   waiting for H counts nowhere. Too little to go by gives no range, and says so.
-- T shows it and decides nothing on it. The command writes nothing in the registry, starts and stops nothing, and, unlike the other
-  commands of a session, hands over none of its notices: nobody would read them there.
+- T shows it and decides nothing on it. The command writes nothing in the registry, starts and stops nothing, and, unlike most
+  commands of a session, hands over none of its notices: nobody would read them there. `jorch usage` hands over none either.
 
 ## Guards (cross-cutting invariants)
 

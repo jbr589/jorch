@@ -15,11 +15,12 @@ const read = (path) => readFileSync(plugin(path), 'utf8');
 // What the module answers when the command runs `run`, and all that it has asked of the engine.
 async function answer(run) {
   const [hooks, ran] = [[], []];
-  register((event, matcher, hook) => hooks.push({ event, matcher, hook }));
-  assert.deepEqual(hooks.map(({ event, matcher }) => [event, matcher]), [['command.run', { command: 'jorch:status' }]]);
+  register((event, matcher, hook) => hooks.push(hook ? { event, matcher, hook } : { event, hook: matcher }));
+  assert.deepEqual(hooks.map(({ event, matcher }) => [event, matcher]),
+    [['session.measure', undefined], ['command.run', { command: 'jorch:status' }]]);
   const $ = { process: { run: async (...args) => (ran.push(args), run()) } };
   const next = () => assert.fail('next was called: it costs a turn');
-  const result = await hooks[0].hook($, { name: 'jorch:status', args: '' }, next);
+  const result = await hooks[1].hook($, { name: 'jorch:status', args: '' }, next);
   assert.deepEqual(ran, [[['jorch', 'eta']]]);
   return result;
 }

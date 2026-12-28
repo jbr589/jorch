@@ -19,6 +19,7 @@ process.env.TZ = 'Europe/Paris';
 const APPROVED = await approveAll();
 
 const MIN = 60_000;
+const NOT_READ = 'Claude quota: not read yet. It comes after the first turn of a session started or resumed since the update';
 const DAY = 24 * 60 * MIN;
 // A time of the day of the tests, 27 December 2026.
 const T = (time) => Date.parse(`2026-12-27T${time}:00+01:00`);
@@ -624,14 +625,16 @@ test('the table: its order, what it leaves out, the line of the reported ones, t
 | S3 talk A\\|B C  | 14:11 | when you say | talks with you  |                 |
 | S2 framing LOOK | 14:10 | no estimate  | frames the plan | no past framing |
 
-finished, or stopped by a report: S4, S5: see jorch status`);
+finished, or stopped by a report: S4, S5: see jorch status
+
+${NOT_READ}`);
   made.sql("INSERT INTO repo (path, trunk, label) VALUES ('/elsewhere', 'dev', 'other')");
   assert.equal(made.row('S2').name, 'S2 framing LOOK (jorch)');
 });
 
 test('without any session at work, a line takes the place of the table', (t) => {
   const made = setUp(t);
-  assert.equal(made.eta(), 'sessions at work, at 14:25\n\nno session is at work');
+  assert.equal(made.eta(), `sessions at work, at 14:25\n\nno session is at work\n\n${NOT_READ}`);
 });
 
 // ---- The queue ----
@@ -713,6 +716,17 @@ test('the ready plans and the queue are by repository, and say which one when th
   const text = made.eta();
   assert.match(text, /\| 1 \| c \(other\) \| can start \|/);
   assert.equal(text.split('\n\n').at(-1), 'ready, wait for your go: a, b (jorch)');
+});
+
+test('the paragraph of the quota comes after all about the sessions and before all about the queue', (t) => {
+  const made = setUp(t, { 'a.md': planText('a'), 'b.md': planText('b') });
+  made.started('S2', 'talk', 'A', ago(14));
+  made.session('S3', 'run', 'DONE', { state: 'reported' });
+  made.sql("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'b', 'b.md', ?, 'queued')", made.repo,
+    made.git('rev-parse', 'dev:b.md'));
+  const parts = made.eta().split('\n\n').map((part) => part.split('\n')[0].split(/\s+/).slice(0, 3).join(' '));
+  assert.deepEqual(parts, ['sessions at work,', '| Session |', 'finished, or stopped', 'Claude quota: not',
+    'queue, in the', '| | Plan', 'ready, wait for']);
 });
 
 // ---- The command ----

@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **See how much of your Claude quota is used.** `jorch eta`, and so `/jorch:status`, now shows, between the sessions and the queue, the
+  share of the week used, the part of it used today, when it is reset and when it was read, and the window of 5 hours when there is one. The
+  sessions give these figures after their turns, from their next start or resume, without any call of jorch to the network. The figure is
+  only shown: jorch holds nothing back for it. See "See when it should end".
 - **A text that cannot pass is refused before your go.** A question, a label or a description longer than Claude Code shows, 1,990
   characters, is now refused with `question-too-long`, which says how many to take off. `jorch brief` refuses such a brief, and one whose
   tier has no model, before it lands, and `jorch brief --check` says it without landing anything, which a framing now does. A project may

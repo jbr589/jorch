@@ -322,6 +322,20 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 `heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
 is kept there once a work is over.
 
+`usage.json`, beside it, holds the last reading of the Claude quota that the sessions have given: it is no part of the registry, whose
+schema it does not touch, and [`jorch eta`](getting-started.md#see-when-it-should-end-jorch-eta) only shows it.
+
+```json
+{ "five_hour": { "at": 1798459639541, "used": 12, "resets": 1798466400000 },
+  "seven_day": { "at": 1798459639541, "used": 35.2, "resets": 1798714800000, "start": { "at": 1798412400000, "used": 31.4 }, "reset": 1798110000000 } }
+```
+
+Times are in milliseconds; `at` is the one of the reading, `used` a percentage, `resets` the end of the window. A window that was never
+read is missing. Of the week alone, `start` is what was used when the day began, on the clock of the machine, and `reset` the last time
+when the week is known to have gone back to 0, missing when none is known. It is written by `jorch usage --take <json>`, which the hook
+of each session that jorch starts runs after a turn, never by hand. Two that write at once go one after the other, under the lock
+`usage.lock`, and the file is written apart then renamed.
+
 `push/<name>.json`, beside it too, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
 and the `address` that it is about. The rest is about the tries and about the CI, below. One that cannot be read counts as missing.
 
