@@ -55,7 +55,9 @@ export function falseForge(tempDir) {
   mkdirSync(bin);
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const command = (name, text) => {
-    const log = `printf '%s\\n' "$*" | tr '\\n' ' ' >> '${root}/${name}-calls'; echo >> '${root}/${name}-calls'`;
+    // One line for each call, which ends with a space. `tr` is started only where an argument holds a line feed: all the rest is the shell.
+    const to = `>> '${root}/${name}-calls'`;
+    const log = `case "$*" in *'\n'*) printf '%s\\n' "$*" | tr '\\n' ' ' ${to}; echo ${to};; *) printf '%s \\n' "$*" ${to};; esac`;
     writeFileSync(join(bin, name), `#!/bin/sh\n${log}\n[ -f '${root}/on-${name}' ] && . '${root}/on-${name}'\n${text}\n`, { mode: 0o700 });
   };
   // An https address leads to the same folder, for the calls that would leave this machine only: no setting shows it.

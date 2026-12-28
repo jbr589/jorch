@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
-import { delegate, harmless } from '../src/delegate.mjs';
+import { delegate, harmless, locked } from '../src/delegate.mjs';
 import { answer as receive } from '../src/gates.mjs';
 import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
@@ -1330,18 +1330,22 @@ test('a tab whose process says nothing is waited for 30 seconds, and what anothe
 });
 
 test('a tab keeps the turn that it plays and the answer that it owes, however slow it or its command is', { skip: noTmux }, async (t) => {
-  const { delegate, brief, state, sees, isOpen, type, exchange } = tabs(t);
+  // With no `exec`, the tab is not the child of tmux, which continues a child of its own as soon as it stops.
+  const { delegate, brief, state, sees, isOpen, type, exchange } = tabs(t, {}, 'while [ "$1" != -- ]; do shift; done; shift; "$@"');
   answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--window', '--send']));
   await sees(PROMPT);
   const tab = () => JSON.parse(readFileSync(fileIn(state, 'TRY.tab'), 'utf8')).process;
   const { pid } = JSON.parse(tab());
+  // Neither is stopped while it holds the lock of the conversations: the other would wait for it in vain.
+  const stop = (one) => locked(state, () => process.kill(one, 'SIGSTOP'));
   // Stopped, the tab has not taken the turn yet: it is its already.
-  process.kill(pid, 'SIGSTOP');
+  stop(pid);
   const running = delegate(['--to', 'TRY', '--file', brief('say two'), '--send']);
   await until(() => existsSync(fileIn(state, 'TRY.turn')), 'no turn left for the tab');
   assert.equal(conversation(state).holder, tab());
+  assert.match(readFileSync(`/proc/${pid}/stat`, 'utf8'), /\) T /, 'the tab is not stopped');
   // Stopped, the command has not taken its answer yet: the tab closes without it.
-  running.child.kill('SIGSTOP');
+  stop(running.child.pid);
   process.kill(pid, 'SIGCONT');
   await sees(PROMPT, 2);
   type('q');
