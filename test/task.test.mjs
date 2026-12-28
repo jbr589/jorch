@@ -3,40 +3,16 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
-import { ends } from './helpers/e2e.mjs';
+import { ends, planText, refused, until } from './helpers/e2e.mjs';
 import { heavy } from './helpers/heavy.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
 
 const HURRY = new URL('./helpers/hurry.mjs', import.meta.url).href;
-const planText = (criterion) => `---
-id: hello
-status: ready
-size: S
-requires:
-acceptance: no
-publication: no
----
-## Definition of done
-
-- D1: it says hello
-
-## Task
-
-- role: implement
-- scope: ["src/**", "test/**", "hello", "bin", "jorch.json"]
-- criterion: ${JSON.stringify(criterion)}
-
-Say hello.
-`;
-
-async function until(what, check) {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
-  assert.fail(`never seen: ${what}`);
-}
+const SCOPE = ['src/**', 'test/**', 'hello', 'bin', 'jorch.json'];
+const plan = (criterion) => planText('hello', { scope: SCOPE, criterion });
 
 // `S1` runs the plan `hello` in its worktree, without a harness: only the commands count here. The default criterion writes a
 // line in `log` outside the repository, waits while `hold` exists there, and is green when `hello` holds `good`.
@@ -45,7 +21,7 @@ function setUp(t, { criterion, prepare } = {}) {
   const file = (name) => join(made.root, name);
   const script = 'echo judged >> "$1/log"; while [ -e "$1/hold" ]; do sleep 0.02; done; cat hello; grep -q good hello';
   const rooted = criterion?.map((word) => (word === '__root__' ? made.root : word));
-  const files = { 'p.md': planText(rooted ?? ['sh', '-c', script, 'sh', made.root]) };
+  const files = { 'p.md': plan(rooted ?? ['sh', '-c', script, 'sh', made.root]) };
   // The work of these tests has no test of its own.
   const notCode = [...PROJECT.notCode, 'hello', 'bin', 'private.txt', '.gitleaksignore'];
   files['jorch.json'] = JSON.stringify({ ...PROJECT, notCode, ...(prepare && { prepare: prepare(made.root) }) });
@@ -97,10 +73,6 @@ const says = (result, pattern) => {
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, pattern);
   return result.stdout;
-};
-const refused = (result, code) => {
-  assert.equal(result.code, 3, result.stdout + result.stderr);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
 };
 const question = (text) => JSON.parse(text.slice(text.indexOf('\n{\n')));
 const alive = { holder: null };
@@ -242,17 +214,17 @@ test('a branch that rewrites its own criterion and its own preparation is judged
   const jorch = (command) => JSON.stringify({ ...PROJECT, prepare: ['sh', '-c', command] });
   // The trunk moves on too: what prepares is the commit the worktree started from.
   commit({ 'jorch.json': jorch('exit 7') });
-  commitWork({ 'p.md': planText(['false']), 'jorch.json': jorch('exit 8'), hello: 'x' });
+  commitWork({ 'p.md': plan(['false']), 'jorch.json': jorch('exit 8'), hello: 'x' });
   says(await task(1, 'check'), /^green/);
   assert.equal(row().state, 'done');
-  commitWork({ 'p.md': planText(['true']), 'jorch.json': jorch('true'), hello: 'y' });
+  commitWork({ 'p.md': plan(['true']), 'jorch.json': jorch('true'), hello: 'y' });
   says(await task(1, 'check'), /^green/);
 });
 
 test('a branch whose own criterion is always green is red by the authorized one', async (t) => {
   const { task, commitWork } = setUp(t);
   await task(1, 'start');
-  commitWork({ 'p.md': planText(['true']), hello: 'bad' });
+  commitWork({ 'p.md': plan(['true']), hello: 'bad' });
   says(await task(1, 'check'), /^red/);
 });
 

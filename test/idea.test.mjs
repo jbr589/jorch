@@ -1,10 +1,10 @@
 // An idea: one file added to the trunk by one commit, without any checkout, by the human or a session, beside whatever runs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { makeRepo, seed } from './helpers/repo.mjs';
+import { gitBehind, makeRepo, seed } from './helpers/repo.mjs';
 import { openRegistry } from '../src/registry.mjs';
 import { deadlyGit, ends, ok, refused, slowTest, startProject, testFile, WORK } from './helpers/e2e.mjs';
 
@@ -323,12 +323,9 @@ test('the trunk moves while ideas are set aside: made again on the new one, wher
     const tip = git('rev-parse', 'dev');
     const commit = made.commitOnTrunk(changes);
     git('update-ref', 'refs/heads/dev', tip);
-    const bin = join(root, name);
-    mkdirSync(bin);
-    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *update-ref*) [ -e '${bin}/done' ] || { : > '${bin}/done'
-      '${real}' -C '${repo}' update-ref refs/heads/dev ${commit}; };; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
-    return { PATH: `${bin}:${process.env.PATH}` };
+    const done = join(root, name);
+    return gitBehind(t, `case "$*" in *update-ref*) [ -e '${done}' ] || { : > '${done}'
+      "$git" -C '${repo}' update-ref refs/heads/dev ${commit}; };; esac`);
   };
   ok(await H('idea', '--drop', 'one', moving('first', { [PATH('one')]: idea('One', { body: '\nMore.\n' }) })));
   assert.equal(git('cat-file', 'blob', `dev:${PATH('one')}`), idea('One', { state: 'abandoned', body: '\nMore.' }));
@@ -350,7 +347,7 @@ for (const [when, again] of [['before', 'ends well'], ['after', 'says not-open']
   test(`killed just ${when} the trunk moves, the same setting aside ${again}`, async (t) => {
     const made = await startProject(t);
     commitOn(made, '2026-03-05', { [PATH('one')]: idea('One') });
-    const env = deadlyGit(made, 'update-ref', when);
+    const env = deadlyGit(t, 'update-ref', when);
     assert.equal((await made.H('idea', '--drop', 'one', env)).signal, 'SIGKILL');
     const next = await made.H('idea', '--drop', 'one');
     if (when === 'before') ok(next);

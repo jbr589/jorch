@@ -57,36 +57,3 @@ test('killed with files not committed: resumed at the same address and place, no
   await S.endTurn();
   ok(await O.jorch('close', 'S2'));
 });
-
-test('two resumes at the same time: one harness', async (t) => {
-  const project = await killed(t);
-  const { H, O, fake } = project;
-  fake.set({ hold: true }); // the window of the winner waits, so the loser is the first to end
-  const calls = [H('resume', 'S2'), O.jorch('resume', 'S2')];
-  refused(await Promise.race(calls), 'not-interrupted');
-  fake.set({});
-  assert.deepEqual((await Promise.all(calls)).map(({ code }) => code).sort(), [0, 3]);
-  assert.deepEqual(project.startedIn('S2').map(({ attempt }) => attempt), [1, 2]);
-  assert.deepEqual(fake.groups(), ['S1-1', 'S2-2']);
-  project.kept();
-});
-
-test('a resume whose harness never reports, or whose launcher dies: interrupted again, nothing lost', async (t) => {
-  const project = await killed(t);
-  const { H, O, fake } = project;
-  fake.set({ start: 'die' });
-  refused(await O.jorch('resume', 'S2'), 'start-failed');
-  assert.equal(await seen(project), 'active, interrupted');
-  project.kept();
-  fake.set({ hold: true });
-  assert.equal((await H('resume', 'S2', { POINT: 'open:SIGKILL' })).signal, 'SIGKILL');
-  fake.set({});
-  await until('the end of the late window', () => project.left().groups === 0);
-  assert.equal(await seen(project), 'active, interrupted');
-  assert.deepEqual(project.startedIn('S2').map(({ attempt }) => attempt), [1, 2], 'the late window has started no harness');
-  ok(await O.jorch('resume', 'S2'));
-  assert.equal(project.startedIn('S2').at(-1).attempt, 4);
-  await atWork(project);
-  assert.equal(await seen(project), 'active');
-  project.kept();
-});

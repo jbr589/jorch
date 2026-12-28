@@ -673,11 +673,11 @@ test('a move killed half-way, then given again, ends as one that was not', async
   const before = await kept(project);
   const place = moveTo(join(root, 'elsewhere'));
   // During the checks: nothing has changed.
-  const early = await H('repo', 'move', 'repo', place, deadlyGit(project, 'cat-file --batch-check', 'after'));
+  const early = await H('repo', 'move', 'repo', place, deadlyGit(t, 'cat-file --batch-check', 'after'));
   assert.equal(early.signal, 'SIGKILL');
   assert.deepEqual(await kept(project), before);
   // Between the rows and the worktrees.
-  const late = await H('repo', 'move', 'repo', place, deadlyGit(project, 'worktree repair', 'before'));
+  const late = await H('repo', 'move', 'repo', place, deadlyGit(t, 'worktree repair', 'before'));
   assert.equal(late.signal, 'SIGKILL');
   const moved = await kept(project);
   assert.equal(moved.find(({ table }) => table === 'repo').path, place);

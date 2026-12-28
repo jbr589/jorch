@@ -13,6 +13,7 @@ import { cleanEnv, tryOr } from '../src/config.mjs';
 import { identity } from '../src/hold.mjs';
 import { lastFriday, tellLeftovers } from '../src/leftovers.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
+import { until } from './helpers/e2e.mjs';
 import { approveAll, useFake } from './helpers/fake-harness.mjs';
 
 const VERBS = readdirSync(new URL('../src/commands/', import.meta.url)).map((name) => name.replace('.mjs', ''));
@@ -902,10 +903,6 @@ function listening(t, world) {
   return killAtEnd(t, world.jorch(['wait', '--hook', '86400'],
     { env: { ...fake.env, ...world.env, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } }));
 }
-const until = async (what, check) => {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (check()) return;
-  assert.fail(`never seen: ${what}`);
-};
 
 test('D7: the wait of the orchestrator gives the notice of the week', async (t) => {
   const world = weekly(t);
@@ -930,10 +927,13 @@ test('D7: the wait looks again once an hour has passed, and not before', async (
   world.size(5);
   const clock = join(world.root, 'later');
   writeFileSync(clock, '0');
-  // The clock of the wait, moved forward by the minutes of a file.
+  // The clock of the wait, moved forward by the minutes of a file. A timer reads it, so it never moves inside a look: `du` is noted
+  // before the look is over, and the hour to the next one is counted from its end.
   world.env.NODE_OPTIONS = preload(world.root, `import { readFileSync } from 'node:fs';
 const now = Date.now;
-Date.now = () => now() + Number(readFileSync(${JSON.stringify(clock)}, 'utf8')) * 60_000;`);
+let later = 0;
+setInterval(() => (later = Number(readFileSync(${JSON.stringify(clock)}, 'utf8')) * 60_000), 20).unref();
+Date.now = () => now() + later;`);
   const looks = () => world.called().filter((name) => name === 'du').length;
   world.sql("DELETE FROM session WHERE address = 'S9'"); // an hour later, it would be an item of the wait
   listening(t, world);

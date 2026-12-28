@@ -1,8 +1,7 @@
 // Criteria 2 to 5 and 9 of increment 5: the slots of the live runs, the queue, the prerequisites, the warning of files that
 // two runs share and the wake-up of the orchestrator.
-import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
+import { PROJECT, gitBehind, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -574,11 +573,8 @@ test('one look at the queue reads each repository once, however many plans it ha
     const { root, jorch, free } = queueing(t, names);
     free();
     ok(await jorch(['status'], { env: APPROVED })); // it writes what is new; the next one only looks
-    const [bin, log] = [join(root, 'bin'), join(root, 'git.log')];
-    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o700 });
-    const { stdout } = ok(await jorch(['status'], { env: { ...APPROVED, PATH: `${bin}:${process.env.PATH}` } }));
+    const log = join(root, 'git.log');
+    const { stdout } = ok(await jorch(['status'], { env: { ...APPROVED, ...gitBehind(t, `echo "$*" >> '${log}'`) } }));
     assert.equal(stdout.match(/^plan . has its go and waits: jorch launch .$/gm).length, names.length);
     return readFileSync(log, 'utf8').split('\n').filter((line) => line.endsWith(':jorch.json')).length;
   };

@@ -8,16 +8,12 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { identity } from '../src/hold.mjs';
 import { markTab } from '../src/runner/tmux.mjs';
+import { until } from './helpers/e2e.mjs';
 import { approveAll, useFake } from './helpers/fake-harness.mjs';
 
 await approveAll(); // before the import: the module takes its adapters when it is loaded
 const ME = identity();
 const DEAD = JSON.stringify({ ...JSON.parse(ME), starttime: 1 });
-
-async function until(what, check) {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
-  assert.fail(`never seen: ${what}`);
-}
 
 // S1 an idle talk, which waits; S2 an orchestrator, which has finished; S3 a talk at work; S4, whose harness is gone.
 function setup(t) {

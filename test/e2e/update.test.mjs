@@ -1,10 +1,10 @@
 // jorch is updated while its sessions work: nothing of them is stopped, none is left deaf, and what fails leaves all as it was. The
 // folder that is updated is a clone made by the test, whose code everything runs, harness included.
-import { PROJECT, run, seed } from '../helpers/repo.mjs';
+import { PROJECT, gitBehind, run, seed } from '../helpers/repo.mjs';
 import { stopAtEnd } from '../helpers/cleanup.mjs';
 import { begun, ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
 import {
-  BACK, EDITS, HURRY, MOVE, SMALL, atCommit, beforeWrite, copiesIn, fileOf, gitBehind, leftIn, makeFolder, rowsIn, stopped,
+  BACK, EDITS, HURRY, MOVE, SMALL, atCommit, beforeWrite, copiesIn, fileOf, leftIn, makeFolder, rowsIn, stopped,
 } from '../helpers/update.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

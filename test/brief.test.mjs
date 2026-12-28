@@ -1,8 +1,8 @@
 // A brief: the plan of a small task, added to the trunk by one commit without any checkout, whose go is given by its question only.
-import { PROJECT, seed } from './helpers/repo.mjs';
+import { PROJECT, gitBehind, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
 import { WORK, addWeb, begun, deadlyGit, ends, ok, planText, refused, slowTest, startProject } from './helpers/e2e.mjs';
@@ -35,21 +35,17 @@ async function setUp(t, files = {}) {
   };
 }
 // Runs `script` once, just before the first git command that holds `words`.
-function meanwhile({ root }, words, script) {
-  const bin = join(root, 'bin-meanwhile');
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'git'), `#!/bin/sh
-case "$*" in *"${words}"*) [ -e '${bin}/done' ] || { : > '${bin}/done'; ${script.replaceAll('GIT', `'${real}'`)}; };; esac
-exec '${real}' "$@"\n`, { mode: 0o700 });
-  return { PATH: `${bin}:${process.env.PATH}` };
+function meanwhile(t, { root }, words, script) {
+  const done = join(root, 'meanwhile');
+  const once = `[ -e '${done}' ] || { : > '${done}'; ${script.replaceAll('GIT', '"$git"')}; }`;
+  return gitBehind(t, `case "$*" in *"${words}"*) ${once};; esac`);
 }
 // The trunk moves to a commit of these files just before the first landing.
-function moving(project, files) {
+function moving(t, project, files) {
   const former = project.git('rev-parse', 'dev');
   const next = project.commitOnTrunk(files);
   project.git('update-ref', 'refs/heads/dev', former);
-  return meanwhile(project, 'update-ref', `GIT -C '${project.repo}' update-ref refs/heads/dev ${next}`);
+  return meanwhile(t, project, 'update-ref', `GIT -C '${project.repo}' update-ref refs/heads/dev ${next}`);
 }
 
 test('the orchestrator or the human adds one file by one commit, which gives the command of its go; no checkout nor index moves', async (t) => {
@@ -141,7 +137,7 @@ test('an id that another file of the trunk has, in capitals or not, a draft too,
 
 test('the ids are read again on each commit that the brief is made on', async (t) => {
   const project = await setUp(t);
-  const env = moving(project, { 'late.md': planText('tidy') });
+  const env = moving(t, project, { 'late.md': planText('tidy') });
   refused(await project.brief(text(), project.main, env), 'plan-id-taken', /late\.md/);
   assert.deepEqual(project.briefs(), []);
 });
@@ -195,7 +191,7 @@ test('a go given just before the trunk moves stops the brief that would replace 
   const script = join(project.root, 'go.mjs');
   writeFileSync(script, `import { DatabaseSync } from 'node:sqlite';
 new DatabaseSync(${JSON.stringify(join(project.state, 'registry.db'))}).exec("UPDATE plan SET state = 'queued'");\n`);
-  const env = meanwhile(project, 'commit-tree', `'${process.execPath}' '${script}'`);
+  const env = meanwhile(t, project, 'commit-tree', `'${process.execPath}' '${script}'`);
   refused(await project.brief(OTHER, project.main, env), 'plan-held');
   assert.equal(project.tip(), base);
 });
@@ -251,7 +247,7 @@ for (const [when, commits] of [['before', 0], ['after', 1]]) {
     const project = await setUp(t);
     const base = project.tip();
     const landed = () => Number(project.git('rev-list', '--count', `${base}..dev`));
-    const env = deadlyGit(project, 'update-ref', when);
+    const env = deadlyGit(t, 'update-ref', when);
     assert.equal((await project.brief(text(), project.main, env)).signal, 'SIGKILL');
     assert.equal(landed(), commits);
     assert.match(ok(await project.brief()).stdout, new RegExp(`${ASK}\n$`));
@@ -269,7 +265,7 @@ test('two at once, and a trunk that moves meanwhile: one commit or none for each
   assert.deepEqual(project.briefs(), [PATH('more'), FILE]);
   // The other one has landed another text meanwhile: this one comes after it, and is what the file holds.
   const last = text({ more: 'The last one.\n' });
-  ok(await brief(last, project.main, moving(project, { [FILE]: OTHER, 'other.txt': 'x' })));
+  ok(await brief(last, project.main, moving(t, project, { [FILE]: OTHER, 'other.txt': 'x' })));
   assert.equal(project.blob(), last);
   assert.equal(git('diff', '--name-only', 'dev~1', 'dev'), FILE);
   assert.equal(git('show', `dev~1:${FILE}`), OTHER.trim());

@@ -67,12 +67,6 @@ export function makeFolder(t) {
   };
 }
 
-// The environment where git is the real one, `$git`, behind `lines` of a shell: they end with the call, or what is asked is done next.
-export function gitBehind(t, lines) {
-  const [bin, real] = [tempDir(t), execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()];
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ngit='${real}'\n${lines}\nexec "$git" "$@"\n`, { mode: 0o700 });
-  return { PATH: `${bin}:${process.env.PATH}` };
-}
 // For its `case`: the move of the folder, and the one that puts it back. Past a limit of size, a write fails as on a full disk.
 export const [MOVE, BACK, SMALL] = ['*" --quiet --detach "*', '*--discard-changes*', (blocks) => `trap '' XFSZ; ulimit -f ${blocks}`];
 

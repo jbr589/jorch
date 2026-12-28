@@ -1,11 +1,11 @@
 // The tables of docs/coverage.md name every failure class of the increments so far, and scenarios C, F, U, V, W, X, Y and Z,
-// and tests that exist, run and pass.
-import { run } from '../helpers/repo.mjs';
+// and tests that are there, neither skipped nor to do, in files that `npm run check` plays. That they pass is what it says.
+import '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readJunit } from '../../src/integrate.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // As docs/spec/increments.md declares them for increment 1, versions 2a, 2b and 5a, increment 3, version 4a, the version of
@@ -31,24 +31,26 @@ test('one line per scenario followed and per failure class of the increment, wit
   }
 });
 
-test('every test named there exists, runs and passes', async () => {
-  const files = [...Map.groupBy(rows.flatMap(([, , , tests]) => named(tests)), ({ file }) => file)];
-  // All are waited for before any is judged: killed, they would leave their harnesses behind. The time limit ends each of them.
-  // They all run at once: on a small machine a test takes four times as long as alone, so the limit is wide.
-  const results = await Promise.all(files.map(([file, tests]) => {
-    const patterns = tests.map(({ name }) => `--test-name-pattern=^${RegExp.escape(name)}$`);
-    const args = ['--test', '--test-timeout=180000', '--test-reporter=junit', ...patterns, file];
-    return run(process.execPath, args, { cwd: ROOT });
-  }));
-  for (const [index, [file, tests]] of files.entries()) {
-    const { code, stdout, stderr } = results[index];
-    const cases = readJunit(stdout) ?? assert.fail(`${file}: no result (${code}) ${stderr}`);
-    for (const { name } of tests) {
-      const found = cases.filter((one) => one.name === name);
-      assert.equal(found.length, 1, `${file} has no test "${name}"`);
-      const [{ skipped, failure, error }] = found;
-      assert.ok(!skipped, `skipped in ${file}: ${name}`);
-      assert.ok(!failure && !error, `red in ${file}: ${name}\n${stdout.slice(0, 2000)}`);
-    }
+// The line that declares a test: `test.skip` or `test.todo`, its name as written, and what follows the name, there or on the
+// next line.
+const DECLARED = /^\s*(?:await )?(?:t\.)?test(?:\.(\w+))?\((['"`])((?:\\.|(?!\2).)*)\2,\s*(.*)$/gm;
+const escaped = (words) => RegExp.escape(words.replace(/\\(.)/g, '$1'));
+// The names that a declaration can give: in a name between backticks, each `${...}` of a loop stands for any text.
+const names = (quote, written) =>
+  new RegExp(`^${(quote === '`' ? written.split(/\$\{[^}]*\}/) : [written]).map(escaped).join('.*')}$`);
+// Only the function, or options read whole there, with no brace inside, that hold neither `skip` nor `todo`: what a name
+// stands for is not known.
+const runs = (rest) => /^(async\b|\(|function\b)/.test(rest) || /^\{(?![^{}]*(\.\.\.|\bskip\b|\btodo\b))[^{}]*\}\s*,/.test(rest);
+
+test('every test named there is in a file that the check plays, under that very name, neither skipped nor to do', () => {
+  const { scripts } = JSON.parse(readFileSync(`${ROOT}package.json`, 'utf8'));
+  const played = [...scripts.check.split('node --test ')[1].matchAll(/"([^"]+)"/g)].map(([, glob]) => glob);
+  for (const { file, name } of rows.flatMap(([, , , tests]) => named(tests))) {
+    assert.ok(played.some((glob) => matchesGlob(file, glob)), `${file} is not played by npm run check: ${name}`);
+    const source = readFileSync(`${ROOT}${file}`, 'utf8');
+    const found = [...source.matchAll(DECLARED)].filter(([, , quote, written]) => names(quote, written).test(name));
+    assert.equal(found.length, 1, `${file} has no test "${name}"`);
+    const [[, mode, , , rest]] = found;
+    assert.ok(!mode && runs(rest), `skipped or to do, or not known, in ${file}: ${name}`);
   }
 });

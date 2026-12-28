@@ -419,7 +419,7 @@ async function cut(t, when) {
   await project.launch();
   await project.ready();
   const words = ['integrate', '--review', project.out('review.md')];
-  assert.equal((await project.as(RUN)(...words, deadlyGit(project, 'update-ref', when))).signal, 'SIGKILL');
+  assert.equal((await project.as(RUN)(...words, deadlyGit(t, 'update-ref', when))).signal, 'SIGKILL');
   return project;
 }
 

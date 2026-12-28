@@ -14,7 +14,7 @@ import { DELIVERY_DELAY as D, OWN_DELAY as OWN, SILENCE_DELAY as S, VERSION } fr
 import { identity, isAlive, take as reserve } from '../src/hold.mjs';
 import { due, evaluate, take } from '../src/pending.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
-import { ends, planText } from './helpers/e2e.mjs';
+import { ends, planText, until } from './helpers/e2e.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
@@ -146,10 +146,6 @@ function setUp(t) {
   return project;
 }
 
-async function until(what, check) {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
-  assert.fail(`never seen: ${what}`);
-}
 const stays = async (running, time = 2500) => assert.equal(await Promise.race([running, pause(time, 'silent')]), 'silent');
 // What a wait started by a hook gives: exit code 2, and everything on the error stream.
 async function woken(running) {

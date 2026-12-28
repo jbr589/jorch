@@ -1,9 +1,8 @@
 // Criteria 6 and 14 of increment 5: the checks, the merges of runs and the commands of `jorch-heavy` share one turn, and what a killed
 // call has left is stopped before the next one begins. "Never two at work" is measured from inside the commands of the project.
-import { CLI, PROJECT, seed } from './helpers/repo.mjs';
+import { CLI, PROJECT, gitBehind, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CHECK_DELAY, INTEGRATION_DELAY } from '../src/config.mjs';
@@ -200,19 +199,13 @@ test('the place is held before the reservation: one that comes in between waits,
   await made.done('S3');
   made.commit(work('S2'), 'S2');
   // A git first in PATH: it stops the second time that the head of the worktree is asked, once the turn has come.
-  const bin = join(made.root, 'bin');
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const [asked, reached, free] = ['asked', 'reached', 'free'].map((name) => join(made.root, name));
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'git'), `#!/bin/sh
-case "$*" in *symbolic-full-name*)
+  const env = gitBehind(t, `case "$*" in *symbolic-full-name*)
   echo >> '${asked}'
   if [ "$(wc -l < '${asked}')" = 2 ]; then touch '${reached}'; n=0
     while [ ! -e '${free}' ] && [ $n -lt 1000 ]; do sleep 0.02; n=$((n+1)); done; fi;;
-esac
-exec '${real}' "$@"
-`, { mode: 0o700 });
-  const merged = made.merge('S3', { PATH: `${bin}:${process.env.PATH}` });
+esac`);
+  const merged = made.merge('S3', env);
   await until('the reading of the head', () => existsSync(reached));
   const before = made.log().length;
   const checked = made.check('S2');
@@ -560,14 +553,8 @@ test('a place lost during the last command, or once it has ended: nothing is rec
     await t.test(when, async (t) => {
       const made = await runs(t, ['a'], { criterion: `${mark('criterion')}; [ ! -e "$L/during" ] || ${lose('$L', 'UPDATE work SET lost = 1')}` });
       // A git first in PATH: jorch removes the checkout once the last command has ended.
-      const bin = join(made.root, 'bin');
-      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-      mkdirSync(bin);
-      writeFileSync(join(bin, 'git'), `#!/bin/sh
-case "$*" in *"worktree remove"*) [ ! -e "${made.at('after')}" ] || ${lose(made.state, 'DELETE FROM work')};; esac
-exec '${real}' "$@"
-`, { mode: 0o700 });
-      const env = { PATH: `${bin}:${process.env.PATH}` };
+      const script = `case "$*" in *"worktree remove"*) [ ! -e "${made.at('after')}" ] || ${lose(made.state, 'DELETE FROM work')};; esac`;
+      const env = gitBehind(t, script);
       const stolen = async (act) => {
         writeFileSync(made.at(when), '');
         refused(await act(), 'reservation-lost');
@@ -590,18 +577,12 @@ exec '${real}' "$@"
 test('a place lost, then a refusal or a failure: nothing is recorded, nobody is told, and the same command is judged again', async (t) => {
   const made = await runs(t, ['a'], { criterion: `${mark('criterion')}; [ ! -e "$L/red" ]` });
   // A git first in PATH: the place is lost at the command that holds the words of the file `steal`, which fails if `fails` is there.
-  const bin = join(made.root, 'bin');
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'git'), `#!/bin/sh
-if [ -e "${made.at('steal')}" ]; then case "$*" in *"$(cat "${made.at('steal')}")"*)
+  const env = gitBehind(t, `if [ -e "${made.at('steal')}" ]; then case "$*" in *"$(cat "${made.at('steal')}")"*)
   rm "${made.at('steal')}"; ${lose(made.state, 'DELETE FROM work')}; [ ! -e "${made.at('fails')}" ] || exit 9;;
-esac; fi
-exec '${real}' "$@"
-`, { mode: 0o700 });
+esac; fi`);
   const stolen = async (words, act) => {
     writeFileSync(made.at('steal'), words);
-    refused(await act({ PATH: `${bin}:${process.env.PATH}` }), 'reservation-lost');
+    refused(await act(env), 'reservation-lost');
     assert.ok(!existsSync(made.at('steal')), 'the place was lost there');
   };
   const recorded = () => [

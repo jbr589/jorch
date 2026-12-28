@@ -1,6 +1,6 @@
 // A project driven from outside: every act is a real `jorch` command, of the human in a terminal or of a session in its harness, and
 // the state is read with `jorch export`. Nothing here writes in the registry. The harness is the fake one.
-import { makeRepo, seed } from './repo.mjs';
+import { gitBehind, makeRepo, seed } from './repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -15,8 +15,10 @@ const [, TIERS] = readFileSync(new URL('../../setup/model-policy.toml', import.m
 export const MODELS = Object.fromEntries([...TIERS.matchAll(/^(\w+) = "(.+)"$/gm)].map(([, tier, model]) => [tier, model]));
 export const PLUGIN = fileURLToPath(new URL('../../.claude', import.meta.url));
 
-// `changes`: other values of the header, or `criterion`, `dod`, `more` (text added at the end), `level` (lines of the task).
-export function planText(id = 'hello', { criterion = ['true'], dod = ['it says hello'], more = '', level = [], ...header } = {}) {
+// `changes`: other values of the header, or `criterion`, `dod`, `scope`, `more` (text added at the end), `level` (lines of the
+// task).
+export function planText(id = 'hello', changes = {}) {
+  const { criterion = ['true'], dod = ['it says hello'], scope = ['src/**', 'test/**'], more = '', level = [], ...header } = changes;
   const head = { id, status: 'ready', size: 'S', requires: '', acceptance: 'no', publication: 'no', ...header };
   return `---
 ${Object.entries(head).map(([key, value]) => `${key}: ${value}`.trimEnd()).join('\n')}
@@ -28,7 +30,7 @@ ${dod.map((text, index) => `- D${index + 1}: ${text}`).join('\n')}
 ## Task
 
 ${['role: implement', ...level].map((line) => `- ${line}`).join('\n')}
-- scope: ["src/**", "test/**"]
+- scope: [${scope.map((word) => JSON.stringify(word)).join(', ')}]
 - criterion: ${JSON.stringify(criterion)}
 
 Say hello.
@@ -61,16 +63,22 @@ export function ends(promise, what = 'the end of a command', seconds = 30) {
   return Promise.race([promise, late()]).finally(() => (over = true));
 }
 
-// The adapters of the fake harness, with a signal that the command sends to itself: `POINT` is `<point>:<signal>`, and the points are
-// `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are gone), `open` (the window is there),
-// `archive` (the closure is recorded, the mark is not), `cost` (what a closed session has cost is read, not kept).
-function withPoints(root, jorch) {
+// The adapters of the fake harness of the checkout `jorch`, with a signal that the command sends to itself, once: `POINT` is
+// `<point>:<signal>`, and the points are `stop` (rights reserved or conditions read, nothing done yet), `stopped` (the groups are
+// gone), `open` (the window is there), `archive` (the closure is recorded, the mark is not), `cost` (what a closed session has
+// cost is read, not kept). With `:throw` at the end, the function then fails.
+export function withPoints(root, jorch = fileURLToPath(new URL('../..', import.meta.url))) {
   const fake = pathToFileURL(join(jorch, 'test/helpers/fake-harness.mjs')).href;
   const file = join(root, 'points.mjs');
   writeFileSync(file, `import * as fake from ${JSON.stringify(fake)};
 export * from ${JSON.stringify(fake)};
-const [at, signal] = (process.env.POINT ?? '').split(':');
-const reach = (name) => { if (at === name) process.kill(process.pid, signal); };
+let [at, signal, then] = (process.env.POINT ?? '').split(':');
+const reach = (name) => {
+  if (at !== name) return;
+  at = '';
+  process.kill(process.pid, signal);
+  if (then) throw new Error('the test said so');
+};
 export const stop = async (...args) => { reach('stop'); await fake.stop(...args); reach('stopped'); };
 export const open = (...args) => { const look = fake.open(...args); reach('open'); return look; };
 export const archive = (...args) => { reach('archive'); fake.archive(...args); };
@@ -80,13 +88,9 @@ export const costOf = (...args) => { const cost = fake.costOf(...args); reach('c
 }
 
 // A `git` first in PATH, which kills the command that calls it `before` or `after` the git command that holds `words`.
-export function deadlyGit({ root }, words, when) {
-  const bin = join(root, `bin-${when}`);
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  mkdirSync(bin);
-  const act = when === 'before' ? 'kill -9 $PPID; exit 1' : `'${real}' "$@"; kill -9 $PPID; exit 1`;
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${words}"*) ${act};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
-  return { PATH: `${bin}:${process.env.PATH}` };
+export function deadlyGit(t, words, when) {
+  const act = when === 'before' ? 'kill -9 $PPID; exit 1' : '"$git" "$@"; kill -9 $PPID; exit 1';
+  return gitBehind(t, `case "$*" in *"${words}"*) ${act};; esac`);
 }
 
 // A test that says it runs, then waits for `free`. It gives up after a while: nothing of it must survive a test that fails.

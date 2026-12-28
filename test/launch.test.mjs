@@ -1,6 +1,5 @@
-import { PROJECT, makeRepo, run, seed } from './helpers/repo.mjs';
+import { PROJECT, gitBehind, makeRepo, run, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,54 +11,14 @@ import { identity, isAlive, takeRights } from '../src/hold.mjs';
 import { endSession, observedState } from '../src/launch.mjs';
 import { TOOL } from '../src/registry.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
-import { MODELS, PLUGIN, addWeb, planText as leveled, startProject } from './helpers/e2e.mjs';
+import { MODELS, PLUGIN, addWeb, ok, planText as leveled, refused, startProject, until, withPoints } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 
 const GO = 'Give the go (Recommended)';
 const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
 const src = (name) => new URL(`../src/${name}`, import.meta.url).href;
 const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
-const planText = (id = 'hello', { header = '', size = 'S', requires = '', acceptance = 'no', publication = 'no', task = '' } = {}) => `---
-id: ${id}
-status: ready
-size: ${size}
-requires:${requires}
-acceptance: ${acceptance}
-publication: ${publication}
-${header}---
-## Definition of done
-
-- D1: it says hello
-
-## Task
-
-- role: implement
-- scope: ["src/**"]
-- criterion: ["true"]
-
-Say hello.
-${task}`;
-
-async function until(what, check) {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
-  assert.fail(`never seen: ${what}`);
-}
-
-// The adapters of the fake harness, with a stop of the launcher itself at a chosen point: `POINT` is `<function>:<signal>`, and
-// the signal comes before `stop`, which follows a reservation or the loss of the rights, and after `open`. With `:throw` at the
-// end, the function then fails.
-function withPoints(root) {
-  const file = join(root, 'points.mjs');
-  const text = `import * as fake from ${JSON.stringify(FAKE)};
-export * from ${JSON.stringify(FAKE)};
-let [at, signal, then] = (process.env.POINT ?? '').split(':');
-const reach = (name) => { if (at === name) { at = ''; process.kill(process.pid, signal); if (then) throw new Error('the test said so'); } };
-export const stop = (...args) => { reach('stop'); return fake.stop(...args); };
-export const open = (...args) => { const look = fake.open(...args); reach('open'); return look; };
-`;
-  writeFileSync(file, text);
-  return file;
-}
+const planText = (id, changes) => leveled(id, { scope: ['src/**'], ...changes });
 
 // `S1` is the orchestrator, active, without a harness of its own; the plan `hello` has its go.
 function setUp(t, files = { 'p.md': planText() }) {
@@ -105,12 +64,6 @@ function setUp(t, files = { 'p.md': planText() }) {
   };
 }
 
-const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result;
-function refused(result, code, words = /./) {
-  assert.equal(result.code, 3, result.stderr);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
-  assert.match(result.stderr, words);
-}
 // SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
 const paused = ({ child }) =>
   until('the pause of the launcher', () => {
@@ -291,6 +244,11 @@ test('the human and the orchestrator launch at the same time: one run, one workt
   const lost = results.find(({ code }) => code !== 0);
   assert.equal(results.filter(({ code }) => code === 0).length, 1);
   assert.match(lost.stderr, /^refused: (launch-in-progress|run-live): /);
+  assert.match(results.find(({ code }) => code === 0).stdout, /^S2 runs hello/);
+  const sessions = project.registry.all('SELECT address, state FROM session').map(Object.values);
+  assert.deepEqual(sessions, [['S1', 'active'], ['S2', 'active']]);
+  assert.equal(project.plan().attempts, 1);
+  assert.equal(project.git('worktree', 'list').split('\n').length, 2, 'the main checkout and one worktree');
   assert.equal(project.registry.get('SELECT count(*) AS n FROM run').n, 1);
   assert.deepEqual(project.branches(), ['S2', 'dev', 'main']);
   assert.equal(project.fake.runs().length, 1);
@@ -323,6 +281,8 @@ test('paused past its deadline, or killed there, a launcher is released and leav
     project.gone('S2');
     assert.equal(project.session('S3').state, 'active');
     assert.equal(project.session('S3').attempt, 1);
+    assert.equal(project.registry.get("SELECT state FROM worktree WHERE session = 'S3'").state, 'owned');
+    assert.equal(project.registry.get("SELECT live FROM run WHERE session = 'S3'").live, 1);
     assert.deepEqual([project.plan().state, project.plan().attempts], ['running', 2]);
     assert.equal(project.fake.runs().length, 1);
     assert.deepEqual(project.notices(), []);
@@ -330,17 +290,11 @@ test('paused past its deadline, or killed there, a launcher is released and leav
 });
 
 // A `git` that waits before it creates a worktree: `reached` once it is there, until `free` is called.
-function slowGit({ root }) {
-  const [bin, reached, freed] = ['bin', 'reached', 'freed'].map((name) => join(root, name));
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  mkdirSync(bin);
-  const script = `#!/bin/sh
-case "$*" in *"worktree add"*) touch '${reached}'; while [ ! -e '${freed}' ]; do sleep 0.02; done;; esac
-exec '${real}' "$@"
-`;
-  writeFileSync(join(bin, 'git'), script, { mode: 0o700 });
+function slowGit(t, { root }) {
+  const [reached, freed] = ['reached', 'freed'].map((name) => join(root, name));
+  const wait = `touch '${reached}'; while [ ! -e '${freed}' ]; do sleep 0.02; done`;
   return {
-    env: { PATH: `${bin}:${process.env.PATH}` },
+    env: gitBehind(t, `case "$*" in *"worktree add"*) ${wait};; esac`),
     reached: () => until('the creation', () => existsSync(reached)),
     free: () => writeFileSync(freed, ''),
   };
@@ -348,7 +302,7 @@ exec '${real}' "$@"
 
 test('a launcher that creates its worktree after its release removes it', async (t) => {
   const project = setUp(t);
-  const git = slowGit(project);
+  const git = slowGit(t, project);
   const first = project.launch(git.env);
   await git.reached();
   project.expire();
@@ -361,7 +315,7 @@ test('a launcher that creates its worktree after its release removes it', async 
 
 test('a go withdrawn while the worktree is created: nothing starts and nothing is left; given again meanwhile, it starts', async (t) => {
   const project = setUp(t);
-  const git = slowGit(project);
+  const git = slowGit(t, project);
   const first = project.launch(git.env);
   await git.reached();
   ok(await project.jorch(['gate', 'withdraw', 'hello']));
@@ -371,7 +325,7 @@ test('a go withdrawn while the worktree is created: nothing starts and nothing i
   assert.deepEqual([project.plan().state, project.fake.runs()], ['no go', []]);
 
   const other = setUp(t);
-  const slow = slowGit(other);
+  const slow = slowGit(t, other);
   const second = other.launch(slow.env);
   await slow.reached();
   ok(await other.jorch(['gate', 'withdraw', 'hello']));
@@ -383,7 +337,7 @@ test('a go withdrawn while the worktree is created: nothing starts and nothing i
 
 test('a worktree longer to create than the delay of a start: the window still has the whole delay', async (t) => {
   const project = setUp(t);
-  const git = slowGit(project);
+  const git = slowGit(t, project);
   project.fake.set({ hold: true });
   const first = project.launch(git.env);
   await git.reached();
@@ -458,6 +412,19 @@ test('killed just after its window opened: the late window starts nothing', asyn
   project.fake.set({});
   ok(await second);
   assert.deepEqual(project.fake.runs().map(({ address }) => address), ['S3']);
+
+  // Left alone, before anything releases its session, the window starts nothing either.
+  const alone = setUp(t);
+  alone.fake.set({ hold: true });
+  assert.equal((await alone.launch({ POINT: 'open:SIGKILL' })).signal, 'SIGKILL');
+  assert.ok(existsSync(alone.path()) && alone.branches().includes('S2'));
+  assert.equal(alone.fake.groups().length, 1);
+  alone.fake.set({});
+  await until('the end of the late window', () => alone.fake.groups().length === 0);
+  assert.equal(alone.fake.runs().length, 0);
+  ok(await alone.launch());
+  alone.gone('S2');
+  assert.deepEqual(alone.fake.runs().map(({ address }) => address), ['S3']);
 });
 
 test('a window whose rights were taken before its claim runs no harness', async (t) => {
@@ -606,12 +573,8 @@ test('a release killed with its git, half way through the worktree, leaves nothi
   project.fake.set({ hold: true });
   assert.equal((await project.launch({ POINT: 'open:SIGKILL' })).signal, 'SIGKILL');
   project.fake.set({});
-  const bin = join(project.root, 'killer');
-  mkdirSync(bin);
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const half = 'for last; do :; done; rm -f "$last/.git" "$last/p.md"; kill -9 $PPID; exit 1';
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*) ${half};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
-  assert.equal((await project.launch({ PATH: `${bin}:${process.env.PATH}` })).signal, 'SIGKILL');
+  assert.equal((await project.launch(gitBehind(t, `case "$*" in *"worktree remove"*) ${half};; esac`))).signal, 'SIGKILL');
   ok(await project.launch());
   await started(project, 'S3');
   project.gone('S2');
@@ -657,30 +620,45 @@ test('a go withdrawn while a start fails stays withdrawn, whoever releases', asy
 test('at the ceiling of attempts the go is withdrawn and the orchestrator warned', async (t) => {
   const project = setUp(t);
   project.fake.set({ start: 'die' });
-  project.fixture('UPDATE plan SET ceiling = 2');
+  assert.equal(project.plan().ceiling, 5);
   refused(await project.launch(), 'start-failed');
   assert.deepEqual([project.plan().state, project.notices().map(({ kind }) => kind)], ['queued', ['slot-free']]);
+  for (let n = 2; n <= 4; n++) {
+    refused(await project.launch(), 'start-failed');
+    assert.equal(project.plan().state, 'queued');
+  }
   // A go answered and not judged yet: the ceiling takes back the former one only.
   project.fixture(`INSERT INTO gate (session, type, plan, revision, target, question, options, answer, tool_use, decided_at)
     VALUES ('S1', 'go', 1, 'r', 'hello', '', '[]', 'a', 'later', ?)`, Date.now());
-  refused(await project.launch(), 'start-failed');
-  assert.equal(project.plan().state, 'no go');
+  const last = await project.launch({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' });
+  refused(last, 'start-failed');
+  // The refused command itself hands over what it wrote.
+  assert.match(last.stderr, /go-withdrawn hello in .*\n.*has used its 5 attempts/);
+  assert.deepEqual([project.plan().state, project.plan().attempts], ['no go', 5]);
   assert.equal(project.registry.get("SELECT state FROM gate WHERE tool_use = 'later'").state, 'asked');
   const [{ text, ...notice }, ...rest] = project.notices().filter(({ kind }) => kind !== 'slot-free');
   assert.deepEqual([notice, rest], [{ recipient: 'S0', kind: 'go-withdrawn', object: `hello in ${project.repo}` }, []]);
-  assert.match(text, /2 attempts\nNext: .*new go/);
+  assert.match(text, /5 attempts\nNext: .*new go/);
   refused(await project.launch(), 'no-go');
-  project.gone('S2', 'S3');
+  project.gone('S2', 'S3', 'S4', 'S5', 'S6');
+  assert.deepEqual(project.fake.groups(), []);
+  // A new go launches the plan again.
+  const input = ask(project.registry, { session: 'S1', attempt: 1 }, 'go', 'p.md');
+  const [{ question }] = input.questions;
+  const tool_response = { answers: { [question]: GO }, annotations: {} };
+  answer(project.registry, { session: 'S1', attempt: 1 }, { tool_input: input, tool_response });
+  project.fake.set({});
+  assert.match(ok(await project.launch()).stdout, /^S7 runs hello/);
 });
 
 test('what is outside the profile, not authorized, or a second run of a plan leaves no worktree and no reservation', async (t) => {
   const bad = {
     'plan-size': { size: 'M' },
-    'plan-requires': { requires: ' plan-requires' },
+    'plan-requires': { requires: 'plan-requires' },
     'plan-acceptance': { acceptance: 'maybe' },
     'plan-publication': { publication: 'yes' },
-    'plan-tasks': { task: '\n## Task 2\n\nMore.\n' },
-    'plan-key': { header: 'type: talk\n' },
+    'plan-tasks': { more: '\n## Task 2\n\nMore.\n' },
+    'plan-key': { type: 'talk' },
   };
   const files = Object.fromEntries(Object.entries(bad).map(([code, change]) => [`${code}.md`, planText(code, change)]));
   const project = setUp(t, { ...files, 'p.md': planText(), 'q.md': planText('second') });
@@ -695,21 +673,26 @@ test('what is outside the profile, not authorized, or a second run of a plan lea
     assert.deepEqual([project.plan(code).state, project.plan(code).attempts], ['queued', 0]);
   }
   refused(await project.launch({}, 'q.md'), 'unknown-plan');
+  refused(await project.launch({}, 'second'), 'unknown-plan'); // no go was given
   project.fake.set({ preflight: 'no-user-manager' });
   refused(await project.launch(), 'no-user-manager');
   project.fake.set({});
   nothing(1);
   ok(await project.launch());
   project.go('second', 'q.md');
-  refused(await project.launch(), 'run-live');
+  refused(await project.launch(), 'run-live', /S2/);
+  assert.equal(project.plan().attempts, 1);
   refused(await project.launch({ JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' }, 'second'), 'not-orchestrator');
   // Refused at once under an old number, before it could release the failed start of another call.
   refused(await project.launch({ JORCH_SESSION: 'S1', JORCH_ATTEMPT: '0' }, 'second'), 'not-orchestrator');
   nothing(2);
-  const changed = setUp(t);
-  changed.commit({ 'p.md': planText('hello', { task: 'More.\n' }) });
-  refused(await changed.launch(), 'revision-changed');
-  assert.equal(changed.session(), undefined);
+  // A plan changed after its go: the revision is judged before the new text, whether this version runs that text or not.
+  for (const change of [{ more: 'More.\n' }, { size: 'M' }]) {
+    const changed = setUp(t);
+    changed.commit({ 'p.md': planText('hello', change) });
+    refused(await changed.launch(), 'revision-changed');
+    assert.equal(changed.session(), undefined);
+  }
   for (const [text, code] of [[null, 'no-project-file'], ['{}', 'bad-project-file']]) {
     const judged = setUp(t);
     judged.commit({ 'jorch.json': text });
@@ -726,7 +709,15 @@ test('nothing is done to a checkout that jorch does not own', async (t) => {
   taken.git('branch', 'S2', 'dev');
   refused(await taken.launch(), 'worktree-conflict');
   assert.equal(taken.session(), undefined);
+  assert.equal(taken.plan().attempts, 0);
   assert.ok(taken.branches().includes('S2'));
+  // And checked out in a worktree of somebody else.
+  const theirs = join(taken.root, 'mine');
+  taken.git('worktree', 'add', '-q', theirs, 'S2');
+  refused(await taken.launch(), 'worktree-conflict');
+  assert.equal(taken.session(), undefined);
+  assert.equal(taken.plan().attempts, 0);
+  assert.equal(taken.git('-C', theirs, 'rev-parse', '--abbrev-ref', 'HEAD'), 'S2');
 
   // Something moves the new worktree to another branch before the window opens: no harness runs there.
   const moved = setUp(t);
@@ -758,7 +749,8 @@ test('a trunk checked out somewhere is refused at the launch, not once the work 
   const project = setUp(t);
   project.git('checkout', '-q', 'dev');
   refused(await project.launch(), 'trunk-checked-out');
-  assert.deepEqual([project.session(), project.plan().state], [undefined, 'queued']);
+  assert.equal(project.git('rev-parse', '--abbrev-ref', 'HEAD'), 'dev');
+  assert.deepEqual([project.session(), project.plan().state, project.plan().attempts], [undefined, 'queued', 0]);
   project.git('checkout', '-q', 'main');
   ok(await project.launch());
 });

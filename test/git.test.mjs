@@ -1,4 +1,4 @@
-import { makeRepo, run } from './helpers/repo.mjs';
+import { gitBehind, makeRepo, run } from './helpers/repo.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs, { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync,
@@ -931,17 +931,13 @@ test('each stage of a changelog must be the blob that its own commit has at that
   for (const [stage, side] of [[1, 'the merge base'], [2, 'the trunk'], [3, 'the head']]) {
     await t.test(side, (t) => {
       const made = diverged(t, { [LOG]: BASE }, { [LOG]: HEAD }, { [LOG]: TRUNK });
-      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
       const own = made.git('rev-parse', `${[made.git('merge-base', made.theirs, made.mine), made.theirs, made.mine][stage - 1]}:${LOG}`);
-      const other = execFileSync(real, ['-C', made.repo, 'hash-object', '-w', '--stdin'],
+      const other = execFileSync('git', ['-C', made.repo, 'hash-object', '-w', '--stdin'],
         { env: cleanEnv(), input: others[stage], encoding: 'utf8' }).trim();
-      const bin = join(made.root, 'bin');
-      mkdirSync(bin);
-      const swap = `'${real}' "$@" | sed 's/${own} ${stage}/${other} ${stage}/'; exit 1`;
-      writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *merge-tree*) ${swap};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+      const swap = `"$git" "$@" | sed 's/${own} ${stage}/${other} ${stage}/'; exit 1`;
       const { PATH } = process.env;
       t.after(() => (process.env.PATH = PATH));
-      process.env.PATH = `${bin}:${PATH}`;
+      process.env.PATH = gitBehind(t, `case "$*" in *merge-tree*) ${swap};; esac`).PATH;
       assert.throws(() => made.prepare(made.mine), refused('merge-conflict'));
     });
   }
@@ -1039,14 +1035,10 @@ test('a conflict that names no file is refused, beside a changelog in conflict o
   await t.test('no file and no message', (t) => {
     const made = setUp(t);
     const mine = made.work({ 'a.txt': 'a' });
-    const bin = join(made.root, 'bin');
-    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    mkdirSync(bin);
-    const script = `#!/bin/sh\ncase "$*" in *merge-tree*) printf '%s\\0\\0' "$('${real}' -C "$2" rev-parse 'HEAD^{tree}')"; exit 1;; esac\n`;
-    writeFileSync(join(bin, 'git'), `${script}exec '${real}' "$@"\n`, { mode: 0o700 });
+    const script = `case "$*" in *merge-tree*) printf '%s\\0\\0' "$("$git" -C "$2" rev-parse 'HEAD^{tree}')"; exit 1;; esac`;
     const { PATH } = process.env;
     t.after(() => (process.env.PATH = PATH));
-    process.env.PATH = `${bin}:${PATH}`;
+    process.env.PATH = gitBehind(t, script).PATH;
     assert.throws(() => made.prepare(mine), refused('merge-conflict'));
   });
 });

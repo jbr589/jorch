@@ -1,6 +1,5 @@
-import { PROJECT, makeRepo, seed } from './helpers/repo.mjs';
+import { PROJECT, gitBehind, makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -13,7 +12,7 @@ import { wrote } from '../src/lifecycle.mjs';
 import { evaluate, take } from '../src/pending.mjs';
 import { caller, notify } from '../src/registry.mjs';
 import { answer } from './helpers/answer.mjs';
-import { MODELS, ends } from './helpers/e2e.mjs';
+import { MODELS, ends, planText, refused as refusedCommand } from './helpers/e2e.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 
 const APPROVED = await approveAll();
@@ -108,6 +107,24 @@ test('a go asked by the command is a closed question that quotes the revision, r
   assert.equal(row().revision, null, 'nothing is authorized yet');
   assert.partialDeepStrictEqual(gate(), { session: 'S1', type: 'go', plan: 1, revision: revision(), state: 'asked' });
   assert.equal(registry.get('SELECT count(*) AS n FROM event WHERE act = ?', 'gate-ask').n, 1);
+});
+
+test('a plan that this version does not run gets no go: refused with its own code, and nothing is kept', async (t) => {
+  const { jorch, registry, commit } = setUp(t);
+  const cases = {
+    'plan-size': planText('large', { size: 'M' }),
+    'plan-requires': planText('after', { requires: 'after' }),
+    'plan-acceptance': planText('shown', { acceptance: 'maybe' }),
+    'plan-publication': planText('public', { publication: 'yes' }),
+    'plan-not-ready': planText('draft', { status: 'draft' }),
+    'plan-key': planText('typed', { type: 'talk' }),
+    'plan-tasks': planText('two', { more: '\n## Task 2\n\n- role: implement\n' }),
+  };
+  commit(Object.fromEntries(Object.entries(cases).map(([code, text]) => [`${code}.md`, text])));
+  for (const code of Object.keys(cases)) {
+    refusedCommand(await jorch(['gate', 'ask', 'go', `${code}.md`], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } }), code);
+  }
+  for (const table of ['plan', 'gate']) assert.deepEqual(registry.all(`SELECT * FROM ${table}`), [], table);
 });
 
 test('who may ask what', async (t) => {
@@ -2516,8 +2533,6 @@ ${readFileSync(trial, 'utf8').trimEnd()}`;
 Outside the scope of the plan, in the commits of the branch: .gitleaksignore.
 Changes what the scanner excuses, in the commits of the branch: .gitleaksignore.`));
   // Only the reading of the files of each commit fails.
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  writeFileSync(join(root, 'git'), `#!/bin/sh\ncase "$*" in *--no-show-signature*) exit 1;; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
-  assert.equal(await question({ PATH: `${root}:${process.env.PATH}` }),
+  assert.equal(await question(gitBehind(t, 'case "$*" in *--no-show-signature*) exit 1;; esac')),
     expected('\nFiles changed in the commits of the branch: unknown.'));
 });

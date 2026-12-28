@@ -1,8 +1,8 @@
 // What `jorch update` refuses, what it asks, and what a process of the former code does once its registry is newer. The whole beside
 // sessions at work is in test/e2e/update.test.mjs.
-import { CLI, run, tempDir } from './helpers/repo.mjs';
+import { CLI, gitBehind, run, tempDir } from './helpers/repo.mjs';
 import { ok, planText, refused, startProject } from './helpers/e2e.mjs';
-import { BACK, EDITS, MOVE, SMALL, copiesIn, fileOf, gitBehind, leftIn, makeFolder, rowsIn } from './helpers/update.mjs';
+import { BACK, EDITS, MOVE, SMALL, copiesIn, fileOf, leftIn, makeFolder, rowsIn } from './helpers/update.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

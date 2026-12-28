@@ -19,15 +19,11 @@ import * as scope from '../src/runner/scope.mjs';
 import { totalmem } from 'node:os';
 import * as tmux from '../src/runner/tmux.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
+import { until } from './helpers/e2e.mjs';
 
 const { useFake } = fakeAdapters;
 const refused = (code) => (error) => error.code === code;
 const row = (registry, address = 'S1') => registry.get('SELECT * FROM session WHERE address = ?', address);
-
-async function until(what, check) {
-  for (let turns = 750; turns > 0; turns--, await pause(20)) if (await check()) return;
-  assert.fail(`never seen: ${what}`);
-}
 
 // A run reserved as a launch does it, by this process.
 function setup(t) {

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { OWN_DELAY, VERSION, git as gitIn } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
+import { planText, refused } from './helpers/e2e.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
@@ -14,27 +15,7 @@ import { TOOL, notify, openRegistry } from '../src/registry.mjs';
 
 const APPROVED = await approveAll();
 const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
-const PLAN = `---
-id: hello
-status: ready
-size: S
-requires:
-acceptance: no
-publication: no
----
-## Definition of done
-
-- D1: it says hello
-- D2: a test covers it
-
-## Task
-
-- role: implement
-- scope: ["src/**", "test/**"]
-- criterion: ["true", "test/a.test.mjs"]
-
-Say hello.
-`;
+const PLAN = planText('hello', { dod: ['it says hello', 'a test covers it'], criterion: ['true', 'test/a.test.mjs'] });
 const GREEN = "import { test } from 'node:test';\ntest('fine', () => {});\n";
 const HOUR = 60 * 60_000; // the deadline of a start that goes on, which a test ends itself
 const FIRST_READ = new URL('./helpers/first-read.mjs', import.meta.url).href;
@@ -121,11 +102,6 @@ function setUp(t) {
 
 const WORK = { 'src/a.js': 'hello\n', 'test/a.test.mjs': GREEN };
 const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result.stdout;
-function refused(result, code, words = /./) {
-  assert.equal(result.code, 3, result.stderr || result.stdout);
-  assert.match(result.stderr, new RegExp(`^refused: ${code}: [^\\n]+\\n(notice \\d+: |$)`));
-  assert.match(result.stderr, words);
-}
 
 // `what`, once the loop of a `wait` has gone round five more times. Its own rounds say that it is late, never the clock, which goes on
 // while a machine without memory gives nothing to anybody. One that hangs has no rounds: it is late after a minute of turns of this
@@ -240,6 +216,8 @@ test('an answer without proof, given in a session that this one has relieved, ho
 test('scenario D: done on an empty branch, with the task to do, is refused, and the session stays active', async (t) => {
   const made = setUp(t);
   refused(await made.S('report', made.write()), 'task-not-done', /todo/);
+  made.fixture("UPDATE task SET state = 'running'");
+  refused(await made.S('report', made.file), 'task-not-done', /running/);
   made.fixture("UPDATE task SET state = 'failed', failures = 2");
   refused(await made.S('report', made.file), 'task-not-done', /failed/);
   assert.deepEqual(made.states(), ['active', 'running']);
@@ -254,7 +232,7 @@ test('a report before the integration is refused, with the commits that are not 
   // Merged by a call that died before it could say so: the next `integrate` records it.
   made.fixture("INSERT INTO integration (session, run, head, state) VALUES ('S2', 1, ?, 'prepared')", head);
   refused(await made.S('report', made.file), 'not-integrated');
-  assert.deepEqual(made.states(), ['active', 'running']);
+  assert.deepEqual([made.reports(), made.states()], [[], ['active', 'running']]);
 });
 
 test('a report without one of its parts, or that says something else than the registry, is refused', async (t) => {
@@ -265,7 +243,10 @@ test('a report without one of its parts, or that says something else than the re
     [detail('- D1: yes\n- Deviations: none'), /Missing: D2/],
     [detail('- D1: yes\n- D2:\n- Deviations: none'), /Missing: D2/],
     [detail('- D1: yes\n- D2: n/a\n- Deviations: none'), /evidence of D2/],
+    [detail('- D1: yes\n- D2: none\n- Deviations: none'), /evidence of D2/],
     [detail('- D1: yes\n- D2: yes'), /Missing: Deviations/],
+    [detail('- D1: yes\n- D2: yes\n- Deviations:'), /Missing: Deviations/],
+    [{ Tests: null }, /Missing: Tests/],
     [detail('- D1: yes\n- D1: yes\n- D2: yes\n- Deviations: none'), /write each once/],
     [detail('I also changed the rest.\n- D1: yes\n- D2: yes\n- Deviations: none'), /nothing before/],
     [{ Frictions: null }, /Missing: Frictions/],
@@ -422,6 +403,7 @@ test('a commit after the merge refuses done until it is dropped, or merged too',
   made.write();
   const dropped = made.work({ 'src/a.js': 'dropped\n' });
   refused(await made.S('report', made.file), 'not-integrated', new RegExp(`${dropped}: .* git reset --hard ${head}`));
+  assert.deepEqual(made.states(), ['active', 'running']);
   const later = await made.merge({ 'src/a.js': 'merged\n' });
   refused(await made.S('report', made.file), 'bad-report', new RegExp(`SHA ${later}`)); // it still tells of the first merge
   made.work({ 'src/a.js': 'dropped again\n' });

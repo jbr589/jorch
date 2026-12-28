@@ -65,6 +65,13 @@ export function run(command, args, { env = {}, cwd, input = '' } = {}) {
   return Object.assign(done, { child });
 }
 
+// The environment where git is the real one, `$git`, behind `lines` of a shell: they end with the call, or what is asked is done next.
+export function gitBehind(t, lines) {
+  const [bin, real] = [tempDir(t), execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()];
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ngit='${real}'\n${lines}\nexec "$git" "$@"\n`, { mode: 0o700 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
 // Commits a submodule in a worktree, whose folder then holds a `.git` that git cannot read. Returns the commit.
 export function breakSubmodule(worktree) {
   const git = (...args) => execFileSync('git', ['-C', worktree, ...args], { env: cleanEnv(), encoding: 'utf8' }).trim();

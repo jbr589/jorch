@@ -1,5 +1,5 @@
 // Criteria 6, 7 and 10: what closes a session without a run, and what a reopened one may still do. Only `jorch` commands.
-import { makeRepo } from '../helpers/repo.mjs';
+import { gitBehind, makeRepo } from '../helpers/repo.mjs';
 import { KEPT, NOTHING, WORK, deadlyGit, ok, planText, refused, startProject, until } from '../helpers/e2e.mjs';
 import { useFake } from '../helpers/fake-harness.mjs';
 import assert from 'node:assert/strict';
@@ -213,13 +213,10 @@ async function closable(project) {
 }
 
 // A `git` first in PATH, which waits before it removes a worktree (or before `words`), until `free`.
-function heldGit({ root }, words = 'worktree remove') {
-  const [bin, reached, freed] = ['held', 'reached', 'freed'].map((name) => join(root, name));
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  mkdirSync(bin);
+function heldGit(t, { root }, words = 'worktree remove') {
+  const [reached, freed] = ['reached', 'freed'].map((name) => join(root, name));
   const wait = `touch ${reached}; for i in $(seq 600); do [ -e ${freed} ] && break; sleep 0.05; done`;
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${words}"*) ${wait};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
-  const env = { PATH: `${bin}:${process.env.PATH}` };
+  const env = gitBehind(t, `case "$*" in *"${words}"*) ${wait};; esac`);
   return { env, reached: () => until('the removal', () => existsSync(reached)), free: () => writeFileSync(freed, '') };
 }
 
@@ -227,7 +224,7 @@ test('a closure that still removes keeps the session: no reopening until it is o
   const project = await startProject(t);
   const { H } = project;
   await closable(project);
-  const git = heldGit(project);
+  const git = heldGit(t, project);
   const closing = project.as(O_ENV)('close', 'S2', git.env);
   await git.reached();
   refused(await H('reopen', 'S2'), 'in-progress', /try again later/);
@@ -242,7 +239,7 @@ test('a closure that still removes keeps the session: no reopening until it is o
 test('a closure killed while it removes holds nothing: the next reopening ends the removal first', async (t) => {
   const project = await startProject(t);
   await closable(project);
-  const killed = await project.as(O_ENV)('close', 'S2', deadlyGit(project, 'worktree remove', 'before'));
+  const killed = await project.as(O_ENV)('close', 'S2', deadlyGit(t, 'worktree remove', 'before'));
   assert.equal(killed.signal, 'SIGKILL');
   ok(await project.H('reopen', 'S2'));
   assert.deepEqual([project.left().folder, (await project.session()).holder], [true, null]);
@@ -253,7 +250,7 @@ test('a closure killed once its git has deleted the `.gitignore`: closed again i
     const project = await startProject(t, { 'p.md': planText(), '.gitignore': 'built/\n' });
     await closable(project);
     project.write({ 'built/x.js': '' });
-    await project.as(O_ENV)('close', 'S2', deadlyGit(project, 'worktree remove', 'before'));
+    await project.as(O_ENV)('close', 'S2', deadlyGit(t, 'worktree remove', 'before'));
     for (const name of ['.gitignore', 'p.md']) rmSync(join(project.path(), name));
     const { stdout } = ok(await project.H(act, 'S2'));
     if (act === 'close') assert.deepEqual([stdout.split('\n')[0], project.left()], ['S2 is closed', NOTHING]);
@@ -264,7 +261,7 @@ test('a closure killed once its git has deleted the `.gitignore`: closed again i
 test('a closure killed alone while its git removes: that git does nothing to the reopened session', async (t) => {
   const project = await startProject(t);
   await closable(project);
-  const git = heldGit(project);
+  const git = heldGit(t, project);
   const closing = project.as(O_ENV)('close', 'S2', git.env);
   await git.reached();
   closing.child.kill('SIGKILL');
@@ -281,7 +278,7 @@ test('a failed start that is still being cleared is not abandoned, so nothing re
   const project = await startProject(t);
   const { H, fake } = project;
   fake.set({ start: 'die' });
-  const git = heldGit(project);
+  const git = heldGit(t, project);
   const starting = H('talk', 'CHAT', git.env);
   await git.reached();
   fake.set({});
@@ -296,7 +293,7 @@ test('a failed start that is still being cleared is not abandoned, so nothing re
 test('a start that still makes its worktree is not abandoned, however long it takes', async (t) => {
   const project = await startProject(t);
   const { H } = project;
-  const git = heldGit(project, 'worktree add');
+  const git = heldGit(t, project, 'worktree add');
   const starting = H('talk', 'CHAT', git.env);
   await git.reached();
   assert.ok((await project.session()).deadline > Date.now() + 24 * 3_600_000, 'only the end of its process frees it');

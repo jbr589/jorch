@@ -1,43 +1,9 @@
-// Criteria 9 and 10: what this version does not run is refused before anything exists, and no act touches a checkout of somebody else.
-import { WORK, ok, planText, refused, startProject } from '../helpers/e2e.mjs';
+// Criterion 10: no act touches a checkout of somebody else.
+import { WORK, ok, refused, startProject } from '../helpers/e2e.mjs';
 import assert from 'node:assert/strict';
 import { renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-
-test('outside the profile: each case is refused, without a worktree nor a reservation', async (t) => {
-  const cases = {
-    'plan-size': planText('large', { size: 'M' }),
-    'plan-requires': planText('after', { requires: 'after' }),
-    'plan-acceptance': planText('shown', { acceptance: 'maybe' }),
-    'plan-publication': planText('public', { publication: 'yes' }),
-    'plan-not-ready': planText('draft', { status: 'draft' }),
-    'plan-key': planText('typed', { type: 'talk' }),
-    'plan-tasks': planText('two', { more: '\n## Task 2\n\n- role: implement\n' }),
-  };
-  const files = Object.fromEntries(Object.entries(cases).map(([code, text]) => [`${code}.md`, text]));
-  const project = await startProject(t, { 'p.md': planText(), 'q.md': planText('other'), ...files });
-  const { H, O } = project;
-  const heads = project.heads();
-  for (const code of Object.keys(cases)) {
-    refused(await O.jorch('gate', 'ask', 'go', `${code}.md`), code);
-    refused(await H('launch', `${code}.md`), 'unknown-plan');
-  }
-  refused(await H('launch', 'hello'), 'unknown-plan'); // no go was asked
-  for (const table of ['plan', 'gate', 'run', 'worktree']) assert.deepEqual(await project.rows(table), [], table);
-
-  // Authorized, then changed on the trunk into what this version does not run.
-  await project.go();
-  project.commitOnTrunk({ 'p.md': cases['plan-size'].replace('large', 'hello') });
-  refused(await O.jorch('launch', 'hello'), 'revision-changed');
-  assert.deepEqual([(await project.rows('session')).length, project.heads()], [1, heads]);
-
-  // A second run of the same plan.
-  await project.launch('q.md', 'other');
-  refused(await O.jorch('launch', 'other'), 'run-live', /S2/);
-  assert.deepEqual([(await project.rows('session')).length, (await project.plan('other')).attempts], [2, 1]);
-  assert.equal(project.heads().match(/^worktree /gm).length, 2);
-});
 
 test('a checkout that the session does not own: every act is refused before any HEAD changes', async (t) => {
   const project = await startProject(t);
@@ -81,20 +47,4 @@ test('a checkout that the session does not own: every act is refused before any 
   ok(await report());
   await S.endTurn();
   ok(await H('close', 'S2'));
-});
-
-test('a launch takes neither a branch nor a folder that is already there, nor a trunk that is checked out', async (t) => {
-  const project = await startProject(t);
-  const { O, git, root } = project;
-  await project.go();
-  git('checkout', '-q', 'dev');
-  refused(await O.jorch('launch', 'hello'), 'trunk-checked-out');
-  assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), 'dev');
-  git('checkout', '-q', '-b', 'S2', 'main');
-  refused(await O.jorch('launch', 'hello'), 'worktree-conflict');
-  git('checkout', '-q', 'main');
-  git('worktree', 'add', '-q', join(root, 'mine'), 'S2');
-  refused(await O.jorch('launch', 'hello'), 'worktree-conflict');
-  assert.equal(git('-C', join(root, 'mine'), 'rev-parse', '--abbrev-ref', 'HEAD'), 'S2');
-  assert.deepEqual([(await project.rows('session')).length, (await project.plan()).attempts], [1, 0]);
 });
