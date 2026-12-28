@@ -12,8 +12,8 @@ Several at once are not.
 - Some pieces of work need others to be finished first. It is easy to start them in the wrong order.
 - When one agent has finished, the next piece of work should start. Somebody has to be there to start it.
 
-jorch helps with these four problems. You keep the decisions, and the bill: jorch sets no limit on what the agents use, and only
-the number of runs at the same time is yours to set.
+jorch helps with these four problems. You keep the decisions, and the bill: jorch asks you before it launches a plan above a
+ceiling of the day of your subscription, and stops no agent at work. The number of runs at the same time is yours to set.
 
 ## A story, from go to close
 

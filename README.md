@@ -20,7 +20,8 @@ the installers of nvm and Claude Code use.
 ## What it costs
 
 jorch is free. The agents are not. Your sessions are paid as Claude Code is set up on your machine, by your subscription for example, or by
-an API key that you name at the start. jorch sets no limit: you answer for your use. See the [terms of
+an API key that you name at the start. Above a ceiling of the day of your subscription, jorch asks you before it launches a plan;
+it sets no other limit: you answer for your use. See the [terms of
 Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
 
 One example, on 24 December 2026: the tiny change of the guide took 2 minutes from the go to the end and cost 0.74 $ at API prices, 0.47 $

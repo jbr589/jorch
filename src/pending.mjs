@@ -3,7 +3,7 @@ import {
   CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, OWN_DELAY, SILENCE_DELAY, loadAdapters, refuse, tryOr,
 } from './config.mjs';
 import { keptOpen } from './decide.mjs';
-import { judge, planOf } from './gates.mjs';
+import { judge, planOf, voided } from './gates.mjs';
 import { kept } from './handover.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
@@ -177,7 +177,8 @@ function late(tx, now) {
     AND NOT EXISTS (SELECT 1 FROM handover WHERE incoming = recipient AND state <> 'transferred')`); // it is given nothing yet
   const planFor = ({ object }) => tx.get("SELECT plan AS id FROM gate WHERE 'G' || id = ?", object).id;
   const taken = full(tx, tx.dir); // no plan is read then
-  const stuck = (item) => taken || Boolean(waits(tx, planOf(tx, planFor(item)), tx.dir));
+  const seen = new Map();
+  const stuck = (item) => taken || Boolean(waits(tx, planOf(tx, planFor(item)), tx.dir, true, seen, now));
   const since = (item) => tx.get(`SELECT max(ifnull((SELECT max(closed_at) FROM run JOIN session ON address = session), 0),
     ifnull((SELECT max(at) FROM notice WHERE kind = 'slot-free' AND ' ' || object || ' ' LIKE '% ' || ? || ' %'), 0)) AS at`,
   String(planFor(item))).at; // a number would be bound as a real one, `2.0`
@@ -310,7 +311,7 @@ const CASES = [unseen, overdue, uninformed, late, waiting, quiet, context, over]
 export function evaluate(registry, now = Date.now()) {
   prove(registry); // first: the other cases look at what it has decided
   // The queue and the lapses are written before the rest is read: a go that `slot-free` has just named is not late.
-  for (const cases of [[renamed, wakeUp, followNeeds, moved, expired], CASES]) {
+  for (const cases of [[renamed, voided, wakeUp, followNeeds, moved, expired], CASES]) {
     const found = (tx) => cases.flatMap((look) => look(tx, now));
     if (found(registry).length) registry.write(TOOL, 'observed', (tx) => found(tx).forEach((write) => write(tx)));
   }

@@ -96,7 +96,8 @@ open another one. The sessions run `jorch` themselves, with the `PATH` of the te
 ### Who pays
 
 Your sessions are paid as Claude Code is set up on your machine, by your subscription for example. If that is what you want, there is
-nothing to do. jorch sets no limit: you answer for your use.
+nothing to do. Above [a ceiling of the day](#the-ceiling-of-the-day) of your subscription, jorch asks you before it launches a plan;
+it sets no other limit: you answer for your use.
 
 To pay with an API key instead, or if Claude Code was never logged in here, do steps 1 to 3 of [Pay with an API key](#pay-with-an-api-key)
 now, then come back here. The key changes two commands of this guide, `claude` and `jorch start`: each place gives both forms.
@@ -1110,7 +1111,7 @@ sessions at work, at 14:25
 
 finished, or stopped by a report: S4: see jorch status
 
-Claude quota, read at 14:21: 35% of the week used, 4 points of it today; reset Thu 31 Dec at 12:00. 5 hours: 12% used; reset at 15:00
+Claude quota, read at 14:21: 35% of the week used, 4 points of it today; reset Thu 31 Dec at 12:00; today's ceiling: 51%. 5 hours: 12% used; reset at 15:00
 
 queue, in the order of your gos: 3 of 3 slots taken
 
@@ -1131,8 +1132,9 @@ ready, wait for your go: easy-resume, lessons
   gives one.
 - The command takes no option, changes nothing and decides nothing.
 
-The paragraph between the sessions and the queue is the Claude quota of your subscription. It is only shown: jorch holds
-nothing back and asks you nothing for it.
+The paragraph between the sessions and the queue is the Claude quota of your subscription, with [the ceiling of the
+day](#the-ceiling-of-the-day). It then says whether the ceiling is passed, and what you have said today: to go on until midnight, or
+to wait, with the number of the question.
 
 - **The figures** are the ones that Claude Code gives to its status line, in whole numbers, and always what is used, never what is left:
   the share of the week, the part of it used since midnight, when the week is reset, when jorch read this, and the window of 5 hours when
@@ -1361,6 +1363,33 @@ Choose it from three things:
 
 Lowered, the number stops no run. You can also launch a plan that has its go yourself, with `jorch launch <plan>`: it goes over the number,
 with a warning.
+
+### The ceiling of the day
+
+Beside the slots, a ceiling keeps one day from using up the week of your subscription. jorch computes it at each look, on the scale of
+the share used: what was used when the day began, plus what was left then, spread over the hours until the week is reset, up to the
+next midnight. With 31% used on Monday at 0:00 and a reset on Thursday at 12:00, the ceiling of Monday is 51%. What a day leaves is
+spread over the next ones. On the day of the reset it is 100% until the reset.
+
+At the ceiling or above, the orchestrator launches no plan: the queue says `waits for you`, and it asks you, as soon as you write in
+its window:
+
+- **Launch until midnight**: every plan with its go may start until midnight, without another question.
+- **Wait until tomorrow**: nothing starts, what runs goes on, and nothing asks you again that day unless you speak of it.
+
+Either way the queue goes on by itself after midnight, and a no also ends once the week is reset. An answer given after its day, or
+after a reset of the week, counts for nothing, and a question left unanswered is void at midnight.
+
+**Never held**: a launch that you type, a talk, a framing, a resume, a session at work, a merge. Above the ceiling, your own launch of
+a plan, and the orchestrator's start of a talk or a framing, print a warning. When the quota cannot be known (`usage.json` missing or
+wrong, a reading out of date, a week reset since), nothing is held and a `warning:` line says why; your no still holds. A session paid
+with an API key has no ceiling.
+
+The share used is the one that Claude gives: when the offer of your account changes, it may jump at once, and the ceiling of that day
+may be passed without any work.
+
+To take the ceiling out, add `"quota": "none"` to `config.json` in the state folder, keeping its other keys. The share used is still
+shown.
 
 ### Which plans gain
 

@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { heard } from './decide.mjs';
+import { ceilingOf } from './ceiling.mjs';
 import { HOLDS_LEASE, PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
 import { planOf, withdrawGo } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
@@ -12,19 +13,15 @@ import { obstructed, said } from './instruction.mjs';
 import { giveNotes } from './note.mjs';
 import { findPlan, levelOf, planAt } from './plan.mjs';
 import { modelOf } from './policy.mjs';
-import { TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
+import { HOLDERS, PAYER, TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
 import { checkFolder, checkNew, checkTrunk, projectOf, record, refOf, repoFor, split } from './repo.mjs';
 import { voidRequests } from './request.mjs';
 import { shares, waits } from './slots.mjs';
 import { removeTmps } from './temporary.mjs';
 
-const HOLDERS = 'FROM lease JOIN session ON address = session'; // the present one and all the former ones
 const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
-// Who pays for a new session: as for the last orchestrator of any repository, since a key pays for every session. A start that
-// failed changes nothing, unless there was no other; one in progress counts already.
-const PAYER = `SELECT key_file ${HOLDERS} ORDER BY harness_id IS NULL AND lease.state = 'closed', id DESC`;
 // The last orchestrator, wherever it was: who pays, and the permission mode that the human gave to its harness, which is the one of
 // what it starts.
 export const lastHolder = (tx) =>
@@ -375,7 +372,10 @@ export async function startSession(registry, actor, act, { gate, repo: named, mo
   const place = gate ? registry.get(known, gate) ?? noGo(gate) : repoFor(registry, actor, named);
   const { path: repo, trunk } = place;
   const mode = await checkStart(registry, repo, asked);
-  return startOrRelease(registry, actor, act, (tx) => {
+  let warnings;
+  const started = await startOrRelease(registry, actor, act, (tx) => {
+    // Never held: the orchestrator, which starts it on a go, is only told.
+    warnings = gate ? [ceilingOf(tx, registry.dir).above].filter(Boolean) : [];
     const row = gate ? useGo(tx, gate) : wanted;
     modelOf(row); // refused before its row is written
     checkTrunk(place);
@@ -388,6 +388,7 @@ export async function startSession(registry, actor, act, { gate, repo: named, mo
     const { address, path: own } = newSession(tx, { dir: registry.dir, repo, base, mode, ...row });
     return { address, prompt: ownPrompt({ ...row, address }, place, own) };
   }, { repo });
+  return { ...started, warnings };
 }
 
 export async function launch(registry, actor, name) {
@@ -401,13 +402,17 @@ export async function launch(registry, actor, name) {
     if (own?.state === 'launched') refuse('launch-in-progress', `${own.address} is being started or released: try later`);
     if (own) refuse('run-live', `plan ${plan.ref} has its run already: ${own.address} is not closed`);
     if (plan.state !== 'queued') refuse('no-go', `plan ${plan.ref} waits for no launch: it is ${plan.state}`);
-    const wait = waits(tx, plan, registry.dir, false);
-    // The slots hold the orchestrator back, never the human, who is told.
-    const over = wait && !actor.session && ['no-slot', 'bad-config'].includes(wait.code);
+    const seen = new Map();
+    const wait = waits(tx, plan, registry.dir, false, seen);
+    // The slots and the ceiling of the day hold the orchestrator back, never the human, who is told.
+    const over = wait && !actor.session && ['no-slot', 'bad-config', 'over-quota'].includes(wait.code);
     if (wait && !over) refuse(wait.code, wait.reason);
     const same = ({ session, plan: other, files, more }) =>
       `${session} (${other}) may change the same files: ${files.join(', ')}${more ? ` and ${more} more` : ''}`;
-    warnings = [...(over ? [wait.reason] : []), ...shares(tx, plan).map(same)];
+    // Read already, unless the slots have spoken first: the human then gets both warnings.
+    const { above, waiting, unknown } = seen.get('quota') ?? ceilingOf(tx, registry.dir);
+    const quota = [!actor.session && (waiting ?? above), unknown].filter(Boolean);
+    warnings = [...(over && wait.code !== 'over-quota' ? [wait.reason] : []), ...quota, ...shares(tx, plan).map(same)];
     const base = commitOf(repo, `refs/heads/${plan.trunk}`);
     checkTrunkFree(repo, plan.trunk); // refused now rather than once all the work is done
     const { address, path } = newSession(tx, { dir: registry.dir, repo, base, name: plan.name.toUpperCase(), type: 'run', mode });

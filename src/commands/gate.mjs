@@ -17,6 +17,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate ask acceptance --file <what to try>
   | gate ask secret <finding>... [--repo <name>]
   | gate ask update <commit>
+  | gate ask usage
   | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
@@ -63,11 +64,11 @@ export async function run([act, what, ...rest], values) {
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
   const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes };
-  // Whether a finding is a secret, and an update of jorch, are arbitrations, which jorch words.
+  // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.
   const registry = openRegistry();
-  const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [what === 'update' ? 'arbitration' : what];
+  const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [['update', 'usage'].includes(what) ? 'arbitration' : what];
   const update = what === 'update' ? await proposal(registry, caller(), rest[0]) : undefined;
-  const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file, { ...given, findings, update });
+  const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file, { ...given, findings, update, usage: what === 'usage' });
   if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);
 }

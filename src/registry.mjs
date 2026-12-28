@@ -472,6 +472,12 @@ export function openRegistry({ dir = stateDir(), readOnly = false, timeout = 500
 export const newAddress = (tx) => `S${tx.get('SELECT count(*) + 1 AS n FROM session').n}`;
 
 // `recipient`: an address, or `S0` for the orchestrator, whoever it is. `next`: what its reader has to do.
+// The present orchestrator and all the former ones.
+export const HOLDERS = 'FROM lease JOIN session ON address = session';
+// Who pays for a new session: as for the last orchestrator of any repository, since a key pays for every session. A start that
+// failed changes nothing, unless there was no other; one in progress counts already.
+export const PAYER = `SELECT key_file ${HOLDERS} ORDER BY harness_id IS NULL AND lease.state = 'closed', id DESC`;
+
 export function notify(tx, recipient, kind, object, what, next, attempt = null, handled = 0) {
   if (!KINDS.includes(kind)) throw new Error(`there is no kind of notice ${kind}`);
   const holder = `SELECT session.* FROM lease JOIN session ON address = session WHERE ${HOLDS_LEASE}`;

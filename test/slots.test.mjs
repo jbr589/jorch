@@ -180,7 +180,9 @@ test('two launches for the last slot: one run, and nothing is left of the other;
 test('a lowered number stops no run and holds the orchestrator back, not the human', async (t) => {
   const project = await authorized(t);
   const { O, H, state, fake, live, resume, harness } = project;
-  assert.match(ok(await O('hello')).stdout, /^S2 runs hello\. See it with: [^\n]+\n$/);
+  // No reading of the quota yet: a warning says so.
+  const unread = 'warning: the quota is unknown: it is not read yet';
+  assert.match(ok(await O('hello')).stdout, new RegExp(`^S2 runs hello\\. See it with: [^\\n]+\\n${unread}\\n$`));
   assert.match(ok(await O('other')).stdout, /\nwarning: S2 \(hello\) may change the same files: src\/\*\*, test\/\*\*\n$/);
   ok(await O('third'));
   refused(await O('fourth'), 'no-slot', /3 taken of 3, by S2 \(hello\), S3 \(other\), S4 \(third\)/);

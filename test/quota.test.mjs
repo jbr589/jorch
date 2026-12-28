@@ -315,7 +315,9 @@ function shown(t) {
 // The file of the example of the plan: read on Monday at 13:07, the day begun with 31.4%.
 const WEEK = { at: NOW, used: 35.2, resets: ENDS, start: { at: T(28), used: 31.4 } };
 const HOURS = { at: NOW, used: 12, resets: FIVE };
-const LINE = 'Claude quota, read at 13:07: 35% of the week used, 4 points of it today; reset Thu 31 Dec at 12:00';
+const READ = 'Claude quota, read at 13:07: 35% of the week used, 4 points of it today; reset Thu 31 Dec at 12:00';
+// With the ceiling of the day.
+const LINE = `${READ}; today's ceiling: 51%`;
 
 test('the line shows the week, the part of today, the reset, the time of the reading and the window of 5 hours', (t) => {
   const made = shown(t);
@@ -324,8 +326,8 @@ test('the line shows the week, the part of today, the reset, the time of the rea
   made.file({ seven_day: WEEK });
   assert.equal(made.line(), LINE);
   made.file({ seven_day: { ...WEEK, used: 32.4 }, five_hour: { ...HOURS, used: 99.6, resets: T(29, '01:00') } });
-  assert.equal(made.line(), 'Claude quota, read at 13:07: 32% of the week used, 1 point of it today; reset Thu 31 Dec at 12:00.'
-    + ' 5 hours: 100% used; reset tomorrow at 01:00');
+  assert.equal(made.line(), 'Claude quota, read at 13:07: 32% of the week used, 1 point of it today; reset Thu 31 Dec at 12:00;'
+    + " today's ceiling: 51%. 5 hours: 100% used; reset tomorrow at 01:00");
   // Less than at the start of the day, and the difference rounded, not the two figures.
   made.file({ seven_day: { ...WEEK, used: 30.4 } });
   assert.match(made.line(), /30% of the week used, 0 points of it today;/);
@@ -334,7 +336,8 @@ test('the line shows the week, the part of today, the reset, the time of the rea
   // The next day, without a reading: nothing used yet.
   made.file({ seven_day: WEEK });
   assert.equal(made.line(T(29, '08:00')),
-    'Claude quota, read yesterday at 13:07: 35% of the week used, 0 points of it today; reset Thu 31 Dec at 12:00');
+    'Claude quota, read yesterday at 13:07: 35% of the week used, 0 points of it today; reset Thu 31 Dec at 12:00;'
+    + " today's ceiling: 61%");
 });
 
 test('without a reading, or with a file that is wrong, the line says so and the rest of eta is unchanged', (t) => {
@@ -398,7 +401,7 @@ test('out of date: a turn without an API key ended more than one hour after the 
   const made = shown(t);
   made.file({ seven_day: WEEK });
   const now = NOW + 3 * HOUR;
-  const stale = `${LINE}; not read since, and sessions have worked since`;
+  const stale = `${READ}; not read since, and sessions have worked since; today's ceiling: 51%`;
   made.stop(NOW + HOUR);
   made.stop(NOW + 2 * HOUR, { key: '/a/key' });
   made.stop(NOW + 2 * HOUR, { act: 'UserPromptSubmit' });

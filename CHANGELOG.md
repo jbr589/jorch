@@ -4,10 +4,14 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **jorch asks you before a day uses up your week.** A ceiling of the day, computed from what is left of your week, now holds the
+  orchestrator back: above it, it asks you, with `jorch gate ask usage`, whether to launch until midnight or to wait until tomorrow.
+  Your own launches, talks, framings, resumes and the sessions at work are never held, and a quota that cannot be read only gives a
+  warning. `"quota": "none"` in `config.json` takes it out. See "The ceiling of the day".
 - **See how much of your Claude quota is used.** `jorch eta`, and so `/jorch:status`, now shows, between the sessions and the queue, the
   share of the week used, the part of it used today, when it is reset and when it was read, and the window of 5 hours when there is one. The
-  sessions give these figures after their turns, from their next start or resume, without any call of jorch to the network. The figure is
-  only shown: jorch holds nothing back for it. See "See when it should end".
+  sessions give these figures after their turns, from their next start or resume, without any call of jorch to the network. See "See when
+  it should end".
 - **A text that cannot pass is refused before your go.** A question, a label or a description longer than Claude Code shows, 1,990
   characters, is now refused with `question-too-long`, which says how many to take off. `jorch brief` refuses such a brief, and one whose
   tier has no model, before it lands, and `jorch brief --check` says it without landing anything, which a framing now does. A project may

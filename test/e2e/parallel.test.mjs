@@ -43,7 +43,7 @@ test('three plans, two of them launched at once, a talk beside them: three merge
   const { H, O, git } = project;
   ok(await H('talk', 'CHAT'));
   for (const name of ['a', 'b', 'c']) await project.go(`${name}.md`);
-  assert.match(ok(await O.jorch('launch', 'a')).stdout, /^S3 runs a\. See it with: [^\n]+\n$/);
+  assert.match(ok(await O.jorch('launch', 'a')).stdout, /^S3 runs a\. See it with: [^\n]+\nwarning: the quota is unknown: it is not read yet\n$/);
   const launched = await Promise.all([H('launch', 'b'), O.jorch('launch', 'c')]);
   const [b, c] = launched.map((result) => ok(result).stdout);
   const addresses = [b, c].map((text) => /^S\d+/.exec(text)[0]);

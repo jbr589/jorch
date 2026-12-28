@@ -1,6 +1,7 @@
 // The gates: closed questions that only the human decides, in the session that asked them. The harness asks the question that
 // `ask` returns, and its hook gives what the human chose to `answer`.
 import { isDeepStrictEqual } from 'node:util';
+import { ceilingOf, dayKey, figures, isUsage, quotaAt } from './ceiling.mjs';
 import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { foresee } from './foresee.mjs';
@@ -105,6 +106,42 @@ export function useUpdate(tx, commit) {
   if (last?.decision !== 'update' || last.target !== commit) return;
   tx.run('UPDATE gate SET executed = 1 WHERE id = ?', last.id);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND object = ?", `G${last.id}`);
+}
+
+// Whether the launches may go on above the ceiling of the day, asked by the orchestrator, which jorch words too: its target is the
+// day, its subject `usage`.
+const USAGE = [
+  ['Launch until midnight (Recommended)', 'over', 'Every plan with its go may start until midnight.'],
+  ['Wait until tomorrow', 'wait', 'Nothing starts, and what runs goes on.'],
+];
+const usagesOpen = (tx) =>
+  tx.all("SELECT * FROM gate WHERE type = 'arbitration' AND subject = 'usage' AND state = 'asked' ORDER BY id").filter(isUsage);
+// A question that nobody has answered is void once its day is over.
+export const voided = (tx, now) => usagesOpen(tx).filter(({ tool_use: call, target }) => call === null && target < dayKey(now))
+  .map((gate) => (own) => lapse(own, gate, `its day, ${gate.target}, is over`));
+
+// What the question about the ceiling is about. Refused while nothing is held.
+function usageOf(tx, actor) {
+  checkOrchestrator(tx, actor);
+  const now = Date.now();
+  const { quota, off, yes, unknown, held } = ceilingOf(tx, tx.dir, now);
+  const known = quota.why ? unknown : figures(quota);
+  const given = yes && `, and G${yes.id} lets every plan start until midnight`;
+  if (!held) refuse('nothing-held', `nothing is held: ${off ?? unknown ?? `${known}${given || ''}`}`);
+  // One of the same day too: its row, used again, would keep the time of the former question.
+  for (const { id, tool_use: call } of usagesOpen(tx)) {
+    if (call === null) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", id);
+  }
+  const worded = `The ceiling of the day holds the queue: ${known}. May the plans start until midnight?`;
+  return { target: dayKey(now), subject: 'usage', worded, options: USAGE };
+}
+
+// An answer about the ceiling that comes too late: after the day of its target, or after a reset of the week since the question.
+function tooLate(tx, { target, asked_at: asked, decided_at: decided }) {
+  const at = decided ?? Date.now();
+  if (dayKey(at) > target) return ['too-late', `its day, ${target}, was over when it was answered`];
+  const { reset } = quotaAt(tx, tx.dir, at);
+  return reset > asked && reset <= at ? ['too-late', 'the week was reset between the question and its answer'] : null;
 }
 
 // The closure of a session without a run.
@@ -314,7 +351,7 @@ const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, proposal, of, until, ...list }) {
+function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, proposal, of, until, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -330,6 +367,7 @@ function about(tx, actor, type, { file, need, kind, repo: named, own, findings, 
     }
     return { target: update.commit, subject: 'update', worded: update.question, options: UPDATE };
   }
+  if (usage) return usageOf(tx, actor);
   if (type === 'arbitration') {
     const { plan, revision } = ownRun(tx, actor);
     return { plan, revision, target: actor.session };
@@ -381,7 +419,10 @@ export const pendingArbitration = (tx, session) =>
     AND decision IN ('withdraw', 'abandon')`, session); // neither a choice of design nor an update is about it
 
 // Why this gate cannot be asked, or can no longer be decided: [code, reason]. Checked again when the answer comes.
-function obstacle(tx, { type, session, plan: id, revision, target, subject }) {
+function obstacle(tx, gate) {
+  const { type, session, plan: id, revision, target, subject } = gate;
+  // Not before it is asked: it has no time yet.
+  if (gate.asked_at && isUsage(gate)) return tooLate(tx, gate);
   if (type === 'instruction') return outdated(tx, { target, subject });
   if (type === 'closure' && target === 'S0') {
     return Date.parse(subject) <= Date.now() ? ['bad-end', `its end, ${subject}, has passed`] : null;
@@ -810,6 +851,10 @@ function apply(tx, gate, decision) {
     const stands = decision && updatesIn(tx)[0].id === id; // a later question ends it
     return stands ? `run jorch update ${target}, in the background: it may wait` : 'nothing to do';
   }
+  if (isUsage(gate)) {
+    return decision === 'over' ? 'launch what can start until midnight: jorch status gives the queue'
+      : 'nothing starts before midnight: launch nothing, and ask again only if the human speaks of it';
+  }
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
     // Whatever the answer, it replaces the ones given before on the same need, there.
@@ -862,9 +907,12 @@ function apply(tx, gate, decision) {
 function lapse(tx, gate, reason) {
   const id = `G${gate.id}`;
   tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", gate.id);
-  const [to, what] = [gate.type === 'go' ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
+  const usage = isUsage(gate); // the question of the role, not of the session that asked it
+  const [to, what] = [gate.type === 'go' || usage ? 'S0' : gate.session, `${id} (${gate.type}) has lapsed: ${reason}`];
   const same = gate.type === 'instruction' ? 'jorch instruct' : 'jorch gate ask';
-  notify(tx, to, 'gate-lapsed', id, what, `if the question still stands, ask it again with ${same}`);
+  const next = usage ? 'look at the queue again (jorch status), and ask only if a plan is still held: jorch gate ask usage'
+    : `if the question still stands, ask it again with ${same}`;
+  notify(tx, to, 'gate-lapsed', id, what, next);
 }
 
 const ofAnother = ({ type, session, target }) => type === 'closure' && target !== session && target !== 'S0';

@@ -265,8 +265,21 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   waiting for H keeps it, since its work is not over. A talk, a framing and an orchestrator take none. A slot is a count, read in the
   live runs: it is neither a row nor a window, and each run has a process, a window and a worktree of its own.
 - **Number of slots.** Set by **H** in the configuration, read at each use. It says how much work the machine and H can follow. It
-  comes from no measure of use: jorch knows no limit of quota, of hour or of payer, for which H alone answers. It holds **O** back.
-  **H** may launch above it, and T says so. Lowered, it stops no run.
+  comes from no measure of use: that is the ceiling of the day. It holds **O** back. **H** may launch above it, and T says so.
+  Lowered, it stops no run.
+- **Ceiling of the day.** A share of the week of the Claude quota, on the scale of the share used, computed from the last reading:
+  what was used when the day began, plus what was left then times the part of the hours until the reset that ends at the next
+  midnight, or at the reset if it comes first. So what a day leaves is spread over the next ones, and on the day of the reset the
+  ceiling is 100% until then. The window of 5 hours does not count. At the ceiling or above, **T** refuses a launch of a plan by
+  **O** (`over-quota`), and the plan waits for H, its go kept. **O** asks H a question that T words, an `arbitration` whose subject
+  is `usage` and whose target begins with the day: a yes lets every plan of the queue start until midnight, a no holds the queue
+  until midnight and nothing asks again that day unless H speaks of it. A no also ends once the week is reset after it. The last
+  decided question about the day counts. It comes too late, and decides nothing, after the day of its target, or after a reset of
+  the week later than the question; unanswered, it is void once its day is over. A new one lapses the former ones still open.
+  **T** holds nothing back for what it cannot know (no reading, a file that cannot be read, a reading that is out of date, a week
+  reset since): it warns. A no of H wins over such a failure. Nothing holds H, a talk, a framing, a resume, a session at work or a
+  merge: above the ceiling, T warns H at a launch, and **O** at the start of a talk or a framing. H takes it out by a setting; a
+  session paid with an API key knows none. The payer is the one of the session to start.
 - **What T refuses to everybody.** No go; for a run, a revision that is not the authorized one, a prerequisite not `done`, a competing
   holder or reservation on the plan; an active instruction that blocks the launch.
 - **Heavy commands.** A heavy command waits for its turn; it is never refused, and it has a limit of time. The check of a task
@@ -508,7 +521,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice, or whether what the scanner has found is a secret); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
+  (design or scope choice, whether what the scanner has found is a secret, or whether to launch above the ceiling of the day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved, or ahead, each finished one of these);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
@@ -879,7 +892,8 @@ in its scope, acknowledged or not.
   the amounts of its sessions are added; a plan that took several runs also shows their total. The orchestrator is a session like the
   others, whose figure comes when it ends.
 - T shows them and decides nothing on them: no refusal, no signal, no anomaly. What cannot be read never holds a closure back.
-- Out of model: any quota, short windows, coverage, one-off measures, a second store, a budget, a price list.
+- Out of model: any quota on the cost of a session (the share of the Claude quota is in Queue), short windows, coverage, one-off
+  measures, a second store, a budget, a price list.
 
 ## ETA (view)
 
@@ -888,12 +902,12 @@ in its scope, acknowledged or not.
 - Between the sessions and the queue, it gives the share of the Claude quota that is used: of the week, the part of it used since midnight, its
   reset, when it was read, and the window of 5 hours when there is one. The sessions that T started give it the figures of the harness after
   their turns; T keeps the last reading beside the registry, not in it. A session paid with an API key gives none and takes none away. None, a file that cannot be
-  read, a week reset since, or turns ended well after the reading are said in place of what is not known. The figure is **only shown**: T
-  decides nothing on it, and no other command reads it.
+  read, a week reset since, or turns ended well after the reading are said in place of what is not known. With it comes the ceiling of
+  the day (see Queue), whether it is passed, and what H has said of the day.
 - The estimate of a plan stays one figure (K1): the range is **computed** at each call, from the sessions of the past or from that
   estimate, and never written. A session that waits for H has no clock time, only what is left after their answer, and the time spent
   waiting for H counts nowhere. Too little to go by gives no range, and says so.
-- T shows it and decides nothing on it. The command writes nothing in the registry, starts and stops nothing, and, unlike most
+- T decides nothing on this view. The command writes nothing in the registry, starts and stops nothing, and, unlike most
   commands of a session, hands over none of its notices: nobody would read them there. `jorch usage` hands over none either.
 
 ## Guards (cross-cutting invariants)
@@ -949,7 +963,9 @@ tag), carried by the increment that publishes.
   through O; everything settled at framing).
 - **Q1** A slot is a count of live runs; each run has a new window (rejected: permanent windows, reused from one run to the next).
 - **Q2** jorch has no limit of use: the number of slots is the only setting, and it holds back O, not H (rejected: a quota threshold,
-  a `green-light` gate to exceed it).
+  a `green-light` gate to exceed it). **Revised by H on 28 December 2026**: a ceiling of the day, computed from what is left of the
+  week, holds back O, not H, and O asks H, by an `arbitration`, before it launches above it; what cannot be read warns and holds
+  nothing.
 - **Q3** One merge of a run at a time, tested on the trunk it will join (rejected: tests side by side, thrown away when the trunk moves).
 - **Q4** One heavy work at a time on the machine, whoever starts it, with a setting to allow more. It waits for a job of the CI that runs
   there, 30 minutes at most; the CI never waits (rejected: a list of heavy commands kept by H, which would miss what costs most).

@@ -1,5 +1,6 @@
 // The sessions at work, when each should end, the Claude quota and the queue of the plans: `jorch eta`. All of it is computed from what
-// is there, at each call: it is only shown. Nothing is written, started or stopped, and nothing of jorch decides on it.
+// is there, at each call: it is only shown. Nothing is written, started or stopped, and nothing of jorch decides on this text.
+import { ceilingOf, dated, percent } from './ceiling.mjs';
 import { loadAdapters, oneLine, refuse, tryOr } from './config.mjs';
 import { LAST } from './cost.mjs';
 import { checkAccepted } from './gates.mjs';
@@ -10,7 +11,7 @@ import { holding } from './instruction.mjs';
 import { looked, observedState } from './launch.mjs';
 import { wrote } from './lifecycle.mjs';
 import { planAt, readyPlans } from './plan.mjs';
-import { dayStart, midnight, readUsage, workedSince } from './quota.mjs';
+import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
 import { labelOf } from './repo.mjs';
 import { liveRuns, missingOf, needs, queued, shares, slotsOf, waits } from './slots.mjs';
@@ -24,7 +25,6 @@ const ENOUGH = 5; // past sessions, under which no range is given
 const MINUTE = 60_000;
 const STEP = 5 * MINUTE; // to which the ends of a range are rounded
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-const DAYS = 'Sun Mon Tue Wed Thu Fri Sat'.split(' ');
 // `?1`, and the sessions that it has relieved or is there to relieve. Not the `LINE` of the registry: here, one whose handover was
 // given up has nothing of the job.
 const LINE = `WITH RECURSIVE line (it) AS (SELECT ?1 UNION SELECT outgoing FROM handover JOIN line ON incoming = it
@@ -289,10 +289,11 @@ function sessionsText(tx, now, several) {
 
 // What holds a plan of the queue, and whether that is the human.
 function heldBy(tx, plan, seen, now) {
-  const wait = waits(tx, plan, tx.dir, true, seen);
+  const wait = waits(tx, plan, tx.dir, true, seen, now);
   if (!wait) return ['can start', ...shares(tx, plan).map(({ session }) => `shares files with ${session}`)].join(', ');
   const { code, reason } = wait;
   if (code === 'no-slot') return 'waits for a slot';
+  if (wait.declined) return `waits for tomorrow: you said to wait (G${wait.declined})`;
   if (code === 'revision-changed') return 'waits for you: it changed, it needs a new go';
   if (code === 'prerequisite') {
     const lost = needs(tx, plan, wait, true);
@@ -306,8 +307,7 @@ function heldBy(tx, plan, seen, now) {
   return `waits for you: ${reason}`;
 }
 
-function queueText(tx, now, several) {
-  const seen = new Map();
+function queueText(tx, now, several, seen) {
   const plans = queued(tx).map((plan, rank) => {
     const label = several ? ` (${labelOf(tx, plan.repo)})` : '';
     return [rank + 1, `${plan.name}${label}`, heldBy(tx, plan, seen, now)];
@@ -328,25 +328,29 @@ function queueText(tx, now, several) {
 
 const NOT_READ = 'Claude quota: not read yet. It comes after the first turn of a session started or resumed since the update';
 
+// What the ceiling of the day adds to the line: its share, whether it is passed, and what the human has said of today.
+function ceilingText({ quota, off, wrong, yes, no, above }) {
+  if (off) return '';
+  if (wrong) return `; no ceiling is applied: ${oneLine(wrong)}`;
+  const share = quota.ceiling === undefined ? '' : `; today's ceiling: ${percent(quota.ceiling)}${above ? ', passed' : ''}`;
+  if (yes) return `${share}; you said to go on until midnight (G${yes.id})`;
+  if (no) return `${share}; you said to wait until tomorrow (G${no.id})`;
+  return above ? `${share}: the orchestrator asks you before a launch` : share;
+}
+
 // The line of the quota: what is used, never what is left.
-function quotaText(tx, now) {
-  let found;
-  try {
-    found = readUsage(tx.dir);
-  } catch (error) {
-    return `Claude quota: unknown: ${error.message}`;
-  }
-  if (!found) return NOT_READ;
+function quotaText(ceiling, now) {
+  const { usage: found, error, stale } = ceiling.quota;
+  const said = ceilingText(ceiling);
+  if (error) return `Claude quota: unknown: ${error}${said}`;
+  if (!found) return `${NOT_READ}${said}`;
   const { five_hour: five, seven_day: week } = found;
-  const percent = (used) => `${Math.round(used)}%`;
   const moment = (at) => `${dayOf(at, now)}at ${clock(at)}`;
-  const dated = (at) => `${DAYS[new Date(at).getDay()]} ${new Date(at).getDate()} ${MONTHS[new Date(at).getMonth()]} at ${clock(at)}`;
   const hours = five?.resets > now ? `5 hours: ${percent(five.used)} used; reset ${moment(five.resets)}` : '';
-  const line = (at, said) => `Claude quota, read ${moment(at)}: ${said}${hours && `. ${hours}`}`;
+  const line = (at, text) => `Claude quota, read ${moment(at)}: ${text}${said}${hours && `. ${hours}`}`;
   if (!week) return line(five.at, 'the week not read yet');
   const { start } = dayStart(week, undefined, now);
   if (!start) return line(week.at, `the week was reset ${dated(week.resets)}, and nothing of it was read since`);
-  const stale = workedSince(tx, week.at, now);
   const points = Math.max(0, Math.round(week.used - start.used));
   // Read on a former day and worked since, what was used today is not known.
   const today = stale && week.at < midnight(now) ? '' : `, ${points} point${points === 1 ? '' : 's'} of it today`;
@@ -357,7 +361,9 @@ function quotaText(tx, now) {
 // The whole text, as of `now`.
 export function etaText(tx, now) {
   const several = tx.get('SELECT count(*) AS n FROM repo').n > 1;
-  const parts = [...sessionsText(tx, now, several), quotaText(tx, now), ...queueText(tx, now, several)];
+  const ceiling = ceilingOf(tx, tx.dir, now); // the file is read once, for the line and for the queue
+  const queue = queueText(tx, now, several, new Map([['quota', ceiling]]));
+  const parts = [...sessionsText(tx, now, several), quotaText(ceiling, now), ...queue];
   return [`sessions at work, at ${clock(now)}`, ...parts].join('\n\n');
 }
 

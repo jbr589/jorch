@@ -1,6 +1,7 @@
 // The slots of the live runs, the queue of the plans that have their go, and why one of them cannot start. All of it is read in
 // what is there: no list is kept.
 import { join, matchesGlob } from 'node:path';
+import { ceilingOf } from './ceiling.mjs';
 import { HOLDS_LEASE, Refusal, refuse, settingsOf, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './instruction.mjs';
@@ -48,10 +49,11 @@ export function missingOf(tx, repo, requires) {
 }
 
 // Null, or why the plan cannot start: { code, reason }. It throws nothing: what cannot be read is one more reason to wait, for
-// this plan, or for all those of its repository, and for no other. The slot comes last: a caller who goes over it has passed
-// everything else. `instructed` false: the launch itself, whose instructions `write` has judged. `seen`: for one look at several
-// plans, what each repository already read has said.
-export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instructed = true, seen = new Map()) {
+// this plan, or for all those of its repository, and for no other; but the quota, which then holds nothing. The slot, then the
+// ceiling of the day, come last: a caller who goes over them has passed everything else. `instructed` false: the launch itself,
+// whose instructions `write` has judged. `seen`: for one look at several plans, what each repository already read has said, and
+// under `quota` the ceiling. `declined`: the gate by which the human has said to wait.
+export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instructed = true, seen = new Map(), now = Date.now()) {
   try {
     if (!seen.has(repo)) seen.set(repo, failure(() => checkReady(tx, tx.get('SELECT * FROM repo WHERE path = ?', repo))));
     if (seen.get(repo)) throw seen.get(repo);
@@ -66,8 +68,12 @@ export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instru
     const held = instructed && holding(tx, { repo, id: plan });
     if (held) return { code: 'instructed', reason: said(held) };
     const [slots, live] = [slotsOf(dir), liveRuns(tx)];
-    if (live.length < slots) return null;
-    return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(tx, live)}` };
+    if (live.length >= slots) {
+      return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(tx, live)}` };
+    }
+    if (!seen.has('quota')) seen.set('quota', ceilingOf(tx, dir, now));
+    const { held: over, no } = seen.get('quota');
+    return over ? { code: 'over-quota', reason: over, ...(no && { declined: no.id }) } : null;
   } catch (error) {
     return { code: error instanceof Refusal ? error.code : 'unreadable', reason: error.message };
   }
@@ -92,8 +98,9 @@ export const shares = (tx, { id, repo, trunk, revision }) =>
 
 // The part of a wait that only an act of the human ends: neither a slot, nor a prerequisite that is on its way. `all`: also a
 // prerequisite without a go, for which the queue does not name a plan.
-export function needs(tx, { repo, revision }, { code, reason }, all = false) {
-  if (['no-slot', 'instructed'].includes(code)) return null; // an instruction tells of its own end
+export function needs(tx, { repo, revision }, { code, reason, declined }, all = false) {
+  // An instruction tells of its own end. After their no, the plan waits for tomorrow, and asks for nothing.
+  if (['no-slot', 'instructed'].includes(code) || declined) return null;
   if (code !== 'prerequisite') return { code, reason };
   const state = 'SELECT state FROM plan WHERE repo = ? AND name = ?';
   const idle = (id) => ['abandoned', all && 'no go'].includes(tx.get(state, repo, id)?.state ?? 'no go'); // unknown: no go
@@ -107,10 +114,13 @@ const lineOf = (tx, plan) => `plan ${refOf(tx, plan)} (${plan.repo}) `;
 // The text of `slot-free`, from [{ token, plan, line }] in the order of the queue.
 function news(tx, entries) {
   const can = entries.filter(({ token }) => !token.includes(':')).map(({ plan }) => `jorch launch ${refOf(tx, plan)}`);
-  const asks = new Set(entries.filter(({ token }) => token.includes(':')).map(({ plan }) => askGo(tx, plan)));
+  const held = entries.filter(({ token }) => token.includes(':'));
+  const over = ({ token }) => token.endsWith(':over-quota');
+  const asks = new Set(held.filter((entry) => !over(entry)).map(({ plan }) => askGo(tx, plan)));
   const human = `tell the human what waits for them; a changed plan needs a new go: ${[...asks].join(', or ')}`;
+  const usage = 'tell the human that the ceiling of the day is passed, and ask them once they write: jorch gate ask usage';
   const launch = can.length > 1 ? `${can.join(', then ')}, until no-slot` : can[0];
-  const next = [launch, asks.size && human].filter(Boolean).join('; ');
+  const next = [launch, asks.size && human, held.some(over) && usage].filter(Boolean).join('; ');
   return [['the queue, in order:', ...entries.map(({ line }) => line)].join('\n'), next];
 }
 
@@ -146,7 +156,7 @@ export function followNeeds(tx) {
 // What T has to write for the queue: nothing when nothing has changed. The object of the last `slot-free`, open or closed, keeps
 // the plans that it named and that still can start, as `<id>`, or still wait for the human, as `<id>:<code>`: what is told is a
 // new plan there, or a new reason.
-export function wakeUp(tx) {
+export function wakeUp(tx, time) {
   const last = tx.get("SELECT * FROM notice WHERE kind = 'slot-free' ORDER BY id DESC");
   const plans = queued(tx);
   if (!plans.length && !last?.object) return [];
@@ -157,7 +167,7 @@ export function wakeUp(tx) {
   const now = plans.flatMap((plan) => {
     // While the slots are full, only the plans held for the human are read: a new go, or a repair, may have ended their wait.
     const unread = taken && !was(plan.id)?.includes(':');
-    const wait = unread ? { code: 'no-slot', reason: 'no slot is free' } : waits(tx, plan, tx.dir, true, seen);
+    const wait = unread ? { code: 'no-slot', reason: 'no slot is free' } : waits(tx, plan, tx.dir, true, seen, time);
     // A go that says to launch names its plan, as long as it can: then it says what the plan waits for. Whatever the name that it
     // gives: a repository may have been added, or named otherwise, since.
     const open = tx.all(GO, plan.id).filter(({ text }) => text.includes(TOLD));

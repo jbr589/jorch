@@ -310,6 +310,7 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | Key | Content |
 | --- | --- |
 | `slots` | how many runs may live at once: a whole number above 0, 3 without it |
+| `quota` | `"none"` takes out [the ceiling of the day](getting-started.md#the-ceiling-of-the-day); absent, it holds. Any other value holds nothing back: a launch then prints a `warning:` line |
 | `heavy` | the [heavy works](getting-started.md#heavy-commands-take-turns): `{ "places", "busy" }`. `places` is how many may be at work at once, a whole number above 0, 1 without it. `busy` is a command, a list of words, that prints something and ends with 0 when another program works on the machine. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
 | `memory` | the [limits of memory](getting-started.md#the-memory-of-the-sessions): `{ "session", "total" }`, each a percentage of the machine from `1%` to `100%`, a size in `G` or `M`, or `none`; 40% and 60% without it. Read at each start and resume. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
 | `opencode` | what [`jorch delegate`](opencode.md#the-setting) may send: `{ "model", "repos" }`. `model` is the one asked unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. Without it nothing leaves |
@@ -323,7 +324,8 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 is kept there once a work is over.
 
 `usage.json`, beside it, holds the last reading of the Claude quota that the sessions have given: it is no part of the registry, whose
-schema it does not touch, and [`jorch eta`](getting-started.md#see-when-it-should-end-jorch-eta) only shows it.
+schema it does not touch. [`jorch eta`](getting-started.md#see-when-it-should-end-jorch-eta) shows it, and [the ceiling of the
+day](#the-ceiling-of-the-day) is computed from it.
 
 ```json
 { "five_hour": { "at": 1798459639541, "used": 12, "resets": 1798466400000 },
@@ -528,7 +530,7 @@ closes it. Nobody closes the notice of another: `jorch ack` refuses with `not-yo
 | `report` | orchestrator | a session has filed a report |
 | `sent-back` | the session | the orchestrator sends its report back |
 | `gate-decided` | orchestrator; the session that asked, for an `acceptance` or a question about a secret | the human has decided a gate. It is written closed, and nobody is woken, when nothing is left to carry out: a choice of design, a refused closure or go, a yes given ahead, an instruction, an answer taken back by a go given since, or a go that waits for a slot, a prerequisite on its way or an instruction. But not when the session that asked has a current `done` report: the text then says that it may now be closed. A go that waits for an act of the human stays open, and says `tell the human what waits for them`. The launch of a plan closes the notice of its go. A `wait` keeps back the notice of a gate that its own session asked, while the turn of the answer runs, at most 10 minutes after the answer, and 5 seconds after that turn; a command gives it at once. The run is told no more of an `acceptance` once it has acknowledged it, asked the next one, or got its turn for the merge, or once the go ends. The go of a need that an instruction held back is told again once nothing holds it |
-| `gate-lapsed` | the session that asked, the orchestrator for a `go` | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
+| `gate-lapsed` | the session that asked, the orchestrator for a `go` or the question about the ceiling of the day | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories. `jorch gate withdraw <plan>` on a go not given yet writes it too: the command is refused (`no-go`, or `unknown-plan`), and words that the human typed before give no go. A bare name counts for every plan of this name that has no go |
 | `closure-needed` | the session | it must ask the human to close it. Never told to a talk or a framing that can be closed |
 | `integration-blocked` | orchestrator | a session cannot integrate, and cannot settle it alone |
@@ -572,6 +574,17 @@ session at work that acts, else the only one known, else, for the human, the one
 A repository keeps all its plans waiting, with one of these codes in `waits`: `moved` (it is no longer in its folder), `no-trunk`,
 `no-project-file` and `bad-project-file` (its `jorch.json`), `not-trusted` (nobody has approved it in the harness). A plan waits by
 itself with `plan-tier` when the tier asked for it has no model any more in `setup/model-policy.toml` of jorch.
+
+## The ceiling of the day
+
+At the ceiling of the day or above, a plan waits with the code `over-quota` in `waits`, and `jorch launch` of the orchestrator is
+refused with it. After a no of the human, `waits` also gives `declined`, the number of their gate. `jorch gate ask usage`, of the
+orchestrator alone, asks them: a gate of type `arbitration` whose `subject` is `usage` and whose `target` begins with the day, as
+year, month and day, and whose options have the acts `over` and `wait`, one of which is its `decision`. It is refused with
+`nothing-held` while nothing is held. The last decided one about a day counts: `over` until midnight, `wait` until midnight or a
+reset of the week after it. An answer given after that day, or after a reset of the week later than the question, lapses it
+(`too-late`); unanswered, it lapses once its day is over. A new one lapses the former ones still open. The `gate-lapsed` goes to the
+orchestrator.
 
 ## The status (`jorch status --json`)
 

@@ -1,5 +1,5 @@
 // The share of the Claude quota that is used: `usage.json` in the state folder, which the hook of the sessions gives to
-// `jorch usage --take`. It is no part of the registry. It is only shown: nothing of jorch decides on it.
+// `jorch usage --take`. It is no part of the registry. `jorch eta` shows it, and the ceiling of the day of `ceiling.mjs` is read in it.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';

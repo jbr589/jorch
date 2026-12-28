@@ -165,6 +165,10 @@ A plan with its go waits in the queue until a slot is free and its prerequisites
   after the next one that does not; launch it all the same when no other can start.
 - A refusal `no-slot` or `prerequisite` is no failure: the plan stays in the queue, and `slot-free` names it once it can start.
 - A refusal `bad-config` or `revision-changed`: tell the human. A changed plan needs a new go: announce it again, but a brief.
+- A refusal or a wait `over-quota`: the ceiling of the day of the Claude quota is passed, and the plan keeps its go. In the very
+  turn where the human has written, `jorch gate ask usage`, at once. Else one line says that the ceiling is passed, and the question
+  shows when they next write in your window: on screen, it holds back every report. Never propose to go over it, never ask twice in
+  a day unless they speak of it, never stop a session for it. After their no, wait: `slot-free` names the plans again.
 - A repository gone or not approved (`moved`, `not-trusted`, or `jorch status` says it `waits for you`): tell the human what it
   says. `jorch repo move` and the approval are theirs.
 - `jorch launch` or `jorch resume` refused `unacknowledged`: `jorch ack I<n>`, then run it again. Refused `instructed`: an instruction
