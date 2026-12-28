@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **The tab of who waits stands out.** A tab that waits for you, with its `?`, now has an orange background; the tab that you look at, with
+  its `▶`, a white one; the others have grey text, or violet with their `◆`. The sign of a session that works beats, `●` then `○`. The help of
+  the shortcuts is gone from the bar. With many sessions, the tabs get narrower, and the end of the second line counts those that are still
+  not shown, such as `+3`. A window that closes leaves no hole. A tmux server that runs already gets all this when the next session opens.
+  See "Start the orchestrator".
 - **A command that overflows is stopped alone.** Each session, push and tab of OpenCode now has a limit of memory, and all of them together
   a second one, without swap: 40% of the memory of the machine for one, 60% for all. They hold without any setting, from the next start or
   resume; `"memory": { "session": "none", "total": "none" }` in `config.json` takes them out. They need systemd 253. See "The memory of the

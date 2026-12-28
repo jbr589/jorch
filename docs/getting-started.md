@@ -250,21 +250,26 @@ same, and a `warning:` line gives the `jorch show` command to run.
 `S1` is the **address** of the session: the first one is `S1`, the next one `S2`, and no address is used twice. To see its window again, run
 the `tmux` command that you got, or `jorch show S1` from any terminal. Keep a second terminal open for the other commands of this guide.
 
-At the top, a bar shows one tab for each session, the orchestrator first. `▶` and bold mark the tab that you look at. Among the others, `◆`
-marks an orchestrator. Between its address and its name, each other tab says what its session is, `R` for a run, `F` for a framing or
-`T` for a talk, as in `S4 F GROUPS`.
+At the top, a bar shows one tab for each session, the orchestrator first. `▶` and a white background mark the tab that you look at. Among
+the others, `◆` marks an orchestrator, in violet text, and the other tabs have grey text. A tab that waits for you, and that you do not look
+at, has an orange background with black bold text, beside its `?`. Between its address and its name, each tab of a session that is no
+orchestrator says what its session is, `R` for a run, `F` for a framing or `T` for a talk, as in `S4 F GROUPS`.
+
+A tab is 31 characters wide as long as two lines hold them all. With more, all the tabs get narrower, down to 20, and cut a long name sooner,
+with `…`. When even that is not enough, the end of the second line says how many are not shown, such as `+3`; when one of these waits for
+you, it says `? +3`, on an orange background. The tab that you look at may be one of them.
 
 Before the address of each tab, one sign says where its session stands:
 
 | Sign | Its session | When |
 | --- | --- | --- |
-| `●` | works | a turn runs or the session is starting; or something that it has left in the background is still at work, such as a command or an agent; or it is a run between two turns, which goes on without you; or a request that it has sent is still open |
+| `●` then `○`, a second each | works | a turn runs or the session is starting; or something that it has left in the background is still at work, such as a command or an agent; or it is a run between two turns, which goes on without you; or a request that it has sent is still open |
 | `?` | waits for you | a question or a permission is open in its window; or its last turn ended on an error, or you stopped it; or it has reported `blocked` or `question`; or you have written there since its `done` report, or jorch cannot tell who has; or it is a talk, a framing or a reopened run that has ended its turn |
 | `✓` | has finished | it has reported `done`; or it is an orchestrator that has ended its turn and asks nothing; or it has handed its job over |
 
 Where several of these hold at once, the first of this list wins: it has handed its job over (`✓`); a question or a permission is open
-(`?`); a turn runs or it is starting (`●`); its last turn ended on an error or was stopped (`?`); something in its background is still at
-work (`●`); then its report, or what an idle session is. A tab that has just opened has no sign for a moment.
+(`?`); a turn runs or it is starting (`●`, `○`); its last turn ended on an error or was stopped (`?`); something in its background is still
+at work (`●`, `○`); then its report, or what an idle session is. A tab that has just opened has no sign for a moment.
 
 An orchestrator that has **announced** a go or a closure in its message and ended its turn shows `✓`: an announcement waits for your
 words, but no question is open. `jorch status` lists it.
@@ -278,7 +283,7 @@ late:
 - a window that you have renamed keeps its last sign.
 
 A turn that gives no sign of life for two hours shows as if it were over. A tmux server of jorch that was running before an update gets
-the signs when the next session opens.
+the new bar and its signs when the next session opens.
 
 - **To change tabs**, click on one, or turn the wheel on the bar. With the keyboard, press `Ctrl-b`, release, then press `n` for the next
   one, `p` for the previous one, or `w` for a list.
