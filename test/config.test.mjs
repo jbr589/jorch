@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync,
 import { homedir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
-import { cleanEnv, heavyOf, heldOf, loadAdapters, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
+import { cleanEnv, heavyOf, heldOf, loadAdapters, memoryOf, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
 import { openRegistry } from '../src/registry.mjs';
 import { slotsOf } from '../src/slots.mjs';
 
@@ -253,4 +253,70 @@ test('a wrong `heavy` is left out, key by key, and named in one line; the other 
     assert.deepEqual(rest, { places: 1, busy: null });
     assert.ok(wrong.startsWith(`heavy is left out: ${file} ${why}`) && !wrong.includes('\n'), wrong);
   }
+});
+
+const G = 1024 ** 3;
+
+test('the limits of memory: 40% and 60% of the machine without a setting, never less than 1 GB, and each form of a setting', (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, 'config.json');
+  const of = (memory, machine = 8 * G) => {
+    writeFileSync(file, JSON.stringify({ slots: 4, memory }));
+    return memoryOf(dir, machine);
+  };
+  const share = (percent) => Math.floor((8 * G * percent) / 100);
+  const right = { session: share(40), total: share(60), wrong: null };
+  assert.deepEqual(memoryOf(dir, 8 * G), right, 'no file');
+  assert.deepEqual(of(undefined, 2 * G), { session: G, total: Math.floor((2 * G * 60) / 100), wrong: null }, 'a small machine');
+  assert.deepEqual(of(undefined, 1.5 * G), { session: G, total: G, wrong: null });
+  for (const [memory, found] of [
+    [{}, {}],
+    [{ session: '12G' }, { session: 12 * G }],
+    [{ total: '1536M' }, { total: 1.5 * G }],
+    [{ session: '1024M', total: '1G' }, { session: G, total: G }],
+    [{ session: '13%' }, { session: share(13) }],
+    [{ session: '100%', total: '50%' }, { session: 8 * G, total: 4 * G }],
+    [{ session: 'none' }, { session: null }],
+    [{ total: 'none' }, { total: null }],
+    [{ session: 'none', total: 'none' }, { session: null, total: null }],
+  ]) assert.deepEqual(of(memory), { ...right, ...found }, JSON.stringify(memory));
+});
+
+test('a wrong setting of memory is named in one line, and its key counts as left out', (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, 'config.json');
+  const defaults = { session: Math.floor((8 * G * 40) / 100), total: Math.floor((8 * G * 60) / 100) };
+  const form = 'a percentage from "1%" to "100%", a size in "G" or "M", or "none", that gives 1 GB at least';
+  const must = (key, value) => `memory.${key} must be ${form}, not ${value}`;
+  const object = (value) => `it must be { "session", "total" }, not ${value}`;
+  for (const [memory, found, wrong] of [
+    [{ session: '1023M' }, {}, must('session', '"1023M"')],
+    [{ total: '12%' }, {}, must('total', '"12%"')], // less than 1 GB of 8
+    [{ session: '101%' }, {}, must('session', '"101%"')],
+    [{ session: '0%' }, {}, must('session', '"0%"')],
+    [{ session: '12' }, {}, must('session', '"12"')],
+    [{ session: '12g' }, {}, must('session', '"12g"')],
+    [{ session: '1.5G' }, {}, must('session', '"1.5G"')],
+    [{ session: '1T' }, {}, must('session', '"1T"')],
+    [{ session: 12 }, {}, must('session', '12')],
+    [{ session: null }, {}, must('session', 'null')],
+    [{ session: ['2G'] }, {}, must('session', '["2G"]')],
+    [{ total: '99999999999999999G' }, {}, must('total', '"99999999999999999G"')],
+    [{ session: '2G', total: 'lots' }, { session: 2 * G }, must('total', '"lots"')],
+    [{ sessions: '2G', total: '2G' }, { total: 2 * G }, 'memory.sessions is not a setting'],
+    [{ session: 'x', total: 'y' }, {}, `${must('session', '"x"')}; ${must('total', '"y"')}`],
+  ]) {
+    writeFileSync(file, JSON.stringify({ memory }));
+    const line = `${file}: ${wrong}: left out`;
+    assert.deepEqual(memoryOf(dir, 8 * G), { ...defaults, ...found, wrong: line }, JSON.stringify(memory));
+  }
+  for (const memory of ['2G', ['2G'], null]) {
+    writeFileSync(file, JSON.stringify({ memory }));
+    const line = `memory is left out: ${object(JSON.stringify(memory))}`;
+    assert.deepEqual(memoryOf(dir, 8 * G), { ...defaults, wrong: line }, JSON.stringify(memory));
+  }
+  writeFileSync(file, '{');
+  const broken = memoryOf(dir, 8 * G);
+  assert.deepEqual([broken.session, broken.total], [defaults.session, defaults.total]);
+  assert.match(broken.wrong, /^memory is left out: .*config\.json cannot be read: [^\n]*$/);
 });

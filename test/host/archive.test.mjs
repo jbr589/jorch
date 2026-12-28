@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_MAX_RETRIES: '1' };
 
@@ -17,6 +18,7 @@ test('an abandoned talk is marked as archived, and the harness itself takes the 
   const { repo, git, jorch, registry: open } = makeRepo(t, files);
   git('merge', '-q', '--ff-only', 'dev'); // the trust is asked in the main checkout, which reads its own settings
   const registry = open();
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const ok = ({ code, stderr, stdout }) => assert.equal(code, 0, `${stderr}\n${tmux('capture-pane', '-p')}`) ?? { stderr, stdout };
   async function until(what, check) {

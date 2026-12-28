@@ -34,6 +34,8 @@ waits costs nothing, but for one short turn a day.
 | git 2.38 or later, with your name and e-mail set | `git --version`, `git config user.name`, `git config user.email` | the merge is prepared without touching a checkout |
 | Claude Code, logged in or with an API key | `claude --version`, which does not say whether you are logged in | it is the agent |
 
+- **The [limits of memory](#the-memory-of-the-sessions)** need systemd 253 or later, and its user manager must have the memory
+  controller. Without, sessions start all the same, with no limit, and one `warning:` line says so.
 - **git, tmux or curl missing**: on Ubuntu or Debian, `sudo apt update && sudo apt install curl git tmux`. The installers of Claude Code and
   nvm, below, use `curl`.
 - **git too old**, as on Ubuntu 22.04: `sudo apt install software-properties-common`, then `sudo add-apt-repository ppa:git-core/ppa`, then
@@ -1273,7 +1275,8 @@ echo '{ "slots": 2 }' > "${JORCH_STATE_DIR:-$HOME/.local/state/jorch}/config.jso
 
 Choose it from three things:
 
-- memory: [heavy commands take turns](#heavy-commands-take-turns), but each run also has its agents and their quick tests;
+- memory: [heavy commands take turns](#heavy-commands-take-turns), but each run also has its agents and their quick tests, and all
+  sessions share [one limit](#the-memory-of-the-sessions);
 - fixed ports: if your tests use one, make it free to choose, or keep one slot;
 - you: how many conversations can you follow?
 
@@ -1326,6 +1329,35 @@ takes one of them, and a heavy work may go beside it. When this command fails, o
 
 Nothing forces an agent to use this command, and what it starts without it is not held back. When the file `heavy.db` of the state folder
 cannot be opened, or when another process keeps it locked for 30 seconds, a heavy work goes without a turn, and a `warning:` line says so.
+
+### The memory of the sessions
+
+A command that overflows can take the whole machine, the desktop first. So the group of each session, of each push and of each tab of
+OpenCode has a limit of memory, and all the groups together have a second one. None of them may use the swap. Without any setting, the
+limit is 40% of the memory of the machine for a session, and 60% for all of them, never less than 1 GB. To change them, add `memory` to
+the `config.json` of the state folder, beside `slots`:
+
+```json
+{ "slots": 3, "memory": { "session": "12G", "total": "70%" } }
+```
+
+Each is a percentage from `1%` to `100%`, a size in `G` or `M`, or `"none"`, which takes that limit out; the swap stays closed as long as
+one of the two is there. A value that gives less than 1 GB, or of another form, is named by a `warning:` line and counts as left out.
+Both are read at each start and resume. A session already open keeps its former limit, or none, until its next resume, and stays out of
+the total if it had none. A new total is set at the next start, resume, push or tab, and then holds at once for all the sessions under
+one: lowered below what is in use, it stops commands.
+
+**What you see.** A command that goes over a limit is killed at once: it ends with 137, or `Killed`. The agents and their other commands
+go on. The system kills the largest process among the commands, one after the other until there is room: that may be another command than
+the one that asked for too much. `jorch-heavy`, `jorch task check` and `jorch integrate` then say so in one `warning:` line. An agent of
+Claude Code is taken after its commands, unless it is larger than each of their processes by more than 30% of the limit that was
+reached. When the system kills the agent itself, the session is `interrupted`: the orchestrator is told that it was most likely for lack
+of memory, and resumes it. The orchestrator itself is brought back by `jorch resume`. A tab of OpenCode may end with its command.
+
+- Two heavy works at once share the total.
+- Files in a `/tmp` that is in memory count until they are removed, whatever is killed. A session that has filled its memory so may end:
+  remove them from another terminal, in its [temporary folder](#temporary-files), then it is resumed.
+- `systemd-oomd`, where it runs, may still end a whole session under a long pressure.
 
 ### What you see
 
@@ -1733,6 +1765,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `trunk-checked-out` | `git switch --detach` in the checkout that it names |
 | `prerequisite` | a plan that it `requires` is not done: run that one first |
 | a plan does not start | `jorch status` says on its line what it waits for |
+| a command ends with 137 or `Killed`, or `warning: the system has killed a process of this session for lack of memory` | it has most likely gone over a [limit of memory](#the-memory-of-the-sessions): make it smaller, or raise the limit |
 | `waiting for the check of S4`, `for the merge of S4`, `for the command of S4` | no refusal: a [heavy work](#heavy-commands-take-turns) waits for its turn. `jorch status` shows them all |
 | `reservation-lost` | a check or a merge has lost its place to another one, after 2 minutes past its limit, as when it was stopped by `Ctrl-Z` or when the machine slept: run the same command again |
 | `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |

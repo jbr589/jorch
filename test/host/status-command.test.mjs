@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_MAX_RETRIES: '1' };
 
@@ -17,6 +18,7 @@ test('/jorch:status shows the text of jorch eta in a session, and begins no turn
   const { root, repo, git, jorch, registry: open } = makeRepo(t, files);
   git('merge', '-q', '--ff-only', 'dev'); // the trust is asked in the main checkout, which reads its own settings
   const registry = open();
+  sliceAtEnd(t, registry);
   // The module runs `jorch`: the one of this checkout, not the installed one.
   const bin = join(root, 'bin');
   mkdirSync(bin);

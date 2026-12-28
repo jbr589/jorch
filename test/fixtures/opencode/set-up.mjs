@@ -70,6 +70,10 @@ export const refusal = (done, code) => {
 export function falseScope({ bin, root }, body = 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"') {
   const log = join(root, 'scopes.log');
   writeFileSync(join(bin, 'systemd-run'), `#!/bin/sh\necho "$@" >> '${log}'\n${body}\n`, { mode: 0o755 });
+  // Nor the true `systemctl`, which would set the limit of a slice of the machine. It answers as a user manager that can limit.
+  writeFileSync(join(root, 'cgroup.controllers'), 'memory\n');
+  const shown = `Version=259\\nControlGroup=/../../..${root}\\n`;
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/sh\n[ "$2" != show ] || printf '${shown}'\n`, { mode: 0o755 });
   return () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
 }
 

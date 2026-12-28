@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { startDue } from '../../src/push.mjs';
 import { scan } from '../../src/scan.mjs';
 import { ok } from '../helpers/e2e.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 // A home of their own, without the settings of git of whoever runs this; the two folders of the forges are linked, no login is copied.
 if (REMOTES.length) {
@@ -34,6 +35,7 @@ for (const remote of REMOTES) {
     assert.equal(visibility, 'private', `${page} is not private: nothing is sent`);
 
     const made = forgeRepo(t, remote, remote.forge);
+    sliceAtEnd(t, made.registry);
     const { repo, state, trunk, registry, file, jorch } = made;
     try {
       const [there, listing] = await timed(made.ls);

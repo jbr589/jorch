@@ -8,6 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, HEAVY_DELAY, INTEGRATION_DELAY, cleanEnv, heavyOf, oneLine, refuse, tryOr } from './config.mjs';
 import { discardLeftovers, execute, playIn, stopGiven, stopGroup, stopProcess } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
+import { oomKills } from './runner/scope.mjs';
 
 export const MARK = 'JORCH_HEAVY'; // in the environment of what a command starts: the name of its place
 const LIMITS = { check: CHECK_DELAY, merge: INTEGRATION_DELAY, command: HEAVY_DELAY };
@@ -250,6 +251,13 @@ function placeOf(dir, db, own, past, container = null) {
   const name = container ? container.place : own.place;
   const waited = Date.now() - own.since;
   const groups = new Set();
+  const kills = oomKills();
+  // Of the processes of its group, while it had its place. A count that cannot be read says nothing.
+  const tellKills = () => {
+    if (kills === null || !(oomKills() > kills)) return;
+    const whose = process.env.JORCH_SESSION ? 'this session' : 'this group';
+    warn(`the system has killed a process of ${whose} for lack of memory: see memory in the guide`);
+  };
   // One that cannot be read says nothing: the work goes on.
   const isLost = () => db !== null && tryOr(() => db.get('SELECT 1 FROM work WHERE place = ? AND lost = 0', name) === undefined, false);
   const change = (sql, group) => db && tryOr(() => db.run(sql, group, name), null);
@@ -287,6 +295,7 @@ function placeOf(dir, db, own, past, container = null) {
       } catch (error) {
         warn(`the place of this work is not given back: ${oneLine(error.message)}`);
       } finally {
+        tellKills();
         playIn(null);
         if (db) tryOr(() => db.close(), null);
       }

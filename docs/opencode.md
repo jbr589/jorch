@@ -92,8 +92,10 @@ jorch delegate S12 --name OC-REVIEW --file brief.md --send --window
 ```
 
 `--window`, with `--name` and `--send`, opens a tab `OC <NAME>` beside those of the sessions, in a systemd scope of its own: closing the session that
-opened it does not stop it. It needs tmux and a systemd user manager. The tab shows the work as it goes, then the answer, and waits. The command prints
-the answer as without a tab; when the tab is closed, or does not start, it is refused (`opencode-failed`). Killed, the command leaves the tab at work.
+opened it does not stop it. It has the [limit of memory](getting-started.md#the-memory-of-the-sessions) of a session, and may end with
+a command that goes over it. It needs tmux and a systemd user manager. The tab shows the work as it goes, then the answer, and waits.
+The command prints the answer as without a tab; when the tab is closed, or does not start, it is refused (`opencode-failed`). Killed, the
+command leaves the tab at work.
 
 The same `--to` serves with a tab or without: while the tab is open, a follow-up is played there, in sight.
 

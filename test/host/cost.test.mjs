@@ -13,6 +13,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { cleanEnv, shellQuote } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const RULES = `# This repository only tests a harness
 
@@ -68,6 +69,7 @@ test('the amount of a closed session counts its agent; killed outright while the
   mkdirSync(join(repo, '.claude'), { recursive: true });
   writeFileSync(join(repo, '.claude/settings.json'), settings(script));
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const session = (address) => registry.get('SELECT * FROM session WHERE address = ?', address);

@@ -11,6 +11,7 @@ import { identity } from '../../src/hold.mjs';
 import * as scope from '../../src/runner/scope.mjs';
 import { ok, refused, until } from '../helpers/e2e.mjs';
 import { MINUTE, setUp } from '../helpers/push.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const REAL = new URL('../../src/adapters.mjs', import.meta.url).href;
 
@@ -22,6 +23,7 @@ const groups = ({ registry }) => systemctl('list-units', '--type=scope', '--all'
 // The adapters are the real ones; those of a push are given their limit, or `seconds` in its place. A first push is made already.
 async function onHost(t, { seconds, address } = {}, fn) {
   const made = setUp(t, { address });
+  sliceAtEnd(t, made.registry);
   const file = join(made.root, 'adapters.mjs');
   const limits = join(made.root, 'limits');
   writeFileSync(file, `import { appendFileSync } from 'node:fs';
@@ -96,7 +98,7 @@ test('a push goes on to its end when the group of the session that started it is
       made.merge();
       const env = { PATH: made.PATH, HOME: made.home, ...ON_HOST, JORCH_STATE_DIR: made.state, JORCH_ATTEMPT: '1' };
       const waits = closed.map((address) => {
-        const [command, ...args] = scope.wrap(scope.groupName(made.registry, { address, attempt: 1 }), [process.execPath, CLI, 'wait']);
+        const [command, ...args] = scope.wrap(made.registry, scope.groupName(made.registry, { address, attempt: 1 }), [process.execPath, CLI, 'wait']);
         return run(command, args, { env: { ...env, JORCH_SESSION: address }, cwd: made.repo });
       });
       await until('the sending', () => existsSync(reached));

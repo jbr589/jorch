@@ -13,6 +13,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 // The folders that the harness has made under `home` for the conversations of a folder named `name`: each is named after a path.
 function conversations(home, name) {
@@ -26,6 +27,7 @@ test('the conversation of a session started by jorch is under the temporary home
   const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_MAX_RETRIES: '1' };
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings({ env }));
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const screen = () => spawnSync('tmux', ['-L', server, 'capture-pane', '-p'], { encoding: 'utf8' }).stdout;
   const failed = () => registry.get("SELECT 1 FROM event WHERE act = 'StopFailure'");

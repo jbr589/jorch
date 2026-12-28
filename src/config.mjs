@@ -1,7 +1,7 @@
 // What every other module needs before it can work: refusals, constants, folders, environment, project file.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -98,8 +98,8 @@ export function stateDir(env = process.env) {
   return resolve(env.JORCH_STATE_DIR || join(base, 'jorch'));
 }
 
-// The settings of the human, `slots`, `push` and `heavy`, in the state folder `dir`: read at each call, so that they hold at once. Each
-// key is judged by whoever needs it: a wrong one holds back nothing of the others.
+// The settings of the human, `slots`, `push`, `heavy` and `memory`, in the state folder `dir`: read at each call, so that they hold at
+// once. Each key is judged by whoever needs it: a wrong one holds back nothing of the others.
 export function settingsOf(dir) {
   const file = join(dir, 'config.json');
   const settings = orRefuse('bad-config', `${file} cannot be read`, () => {
@@ -130,6 +130,42 @@ export function heavyOf(dir) {
     if (wrong.length) found.wrong = `${join(dir, 'config.json')}: ${wrong.join('; ')}: left out`;
   } catch (error) {
     found.wrong = `heavy is left out: ${oneLine(error.message)}`;
+  }
+  return found;
+}
+
+const GB = 1024 ** 3;
+const SHARES = { session: 40, total: 60 }; // percent of the memory of the machine, without a setting
+
+// The bytes of a percentage or a size, or null when it is neither.
+function bytesOf(value, machine) {
+  const [, count, unit] = /^(\d+)([%GM])$/.exec(typeof value === 'string' ? value : '') ?? [];
+  if (!unit || (unit === '%' && Number(count) > 100)) return null;
+  const bytes = unit === '%' ? Math.floor((machine * count) / 100) : count * (unit === 'G' ? GB : GB / 1024);
+  return Number.isSafeInteger(bytes) ? bytes : null;
+}
+
+// The limits of memory of each session and of all of them together, in bytes, null for none: { session, total, wrong }, `wrong` as
+// for `heavyOf`. `machine`: the memory of this one.
+export function memoryOf(dir, machine = totalmem()) {
+  const share = (percent) => Math.max(GB, Math.floor((machine * percent) / 100));
+  const found = { session: share(SHARES.session), total: share(SHARES.total), wrong: null };
+  try {
+    const { memory = {} } = settingsOf(dir);
+    if (!isObject(memory)) refuse('bad-config', `it must be { "session", "total" }, not ${JSON.stringify(memory)}`);
+    const wrong = Object.keys(memory).filter((key) => !(key in SHARES)).map((key) => `memory.${key} is not a setting`);
+    for (const key of Object.keys(SHARES).filter((key) => key in memory)) {
+      const value = memory[key];
+      const bytes = value === 'none' ? null : bytesOf(value, machine);
+      if (value === 'none' || bytes >= GB) found[key] = bytes;
+      else {
+        const form = 'a percentage from "1%" to "100%", a size in "G" or "M", or "none", that gives 1 GB at least';
+        wrong.push(`memory.${key} must be ${form}, not ${JSON.stringify(value)}`);
+      }
+    }
+    if (wrong.length) found.wrong = `${join(dir, 'config.json')}: ${wrong.join('; ')}: left out`;
+  } catch (error) {
+    found.wrong = `memory is left out: ${oneLine(error.message)}`;
   }
   return found;
 }

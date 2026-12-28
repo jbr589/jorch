@@ -15,6 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import * as adapters from '../../src/adapters.mjs';
 import { cleanEnv, shellQuote } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const CLI = new URL('../../src/cli.mjs', import.meta.url).pathname;
 const YES = 'Accept it (Recommended)';
@@ -118,6 +119,7 @@ test('a run starts a server and asks: a no, a fix, a yes by the keys of the term
   mkdirSync(join(repo, '.claude'), { recursive: true });
   writeFileSync(join(repo, '.claude/settings.json'), settings(script));
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const row = () => registry.get("SELECT * FROM session WHERE address = 'S2'");

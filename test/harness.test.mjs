@@ -12,10 +12,11 @@ import { fileURLToPath } from 'node:url';
 import * as real from '../src/adapters.mjs';
 import { CHECK_DELAY, VERSION } from '../src/config.mjs';
 import { execFileSync } from 'node:child_process';
-import { TESTED, checkKey, keyRivals, launchArgs } from '../src/harness/claude-code.mjs';
+import { TESTED, checkKey, keyRivals, launchArgs, shellEnv } from '../src/harness/claude-code.mjs';
 import { isAlive, take, takeRights } from '../src/hold.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
 import * as scope from '../src/runner/scope.mjs';
+import { totalmem } from 'node:os';
 import * as tmux from '../src/runner/tmux.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
 
@@ -870,6 +871,187 @@ test('a harness that ends before its start leaves why, with the last lines of it
 
   // Its start is reported: what the window shows is the conversation, which is kept nowhere else.
   assert.equal(await ends(reserve('S1'), does("UPDATE session SET holder = NULL WHERE address = 'S1'")), null);
+});
+
+// ---- The limits of memory ----
+
+const GB = 1024 ** 3;
+const percent = (share) => Math.max(GB, Math.floor((totalmem() * share) / 100));
+
+// `systemctl` replaced by a script that notes its arguments: the version and the controllers of the user manager are the ones that the
+// test gives, and `refuse` makes `set-property` fail.
+function memoryHost(t) {
+  const { PATH } = process.env;
+  t.after(() => Object.assign(process.env, { PATH }));
+  const dir = tempDir(t);
+  const [bin, state, cgroup] = ['bin', 'state', 'cgroup'].map((name) => join(dir, name));
+  [bin, state, cgroup].forEach((folder) => mkdirSync(folder));
+  const [log, refuse] = [join(dir, 'log'), join(dir, 'refuse')];
+  const set = ({ version = '259 (259.9-1)', group = `/../../..${cgroup}`, controllers = 'cpu memory pids', setting, down = false } = {}) => {
+    if (controllers === null) rmSync(join(cgroup, 'cgroup.controllers'), { force: true });
+    else writeFileSync(join(cgroup, 'cgroup.controllers'), `${controllers}\n`);
+    writeFileSync(join(bin, 'systemctl'), `#!/bin/sh
+echo "$*" >> '${log}'
+case "$2" in
+  show) ${down ? 'exit 1;; unused) ' : ''}printf 'Version=%s\\nControlGroup=%s\\n' '${version}' '${group}';;
+  set-property) if [ -e '${refuse}' ]; then echo 'Failed to set unit properties:' >&2; echo 'no such thing' >&2; exit 1; fi;;
+esac
+`, { mode: 0o700 });
+    writeFileSync(join(state, 'config.json'), setting === undefined ? '{}' : JSON.stringify({ memory: setting }));
+    rmSync(log, { force: true });
+  };
+  process.env.PATH = bin;
+  const said = t.mock.method(console, 'error', () => {});
+  const registry = { id: 'ab', dir: state };
+  const start = (setting, more = {}) => {
+    set({ setting, ...more });
+    said.mock.resetCalls();
+    const command = scope.wrap(registry, 'unit', ['true']);
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    return {
+      command,
+      set: calls.filter((call) => call.startsWith('--user set-property ')),
+      said: said.mock.calls.map(({ arguments: [text] }) => text),
+    };
+  };
+  return { registry, state, refuse, set, start, log };
+}
+
+const BEFORE = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit=unit', '--property=TimeoutStopSec=5'];
+const limited = (session, swap = true) => [
+  ...BEFORE, '--slice=app-jorch-ab.slice', ...(session ? [`--property=MemoryMax=${session}`] : []),
+  ...(swap ? ['--property=MemorySwapMax=0', '--property=OOMPolicy=continue'] : []), '--', 'true',
+];
+const sliceSet = (total, swap = 0) => [`--user set-property --runtime app-jorch-ab.slice MemoryMax=${total} MemorySwapMax=${swap}`];
+
+test('each group has the limit of a session and no swap, and the slice of its registry the total, set before it starts', (t) => {
+  const { start } = memoryHost(t);
+  for (const [setting, session, total] of [
+    [undefined, percent(40), percent(60)],
+    [{ session: '2G', total: '3072M' }, 2 * GB, 3 * GB],
+    [{ session: '100%', total: '100%' }, percent(100), percent(100)],
+  ]) {
+    assert.deepEqual(start(setting), { command: limited(session), set: sliceSet(total), said: [] }, JSON.stringify(setting));
+  }
+  // `none` takes a limit out; the swap stays closed as long as one of the two is there. The former total is taken out too.
+  assert.deepEqual(start({ session: 'none' }), { command: limited(null), set: sliceSet(percent(60)), said: [] });
+  assert.deepEqual(start({ total: 'none' }), { command: limited(percent(40)), set: sliceSet('infinity'), said: [] });
+  assert.deepEqual(start({ session: 'none', total: 'none' }),
+    { command: limited(null, false), set: sliceSet('infinity', 'infinity'), said: [] });
+});
+
+test('the group of a push has the same limits, beside its own', (t) => {
+  const { registry, set } = memoryHost(t);
+  set();
+  const [unit, ...rest] = scope.apart(registry, 'repo', 60_000, ['true']).slice(5);
+  assert.match(unit, /^--unit=jorch-ab-push-repo-\d+$/);
+  assert.deepEqual(rest, ['--property=TimeoutStopSec=5', '--slice=app-jorch-ab.slice', `--property=MemoryMax=${percent(40)}`,
+    '--property=MemorySwapMax=0', '--property=OOMPolicy=continue', '--property=RuntimeMaxSec=60', '--', 'true']);
+});
+
+test('a wrong setting of memory is said in one line, and the group has the default in its place', (t) => {
+  const { state, start } = memoryHost(t);
+  const { command, said } = start({ session: '1M' });
+  assert.deepEqual(command, limited(percent(40)));
+  assert.equal(said.length, 1);
+  assert.match(said[0], new RegExp(`^warning: ${join(state, 'config.json')}: memory\\.session must be .*, not "1M": left out$`));
+});
+
+test('a machine that cannot limit a group starts it all the same, and says why in one line', (t) => {
+  const { start } = memoryHost(t);
+  const none = (why) => ({ command: [...BEFORE, '--', 'true'], set: [], said: [`warning: no limit of memory is set: ${why}`] });
+  assert.deepEqual(start(undefined, { version: '252 (252.22-1~deb12u1)' }), none('systemd 252 is older than 253'));
+  assert.deepEqual(start(undefined, { version: '252.22-1' }), none('systemd 252 is older than 253'));
+  assert.deepEqual(start(undefined, { version: 'x' }), none('systemd of an unknown version is older than 253'));
+  assert.deepEqual(start(undefined, { version: '253 (253-1)' }).command, limited(percent(40)));
+  const controller = none('the user manager of systemd has no memory controller');
+  assert.deepEqual(start(undefined, { controllers: 'cpu pids' }), controller);
+  assert.deepEqual(start(undefined, { controllers: null }), controller);
+  assert.deepEqual(start(undefined, { group: '' }), controller);
+  assert.deepEqual(start(undefined, { down: true }), none('systemd does not answer'));
+  // Nothing was asked, so nothing is missing.
+  assert.deepEqual(start({ session: 'none', total: 'none' }, { version: '252' }), { command: [...BEFORE, '--', 'true'], set: [], said: [] });
+});
+
+test('a total that cannot be set is said, and the group starts with the limit of a session', (t) => {
+  const { refuse, start } = memoryHost(t);
+  writeFileSync(refuse, '');
+  const { command, said } = start();
+  assert.deepEqual(command, limited(percent(40)));
+  assert.deepEqual(said, ['warning: the limit of memory of all sessions together cannot be set: Failed to set unit properties: no such thing']);
+});
+
+test('the file that runs before each Bash command raises what the shell starts, says nothing, and is a copy of the session', (t) => {
+  const dir = tempDir(t);
+  const { CLAUDE_ENV_FILE: file, ...more } = shellEnv(dir);
+  assert.deepEqual([file, more], [join(dir, 'shell-env.sh'), {}]);
+  assert.equal(statSync(file).mode & 0o777, 0o400);
+  const script = `set -o noclobber -e; . '${file}'; cat /proc/self/oom_score_adj`;
+  const done = execFileSync('bash', ['-c', script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.equal(done, '500\n');
+  // What a command has put in its place does not outlive the next start.
+  chmodSync(file, 0o600);
+  writeFileSync(file, 'echo mine\n', { flag: 'a' });
+  shellEnv(dir);
+  assert.ok(!readFileSync(file, 'utf8').includes('mine'));
+  rmSync(file);
+  mkdirSync(join(file, 'x'), { recursive: true });
+  shellEnv(dir);
+  assert.ok(statSync(file).isFile());
+});
+
+// The pane on a harness that is a shell script. `events` is the count of the kills that it reads.
+function killedPane(t) {
+  const { registry, reserve, repo, root } = setup(t);
+  const events = join(root, 'memory.events');
+  const pane = fileURLToPath(new URL('../src/runner/pane.mjs', import.meta.url));
+  const count = (kills) => writeFileSync(events, `oom 7\noom_kill ${kills}\noom_group_kill 9\n`);
+  reserve(); // makes S1
+  return async (script, before = 0) => {
+    if (before === null) rmSync(events, { force: true });
+    else count(before);
+    seed(registry, (tx) => tx.run('UPDATE session SET process = NULL, holder = NULL, deadline = NULL'));
+    const session = reserve('S1');
+    const grows = `kill_one() { printf 'oom_kill %s\\n' "$1" > '${events}'; }; ${script}`;
+    const file = tmux.launchFile(registry, session, { cwd: repo, command: ['sh', '-c', grows], env: { JORCH_MEMORY_EVENTS: events } });
+    const { code } = await run(process.execPath, [pane, file]);
+    return { code, killed: tmux.wasKilled(registry, session) };
+  };
+}
+
+test('the pane notes a harness ended by SIGKILL within 5 seconds of a kill for lack of memory, and no other end', async (t) => {
+  const ends = killedPane(t);
+  // At its end, or seen a while before it.
+  assert.equal((await ends('kill_one 1; kill -9 $$')).killed, true);
+  assert.equal((await ends('sleep 1.5; kill_one 1; sleep 2; kill -9 $$')).killed, true);
+  assert.equal((await ends('kill_one 3; kill -9 $$', 2)).killed, true);
+  // Long before it.
+  assert.equal((await ends('sleep 1.5; kill_one 1; sleep 7; kill -9 $$')).killed, false);
+  // No kill since the start, another end, a count that cannot be read at first or at all.
+  assert.equal((await ends('kill -9 $$', 3)).killed, false);
+  assert.deepEqual(await ends('kill_one 1; exit 137'), { code: 137, killed: false });
+  assert.equal((await ends('kill_one 1; kill -TERM $$')).killed, false);
+  assert.equal((await ends('kill_one 5; kill -9 $$', null)).killed, false);
+  assert.equal((await ends('echo odd > "$JORCH_MEMORY_EVENTS"; kill -9 $$')).killed, false);
+});
+
+test('the pane takes back the mark of the commands before it starts the harness, and lowers nothing else', async (t) => {
+  const { registry, reserve, repo } = setup(t);
+  const pane = fileURLToPath(new URL('../src/runner/pane.mjs', import.meta.url));
+  // Under a value that a shell has set, where the system allows it.
+  const under = async (value) => {
+    seed(registry, (tx) => tx.run('UPDATE session SET process = NULL, holder = NULL, deadline = NULL'));
+    const command = ['sh', '-c', 'cat /proc/self/oom_score_adj > "$JORCH_OUT/adj"'];
+    const file = tmux.launchFile(registry, reserve('S1'), { cwd: repo, command });
+    const script = `echo ${value} > /proc/self/oom_score_adj 2> /dev/null || exit 9; exec "$0" "$1" "$2"`;
+    const { code } = await run('sh', ['-c', script, process.execPath, pane, file]);
+    return code === 9 ? null : Number(readFileSync(join(registry.dir, 'out/S1/adj'), 'utf8'));
+  };
+  reserve(); // makes S1
+  assert.equal(await under(500), 200);
+  assert.equal(await under(200), 200);
+  const low = await under(100);
+  assert.ok(low === null || low === 100, String(low));
 });
 
 // ---- The temporary folder of a session ----

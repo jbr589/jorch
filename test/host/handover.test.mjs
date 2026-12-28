@@ -15,6 +15,7 @@ import * as adapters from '../../src/adapters.mjs';
 import { cleanEnv } from '../../src/config.mjs';
 import { identity, isAlive } from '../../src/hold.mjs';
 import { notify } from '../../src/registry.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PLAN = `---
 id: hello
@@ -57,6 +58,7 @@ async function onHost(t, files, body) {
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings(SETTINGS));
   writeFileSync(join(repo, 'CLAUDE.md'), RULES);
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const row = (address) => registry.get('SELECT * FROM session WHERE address = ?', address);

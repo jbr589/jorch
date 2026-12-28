@@ -11,6 +11,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const SHEETS = ['orchestrate', 'run', 'talk', 'frame'];
 const AGENTS = ['edit', 'implement', 'reviewer', 'test'];
@@ -23,6 +24,7 @@ test('a session started by jorch sees the four sheets and the four typed agents,
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings());
   const registry = open();
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const screen = () => tmux('capture-pane', '-p');
   const row = () => registry.get("SELECT * FROM session WHERE address = 'S1'");

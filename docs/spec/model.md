@@ -379,6 +379,11 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   not end is killed with its group while the reservation of its caller still holds. A child that left this group on purpose does not
   delay the end of its command. If it kept the environment that it was given, its mark, it is stopped before its checkout is removed;
   if it left both, it is not looked for, and ends with the group of the session that asked.
+- **Memory.** The named group of a harness, as that of a push or of a tab of another agent, has a limit of memory, and all those of a
+  registry have a second one together, without swap for any, set by **H** in the
+  configuration and read at each start. A process over a limit is killed alone: the group goes on. The commands of an agent of
+  Claude Code are taken before it, unless it is far larger than each of their processes. Where the operating system cannot limit a
+  group, T starts it without a limit and says so: unlike the stop, this is no reason to refuse a launch.
 - **Who wrote.** `interactive` is established from the **origin** that the harness records for each input, wherever it records
   it (a message typed during a turn and an answer to a question that decided no gate included), never from the mere submission
   of a prompt: the return of a background agent and a message of another session submit prompts too. Origins: the human; the

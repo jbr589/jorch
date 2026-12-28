@@ -252,7 +252,8 @@ async function inTab(registry, name, open) {
     const session = { address: 'OC', name };
     const runner = fileURLToPath(new URL('./runner/delegate.mjs', import.meta.url));
     try {
-      const look = openWindow(registry, session, wrap(`jorch-${registry.id}-OC-${name}-${Date.now()}`, [process.execPath, runner, dir, name]));
+      const group = `jorch-${registry.id}-OC-${name}-${Date.now()}`;
+      const look = openWindow(registry, session, wrap(registry, group, [process.execPath, runner, dir, name]));
       console.error(`The tab OC ${name}: ${look}`);
     } catch (error) {
       drop(dir, name, 'turn');

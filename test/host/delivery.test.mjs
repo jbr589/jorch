@@ -16,6 +16,7 @@ import { CHECK_DELAY, DELIVERY_DELAY } from '../../src/config.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
 import { evaluate } from '../../src/pending.mjs';
 import { notify } from '../../src/registry.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const SHORT = 'Use no tool. Answer with the single word ok.';
 // No command of the agent: nothing of it waits for a permission.
@@ -34,6 +35,7 @@ function setUp(t, settings = NO_COMMAND) {
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings(settings));
   const registry = made.registry();
+  sliceAtEnd(t, registry);
   seed(registry, (tx) => {
     tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     const columns = 'address, name, repo, type, permission_mode';

@@ -1063,6 +1063,8 @@ test('a tab shows a turn and its answer, plays the follow-ups, opens the interfa
   assert.ok(done.stderr.includes(`The tab OC TRY: tmux -L jorch-${registry.id} attach\n`), done.stderr);
   const [scope] = scopes();
   assert.match(scope, new RegExp(`--user --scope .*--unit=jorch-${registry.id}-OC-TRY-\\d+ .*-- \\S+ \\S+/src/runner/delegate\\.mjs ${state} TRY$`));
+  const limits = `--slice=app-jorch-${registry.id}\\.slice --property=MemoryMax=\\d+ --property=MemorySwapMax=0 --property=OOMPolicy=continue`;
+  assert.match(scope, new RegExp(limits));
   await sees(PROMPT);
   assert.ok(screen().includes(`== TRY: ${MODEL} on web at ${base}\n  > say one\n`), screen());
   assert.ok(screen().includes('working\n'), screen());

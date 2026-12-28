@@ -18,7 +18,7 @@ import { followNeeds, full, waits, wakeUp } from './slots.mjs';
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf', 'request-overdue'];
 const UNSIGNALLED = [...SIGNALS, 'instruction-again']; // nothing is asked of its reader
-const { answeredBy, contextSize, dialogWaits } = await loadAdapters(); // before any transaction, which cannot wait
+const { answeredBy, contextSize, dialogWaits, wasKilled } = await loadAdapters(); // before any transaction, which cannot wait
 
 // What is due at `now` for an item, among `deliver`, `again` and `signal`; `session` is the one of its recipient, as `seen`
 // gives it, or undefined when nobody holds the role. Pure.
@@ -158,7 +158,8 @@ function unseen(tx, now) {
     const again = plan ? `launch ${refOf(tx, { repo: session.repo, name: plan })}` : 'status';
     const cleared = `${again}, which clears what is left of this start`;
     const next = `jorch ${kind === 'interrupted' ? on : cleared}`;
-    return [(own) => notify(own, 'S0', kind, address, `${address} no longer runs, or never started`, next, attempt)];
+    const killed = kind === 'interrupted' && wasKilled(tx, session) ? ': its agent was most likely killed for lack of memory' : '';
+    return [(own) => notify(own, 'S0', kind, address, `${address} no longer runs, or never started${killed}`, next, attempt)];
   });
 }
 

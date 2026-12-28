@@ -11,7 +11,7 @@ export {
   isTrusted, typedSince, whoWrote,
 } from './harness/claude-code.mjs';
 export { apart, living, stop } from './runner/scope.mjs';
-export { markTab, show, takeFailure } from './runner/tmux.mjs';
+export { markTab, show, takeFailure, wasKilled } from './runner/tmux.mjs';
 
 // To be called before any reservation: each refusal says what to do. What may be wrong with a key goes to `warn` at once.
 export function preflight(repo, permissionMode, keyFile, warn) {
@@ -32,8 +32,10 @@ export function preflight(repo, permissionMode, keyFile, warn) {
 // Opens the window of a start already reserved: `session` is the row that `take` returned. Its `harness_id`, when there is one,
 // is the conversation that goes on. `level`: { role, model, effort }, without a role for the session itself, or null.
 export function open(registry, session, { cwd, prompt, level }) {
-  const command = harness.launchArgs(session, tmux.outDir(registry, session.address), prompt, level);
-  const file = tmux.launchFile(registry, session, { cwd, command });
+  const out = tmux.outDir(registry, session.address);
+  const command = harness.launchArgs(session, out, prompt, level);
+  const file = tmux.launchFile(registry, session, { cwd, command, env: harness.shellEnv(out) });
   const pane = fileURLToPath(new URL('./runner/pane.mjs', import.meta.url));
-  return tmux.openWindow(registry, session, scope.wrap(scope.groupName(registry, session), [process.execPath, pane, file]));
+  const group = scope.groupName(registry, session);
+  return tmux.openWindow(registry, session, scope.wrap(registry, group, [process.execPath, pane, file]));
 }

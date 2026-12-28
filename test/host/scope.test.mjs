@@ -12,6 +12,7 @@ import { CHECK_DELAY } from '../../src/config.mjs';
 import { isAlive, take, takeRights } from '../../src/hold.mjs';
 import * as scope from '../../src/runner/scope.mjs';
 import * as tmux from '../../src/runner/tmux.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const src = new URL('../../src/', import.meta.url).href;
 const pane = fileURLToPath(new URL('../../src/runner/pane.mjs', import.meta.url));
@@ -33,6 +34,7 @@ async function until(what, check) {
 async function onHost(t, fn) {
   const { state, repo, ...project } = makeRepo(t);
   const registry = project.registry();
+  sliceAtEnd(t, registry);
   const sessions = seed(registry, (tx) => {
     tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     return ['S1', 'S2'].map((address) => {
@@ -42,7 +44,7 @@ async function onHost(t, fn) {
   });
   const open = (session, script) => {
     const file = tmux.launchFile(registry, session, { cwd: repo, command: ['bash', '-c', script] });
-    tmux.openWindow(registry, session, scope.wrap(scope.groupName(registry, session), [process.execPath, pane, file]));
+    tmux.openWindow(registry, session, scope.wrap(registry, scope.groupName(registry, session), [process.execPath, pane, file]));
   };
   const killServer = () => spawnSync('tmux', ['-L', `jorch-${registry.id}`, 'kill-server']);
   const live = (address) => isAlive(registry.get('SELECT process FROM session WHERE address = ?', address).process);
@@ -65,7 +67,7 @@ test('a detached child survives the tmux server, not the stop of its group', asy
     open(session, CHILD);
     await until('the child writes', () => size() > 0);
     assert.ok(live('S1'));
-    const twice = spawnSync('systemd-run', scope.wrap(scope.groupName(registry, session), ['true']).slice(1));
+    const twice = spawnSync('systemd-run', scope.wrap(registry, scope.groupName(registry, session), ['true']).slice(1));
     assert.notEqual(twice.status, 0, 'a second group with the name of a live one');
 
     killServer();
@@ -86,13 +88,14 @@ test('a detached child survives the tmux server, not the stop of its group', asy
 test('stop leaves alone a newer attempt of the session, and the same session and attempt of another registry', async (t) => {
   await onHost(t, async ({ registry, sessions: [session, second], open }) => {
     const other = { id: registry.id.replace(/./g, (digit) => (digit === 'f' ? '0' : 'f')), dir: registry.dir };
+    sliceAtEnd(t, other);
     const name = scope.groupName(other, session);
-    const foreign = run('systemd-run', scope.wrap(name, ['sleep', '600']).slice(1));
+    const foreign = run('systemd-run', scope.wrap(other, name, ['sleep', '600']).slice(1));
     try {
       open(session, 'sleep 600');
       open(second, 'sleep 600');
       for (const attempt of [9, 10]) {
-        tmux.openWindow(registry, session, scope.wrap(scope.groupName(registry, { ...session, attempt }), ['sleep', '600']));
+        tmux.openWindow(registry, session, scope.wrap(registry, scope.groupName(registry, { ...session, attempt }), ['sleep', '600']));
       }
       const seen = () => [groups(registry, 'S1'), groups(registry, 'S2'), groups(other, 'S1')];
       await until('five groups', () => seen().flat().length === 5);
@@ -114,7 +117,7 @@ test('every window stays in its own group', async (t) => {
       for (const window of windows) {
         const script = 'sleep 1; cat /proc/self/cgroup > "$0.tmp"; mv "$0.tmp" "$0"; sleep 600';
         const command = ['bash', '-c', script, seen(window.attempt)];
-        tmux.openWindow(registry, window, scope.wrap(scope.groupName(registry, window), command));
+        tmux.openWindow(registry, window, scope.wrap(registry, scope.groupName(registry, window), command));
       }
       for (const window of windows) {
         await until('the group of the window', () => existsSync(seen(window.attempt)));
@@ -164,7 +167,7 @@ test('from inside a window, the user manager answers and another window opens', 
       const registry = openRegistry();
       const session = ${JSON.stringify(second)};
       const file = tmux.launchFile(registry, session, { cwd: '/', command: ['sleep', '600'] });
-      tmux.openWindow(registry, session, scope.wrap(scope.groupName(registry, session), [process.execPath, '${pane}', file]));
+      tmux.openWindow(registry, session, scope.wrap(registry, scope.groupName(registry, session), [process.execPath, '${pane}', file]));
       writeFileSync('${seen}', String(scope.available()));`,
     );
     open(session, `'${process.execPath}' '${script}' 2> '${seen}.err'; sleep 600`);

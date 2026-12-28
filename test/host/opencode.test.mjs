@@ -14,6 +14,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { answered, living, ok, setUp, until } from '../fixtures/opencode/set-up.mjs';
 import { stopAtEnd } from '../helpers/cleanup.mjs';
 import { cleanEnv } from '../../src/config.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const MODEL = process.env.HOST_CHECK_OPENCODE_MODEL;
 const options = { skip: !MODEL && 'HOST_CHECK_OPENCODE_MODEL names no model' };
@@ -112,6 +113,7 @@ test('the true OpenCode goes on with a conversation in a tab, which opens its in
   } });
   const { git, commit, brief, jorch, registry, state, assertClean } = made;
   const server = `jorch-${registry.id}`;
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' });
   stopAtEnd(t, () => void tmux('kill-server'));
   const target = '=jorch:=OC TRY';

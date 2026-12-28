@@ -12,6 +12,7 @@ import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { ask } from '../../src/gates.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 async function until(what, check, screen) {
   for (const end = Date.now() + 60_000; Date.now() < end; await pause(100)) if (check()) return;
@@ -26,6 +27,7 @@ function setUp(t, settings, files) {
   const configure = (more) => writeFileSync(join(repo, '.claude/settings.json'), hostSettings(more));
   configure(settings);
   const registry = project.registry();
+  sliceAtEnd(t, registry);
   seed(registry, (tx) => {
     tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", repo);
     tx.run("INSERT INTO session (address, name, repo, type, permission_mode) VALUES ('S1', 'P', ?, 'orchestrator', 'manual')", repo);

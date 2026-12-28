@@ -15,6 +15,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { cleanEnv, shellQuote } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const CLI = new URL('../../src/cli.mjs', import.meta.url).pathname;
 const plan = (id) => `---
@@ -107,6 +108,7 @@ async function onHost(t, plans, body) {
     hostSettings({ hooks: { PreToolUse: [{ hooks: [hook] }] } }));
 
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const row = (address) => registry.get('SELECT * FROM session WHERE address = ?', address);

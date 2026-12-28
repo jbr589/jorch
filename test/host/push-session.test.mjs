@@ -13,6 +13,7 @@ import { CHECK_DELAY } from '../../src/config.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
 import { ok } from '../helpers/e2e.mjs';
 import { seed } from '../helpers/repo.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PROMPT = 'Use no tool. Answer with the single word ok.';
 
@@ -36,6 +37,7 @@ else {
 
   test(`a push that the wait of a real session has started ends on ${remote.forge} after that session is closed`, async (t) => {
     const made = forgeRepo(t, remote, 'none'); // whether the project is private is seen by push-forges.test.mjs
+    sliceAtEnd(t, made.registry);
     const { root, repo, state, trunk, registry, file, git, jorch } = made;
     const server = `jorch-${registry.id}`;
     const row = () => registry.get("SELECT * FROM session WHERE address = 'S2'");

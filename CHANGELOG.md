@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A command that overflows is stopped alone.** Each session, push and tab of OpenCode now has a limit of memory, and all of them together
+  a second one, without swap: 40% of the memory of the machine for one, 60% for all. They hold without any setting, from the next start or
+  resume; `"memory": { "session": "none", "total": "none" }` in `config.json` takes them out. They need systemd 253. See "The memory of the
+  sessions".
 - **See what the sessions leave behind.** `jorch leftovers` lists what closed sessions have left, the other worktrees and branches of your
   repositories and what fills the temporary folder of the machine, with what a removal would lose. It removes nothing. From each Friday on, the
   orchestrator shows it to you, if something is worth it. See "What the sessions leave behind".

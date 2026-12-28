@@ -94,6 +94,74 @@ test('it ends as the command does: its code, 128 and the signal, 127 without a s
   assert.deepEqual(made.rows(), []);
 });
 
+const KILLED = (whose) => `warning: the system has killed a process of ${whose} for lack of memory: see memory in the guide\n`;
+
+// `count(kills)` writes the file of events that the test gives to jorch-heavy; `grows(kills)` is the command that does, as a kill would.
+function eventsOf(made) {
+  const file = made.at('memory.events');
+  const count = (kills) => writeFileSync(file, `oom 7\noom_kill ${kills}\noom_group_kill 9\n`);
+  return { file, count, grows: (kills) => ['sh', '-c', `echo oom_kill ${kills} > '${file}'; exit 3`] };
+}
+
+test('jorch-heavy says in one line that the system has killed a process of its group while it played, and changes nothing else', async (t) => {
+  const made = machine(t);
+  const { file, count, grows } = eventsOf(made);
+  const env = { JORCH_STATE_DIR: made.state, JORCH_MEMORY_EVENTS: file };
+  const play = async (words, more = {}) => {
+    const { code, stderr } = await killAtEnd(t, run(HEAVY, words, { cwd: made.root, env: { ...env, ...more } }));
+    return [code, stderr];
+  };
+  count(2);
+  assert.deepEqual(await play(grows(3), { JORCH_SESSION: 'S4' }), [3, KILLED('this session')]);
+  count(2);
+  assert.deepEqual(await play(grows(3)), [3, KILLED('this group')]);
+  // None since its turn, one that cannot be read, or odd: nothing is said.
+  count(3);
+  assert.deepEqual(await play(grows(3)), [3, '']);
+  assert.deepEqual(await play(['true']), [0, '']);
+  rmSync(file);
+  assert.deepEqual(await play(grows(9)), [3, '']);
+  writeFileSync(file, 'odd\n');
+  assert.deepEqual(await play(grows(9)), [3, '']);
+  count(1);
+  assert.deepEqual(await play(['rm', file]), [0, '']);
+});
+
+test('a kill before its turn is not told to the one that waited for it', async (t) => {
+  const made = machine(t);
+  const { file, count } = eventsOf(made);
+  count(0);
+  made.hold('a');
+  const env = { JORCH_MEMORY_EVENTS: file };
+  const a = made.heavy(...made.work('a'), env);
+  await made.began('a');
+  const b = made.heavy(...made.work('b'), env);
+  await made.waiting(1);
+  count(1);
+  made.free('a');
+  const [first, second] = [await a, await b];
+  assert.ok(first.stderr.includes(KILLED('this group')), first.stderr);
+  assert.ok(!second.stderr.includes('lack of memory'), second.stderr);
+});
+
+test('a check, as a merge, says it when its place is given back', async (t) => {
+  const made = machine(t);
+  const { file, count } = eventsOf(made);
+  count(0);
+  const { JORCH_MEMORY_EVENTS } = process.env;
+  t.after(() => (JORCH_MEMORY_EVENTS === undefined ? delete process.env.JORCH_MEMORY_EVENTS
+    : (process.env.JORCH_MEMORY_EVENTS = JORCH_MEMORY_EVENTS)));
+  process.env.JORCH_MEMORY_EVENTS = file;
+  const said = t.mock.method(process.stderr, 'write', () => true);
+  const place = await takePlace(made.state, { kind: 'check', session: 'S2' });
+  count(1);
+  assert.equal(said.mock.callCount(), 0);
+  await place.leave();
+  const lines = said.mock.calls.map(({ arguments: [text] }) => text);
+  said.mock.restore();
+  assert.deepEqual(lines, [KILLED('this group')]);
+});
+
 test('no command, or words that look like a secret: nothing runs, waits nor is recorded', async (t) => {
   const made = machine(t);
   const none = await made.heavy();

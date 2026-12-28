@@ -29,6 +29,9 @@ You do one task, given to you with its text, its definition of done, its scope a
   `jorch task check` or `jorch integrate`. When `jorch-heavy` is not found, run the command directly, and say so in your answer.
 - Wait for the end of a heavy command, and read its result, before you commit or answer: until then it has proved nothing. It is no
   `jorch` command: you may run it.
+- A command killed without a reason (137, `SIGKILL`, `Killed`), or one that jorch says was killed for lack of memory, has most likely
+  gone over the memory of the session: do not play it again as it is, make it smaller or give it a finite input, remove the large files
+  that it has left in `$TMPDIR`, and say it in your answer.
 - Run the criterion yourself. Never change it, nor weaken a test, to make it pass.
 - Commit your work on the current branch, in one commit, and leave no file uncommitted. Do not push, merge, change branch or run `jorch`.
 - Stop whatever you started in the background.

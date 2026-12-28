@@ -3,8 +3,8 @@
 // gives the time, counted from the recorded one: the test itself takes some.
 import { makeRepo, run, seed, CLI } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -633,6 +633,31 @@ test('an item of T for a run whose window died is told by any command', async (t
   made.fixture("UPDATE session SET process = ? WHERE address = 'S2'", HELD);
   await made.jorch(['status']);
   assert.equal(made.one('SELECT kind FROM notice').kind, 'interrupted');
+});
+
+test('the notice of a session whose window has noted a kill for lack of memory says so; no other attempt nor session does', async (t) => {
+  for (const [file, why] of [
+    ['S2/killed-1', ': its agent was most likely killed for lack of memory'],
+    ['S2/killed-2', ''], ['S3/killed-1', ''], [null, ''],
+  ]) {
+    const made = setUp(t);
+    made.fixture("UPDATE session SET process = ? WHERE address = 'S2'", HELD);
+    if (file) {
+      mkdirSync(join(made.state, 'out', dirname(file)), { recursive: true });
+      writeFileSync(join(made.state, 'out', file), '');
+    }
+    await made.jorch(['status']);
+    const [line] = made.one("SELECT text FROM notice WHERE kind = 'interrupted'").text.split('\n');
+    assert.equal(line, `S2 no longer runs, or never started${why}`, String(file));
+  }
+  // A start that never reported is told as before.
+  const made = setUp(t);
+  made.fixture("UPDATE session SET process = ?, state = 'launched' WHERE address = 'S2'", HELD);
+  mkdirSync(join(made.state, 'out/S2'), { recursive: true });
+  writeFileSync(join(made.state, 'out/S2/killed-1'), '');
+  made.look();
+  const [line] = made.one("SELECT text FROM notice WHERE kind = 'failed-start'").text.split('\n');
+  assert.equal(line, 'S2 no longer runs, or never started');
 });
 
 // The item of a go whose plan `q` waits for its launch, as T writes it.

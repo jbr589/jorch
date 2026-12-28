@@ -15,6 +15,7 @@ import { CHECK_DELAY, cleanEnv } from '../../src/config.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
 import { observedState } from '../../src/launch.mjs';
 import { notify } from '../../src/registry.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const SETTINGS = hostSettings({ permissions: { deny: ['Bash', 'Edit', 'Write', 'Agent', 'Task'] } });
 const RULES = 'This repository tests a harness. Use no tool. Answer every message with the single word ok, or with the word '
@@ -46,6 +47,7 @@ test('two runs at the same time, each woken by its own items, one killed and res
   const files = { 'a.md': plan('a'), 'b.md': plan('b'), 'CLAUDE.md': RULES, '.claude/settings.json': SETTINGS };
   const { root, repo, git, jorch, registry: open } = makeRepo(t, { ...files, 'jorch.json': JSON.stringify(PROJECT) });
   const registry = open();
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const screens = () => tmux('list-windows', '-a', '-F', '#{window_name}').split('\n').filter(Boolean)
     .map((name) => `--- ${name} ---\n${tmux('capture-pane', '-p', '-t', `=jorch:=${name}`)}`).join('\n');

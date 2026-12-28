@@ -1,7 +1,13 @@
-// The process group of a session: one systemd user scope per attempt. It holds every descendant, even detached.
+// The process group of a session: one systemd user scope per attempt. It holds every descendant, even detached. Its memory is
+// limited, and so is that of all the groups of a registry together, in their slice.
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { cleanEnv, refuse } from '../config.mjs';
+import { cleanEnv, memoryOf, oneLine, refuse, tryOr } from '../config.mjs';
+
+const CGROUPS = '/sys/fs/cgroup';
+const SYSTEMD = 253; // the first one that takes OOMPolicy for a scope
 
 const systemctl = (...args) =>
   spawnSync('systemctl', ['--user', ...args], { env: cleanEnv(), encoding: 'utf8', timeout: 30_000 });
@@ -11,16 +17,64 @@ export const groupName = (registry, session) => `jorch-${registry.id}-${session.
 
 export const available = () => systemctl('show', '--property=Version').status === 0;
 
-// A process that ignores the polite signal is killed after 5 seconds.
-export const wrap = (name, command, more = []) => [
-  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', `--unit=${name}`, '--property=TimeoutStopSec=5', ...more, '--'],
+// Why this machine cannot limit a group, or null. A user manager without the memory controller would set a limit that holds nothing.
+function unable() {
+  const { status, stdout } = systemctl('show', '--property=Version', '--property=ControlGroup');
+  if (status !== 0) return 'systemd does not answer';
+  const version = Number.parseInt(/^Version=(.*)$/m.exec(stdout)?.[1], 10);
+  if (!(version >= SYSTEMD)) return `systemd ${version || 'of an unknown version'} is older than ${SYSTEMD}`;
+  const group = /^ControlGroup=(\/.*)$/m.exec(stdout)?.[1];
+  const controllers = group && tryOr(() => readFileSync(join(CGROUPS, group, 'cgroup.controllers'), 'utf8'), '');
+  return controllers?.split(/\s+/).includes('memory') ? null : 'the user manager of systemd has no memory controller';
+}
+
+// The options of `systemd-run` that limit a group of the registry, after the limit of its slice has been set. Nothing is refused: what
+// cannot be done is said, and the group starts all the same.
+function limits({ id, dir }) {
+  const { session, total, wrong } = memoryOf(dir);
+  if (wrong) console.error(`warning: ${wrong}`);
+  const none = session === null && total === null;
+  const why = unable();
+  if (why) {
+    if (!none) console.error(`warning: no limit of memory is set: ${why}`);
+    return [];
+  }
+  // systemd reads each hyphen as a level: the slice is under app-jorch.slice. Its setting lives until the machine restarts, hence
+  // `infinity` for none. The swap stays closed as long as one of the two limits is there.
+  const slice = `app-jorch-${id}.slice`;
+  const properties = [`MemoryMax=${total ?? 'infinity'}`, `MemorySwapMax=${none ? 'infinity' : 0}`];
+  const set = systemctl('set-property', '--runtime', slice, ...properties);
+  if (set.status !== 0) {
+    const said = oneLine(set.error?.message ?? set.stderr ?? '');
+    console.error(`warning: the limit of memory of all sessions together cannot be set: ${said}`);
+  }
+  if (none) return [`--slice=${slice}`];
+  const own = [...(session === null ? [] : [`MemoryMax=${session}`]), 'MemorySwapMax=0', 'OOMPolicy=continue'];
+  return [`--slice=${slice}`, ...own.map((property) => `--property=${property}`)];
+}
+
+// A process that ignores the polite signal is killed after 5 seconds. A command that goes over the memory of its group is killed
+// alone: the group goes on.
+export const wrap = (registry, name, command, more = []) => [
+  ...['systemd-run', '--user', '--scope', '--quiet', '--collect', `--unit=${name}`, '--property=TimeoutStopSec=5'],
+  ...[...limits(registry), ...more, '--'],
   ...command,
 ];
+
+// How many processes of the group of the caller the system has killed for lack of memory; null when it cannot be told. The file of
+// events can be named by `JORCH_MEMORY_EVENTS`, for a test.
+export function oomKills(env = process.env) {
+  return tryOr(() => {
+    const own = () => join(CGROUPS, /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))[1], 'memory.events');
+    const count = /^oom_kill (\d+)$/m.exec(readFileSync(env.JORCH_MEMORY_EVENTS ?? own(), 'utf8'))?.[1];
+    return count === undefined ? null : Number(count);
+  }, null);
+}
 
 // For a push: a group that `stop` does not look for, and that the system ends whole after `limit` ms. Its name is new each time, since
 // what a hook leaves behind may keep the former one.
 export const apart = (registry, name, limit, command) =>
-  wrap(`jorch-${registry.id}-push-${name}-${Date.now()}`, command, [`--property=RuntimeMaxSec=${limit / 1000}`]);
+  wrap(registry, `jorch-${registry.id}-push-${name}-${Date.now()}`, command, [`--property=RuntimeMaxSec=${limit / 1000}`]);
 
 // The live groups whose name begins so; null when systemd does not answer.
 function named(prefix) {

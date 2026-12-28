@@ -12,6 +12,7 @@ import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY, cleanEnv } from '../../src/config.mjs';
 import { take } from '../../src/hold.mjs';
 import { observedState } from '../../src/launch.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PLAN = `---
 id: hello
@@ -46,6 +47,7 @@ async function until(what, check, screen) {
 test('a window killed with files not committed: resumed at the same place, the files identical, the old child silent', async (t) => {
   const { repo, state, git, jorch, registry: open } = makeRepo(t, { 'p.md': PLAN, 'src/a.js': 'one\n', '.claude/settings.json': SETTINGS });
   const registry = open();
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { encoding: 'utf8' }).stdout;
   const screen = () => tmux('capture-pane', '-p');
   const row = (address = 'S2') => registry.get('SELECT * FROM session WHERE address = ?', address);
@@ -128,6 +130,7 @@ test('a key named at the start pays for the orchestrator and for its run, over t
   const advised = /^refused: not-trusted: write (\{.*\}) to a file, then run claude --settings <that file> once/.exec(refusal.stderr);
   assert.ok(advised, refusal.stderr);
   const registry = open();
+  sliceAtEnd(t, registry);
   const tmux = (...args) => spawnSync('tmux', ['-L', `jorch-${registry.id}`, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const screen = () => tmux('capture-pane', '-p');
   const sessions = () => registry.all('SELECT address, key_file FROM session ORDER BY rowid');

@@ -50,7 +50,7 @@ export function open(registry, session, { cwd, prompt, level }) {
 // Every folder is approved, but those of the option `untrusted`.
 export const isTrusted = (repo) => !options(stateDir()).untrusted?.includes(repo);
 
-export { takeFailure } from '../../src/runner/tmux.mjs';
+export { takeFailure, wasKilled } from '../../src/runner/tmux.mjs';
 
 // The tmux of the fake: it only says what it would show.
 export const show = (registry, session) => console.log(`window of ${session.address}-${session.attempt}`);

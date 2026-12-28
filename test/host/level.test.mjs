@@ -16,6 +16,7 @@ import * as adapters from '../../src/adapters.mjs';
 import { cleanEnv, shellQuote } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
 import { modelOf } from '../../src/policy.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 // The role of the task is `implement`, of the tier `standard`: the tier asked has another model.
 const TIER = 'fast';
@@ -94,6 +95,7 @@ test('the agent that writes has the model and the effort of the plan, a talk tho
   mkdirSync(join(web.repo, '.claude'), { recursive: true });
   writeFileSync(join(web.repo, '.claude/settings.json'), settings(script));
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const tmux = (...args) => spawnSync('tmux', ['-L', server, ...args], { env: cleanEnv(), encoding: 'utf8' }).stdout;
   const session = (address) => registry.get('SELECT * FROM session WHERE address = ?', address);

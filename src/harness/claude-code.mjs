@@ -24,6 +24,19 @@ export function checkMode(mode) {
 // The temporary folder of a session: what it runs takes TMPDIR, and Claude Code puts its own files under the other one.
 export const temporaryEnv = (folder) => ({ TMPDIR: folder, CLAUDE_CODE_TMPDIR: folder });
 
+// Claude Code runs this before each Bash command, in the shell of the command: what it starts is then chosen by the system before
+// the harness, when memory lacks. `>|`, since `noclobber` would refuse `>`. It never prints nor changes the result.
+const RAISE = '{ echo 500 >| /proc/self/oom_score_adj; } 2>/dev/null || :\n';
+
+// A copy for each session, in its folder `dir`, without the right of writing: a command that appends to `$CLAUDE_ENV_FILE` would
+// otherwise write into what every session runs.
+export function shellEnv(dir) {
+  const file = join(dir, 'shell-env.sh');
+  rmSync(file, { recursive: true, force: true });
+  writeFileSync(file, RAISE, { mode: 0o400, flag: 'wx' });
+  return { CLAUDE_ENV_FILE: file };
+}
+
 // The setting by which the harness gets a key: it runs the command itself, so the key is in no environment.
 export const keySettings = (file) => ({ apiKeyHelper: `cat ${shellQuote(file)}` });
 

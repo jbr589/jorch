@@ -15,6 +15,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { isAlive, take } from '../../src/hold.mjs';
+import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PROMPT = `Answer with the single word ok, and use no tool now. Later, when a message names a file to read, read it at once with the
 tool Read, then answer with the single word ok.`;
@@ -28,6 +29,7 @@ test('an idle session goes on through an update with a step of the schema, and i
   // The code of the clone starts the session: its hooks and its wait run from there.
   const adapters = await import(pathToFileURL(join(folder, 'src/adapters.mjs')).href);
   const registry = open();
+  sliceAtEnd(t, registry);
   const server = `jorch-${registry.id}`;
   const row = () => rowsIn(state, "SELECT * FROM session WHERE address = 'S1'")[0];
   const paths = () => rowsIn(state, 'SELECT path FROM transcript').map(({ path }) => path).filter(existsSync);

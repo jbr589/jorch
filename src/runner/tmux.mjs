@@ -1,6 +1,6 @@
 // The window of a harness, on a tmux server of the registry. Nothing here sends keys: the harness would take them for the human.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { cleanEnv, refuse, tryOr } from '../config.mjs';
 import { temporaryEnv } from '../harness/claude-code.mjs';
@@ -50,6 +50,16 @@ export function takeFailure(registry, { address }) {
   rmSync(file, { force: true });
   return found;
 }
+
+const killedFile = (out, attempt) => join(out, `killed-${attempt}`);
+
+// Said by the window of a harness that the system has most likely killed for lack of memory. One that cannot be written says
+// nothing: the session is told as any other that ended.
+export function leaveKilled({ JORCH_OUT: out, JORCH_ATTEMPT: attempt }) {
+  tryOr(() => writeFileSync(killedFile(out, attempt), '', { mode: 0o600 }));
+}
+
+export const wasKilled = (registry, { address, attempt }) => existsSync(killedFile(join(registry.dir, 'out', address), attempt));
 
 // What the human reads in the list of windows: the address, then the plan of a run or the name of the session.
 const windowName = ({ address, name }) => `${address} ${name}`;
