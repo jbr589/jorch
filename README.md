@@ -92,8 +92,8 @@ trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge
 - **No handover for a talk or a framing.** When its conversation is full, you start another one.
 - **Sessions on Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until
   jorch follows. `jorch delegate` asks [OpenCode](docs/opencode.md) for an answer, which is a text: no code of it reaches your repository.
-- **Not your whole test suite.** Before a merge, jorch runs the tests that the change touches or that its plan names. A plan can name the
-  whole suite.
+- **Not your whole test suite, unless the project names it.** Before a merge, jorch runs the tests that the change touches or that its plan
+  names. With a [`suite`](docs/getting-started.md#your-own-project) in `jorch.json`, it runs the whole suite on every merge of a run.
 - **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
   is not held back.
 - **No ceiling on cost.** Nothing stops a session that spends a lot: jorch says what it has cost once it is closed.

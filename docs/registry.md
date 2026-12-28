@@ -377,7 +377,8 @@ question is then refused the same way. Neither is recorded.
 
 The result of a red check, in the `results` of the task, holds how the criterion ended, the failed tests found in its output, ten at
 most, the end of its standard output and of its error output, and the path of `check-<commit>.log` in the folder of the session,
-which holds both whole. A merge refused because the criterion is red says the same, with `merge-<commit>.log`.
+which holds both whole. A merge refused because the criterion, or the `suite` of the project, is red says the same, with
+`merge-<commit>.log`.
 
 ## The update of jorch
 

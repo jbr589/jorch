@@ -92,6 +92,16 @@ test('texts, the command played on a text before it lands, is a command that may
   }
 });
 
+test('suite, the whole suite played on the merge of a run, is a command that may be left out', (t) => {
+  const { repo, commit } = makeRepo(t);
+  const at = (suite) => commit({ 'jorch.json': JSON.stringify({ ...PROJECT, suite }) }, JSON.stringify(suite) ?? 'none');
+  assert.deepEqual(readProject(repo, at(['npm', 'test'])).suite, ['npm', 'test']);
+  assert.equal(readProject(repo, at(undefined)).suite, undefined);
+  for (const wrong of [[], 'npm test', [1], [''], null]) {
+    assert.throws(() => readProject(repo, at(wrong)), refused('bad-project-file'), JSON.stringify(wrong));
+  }
+});
+
 test('a pattern that no file can match is refused by name, not the forms that look like one', (t) => {
   const { repo, commit } = makeRepo(t);
   const at = (key, glob) => {

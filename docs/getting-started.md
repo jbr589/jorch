@@ -134,7 +134,8 @@ END
 
 ### The project file
 
-`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents` and [`texts`](#your-own-project) are required.
+`jorch.json`, at the root, says what jorch cannot guess. All its keys but `documents`, [`texts`](#your-own-project) and [`suite`](#your-own-project)
+are required.
 
 ```sh
 cat > jorch.json <<'END'
@@ -417,7 +418,7 @@ Meanwhile, the run:
 6. files its **report**, with one piece of evidence for each item of the definition of done.
 
 **A red check names its failed tests**, when it finds them in the output, then shows the end of it and the path of a file that
-holds it whole. So does a merge that is refused because the criterion is red.
+holds it whole. So does a merge that is refused because the criterion, or the [`suite`](#your-own-project), is red.
 
 **After a second review with a serious finding**, critical or major, the run corrects nothing and asks you in its window what to do,
 and again after each later review that holds one. The question says what each finding would do to a user. A framing does the same
@@ -787,7 +788,7 @@ that you have.
 ### 1. The project file
 
 Write `jorch.json` at the root, as in the example. All its keys are required, but for `documents`, without which a framing can merge nothing,
-and `texts`.
+`texts` and `suite`.
 
 | Key | Meaning |
 | --- | --- |
@@ -797,16 +798,23 @@ and `texts`.
 | `notCode` | which files need no test: documentation, plans |
 | `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
 | `texts` | a quick command that checks texts, `["node", "scripts/check-content.mjs"]` for example. It is played on a [brief](#a-small-task) and on the documents of a framing before they are merged |
+| `suite` | the command that runs your whole test suite, `["npm", "test"]` for example. It is played on every merge of a run |
 
 - The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
   the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need,
-  a build for example. What a criterion makes does not count: before a merge, the tests run first.
+  a build for example. What a criterion makes does not count: before a merge, the tests run first. A `suite` makes what it needs itself
+  too: it runs after the tests and, when the merge plays it, the criterion, which is not always.
 - A file that neither `test.match` nor `notCode` lists is code, and **code that changes without a test is not merged**: the run must change
   a test, or the criterion of the plan must name one.
-- **jorch does not run your whole suite.** Before a merge, it runs the test files that the work changed, those that the criterion names, and
-  those that other runs have merged meanwhile, these last in a second command. To have the whole suite run each time, make it the
-  criterion.
-- `prepare` is killed after 10 minutes; a criterion, and each of the two commands of the tests of a merge, after 15.
+- **Without `suite`, jorch does not run your whole suite.** Before a merge, it runs the test files that the work changed, those that the
+  criterion names, and those that other runs have merged meanwhile, these last in a second command.
+- With `suite`, a criterion can play only what is tied to the change, and the whole suite runs once, before the merge. It is the last
+  command of a merge of a run, on what would be merged, also when nothing else has landed. The test files of others are then not run apart,
+  since it holds them: it must hold every test. A red one is refused with `tests-red`, and nothing is merged: asked again, the merge
+  plays it again. It is read on the trunk, so a run that changes it is judged by the former one. A framing does not play it.
+- Its price: one merge at a time on the machine, each as long as the suite. When something else is merged meanwhile, it is played again,
+  three times at most for one `jorch integrate`, which is then refused (`trunk-moved`).
+- `prepare` is killed after 10 minutes; a criterion, a `suite`, and each command of the tests of a merge, after 15.
 - `texts` is read on the trunk and runs on a fresh checkout of what would be merged, **without `prepare`**: it needs nothing that git
   ignores, and ends within a minute. A text that turns it red, while it is green on the trunk, is refused with `texts-red`, and nothing is
   merged. Red on both, or without a result, since it cannot start or does not end in time, a `warning:` line says so and the text is
@@ -1425,7 +1433,8 @@ checked, reviewed or accepted again. Where the run does anything else to that fi
 another file is in conflict, the run solves it.
 
 Checks and merges [take turns](#heavy-commands-take-turns), for all runs: the others wait. A merge is also judged with what was merged since the branch was made,
-so two works that are green alone and red together are refused when one of the tests that ran shows it.
+so two works that are green alone and red together are refused when one of the tests that ran shows it: with a
+[`suite`](#your-own-project), every test of it.
 
 ### Heavy commands take turns
 

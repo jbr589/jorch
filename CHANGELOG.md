@@ -4,6 +4,9 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Have your whole suite played on every merge.** A project may name it in `jorch.json`, `suite`: every merge of a run plays it last, on
+  what would be merged, in place of the test files of others. Red, nothing lands. A plan can then keep its criterion to the tests of its
+  change. A version of jorch without this key refuses it: update jorch before you add it. See "Your own project".
 - **A coloured secret is seen.** A secret that directly follows a terminal sequence, such as a colour, or that one cuts, passed the
   scanner. It is now refused where a text is recorded, and hidden by `jorch read --full`, like the private key whose first or last line
   holds a sequence. See "Read a closed session".

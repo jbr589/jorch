@@ -140,19 +140,21 @@ export function readJunit(text) {
 // file without any test as one test, named after the file.
 async function runTests(registry, repo, { expected, merge, head }, now, landed) {
   const at = (commit) => readProject(repo, commit, projectOf(registry, repo, commit));
-  const { prepare, ...project } = at(expected); // of the trunk: the work must not choose what judges it
+  const { prepare, suite, ...project } = at(expected); // of the trunk: the work must not choose what judges it
   at(merge); // it judges what comes next: unreadable, nothing would start or land any more, its repair included
   const { criterion } = planAt(repo, now.revision);
   const { files, own } = selectTests(repo, { expected, merge }, project, criterion, landed);
   // The check has judged these files already, unless something landed beside the branch.
   const tree = (commit) => git(repo, ['rev-parse', `${commit}^{tree}`]);
   const merged = tree(merge) !== tree(head) && { criterion: true };
-  if (!files.length && !merged) return { files, ran: 0 };
+  // The suite holds the files of others: only those of the work are then played apart.
+  const apart = suite ? own : files;
+  if (!apart.length && !merged && !suite) return { files: apart, ran: 0 };
   return atCommit({ repo, dir: registry.dir, commit: merge, prepare }, async ({ path, run }) => {
     const inTree = (name = '') => relative(realpathSync(path), resolve(realpathSync(path), name));
     // Those of the work alone, then those of others, which never make up for them: Node gives an empty suite as a test case, and
     // tells it only by the count of what passed, one for the whole command, where a file without any test is one more.
-    const groups = [own, files.filter((file) => !own.includes(file))].filter((group) => group.length);
+    const groups = [own, apart.filter((file) => !own.includes(file))].filter((group) => group.length);
     let ran = 0;
     for (const group of groups) {
       const { code, signal, stdout, stderr } = await run([...project.test.command, ...group]);
@@ -170,16 +172,17 @@ async function runTests(registry, repo, { expected, merge, head }, now, landed) 
       if (group === groups[0] && Math.min(real, passed) < 1) refuse('tests-not-run', `no test really ran in ${group.join(', ')}`);
       ran += Math.max(0, Math.min(real, passed));
     }
-    // After the tests: what it makes in this checkout, a build for instance, would turn green one that is red on the trunk.
-    if (merged) {
-      const output = await run(criterion);
+    // After the tests: what these commands make in this checkout, a build for instance, would turn green one that is red on the trunk.
+    for (const [what, command] of [['criterion', merged && criterion], ['suite', suite]]) {
+      if (!command) continue;
+      const output = await run(command);
       const { code, signal } = output;
       if (code !== 0) {
         const said = redOutput(registry, now.session, `merge-${head.slice(0, 12)}.log`, output, '; ');
-        refuse('tests-red', `the criterion is red once merged (${signal ?? code ?? 'no start'})\n${said}`);
+        refuse('tests-red', `the ${what} is red once merged (${signal ?? code ?? 'no start'})\n${said}`);
       }
     }
-    return { files, ran, ...merged };
+    return { files: apart, ran, ...merged, ...(suite && { suite: true }) };
   });
 }
 

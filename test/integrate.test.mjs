@@ -1152,6 +1152,127 @@ test('a framing waits for nobody, and nobody waits for it', async (t) => {
   assert.equal(made.merges(), 2);
 });
 
+// ---- A project that names its whole suite ----
+
+// Adds the line `word` to the file `log` of the state folder, from a command or a test of a checkout.
+const note = (word) => `echo ${word} >> "$JORCH_STATE_DIR/../../../log"`;
+const NOTED = `import { appendFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('noted', () => appendFileSync(process.env.JORCH_STATE_DIR + '/../../../log', 'test\\n'));
+`;
+const suiteOf = (script) => project({ suite: ['sh', '-c', script] });
+const withSuite = (script, files = {}) => ({ 'jorch.json': suiteOf(script), ...files });
+const logged = ({ state }) => (existsSync(join(state, 'log')) ? readFileSync(join(state, 'log'), 'utf8').trim().split('\n') : []);
+
+test('the suite is played last, on the very commit that lands, also with a trunk that has not moved and no test selected', async (t) => {
+  const made = setUp(t, withSuite(note('"suite $(git rev-parse HEAD)"')), ['sh', '-c', note('criterion')]);
+  made.ready({ 'docs/a.md': 'a\n' });
+  ok(await made.integrate());
+  assert.deepEqual(logged(made), [`suite ${made.dev()}`]);
+  assert.deepEqual(last(made).evidence.tests, { files: [], ran: 0, suite: true });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': NOTED });
+  ok(await made.integrate());
+  assert.deepEqual(logged(made).slice(1), ['test', `suite ${made.dev()}`]);
+  made.commit({ 'beside.txt': 'x\n' });
+  made.ready({ 'code.js': '3\n', 'test/new.test.mjs': `${NOTED}\n` });
+  ok(await made.integrate());
+  assert.deepEqual(logged(made).slice(3), ['test', 'criterion', `suite ${made.dev()}`]);
+});
+
+test('the trunk moves during the suite: it is played again, on the new merge', async (t) => {
+  const move = 'git update-ref refs/heads/dev $(git commit-tree "dev^{tree}" -p dev -m moved)';
+  const once = `test -e "$JORCH_STATE_DIR/../../../log" || ${move}; ${note('$(git rev-parse HEAD)')}`;
+  const made = setUp(t, withSuite(once));
+  made.ready({ 'docs/a.md': 'a\n' });
+  ok(await made.integrate());
+  const [first, second, ...more] = logged(made);
+  assert.deepEqual([second, more, first === second], [made.dev(), [], false]);
+});
+
+test('the suite is the one of the expected trunk, never the one that the work brings', async (t) => {
+  const made = setUp(t, withSuite(note('trunk')));
+  const brought = { 'jorch.json': suiteOf(`${note('work')}; false`), 'test/new.test.mjs': GREEN };
+  made.ready(brought);
+  ok(await made.integrate());
+  assert.deepEqual(logged(made), ['trunk']);
+  const none = setUp(t);
+  none.ready(brought);
+  ok(await none.integrate());
+  assert.deepEqual([logged(none), last(none).evidence.tests], [[], { files: ['test/new.test.mjs'], ran: 1 }]);
+});
+
+test('with a suite, the tests of others are not played apart, those of the work and their guards are', async (t) => {
+  const made = setUp(t, withSuite(note('suite')));
+  made.commit({ 'test/limit.test.mjs': limit('/^1/') });
+  made.ready({ 'code.js': '2\n' });
+  refused(await made.integrate(), 'no-tests');
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': SKIPPED });
+  refused(await made.integrate(), 'tests-not-run');
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': RED });
+  refused(await made.integrate(), 'tests-red', /tests-red: broken \(1\)/);
+  assert.deepEqual([logged(made), made.merges()], [[], 0]);
+  // Red on the merge, the test landed beside is for the suite to see: this one does not.
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests, { files: ['test/new.test.mjs'], ran: 1, criterion: true, suite: true });
+  assert.deepEqual(logged(made), ['suite']);
+});
+
+test('with a suite, a merge gives its commands three limits, within its reservation', async (t) => {
+  const made = setUp(t, withSuite('true'));
+  made.commit({ 'test/limit.test.mjs': limit('/./') });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const [hurry, delays] = [new URL('./helpers/hurry.mjs', import.meta.url).href, join(made.root, 'delays')];
+  ok(await made.integrate({ NODE_OPTIONS: `--import=${hurry}`, DELAYS: delays, TIMES: '1' }));
+  const limits = readFileSync(delays, 'utf8').trim().split('\n').map(Number);
+  assert.deepEqual(limits, [10 * 60_000, 15 * 60_000, 15 * 60_000, 15 * 60_000]); // prepared, the tests, the criterion, the suite
+  assert.ok(limits.reduce((sum, limit) => sum + limit) < INTEGRATION_DELAY);
+});
+
+test('a red suite lands nothing: it is named, with the failed tests and the file of the whole output', async (t) => {
+  const made = setUp(t, withSuite('echo "✖ broken thing (1ms)"; echo "✖ second"; echo noise >&2; false'));
+  const head = made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const result = await made.integrate();
+  refused(result, 'tests-red');
+  const log = join(realpathSync(made.state), 'out', 'S1', `merge-${head.slice(0, 12)}.log`);
+  assert.equal(result.stderr, `refused: tests-red: the suite is red once merged (1) Failed tests: broken thing; second \
+✖ broken thing (1ms) ✖ second Error output: noise Whole output: ${log}\n`);
+  assert.equal(readFileSync(log, 'utf8'), '✖ broken thing (1ms)\n✖ second\nnoise\n');
+  assert.deepEqual([made.dev(), last(made).state, last(made).holder, last(made).evidence.code], [made.base, 'refused', null, 'tests-red']);
+});
+
+test('a suite that cannot start, or that never ends, is red', async (t) => {
+  const made = setUp(t, { 'jorch.json': project({ suite: ['no-such-command'] }) });
+  made.ready({ 'docs/a.md': 'a\n' });
+  refused(await made.integrate(), 'tests-red', /the suite is red once merged \(no start\) .*no-such-command/);
+  made.commit({ 'jorch.json': project({ suite: ['sleep', '40'] }) });
+  const hurry = new URL('./helpers/hurry.mjs', import.meta.url).href;
+  const result = await made.integrate({ NODE_OPTIONS: `--import=${hurry}`, DELAYS: join(made.root, 'delays') });
+  refused(result, 'tests-red', /the suite is red once merged \(SIGKILL, out of time\)/);
+  assert.equal(made.merges(), 0);
+});
+
+test('asked again on the same head, the suite is played again, and the check, the review and the yes still hold', async (t) => {
+  const second = `${note('suite')}; test $(wc -l < "$JORCH_STATE_DIR/../../../log") -gt 1`;
+  const files = withSuite(second, { 'p.md': planText().replace('acceptance: no', 'acceptance: yes') });
+  const made = setUp(t, files);
+  const head = made.ready(WORK);
+  await notAccepted(made);
+  assert.deepEqual(logged(made), []);
+  say(made, 0);
+  refused(await made.integrate(), 'tests-red');
+  ok(await made.integrate());
+  assert.deepEqual([logged(made), made.merges(), last(made).head], [['suite', 'suite'], 1, head]);
+  assert.partialDeepStrictEqual(last(made).evidence, { accepted: 'G1', tests: { suite: true } });
+});
+
+test('a framing never plays the suite', async (t) => {
+  const made = framing(t, { 'jorch.json': project({ documents: DOCUMENTS, suite: ['sh', '-c', `${note('suite')}; false`] }) });
+  made.ready({ 'docs/a.md': 'a\n' });
+  ok(await made.integrate());
+  assert.deepEqual([logged(made), made.merges()], [[], 1]);
+});
+
 // ---- A plan that asks the acceptance ----
 
 const RUN = { session: 'S1', attempt: 1 };

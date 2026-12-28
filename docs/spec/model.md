@@ -817,11 +817,13 @@ in its scope, acknowledged or not.
     but add entries at the top of one section, T puts them at the top of the same section of the trunk, which has changed nothing above them
     and still has an entry there, and refuses any other conflict.
   - **Green together.** The criterion has judged the head of the branch, not what landed beside it since. T plays on the merge
-    commit the criterion too, when its files are not those of that head, and in every case the tests that others landed since
-    the worktree was made, and those that the criteria of these runs name. The tests come first: they see what the preparation makes,
-    not what the criterion does. The tests of the earlier tasks of the same plan count among
-    them, however old. Red, it refuses, and S merges the trunk into its
-    branch and corrects.
+    commit the criterion too, when its files are not those of that head, and, without a `suite`, in every case the tests that
+    others landed since the worktree was made, and those that the criteria of these runs name. The tests come first: they see
+    what the preparation makes, not what the criterion does. The tests of the earlier tasks of the same plan count among them,
+    however old. Red, it refuses, and S merges the trunk into its branch and corrects.
+  - **Whole suite.** When the project file of the expected trunk names a `suite`, T plays it last on the merge commit, in every
+    case, in place of the tests of others, which it holds; the tests of the work and the criterion are played as above. Red, it
+    refuses: asked again on the same head, T plays it again, and the check, the review and the yes to that head still hold.
   - **Project file.** The one of the expected trunk judges the merge. The one that the merge brings must be readable too, else a refusal:
     on the trunk, it would stop every start of a plan and every merge of its repository.
   - **Work of others.** A review of the whole diff judges the work against the merge base of the trunk and the head, so that it shows
@@ -1002,6 +1004,8 @@ tag), carried by the increment that publishes.
 - **W2** After two reviews with a serious finding, runs and framings ask H, wait with nothing corrected, and ask again after each
   later one. Decided by H on 27 December 2026. The other rules on a large plan and on this question were proposed by their plan, and
   accepted with it.
+- **W4** A project may name its whole suite, which T plays on every merge of a run, and on no check (rejected: the whole suite at
+  the check; once for several merges, which would leave the trunk red). Decided by H on 28 December 2026.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).
 - **B1** A brief is on the trunk before its go, like an idea (rejected: only after the yes).
 - **B2** H tries a small task that no test can prove, before its merge (rejected: such a task goes through a framing; the review alone).

@@ -65,8 +65,9 @@ Eight of the adversarial [scenarios](spec/scenarios.md), of interrupted or concu
   new checkout; a red merge is not. Such a project makes the port free to choose, or keeps one slot.
 - **Red together, seen by the tests that are played only.** A merge is judged by the tests of the work, those that its
   criterion names, the test files that the trunk has changed since the worktree of the run was made, those that the criteria
-  of the runs landed there name, and by the criterion itself when the merge holds other files than the checked head. What none
-  of these shows lands. A project that wants more names its whole suite in its criteria.
+  of the runs landed there name, and by the criterion itself when the merge holds other files than the checked head. With a
+  `suite` in `jorch.json`, the merge of a run is judged by the whole suite in place of the test files of others. What none of
+  these shows lands. A project that wants more names its whole suite in `suite`.
 
 ## Known limits
 
@@ -153,9 +154,9 @@ proof.
   change it. The review has to see it.
 - The second try of a red criterion has a checkout of its own. What the first one has left elsewhere, in `/tmp` or in a database, is
   still there.
-- A preparation, a criterion or a test run that does not end is killed by jorch: the preparation after 10 minutes, the other
-  two after 15 for each command. A criterion is then red; a preparation or the tests of an integration are refused. A command that needs more
-  cannot be run in this version.
+- A preparation, a criterion, a suite or a test run that does not end is killed by jorch: the preparation after 10 minutes, the others
+  after 15 for each command. A criterion or a suite is then red; a preparation or the tests of an integration are refused. A
+  command that needs more cannot be run in this version.
 - A `jorch task check` or `jorch integrate` that is itself killed leaves its command running, without this limit, until the
   next heavy work, of any session: that one first kills the process group of the command and every process that carries the state
   folder of its checkout, sees them gone and removes the checkout. If none comes, the command runs until its session is stopped.
@@ -169,8 +170,11 @@ proof.
   there: either it adds a commit that brings something new, or the human ends it (`jorch abandon`, or the `closure` gate).
 - An empty test suite of the work is no test, but in the results of a tool other than the test runner of Node, where it may be counted
   as one that ran. The review has to see it.
-- The tests of a merge, then its criterion when something has landed beside the run, are played in the same checkout: the criterion
-  finds there what the tests have left. It has judged the head of the branch in a checkout of its own.
+- The tests of a merge, then its criterion when something has landed beside the run, then the `suite` when the project names one,
+  are played in the same checkout: each finds there what the former ones have left. The criterion has judged the head of the
+  branch in a checkout of its own.
+- The command of `suite` is the one of the trunk, but a script of the repository that it calls is the one of the merge: a run can
+  weaken that script. The review has to see it.
 - Work of others that a merge takes out is said in the report, once it is on the trunk: nothing refuses it. jorch compares lines. One
   that others have removed and that comes back is not seen, nor is one that the merge adds or leaves elsewhere in the files that it
   changes, or that others had only moved. A line rewritten for a good reason is named too: the report has to say why. Above 32 MB of
