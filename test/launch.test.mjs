@@ -8,61 +8,17 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { HOOKS, START_DELAY } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
 import { identity, isAlive, takeRights } from '../src/hold.mjs';
-import { endSession, observedState } from '../src/launch.mjs';
+import { endSession } from '../src/ending.mjs';
+import { observedState } from '../src/observed.mjs';
 import { TOOL } from '../src/registry.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 import { MODELS, PLUGIN, addWeb, ok, planText as leveled, refused, startProject, until, withPoints } from './helpers/e2e.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
+import { planText, setUp, started } from './helpers/launch.mjs';
 
 const GO = 'Give the go (Recommended)';
 const FAKE = new URL('./helpers/fake-harness.mjs', import.meta.url).href;
 const src = (name) => new URL(`../src/${name}`, import.meta.url).href;
-const DEAD = JSON.stringify({ pid: 1, starttime: 0, boot_id: 'x' });
-const planText = (id, changes) => leveled(id, { scope: ['src/**'], ...changes });
-
-// `S1` is the orchestrator, active, without a harness of its own; the plan `hello` has its go.
-function setUp(t, files = { 'p.md': planText() }) {
-  const made = makeRepo(t, files);
-  const fake = useFake(t, made.state);
-  const env = { JORCH_ADAPTERS: withPoints(made.root) };
-  const registry = made.registry();
-  const fixture = (sql, ...values) => seed(registry, (tx) => void tx.run(sql, ...values));
-  const go = (name, path) => {
-    const sql = "INSERT INTO plan (repo, name, path, revision, state) VALUES (?, ?, ?, ?, 'queued')";
-    fixture(sql, made.repo, name, path, made.git('rev-parse', `dev:${path}`));
-  };
-  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo);
-  const main = `INSERT INTO session (address, name, repo, type, state, attempt, process, permission_mode)
-    VALUES ('S1', 'JORCH', ?, 'orchestrator', 'active', 1, ?, 'manual')`;
-  fixture(main, made.repo, identity());
-  fixture("INSERT INTO lease (session) VALUES ('S1')");
-  if (files['p.md']) go('hello', 'p.md');
-  const branches = () => made.git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n');
-  const session = (address = 'S2') => registry.get('SELECT * FROM session WHERE address = ?', address);
-  return {
-    ...made,
-    ...{ fake, env, registry, fixture, go, session, branches },
-    plan: (name = 'hello') => registry.get('SELECT * FROM plan WHERE name = ?', name),
-    notices: () => registry.all('SELECT recipient, kind, object, text FROM notice ORDER BY id'),
-    path: (address = 'S2') => join(made.state, 'worktrees', address),
-    // `more`: POINT, PATH, or the identity of a session.
-    launch: (more = {}, name = 'hello') => made.jorch(['launch', name], { env: { ...env, ...more } }),
-    expire: (address = 'S2') => fixture('UPDATE session SET deadline = 0 WHERE address = ?', address),
-    // The first harness runs, and has read its options: they can change without reaching it.
-    ran: () => until('the first harness', () => fake.runs().length === 1),
-    // Nothing of these sessions is left, neither in git nor in the registry.
-    gone(...addresses) {
-      for (const address of addresses) {
-        assert.equal(session(address).state, 'closed');
-        assert.ok(!existsSync(join(made.state, 'worktrees', address)), `the folder of ${address} is left`);
-        assert.ok(!branches().includes(address), `the branch of ${address} is left`);
-        assert.ok(!made.git('worktree', 'list').includes(`/${address} `), `git still knows the worktree of ${address}`);
-        assert.equal(registry.get('SELECT state FROM worktree WHERE session = ?', address).state, 'removed');
-        assert.equal(registry.get('SELECT live FROM run WHERE session = ?', address).live, 0);
-      }
-    },
-  };
-}
 
 // SIGSTOP is only seen from outside; the child of `jorch()` is jorch itself.
 const paused = ({ child }) =>
@@ -70,7 +26,6 @@ const paused = ({ child }) =>
     assert.equal(child.exitCode ?? child.signalCode, null, 'the launcher ended before its pause');
     return / T /.test(readFileSync(`/proc/${child.pid}/stat`, 'utf8'));
   });
-const started = (project, address = 'S2') => until(`the start of ${address}`, () => project.session(address)?.turn === 1);
 
 test('the whole way by the commands: start, go, launch by the orchestrator', async (t) => {
   const project = makeRepo(t, { 'p.md': planText() });
@@ -972,56 +927,6 @@ test('a plan file moved on the trunk is launched after a new go', async (t) => {
   answer(project.registry, main, { tool_input: input, tool_response: { answers: { [question]: options[0].label }, annotations: {} } });
   ok(await project.launch());
   assert.ok(project.fake.runs()[0].prompt.includes('docs/p.md'));
-});
-
-test('the observed states', (t) => {
-  const { registry, fixture, session } = setUp(t);
-  const [alive, later] = [identity(), Date.now() + 60_000];
-  const cases = [
-    // stored state, holder, deadline, process of the harness, observed
-    ['launched', alive, later, null, null],
-    ['launched', alive, 0, alive, 'failed-start'],
-    ['launched', DEAD, later, null, 'failed-start'],
-    ['launched', null, null, null, 'failed-start'],
-    ['active', null, null, alive, null],
-    ['active', null, null, DEAD, 'interrupted'],
-    ['reported', null, null, DEAD, 'interrupted'],
-    ['active', alive, later, null, null],
-    ['active', alive, later, DEAD, null],
-    ['active', alive, 0, alive, 'interrupted'],
-    ['reported', alive, 0, alive, 'interrupted'],
-    ['active', DEAD, later, null, 'interrupted'],
-    ['closed', null, null, DEAD, null],
-  ];
-  const observed = () => observedState(registry, session('S1'));
-  for (const [state, holder, deadline, process, expected] of cases) {
-    fixture('UPDATE session SET state = ?, holder = ?, deadline = ?, process = ?', state, holder, deadline, process);
-    assert.equal(observed(), expected, `${state}, ${holder}, ${deadline}, ${process}`);
-  }
-  fixture("UPDATE session SET state = 'active', holder = NULL, deadline = NULL, process = ?", alive);
-  const gate = 'INSERT INTO gate (session, type, plan, revision, target, question, options)';
-  fixture(`${gate} VALUES ('S1', 'go', 1, 'r', 'P', 'q', '[]')`);
-  assert.equal(observed(), 'waiting');
-  fixture('UPDATE session SET process = ?', DEAD);
-  assert.equal(observed(), 'interrupted');
-  fixture("UPDATE gate SET state = 'decided'");
-  fixture('UPDATE session SET process = ?', alive);
-  assert.equal(observed(), null);
-});
-
-test('the end of a session changes nothing once its rights were taken again, and requeues only a running plan', async (t) => {
-  const project = setUp(t);
-  ok(await project.launch());
-  await started(project);
-  const { attempt } = project.session();
-  const end = (number) => seed(project.registry, (tx) => endSession(tx, 'S2', number));
-  assert.equal(end(attempt - 1), false);
-  assert.deepEqual([project.session().state, project.plan().state], ['active', 'running']);
-  assert.equal(end(attempt), true);
-  assert.deepEqual([project.session().state, project.plan().state], ['closed', 'queued']);
-  project.fixture("UPDATE plan SET state = 'running'"); // by another run, since
-  assert.equal(end(attempt), false);
-  assert.equal(project.plan().state, 'running');
 });
 
 test('a plan without a level is launched with the command of always; at a level, a start that failed gives it to the next one', async (t) => {

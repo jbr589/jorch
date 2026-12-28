@@ -20,7 +20,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "check:all": "node scripts/check-content.mjs && node scripts/core-size.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
+    "check:all": "node scripts/check-content.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
     "check:host": "node --test \"test/host/*.test.mjs\"",
     "check:publish": "node scripts/check-publish.mjs"
   }

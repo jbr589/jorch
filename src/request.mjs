@@ -2,7 +2,7 @@
 // of it is an item like any other. Its two ends are `S0`, the role JORCH, or the address of a session, shown by its plan.
 import { HOLDS_LEASE, REQUEST_DEADLINE, quoted, refuse, tryOr } from './config.mjs';
 import { commitOf } from './git.mjs';
-import { owes } from './instruction.mjs';
+import { owes } from './guard.mjs';
 import { findPlan, locate, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify } from './registry.mjs';
 import { checkFolder, refOf, split } from './repo.mjs';

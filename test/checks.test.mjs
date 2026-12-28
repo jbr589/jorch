@@ -1,10 +1,10 @@
-// The repository checks, run as commands on a temporary repository. Planted texts are built by joining: written whole, they would
-// be findings of the real check in this very file.
+// The repository checks, run as commands on a temporary repository, and the imports of src/, which make no circle. Planted texts are
+// built by joining: written whole, they would be findings of the real check in this very file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 
 const SCRIPTS = join(import.meta.dirname, '..', 'scripts');
@@ -150,19 +150,6 @@ test('private terms: without the file, a failure in CI and a clear notice elsewh
   assert.doesNotMatch(absent.output, /zebra/);
 });
 
-test('core size: 8,038 lines pass in silence, the next one is warned about and fails nothing', (t) => {
-  const dir = repo(t, { 'src/a.mjs': '\n'.repeat(7538), 'src/commands/b.mjs': `${'\n'.repeat(499)}last`, 'test/c.mjs': '\n' });
-  const full = run('core-size.mjs', dir);
-  assert.equal(full.status, 0, full.output);
-  assert.match(full.output, /^ +500 src\/commands\/b\.mjs$/m);
-  assert.match(full.output, /^ *8038 total/m);
-  assert.doesNotMatch(full.output, /warning/);
-  writeFileSync(join(dir, 'src/c.mjs'), '// one more');
-  const over = run('core-size.mjs', dir);
-  assert.equal(over.status, 0, over.output);
-  assert.match(over.output, /^core-size: warning: 1 lines above the ceiling$/m);
-});
-
 test('publication gate: green only with a public license, listed files and clean content', (t) => {
   const lists = JSON.stringify({ public: ['LICENSE', 'publish.json', 'docs/**'], private: ['docs/plans/**'] });
   const files = { LICENSE: 'MIT License\n', 'publish.json': lists, 'docs/a.md': 'fine', 'docs/plans/b.md': 'fine' };
@@ -183,6 +170,61 @@ test('publication gate: green only with a public license, listed files and clean
     assert.match(red.output, reason);
   }
   assert.equal(gate({}, false).status, 1, 'private terms that cannot be checked');
+});
+
+// The static imports of a module, `export ... from` included, read in its text: the paths as they are written. Not `import(...)`, which
+// ties nothing when the modules load.
+const IMPORT = /(?:^|;)\s*(?:import|export)\b(?:(?:\/\/.*\n|\/\*[^]*?\*\/|[^'";/])*\bfrom)?\s*(['"])(\.[^'"]+)\1/gm;
+
+// The first circle of imports among these modules, { path: text }, as `a > b > a`; null when there is none.
+function circle(modules) {
+  const seen = new Set();
+  const look = (file, way) => {
+    if (way.includes(file)) return [...way.slice(way.indexOf(file)), file].join(' > ');
+    if (seen.has(file) || !Object.hasOwn(modules, file)) return null;
+    seen.add(file);
+    for (const [, , path] of modules[file].matchAll(IMPORT)) {
+      const found = look(posix.join(posix.dirname(file), path), [...way, file]);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const file of Object.keys(modules)) {
+    const found = look(file, []);
+    if (found) return found;
+  }
+  return null;
+}
+
+test('no module of src/ imports itself, directly or through others', () => {
+  const root = join(SCRIPTS, '..');
+  const files = globSync('src/**/*.mjs', { cwd: root }).sort();
+  const modules = Object.fromEntries(files.map((file) => [file, readFileSync(join(root, file), 'utf8')]));
+  assert.ok(modules['src/commands/start.mjs'], 'the modules are read');
+  const found = circle(modules);
+  assert.equal(found, null, `a circle of imports: ${found}`);
+});
+
+test('a circle is seen through each form of static import, its modules in order; an import at run time makes none', () => {
+  const others = { 'src/a.mjs': "import './b.mjs';\n", 'src/b.mjs': "import { c } from './sub/c.mjs';\n" };
+  const back = (text) => circle({ ...others, 'src/sub/c.mjs': text });
+  for (const text of [
+    "import { a } from '../a.mjs';", 'import a from "../a.mjs";', "import * as a from '../a.mjs';", "import '../a.mjs';",
+    "import x, { a } from '../a.mjs';", "export { a } from '../a.mjs';", "export * from '../a.mjs';", "export * as a from '../a.mjs';",
+    "import'../a.mjs';", "// First.\nimport { a } from '../a.mjs';", "import { a /* it's here */ } from '../a.mjs';",
+    "import {\n  a, // it's here\n  b,\n} from '../a.mjs';", "export {\n  a,\n  b,\n} from '../a.mjs';",
+    "import { x } from 'node:x'; import { a } from '../a.mjs';",
+    "import { x } from './x.mjs';\n\nexport const y = 1;\nimport { a } from '../a.mjs';",
+  ]) assert.equal(back(text), 'src/a.mjs > src/b.mjs > src/sub/c.mjs > src/a.mjs', text);
+  assert.equal(back("import { c } from './c.mjs';"), 'src/sub/c.mjs > src/sub/c.mjs', 'itself');
+  assert.equal(back("import { b } from '../b.mjs';"), 'src/b.mjs > src/sub/c.mjs > src/b.mjs', 'without the module that leads to it');
+  for (const text of [
+    "const { a } = await import('../a.mjs');", "export const a = '../a.mjs';", "// import { a } from '../a.mjs';",
+    "import { a } from '../a.mjs.bak';", "import { a } from './a.mjs';", "import 'c.mjs';", "import {\n  a, // from '../a.mjs'\n} from './a.mjs';",
+    "export const a = b // from '../a.mjs'\n", "export const a = 1;\nconst text = `from '../a.mjs'`;", "export const a = 'x' + `from '../a.mjs'`;", '',
+  ]) assert.equal(back(text), null, text);
+  // Reached twice, and no circle.
+  assert.equal(circle({ 'a.mjs': "import './b.mjs';\nimport './c.mjs';", 'b.mjs': "import './c.mjs';", 'c.mjs': '' }), null);
 });
 
 // `npm run check`, scripts/check.mjs.
@@ -273,11 +315,10 @@ test('check: it plays the tests tied to the change, committed or not, and says w
   assert.equal(run.status, 0, run.output);
   assert.ok(run.stdout.startsWith(said), run.stdout);
   assert.match(run.stdout, /^check-content: \d+ files, 0 findings/m);
-  assert.match(run.stdout, / total, ceiling /);
   assert.deepEqual(run.ran, chosen);
 });
 
-test('check: a red test, content check or size of the core ends it, and nothing is played after', (t) => {
+test('check: a red test or content check ends it, and nothing is played after', (t) => {
   const red = (file) => played(file, " throw new Error('red'); ");
   const { dir } = project(t, { 'src/a.mjs': '\n', 'test/other.test.mjs': red('test/other.test.mjs') });
   write(dir, { 'src/a.mjs': '// changed\n' });
@@ -291,18 +332,12 @@ test('check: a red test, content check or size of the core ends it, and nothing 
   const content = check(dir);
   assert.equal(content.status, 1, content.output);
   assert.match(content.output, /^note\.txt:1: home-path$/m);
-  assert.doesNotMatch(content.output, / total, ceiling /);
   assert.deepEqual(content.ran, []);
   unlinkSync(join(dir, 'note.txt'));
   // The parent of a test file is the `node --test` that check.mjs has started.
   write(dir, { 'test/a.test.mjs': played('test/a.test.mjs', " process.kill(process.ppid, 'SIGKILL'); ") });
   const killed = check(dir);
   assert.equal(killed.status, 1, `a command killed by a signal: ${killed.output}`);
-  write(dir, { 'src/folder.mjs/inside': '' }); // the size of the core cannot read it
-  const size = check(dir);
-  assert.equal(size.status, 1, size.output);
-  assert.match(size.output, /EISDIR/);
-  assert.deepEqual(size.ran, []);
 });
 
 test('check: the trunk is the first of dev, origin/dev, main and origin/main', (t) => {
@@ -404,7 +439,7 @@ test('the repository names its checks: the short one, the whole one, the suite o
   const { scripts } = JSON.parse(read('package.json'));
   assert.equal(scripts.check, 'node scripts/check.mjs');
   assert.equal(scripts['check:all'],
-    'node scripts/check-content.mjs && node scripts/core-size.mjs && node --test "test/*.test.mjs" "test/e2e/*.test.mjs"');
+    'node scripts/check-content.mjs && node --test "test/*.test.mjs" "test/e2e/*.test.mjs"');
   assert.deepEqual(JSON.parse(read('jorch.json')).suite, ['node', 'scripts/check.mjs', '--merge']);
   // Private (publish.json): the published repository does not hold it.
   if (!existsSync(join(SCRIPTS, '..', '.gitlab-ci.yml'))) return;

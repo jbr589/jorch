@@ -6,8 +6,9 @@ import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync } from 'no
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { HOLDS_LEASE, HOOKS, Refusal, VERSION, cleanEnv, refuse, stateDir, wayBack } from './config.mjs';
+import { guard, refused } from './guard.mjs';
 import { seen, turnRuns } from './hold.mjs';
-import { guard, refused } from './instruction.mjs';
+import { ACTS, HUMAN_ACTS, KINDS } from './names.mjs';
 import { nameFor, rootOf } from './repo.mjs';
 
 // The time of the database, in milliseconds: the triggers give it, so that no caller can forget a time.
@@ -297,33 +298,6 @@ export const SCHEMA = SCHEMAS.length; // the one that this version writes
 export const TOOL = { name: 'T' };
 export const caller = (env = process.env) =>
   env.JORCH_SESSION ? { session: env.JORCH_SESSION, attempt: Number(env.JORCH_ATTEMPT) } : { name: 'H' };
-
-// Only the human does these. A session may execute one of them when a decided gate says so.
-const HUMAN_ACTS = ['start', 'talk', 'frame', 'withdraw', 'abandon', 'reopen', 'repo', 'idea-drop', 'update'];
-
-// Every act that `write` knows, by the `blocks` of an instruction that refuses it: `launch`, `integration` (the landing is an act
-// of its own), `push`, `all`, or never, which also owes no acknowledgement. Every kind of notice follows. Both lists are published in
-// docs/registry.md: any other name is a defect.
-const CLASSES = {
-  launch: 'talk frame reopen launch resume claim handover',
-  integration: 'integrate integrated idea idea-drop brief',
-  push: 'push',
-  all: 'task-start',
-  never: `start withdraw abandon opening release released close removing removed abandoned ceiling SessionStart UserPromptSubmit
-    Stop StopFailure PostToolUse gate-ask gate-answer task-check task-checked task-failed sign prepared merge-found
-    integration-refused report ack decide handled observed interactive closure-needed Interrupt PermissionRequest listen deliver
-    request answer request-withdraw request-lapse note stopping takeover give-up given-up repo pushed push-failed cost
-    heavy heavy-ended update refused`,
-};
-export const BLOCKS = Object.fromEntries(
-  Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
-export const ACTS = Object.keys(BLOCKS);
-export const KINDS = [
-  'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
-  'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
-  'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
-  'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated', 'leftovers',
-];
 
 const newerThanThis = (way) => `, newer than ${VERSION}: if jorch was updated meanwhile, run the same command again. To go back to an older version, ${way}`;
 // The refusals of a process whose code is older than what it reads: the folder of jorch has the code that can go on.

@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
-import { take } from '../../src/hold.mjs';
+import { take } from '../../src/reserve.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 // The folders that the harness has made under `home` for the conversations of a folder named `name`: each is named after a path.

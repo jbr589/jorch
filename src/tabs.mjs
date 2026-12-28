@@ -1,9 +1,9 @@
 // The sign of each tab: a display only, which decides and records nothing. Every `jorch wait` shows the signs of all sessions.
 import { loadAdapters, tryOr } from './config.mjs';
 import { reportOf } from './decide.mjs';
+import { wrote } from './finished.mjs';
 import { holds, turnRuns } from './hold.mjs';
-import { looked, observedState } from './launch.mjs';
-import { wrote } from './lifecycle.mjs';
+import { looked, observedState } from './observed.mjs';
 
 const { dialogWaits, markTab } = await loadAdapters();
 const AGAIN = 60_000; // a sign is written again after this, and a tmux that hangs is left alone that long

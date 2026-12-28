@@ -7,7 +7,8 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cleanEnv } from '../src/config.mjs';
-import { KINDS, notify } from '../src/registry.mjs';
+import { notify } from '../src/registry.mjs';
+import { KINDS } from '../src/names.mjs';
 import { useFake } from './helpers/fake-harness.mjs';
 import { NOTHING, WORK, addWeb, begun, deadlyGit, ok, planText, refused, startProject } from './helpers/e2e.mjs';
 

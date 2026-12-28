@@ -2,24 +2,23 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { heard } from './decide.mjs';
 import { ceilingOf } from './ceiling.mjs';
 import { HOLDS_LEASE, PROMPT_NOTES, START_DELAY, VERSION, loadAdapters, readProject, refuse, shellQuote } from './config.mjs';
-import { planOf, withdrawGo } from './gates.mjs';
+import { archiveClosed, endSession, sessionOf, settle } from './ending.mjs';
+import { planOf } from './gates.mjs';
 import { assertOwned, checkTrunkFree, commitOf, createWorktree, mainCheckout, observeWorktree, removeWorktree } from './git.mjs';
-import { settle } from './handover.mjs';
-import { asks, checkMine, holds, identity, isAlive, isMine, seen, take, takeRights } from './hold.mjs';
-import { obstructed, said } from './instruction.mjs';
+import { obstructed, said } from './guard.mjs';
+import { checkMine, holds, identity, isMine, takeRights } from './hold.mjs';
 import { giveNotes } from './note.mjs';
+import { observedState } from './observed.mjs';
 import { findPlan, levelOf, planAt } from './plan.mjs';
 import { modelOf } from './policy.mjs';
 import { HOLDERS, PAYER, TOOL, checkOrchestrator, newAddress, notify } from './registry.mjs';
 import { checkFolder, checkNew, checkTrunk, projectOf, record, refOf, repoFor, split } from './repo.mjs';
-import { voidRequests } from './request.mjs';
+import { take } from './reserve.mjs';
 import { shares, waits } from './slots.mjs';
 import { removeTmps } from './temporary.mjs';
 
-const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
 const worktreeOf = (tx, { address, repo }) =>
   tx.get('SELECT worktree.*, trunk FROM worktree JOIN repo ON repo.path = ? WHERE session = ?', repo, address);
 // The last orchestrator, wherever it was: who pays, and the permission mode that the human gave to its harness, which is the one of
@@ -32,42 +31,6 @@ export const lastHolder = (tx) =>
 export function checkChrome(keyFile, way = 'start it without --chrome') {
   const why = 'Claude in Chrome needs the login of a subscription, and an API key pays for this session';
   if (keyFile) refuse('no-chrome', `${why}: ${way}`);
-}
-
-// The file of the present conversation of a session, never of one that the human has cleared; undefined when none is known.
-export const transcriptOf = (tx, { address, harness_id: id }) =>
-  tx.get('SELECT path FROM transcript WHERE session = ? AND harness_id = ?', address, id)?.path;
-
-// A session row as it is seen now. `dialogWaits`, of the adapter, reads the transcript of a session that has a dialog.
-export function looked(tx, row, dialogWaits) {
-  if (!row?.dialog) return seen(row);
-  return { ...seen(row), awaits: dialogWaits(transcriptOf(tx, row), JSON.parse(row.dialog).since) };
-}
-
-// Marks as archived the conversations that jorch began for a closed session, then removes its temporary folder. Called once the
-// closure is recorded and its processes are stopped, outside of any transaction; it never throws, since the closure stands.
-export async function archiveClosed(registry, address) {
-  try {
-    const { archive } = await loadAdapters();
-    const closed = () => sessionOf(registry, address).state === 'closed';
-    const [paths, sent] = closed() ? heard(registry, address) : [[]];
-    for (const path of paths) archive(path, sent, closed);
-  } catch (error) {
-    console.error(`warning: ${address} is closed, but its conversation is not marked as archived: ${error.message}`);
-  }
-  await removeTmps(registry, address);
-}
-
-// What the stored state does not say: `failed-start`, `interrupted`, `waiting`, or null. `session` is its row, just read; `tx` a
-// transaction or the registry. A start in progress is none of them.
-export function observedState(tx, session) {
-  if (session.state === 'launched') return holds(session) ? null : 'failed-start';
-  if (!['active', 'reported'].includes(session.state)) return null;
-  // A reservation still there is a start never reported: it alone counts, even if the silent harness lives.
-  const alive = session.holder ? holds(session) : isAlive(session.process);
-  if (!alive) return 'interrupted';
-  const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked' AND asks > 0", session.address);
-  return gated || asks(session) ? 'waiting' : null;
 }
 
 // A reservation that only the end of its process frees. While a worktree is made or removed, however long it takes, nobody else
@@ -177,34 +140,6 @@ function uncount(registry, address) {
   const sql = `UPDATE plan SET attempts = attempts - 1 WHERE state = 'running' AND attempts > 0
     AND id = (SELECT plan FROM run WHERE session = ? AND live = 1)`;
   registry.write(TOOL, 'release', (tx, event) => void tx.run(sql, (event.object = address)));
-}
-
-// The last transaction of a release and of an abandon, once the groups are gone. `attempt` is what `takeRights` returned to the
-// caller. False, with nothing changed: somebody else has taken the session since. The go stays as the human has set it meanwhile.
-export function endSession(tx, address, attempt) {
-  const session = sessionOf(tx, address);
-  if (session.attempt !== attempt || session.state === 'closed') return false;
-  // A live run only, asked before the closure ends it: the plan of an ended one may be carried by another session.
-  const live = "SELECT plan.* FROM plan JOIN run ON plan.id = plan WHERE session = ? AND live = 1 AND state = 'running'";
-  const plan = tx.get(live, address);
-  voidRequests(tx, address); // before the closure closes what was sent to it
-  tx.run("UPDATE session SET state = 'closed' WHERE address = ?", address);
-  // What T said of the open session is over, and what was left to do on its gates too, but for a go, which belongs to the role. A
-  // closure goes with its target, whoever asked it, and one about several with the last of them. The other gates of a relieved
-  // session are the role's too, maybe not read yet.
-  const over = `'interrupted', 'failed-start', 'report', 'turn-failed', 'late', 'silent', 'deaf', 'integration-blocked',
-    'handover-failed'`;
-  const last = (nth) => `instr(' ' || target || ' ', ' ' || ?${nth} || ' ') AND NOT EXISTS (SELECT 1 FROM session AS other
-    WHERE other.state <> 'closed' AND instr(' ' || target || ' ', ' ' || other.address || ' '))`;
-  tx.run(`UPDATE gate SET state = 'lapsed' WHERE type = 'closure' AND state = 'asked' AND ${last(1)}`, address);
-  const gates = `kind = 'gate-decided' AND object IN (SELECT 'G' || id FROM gate WHERE type <> 'go'
-    AND iif(type = 'closure', ${last(3)}, iif(?2, NULL, session) = ?3))`;
-  const relieved = Number(session.state === 'relieved');
-  tx.run(`UPDATE notice SET handled = 1 WHERE kind IN (${over}) AND object = ?1 OR ${gates}`, address, relieved, address);
-  if (!plan) return true;
-  if (plan.attempts < plan.ceiling) tx.run("UPDATE plan SET state = 'queued' WHERE id = ?", plan.id);
-  else withdrawGo(tx, plan, `plan ${refOf(tx, plan)} has used its ${plan.ceiling} attempts`, 0); // no act of the human
-  return true;
 }
 
 // Ends a start that failed. `mine`: the attempt of the caller when the start is its own, whose reservation may still hold.

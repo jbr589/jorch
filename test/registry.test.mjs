@@ -8,30 +8,16 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mock, test } from 'node:test';
 import { START_DELAY, VERSION, refuse } from '../src/config.mjs';
-import { claim, finish, holds, identity, isAlive, isMine, take, takeRights } from '../src/hold.mjs';
+import { claim, holds, identity, isAlive, isMine, takeRights } from '../src/hold.mjs';
+import { take } from '../src/reserve.mjs';
 import { TOOL, caller, newAddress, notify, openRegistry } from '../src/registry.mjs';
 import { evaluate } from '../src/pending.mjs';
-import { killAtEnd } from './helpers/cleanup.mjs';
+import { killedAt, pausedAt, refused, reserve, script } from './helpers/reserve.mjs';
 import { ok, planText, refused as refusal, startProject } from './helpers/e2e.mjs';
 
 const HUMAN = caller({});
 const as = (session, attempt) => caller({ JORCH_SESSION: session, JORCH_ATTEMPT: String(attempt) });
-const refused = (code) => (error) => error.code === code;
 const events = (registry) => registry.all('SELECT * FROM event');
-const src = new URL('../src/', import.meta.url).href;
-
-// A run as a launch reserves it, by this process: plan P, session S1, attempt 1.
-function reserve(registry, delay = START_DELAY) {
-  return seed(registry, (tx) => {
-    tx.run("INSERT INTO repo (path, trunk, label) VALUES ('/r', 'dev', 'r')");
-    tx.run("INSERT INTO plan (id, repo, name, path, revision, state) VALUES (1, '/r', 'P', 'p.md', 'r1', 'running')");
-    const address = newAddress(tx);
-    tx.run("INSERT INTO session (address, name, repo, type) VALUES (?, 'P', '/r', 'run')", address);
-    tx.run("INSERT INTO run (id, plan, session, revision, version) VALUES (1, 1, ?, 'r1', ?)", address, VERSION);
-    tx.run('INSERT INTO task (run) VALUES (1)');
-    return take(tx, 'session', address, delay);
-  });
-}
 const session = (registry, address = 'S1') => registry.get('SELECT * FROM session WHERE address = ?', address);
 
 // Edits the file as another version, or a clock, would have: the only way around `write`.
@@ -39,39 +25,6 @@ function edit(state, sql, ...values) {
   const db = new DatabaseSync(join(state, 'registry.db'), { timeout: 5000 });
   db.prepare(sql).run(...values);
   db.close();
-}
-
-// A module of its own process, with the registry and the reservation at hand.
-const script = (state, code, env) =>
-  run(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `import { writeSync } from 'node:fs';
-      import { openRegistry, caller, TOOL } from '${src}registry.mjs';
-      import { take, claim } from '${src}hold.mjs';
-      const pause = () => { writeSync(1, 'ready'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
-      ${code}`,
-    ],
-    { env: { JORCH_STATE_DIR: state, ...env } },
-  );
-
-// Runs `code` up to its `pause()`. A script that ends before is a failure, not a test that hangs.
-async function pausedAt(t, state, code, env) {
-  const running = killAtEnd(t, script(state, code, env));
-  await Promise.race([
-    once(running.child.stdout, 'data'),
-    running.then(({ stderr }) => assert.fail(`it ended before the pause: ${stderr}`)),
-  ]);
-  return { child: running.child, end: () => running }; // a promise returned as it is would be waited for
-}
-
-// The same, then really kills the process there.
-async function killedAt(t, state, code) {
-  const { child, end } = await pausedAt(t, state, code);
-  child.kill('SIGKILL');
-  assert.equal((await end()).signal, 'SIGKILL');
 }
 
 test('a new registry is the one of schema 8, byte for byte', (t) => {
@@ -434,38 +387,6 @@ test('the schema is not upgraded while a run is live', (t) => {
   edit(state, 'UPDATE meta SET schema = schema - 1');
   // The tables are already those of this version: the refusal comes before anything looks at them.
   assert.throws(registry, refused('live-run'));
-});
-
-test('a reservation holds until its process dies or its deadline passes', async (t) => {
-  const { state, registry: open } = makeRepo(t);
-  const registry = open();
-  reserve(registry);
-  const start = (tx) => take(tx, 'task', 1, START_DELAY);
-  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  t.after(() => mock.timers.reset());
-  const first = registry.write(TOOL, 'task-check', start);
-  assert.throws(() => registry.write(TOOL, 'task-check', start), refused('in-progress'));
-  mock.timers.setTime(1_000_000 + START_DELAY - 1);
-  assert.throws(() => registry.write(TOOL, 'task-check', start), refused('in-progress'));
-  mock.timers.setTime(1_000_000 + START_DELAY);
-  assert.ok(isMine(registry, 'task', first), 'past its deadline it stays its own until somebody takes it');
-  const second = registry.write(TOOL, 'task-check', start);
-  assert.equal(isMine(registry, 'task', first), false);
-  assert.throws(() => registry.write(TOOL, 'task-checked', (tx) => finish(tx, 'task', first)), refused('reservation-lost'));
-  registry.write(TOOL, 'task-checked', (tx) => finish(tx, 'task', second));
-  mock.timers.reset();
-
-  await killedAt(t, state, `openRegistry().write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
-  assert.ok(registry.get('SELECT deadline FROM task').deadline > Date.now());
-  registry.write(TOOL, 'task-check', start);
-});
-
-test('a reservation held by another living process is refused', async (t) => {
-  const { state, registry: open } = makeRepo(t);
-  const registry = open();
-  reserve(registry);
-  await pausedAt(t, state, `openRegistry().write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, ${START_DELAY})); pause();`);
-  assert.throws(() => registry.write(TOOL, 'task-check', (tx) => take(tx, 'task', 1, START_DELAY)), refused('in-progress'));
 });
 
 test('the window claims its start, once, and the launcher does not take that for a loss', async (t) => {

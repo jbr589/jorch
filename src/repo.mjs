@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { git, isTrusted, readProject, refuse, runGit, shellQuote, tryOr } from './config.mjs';
 import { checkTrunkFree, commitOf, list, mainCheckout } from './git.mjs';
-import { liveRuns } from './slots.mjs';
 
 // A main checkout is in this very folder: neither a link to another place, nor a folder inside a checkout.
 const stands = (path) => tryOr(() => mainCheckout(path), null) === path;
@@ -67,6 +66,10 @@ export function repoFor(tx, { session }, named, how = '--repo <name>') {
 export const isOpen = (tx, path, except = '') => Boolean(tx.get(`SELECT 1 FROM session WHERE repo = ?1 AND state <> 'closed'
   AND type <> ?2 UNION ALL SELECT 1 FROM plan WHERE repo = ?1 AND state IN ('queued', 'running') UNION ALL
   SELECT 1 FROM gate WHERE repo = ?1 AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0`, path, except));
+
+// Each holds a slot, whatever the state of its session.
+export const liveRuns = (tx) =>
+  tx.all('SELECT run.*, name, repo FROM run JOIN plan ON plan.id = plan WHERE live = 1 ORDER BY run.id');
 
 const OWNED = "FROM worktree JOIN session ON address = session WHERE repo = ?1 AND worktree.state = 'owned'";
 const keptIn = (tx, path) => tx.all(`SELECT worktree.path AS tree ${OWNED}`, path).map(({ tree }) => tree).filter(existsSync);

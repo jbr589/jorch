@@ -5,15 +5,18 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr } from './config.mjs';
 import { described } from './decide.mjs';
 import { correctionIn, isCorrection, isUsage } from './ceiling.mjs';
-import { pendingArbitration, planOf } from './gates.mjs';
+import { archiveClosed, endSession, kept, lost, sessionOf, settle } from './ending.mjs';
+import { wrote } from './finished.mjs';
+import { planOf } from './gates.mjs';
 import { inFlight } from './git.mjs';
-import { MINE, asks, forget, holds, isAlive, seen, takeRights } from './hold.mjs';
-import { archiveClosed, endSession, leads, looked, newSession, observedState, startOrRelease } from './launch.mjs';
-import { wrote } from './lifecycle.mjs';
+import { MINE, asks, holds } from './hold.mjs';
+import { leads, newSession, startOrRelease } from './launch.mjs';
+import { looked } from './observed.mjs';
 import { prove } from './pending.mjs';
 import { askGo, isBrief } from './plan.mjs';
-import { LINE, TOOL, checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { LINE, checkOrchestrator, ownRun } from './registry.mjs';
 import { checkFolder, refOf } from './repo.mjs';
+import { forget } from './reserve.mjs';
 import { textIn } from './secrets.mjs';
 import { removeTmps } from './temporary.mjs';
 
@@ -39,8 +42,6 @@ function doubts(tx, note) {
   ];
 }
 
-const sessionOf = (tx, address) => tx.get('SELECT * FROM session WHERE address = ?', address);
-
 // The live run of a session that hands its job over, or that has just taken one; null for the one that holds the role.
 function jobOf(tx, actor) {
   const run = tryOr(() => ownRun(tx, actor), null);
@@ -48,80 +49,9 @@ function jobOf(tx, actor) {
   return run;
 }
 
-// Why a run stays with its session, or null: [code, reason, what is left to do]. What the human has decided of a run that failed
-// twice is carried out on the session that asked. Without its go, a session that lives commits and reports; for a dead one, the
-// next one does.
-export function kept(tx, address) {
-  const { answer: said } = pendingArbitration(tx, address) ?? {};
-  if (said) return ['already-decided', `the human has decided "${said}": JORCH carries it out on ${address}`, 'report blocked'];
-  const sql = `SELECT plan.name, plan.repo, plan.state, process FROM plan JOIN run ON plan.id = plan JOIN session ON address = session
-    WHERE address = ? AND live = 1 AND plan.state <> 'running'`;
-  const plan = tx.get(sql, address);
-  if (!plan || !isAlive(plan.process)) return null;
-  const ref = refOf(tx, plan);
-  if (plan.state === 'done') return ['plan-done', `plan ${ref} is done`, 'only the report is left: correct it, then jorch report'];
-  return ['no-go', `plan ${ref} has no go any more`, 'commit, and report blocked'];
-}
-
 // Whether a check or a merge of its run is under way, which the stop of the session would cut.
 const works = (tx, address) => tx.all(`SELECT task.holder, task.deadline FROM task JOIN run ON run.id = run WHERE session = ?1
   UNION ALL SELECT holder, deadline FROM integration WHERE session = ?1`, address).some(holds);
-
-// Why an open handover cannot be made any more, or null. That the outgoing session is dead is no reason: it is at rest. Once its
-// stop has begun, a go withdrawn is told to the next one; a decision on its two failures would be lost there.
-function lost(tx, { outgoing, outgoing_attempt: attempt, incoming, deadline, stopping }) {
-  const [former, next] = [sessionOf(tx, outgoing), sessionOf(tx, incoming)];
-  const gone = next.state === 'closed' || ['interrupted', 'failed-start'].includes(observedState(tx, next));
-  if (gone) return `${incoming} has not started, or no longer runs`;
-  if (former.state !== 'active' || former.attempt !== attempt) return `${outgoing} has been resumed, replaced or ended meanwhile`;
-  const [code, why] = kept(tx, outgoing) ?? [];
-  if (code && !(stopping && code === 'no-go')) return why;
-  return Date.now() >= deadline ? `${incoming} has not taken over in time` : null;
-}
-
-// Unless another call has just given it up or made the transfer. The outgoing session keeps the job, and is told.
-function giveUp(tx, id) {
-  const row = tx.get("SELECT * FROM handover WHERE id = ? AND state = 'open'", id);
-  const reason = row && lost(tx, row);
-  if (!reason) return;
-  const { outgoing, incoming } = row;
-  takeRights(tx, incoming);
-  tx.run("UPDATE handover SET state = 'given-up', reason = ? WHERE id = ?", reason, id);
-  tx.run("UPDATE lease SET state = 'active' WHERE session = ? AND state = 'handing-over'", outgoing);
-  const { state, alive, turn, background } = seen(sessionOf(tx, outgoing));
-  if (state !== 'active') return; // over, or it has reported: it has no job to go on with
-  const at = ['over', 'running'][turn] ?? 'unknown';
-  const runs = alive ? `turn ${at}, background ${background ?? 'unknown'}` : 'nothing, it is gone';
-  const what = `${incoming} does not relieve ${outgoing}, which keeps its job: ${reason}. What runs in ${outgoing}: ${runs}`;
-  const tell = (to, text, next) => notify(tx, to, 'handover-failed', outgoing, text, next);
-  const [, , then = 'go on with the job. To be relieved all the same: jorch handover again'] = kept(tx, outgoing) ?? [];
-  tell(outgoing, what, then);
-  // A session that is relieved hands over no more: those that it gave up follow each other.
-  const { times } = tx.get("SELECT count(*) AS times FROM handover WHERE outgoing = ? AND state = 'given-up'", outgoing);
-  if (times > 1) tell('H', `${what}. Given up ${times} times in a row`, `jorch show ${outgoing}`);
-}
-
-// Ends each handover that can no longer be made: gives it up, then stops the incoming session, then closes it. Killed at any
-// point, by its own stop when that session calls, the next call goes on from there. Returns what could not be ended, and why.
-export async function settle(registry) {
-  const open = registry.all("SELECT * FROM handover WHERE state = 'open'");
-  for (const { id, outgoing } of open.filter((row) => lost(registry, row))) {
-    registry.write(TOOL, 'give-up', (tx, event) => { event.object = outgoing; giveUp(tx, id); });
-  }
-  const problems = [];
-  const left = `SELECT address, attempt FROM handover JOIN session ON address = incoming
-    WHERE handover.state = 'given-up' AND session.state <> 'closed'`;
-  for (const { address, attempt } of registry.all(left)) {
-    try {
-      await stop(registry, { address, attempt });
-      registry.write(TOOL, 'given-up', (tx, event) => endSession(tx, (event.object = address), attempt));
-      await archiveClosed(registry, address);
-    } catch (error) {
-      problems.push(`${address}, which relieves nobody any more, cannot be ended: ${error.message}`);
-    }
-  }
-  return problems;
-}
 
 // By the session that is to be relieved: it starts the other one, and holds the job until this one takes it over.
 export async function handover(registry, { session, attempt }, file) {

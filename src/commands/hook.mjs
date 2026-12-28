@@ -4,8 +4,9 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
-import { MINE, forget } from '../hold.mjs';
+import { MINE } from '../hold.mjs';
 import { caller, isNewer, notify, openRegistry } from '../registry.mjs';
+import { forget } from '../reserve.mjs';
 
 const PATIENCE = 25_000; // the harness gives some of its hooks 30 seconds
 const AGAIN = 'JORCH_HOOK_AGAIN';

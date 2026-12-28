@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { Refusal, refuse } from '../config.mjs';
-import { settle } from '../handover.mjs';
+import { settle } from '../ending.mjs';
 import { identity, isAlive } from '../hold.mjs';
 import { tellLeftovers } from '../leftovers.mjs';
 import { evaluate, render, take } from '../pending.mjs';

@@ -3,13 +3,13 @@ import {
   CONTEXT_STEP, CONTEXT_THRESHOLD, DELIVERY_DELAY, HOLDS_LEASE, HOOKS, OWN_DELAY, SILENCE_DELAY, loadAdapters, refuse, tryOr,
 } from './config.mjs';
 import { keptOpen } from './decide.mjs';
+import { kept } from './ending.mjs';
+import { closable } from './finished.mjs';
 import { judge, planOf, voided } from './gates.mjs';
-import { kept } from './handover.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
-import { looked, observedState, transcriptOf } from './launch.mjs';
-import { closable } from './lifecycle.mjs';
 import { giveNotes, newNotes } from './note.mjs';
+import { looked, observedState, transcriptOf } from './observed.mjs';
 import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 import { labelOf, refOf } from './repo.mjs';
 import { moved, overdue } from './request.mjs';

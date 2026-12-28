@@ -3,7 +3,8 @@ import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ACTS, KINDS, TOOL, notify } from '../src/registry.mjs';
+import { TOOL, notify } from '../src/registry.mjs';
+import { ACTS, KINDS } from '../src/names.mjs';
 
 const DOC = readFileSync(new URL('../docs/registry.md', import.meta.url), 'utf8');
 // The first column of the table of a section, under its header.

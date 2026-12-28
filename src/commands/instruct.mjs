@@ -1,5 +1,5 @@
 // Asks the gate that confirms what the human has decided for several sessions, or that lifts it.
-import { instruct } from '../instruction.mjs';
+import { instruct } from '../instruct.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 
 export const usage = 'jorch instruct --file <json> | instruct --lift <id>';

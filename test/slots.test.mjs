@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION } from '../src/config.mjs';
 import { evaluate } from '../src/pending.mjs';
-import { liveRuns, queued, shares, slotsOf, waits } from '../src/slots.mjs';
+import { queued, shares, slotsOf, waits } from '../src/slots.mjs';
+import { liveRuns } from '../src/repo.mjs';
 import { addWeb, ends, ok, planText, refused, startProject, until } from './helpers/e2e.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 

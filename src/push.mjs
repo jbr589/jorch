@@ -10,7 +10,7 @@ import { ciDue, ciWords, closeUnread, follow, readCi } from './ci.mjs';
 import { Refusal, cleanEnv, git, heldOf, oneLine, pushOf, refuse, runGit, settingsOf, shellQuote, tryOr } from './config.mjs';
 import { freedIn } from './gates.mjs';
 import { commitOf, execute, isAncestor, list, touchedFiles } from './git.mjs';
-import { guard, holding, obstructed, refused, said } from './instruction.mjs';
+import { guard, holding, obstructed, refused, said } from './guard.mjs';
 import { TOOL, checkOrchestrator, notify } from './registry.mjs';
 import { checkTrunk } from './repo.mjs';
 import { scan } from './scan.mjs';

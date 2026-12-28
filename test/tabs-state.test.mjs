@@ -7,12 +7,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, SILENCE_DELAY, VERSION } from '../src/config.mjs';
-import { identity, take } from '../src/hold.mjs';
+import { identity } from '../src/hold.mjs';
+import { take } from '../src/reserve.mjs';
 import { approveAll, open, useFake } from './helpers/fake-harness.mjs';
 
 await approveAll(); // before the import: the module takes its adapters when it is loaded
 const { showStates, stateOf } = await import('../src/tabs.mjs');
-const { looked } = await import('../src/launch.mjs');
+const { looked } = await import('../src/observed.mjs');
 const { dialogWaits } = await import('../src/adapters.mjs');
 
 const ME = identity();

@@ -1,5 +1,5 @@
-// `npm run check`: the content, the size of the core, and the tests tied to the change. `npm run check:all` plays every test, and so does
-// this one when the change cannot be told, or when there is none. Run from the root of the repository (npm does it).
+// `npm run check`: the content, and the tests tied to the change. `npm run check:all` plays every test, and so does this one when the
+// change cannot be told, or when there is none. Run from the root of the repository (npm does it).
 // `--list` prints what would be played, and plays nothing. `--merge`, on the merge commit of a run (jorch.json, `suite`): everything,
 // unless the merge changes only texts.
 import { spawnSync } from 'node:child_process';
@@ -89,7 +89,7 @@ console.log('check: the whole suite is `npm run check:all`');
 
 if (!options.includes('--list')) {
   const script = (name) => [join(import.meta.dirname, name)];
-  for (const args of [script('check-content.mjs'), script('core-size.mjs'), ['--test', ...played]]) {
+  for (const args of [script('check-content.mjs'), ['--test', ...played]]) {
     const { status } = spawnSync(process.execPath, args, { stdio: 'inherit' });
     if (status !== 0) process.exit(status ?? 1);
   }

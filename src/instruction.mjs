@@ -1,76 +1,9 @@
 // What the human has decided for several sessions: it only adds refusals. A row is one that was confirmed by its gate; it is in
 // force until lifted or past its end, whether or not T has recorded that yet. A session in its scope owes it an acknowledgement.
-import { Refusal, loadAdapters, quoted, refuse } from './config.mjs';
-import { ask } from './gates.mjs';
-import { findPlan } from './plan.mjs';
-import { BLOCKS, notify } from './registry.mjs';
-import { labelOf, refOf, repoFor } from './repo.mjs';
-import { jsonIn } from './secrets.mjs';
-
-const BLOCKED = {
-  launch: 'every start and resume of a session', integration: 'every landing on the trunk', push: 'every push',
-  all: 'every act that starts, changes or lands work', none: 'nothing: it is to be read and acknowledged',
-};
-
-export const inForce = (tx, now = Date.now()) =>
-  tx.all("SELECT * FROM instruction WHERE state = 'active' AND ifnull(ends > ?, 1) ORDER BY id", now);
-// Where a session stands: its repository, and the plan of its live run.
-const placeOf = (tx, address) => tx.get(`SELECT session.*, run.plan FROM session LEFT JOIN run ON run.session = address
-  AND live = 1 WHERE address = ?`, address);
-const covers = ({ scope, targets }, { repo, plan }) =>
-  scope === 'all' || JSON.parse(targets).includes(scope === 'repo' ? repo : plan);
-const doneReport = (tx, address) =>
-  Boolean(tx.get("SELECT 1 FROM report WHERE session = ? AND stale = 0 AND verdict = 'done'", address));
-
-// The instructions that a session still has to acknowledge: none while its done report is current.
-export function owes(tx, address, now = Date.now()) {
-  const rows = inForce(tx, now);
-  const place = rows.length && placeOf(tx, address);
-  if (!place || ['relieved', 'closed'].includes(place.state) || doneReport(tx, address)) return [];
-  const signed = 'SELECT 1 FROM acknowledgement WHERE instruction = ? AND session = ? AND acknowledged_at IS NOT NULL';
-  return rows.filter((row) => covers(row, place) && !tx.get(signed, row.id, address));
-}
-
-// The first instruction that keeps the plan `id` of `repo` from being launched, or its merge from being pushed; without an `id`, any
-// push of `repo`. Not one that the orchestrator has only to acknowledge first: it is asked to by an item, and by the refusal.
-export const holding = (tx, { repo, id }, act = 'launch') =>
-  inForce(tx).find((row) => [act, 'all'].includes(row.blocks) && covers(row, { repo, plan: id }));
-export const said = ({ id, blocks, words }) => `instruction I${id} blocks ${BLOCKED[blocks]}: ${JSON.stringify(words)}`;
-
-// What forbids an act, or null: [code, instruction]. `target`: { session } or { repo, plan } of what the act starts or touches.
-// The claim of a start is judged as a launch of its session, never for an acknowledgement that nobody could have given yet.
-export function obstructed(tx, actor, act, target, now = Date.now()) {
-  const kind = BLOCKS[act];
-  if (kind === 'never') return null;
-  const rows = inForce(tx, now);
-  if (!rows.length) return null;
-  const me = actor.session && placeOf(tx, actor.session);
-  const aim = target?.session ? placeOf(tx, target.session) : target ?? me;
-  // JORCH can always start, and be relieved; what the human has started, they have started over the instruction.
-  if (aim?.type === 'orchestrator' && ['resume', 'claim', 'handover'].includes(act)) return null;
-  if (act === 'claim' && me?.started_by === 'H') return null;
-  // The folder of JORCH gives it no right: an instruction on one repository judges what it does by its target alone.
-  const ends = ({ scope }) => (scope === 'repo' && me?.type === 'orchestrator' ? [aim] : [me, aim]);
-  const held = rows.find((row) => [kind, 'all'].includes(row.blocks) && ends(row).some((one) => one && covers(row, one)));
-  if (held) return ['instructed', held];
-  const [owed] = actor.session && act !== 'claim' ? owes(tx, actor.session, now) : [];
-  return owed ? ['unacknowledged', owed] : null;
-}
-
-// In the transaction of each act, before it: refuses a session, and returns the line that reminds the human.
-export function guard(tx, actor, act, target) {
-  if (!actor.session && actor.name !== 'H') return null; // the tool itself
-  const [code, row] = obstructed(tx, actor, act, target) ?? [];
-  if (!code) return null;
-  if (!actor.session) return `reminder: ${said(row)}`;
-  const reason = code === 'instructed' ? said(row) : `first read and acknowledge instruction I${row.id}: jorch ack I${row.id}`;
-  throw Object.assign(new Refusal(code, reason), { instruction: row.id });
-}
-
-// A refusal leaves nothing: that a session was refused is written after it, so that it is told when the instruction ends.
-export const refused = (tx, instruction, session) =>
-  tx.run(`INSERT INTO acknowledgement (instruction, session, refused_at) VALUES (?, ?, ?)
-    ON CONFLICT DO UPDATE SET refused_at = excluded.refused_at`, instruction, session, Date.now());
+import { quoted, refuse } from './config.mjs';
+import { BLOCKED, covers, doneReport, inForce, owes, placeOf } from './guard.mjs';
+import { notify } from './registry.mjs';
+import { labelOf, refOf } from './repo.mjs';
 
 const scopeOf = (tx, { scope, targets }) => {
   if (scope === 'all') return 'every session, JORCH included';
@@ -79,7 +12,7 @@ const scopeOf = (tx, { scope, targets }) => {
   const ref = (id) => refOf(tx, tx.get('SELECT repo, name FROM plan WHERE id = ?', id));
   return `the plans ${[first, ...more].map(ref).join(', ')}`;
 };
-const terms = (tx, row) => `Applies to ${scopeOf(tx, row)}. Blocks ${BLOCKED[row.blocks]}. \
+export const terms = (tx, row) => `Applies to ${scopeOf(tx, row)}. Blocks ${BLOCKED[row.blocks]}. \
 Ends ${row.ends ? new Date(row.ends).toISOString() : 'when the human lifts it'}.`;
 
 // Gives an instruction to a session, unless an item of it already waits: `again`, when there is nothing to acknowledge.
@@ -136,43 +69,6 @@ export function acknowledgeInstruction(tx, { session }, id) {
     ON CONFLICT DO UPDATE SET acknowledged_at = ifnull(acknowledged_at, excluded.acknowledged_at)`, id, session, Date.now());
   tx.run(`UPDATE notice SET handled = 1 WHERE kind IN ('instruction', 'instruction-again') AND recipient = ? AND object = ?`,
     session, `I${id}`);
-}
-
-// What the file of a proposal holds, as the registry will keep it.
-function read(tx, actor, file) {
-  const { words, scope, repo, blocks, end: last = null } = jsonIn('bad-instruction', file);
-  const plans = Array.isArray(scope) && scope.length > 0 && scope.every((name) => typeof name === 'string');
-  const ends = last === null ? null : Date.parse(last);
-  const wrong = typeof words !== 'string' || !words.trim() || !(plans || ['all', 'repo'].includes(scope))
-    || !Object.hasOwn(BLOCKED, blocks) || Number.isNaN(ends) || (ends !== null && ends <= Date.now());
-  if (wrong) {
-    refuse('bad-instruction', `${file} gives words; scope: all, repo or a list of plans; blocks: \
-${Object.keys(BLOCKED).join(', ')}; and, unless it holds until lifted, end: a date to come`);
-  }
-  const place = () => repoFor(tx, actor, repo, 'the field "repo" of the file').path;
-  const targets = plans ? scope.map((name) => findPlan(tx, name).id) : scope === 'repo' ? [place()] : [];
-  return { words: words.trim(), scope: plans ? 'plans' : scope, targets: JSON.stringify(targets), blocks, ends };
-}
-
-// Asks the gate that confirms an instruction, from its file, or that lifts one. Returns the input of the question tool.
-export async function instruct(registry, actor, { file, lift }) {
-  if (!actor.session) refuse('no-session', 'an instruction is asked by a session, where the human answers it');
-  const { humanSaid, QUESTION_LIMIT: limit } = await loadAdapters();
-  if (lift !== undefined) {
-    const row = inForce(registry).find((one) => one.id === lift) ?? refuse('instruction-over', `I${lift} is not in force`);
-    const question = `Lift instruction I${lift}?\n${quoted(row.words)}\n${terms(registry, row)}`;
-    return ask(registry, actor, 'instruction', null, { limit, proposal: { target: `I${lift}`, subject: '', question, lift: true } });
-  }
-  const row = read(registry, actor, file);
-  const all = (column, table) =>
-    registry.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, actor.session).map(({ it }) => it);
-  if (!humanSaid(all('path', 'transcript'), all('fingerprint', 'sent_prompt'), row.words)) {
-    const why = 'no entry of the human in this session holds these words: an instruction is in their words, so quote what they';
-    refuse('not-said', `${why} typed themselves`);
-  }
-  const question = `Confirm this instruction?\n${quoted(row.words)}\n${terms(registry, row)}`;
-  const { words, ...subject } = row;
-  return ask(registry, actor, 'instruction', null, { limit, proposal: { target: words, subject: JSON.stringify(subject), question } });
 }
 
 // What the gate of an instruction can no longer do: [code, reason].

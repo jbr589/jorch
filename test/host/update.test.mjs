@@ -14,7 +14,8 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { CHECK_DELAY } from '../../src/config.mjs';
-import { isAlive, take } from '../../src/hold.mjs';
+import { isAlive } from '../../src/hold.mjs';
+import { take } from '../../src/reserve.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PROMPT = `Answer with the single word ok, and use no tool now. Later, when a message names a file to read, read it at once with the

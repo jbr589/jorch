@@ -150,8 +150,8 @@ in your own words, and the end of the output of red tests, which may show a secr
 It has no dependency.
 
 ```sh
-npm run check        # content, size of the core, the tests tied to your change
-npm run check:all    # content, size of the core, every test
+npm run check        # content, the tests tied to your change
+npm run check:all    # content, every test
 npm run check:host   # on a workstation: the real Claude Code, OpenCode, tmux and systemd
 ```
 

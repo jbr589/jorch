@@ -122,7 +122,7 @@ test('a framing of this repository lands its documentation and its plans, never 
   const { documents } = readProject(repo, commit({ 'jorch.json': own }));
   const lands = (file) => documents.some((glob) => matchesGlob(file, glob));
   const [yes, no] = [['docs/plans/new.md', 'docs/spec/model.md', 'docs/registry.md', 'README.md'], [
-    ...['src/report.mjs', 'scripts/core-size.mjs', 'docs/script.mjs', 'test/plan.test.mjs', 'test/fixtures/a.md', 'package.json'],
+    ...['src/report.mjs', 'scripts/check.mjs', 'docs/script.mjs', 'test/plan.test.mjs', 'test/fixtures/a.md', 'package.json'],
     ...['setup/model-policy.toml', '.claude/commands/run.md', '.claude/agents/test.md', 'jorch.json'],
   ]];
   assert.deepEqual([...yes, ...no].filter(lands), yes);

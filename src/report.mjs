@@ -1,9 +1,9 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
+import { wrote } from './finished.mjs';
 import { aheadFor } from './gates.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
-import { wrote } from './lifecycle.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { refOf, split } from './repo.mjs';

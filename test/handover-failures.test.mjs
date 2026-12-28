@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { Refusal } from '../src/config.mjs';
 import { isAlive } from '../src/hold.mjs';
-import { ACTS } from '../src/registry.mjs';
+import { ACTS } from '../src/names.mjs';
 import { begun, ok, refused, startProject, until } from './helpers/e2e.mjs';
 
 const GO = 'Give the go (Recommended)';

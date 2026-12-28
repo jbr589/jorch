@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { DELIVERY_DELAY } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
 import { holds, identity, isAlive } from '../src/hold.mjs';
-import { observedState } from '../src/launch.mjs';
+import { observedState } from '../src/observed.mjs';
 import { removeTmps } from '../src/temporary.mjs';
 import { evaluate } from '../src/pending.mjs';
 import {

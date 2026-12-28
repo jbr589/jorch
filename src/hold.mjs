@@ -1,11 +1,10 @@
 // The reservation of the model, once for starts, checks and integrations. A row holds the process that works on it and a
 // deadline. A session also carries its attempt number, which every start increases.
 import { readFileSync } from 'node:fs';
-import { HOLDS_LEASE, HOOKS, SILENCE_DELAY, refuse } from './config.mjs';
-import { remind } from './instruction.mjs';
+import { HOLDS_LEASE, SILENCE_DELAY, refuse } from './config.mjs';
 
-const KEY = { session: 'address', task: 'run', integration: 'id' };
-const read = (tx, table, key) => tx.get(`SELECT * FROM ${table} WHERE ${KEY[table]} = ?`, key);
+export const KEY = { session: 'address', task: 'run', integration: 'id' };
+export const read = (tx, table, key) => tx.get(`SELECT * FROM ${table} WHERE ${KEY[table]} = ?`, key);
 
 // What `/proc/<pid>/stat` says after the name of the process, or null once it is dead: a zombie, whose parent has not read its end yet. Its
 // first thread alone may be one while the others live, or still free the memory of all when it is killed: it is not dead then.
@@ -42,26 +41,6 @@ export const turnRuns = (session, now) =>
 
 // The items of a session: its own, and those of the orchestrator while it holds the lease. Takes its address twice.
 export const MINE = `recipient IN (?, (SELECT 'S0' FROM lease WHERE ${HOLDS_LEASE} AND session = ?))`;
-
-// Compacted, cleared or started again, it no longer knows what it was told: the marks go, and the delays start as at a creation.
-export function forget(tx, address) {
-  const since = turnRuns(seen(read(tx, 'session', address)), Date.now()) ? null : Date.now();
-  const erased = 'marks = 0, marked_at = NULL, mark_attempt = NULL, signalled = 0, since = ?';
-  tx.run(`UPDATE notice SET ${erased} WHERE handled = 0 AND ${MINE}`, since, address, address);
-  tx.run('UPDATE session SET noted = NULL WHERE address = ?', address); // nor the notes of its plan
-  remind(tx, address); // nor the instructions, acknowledged or not
-}
-
-// To be called in a transaction. For a session it is the start of a harness: what the former process said no longer counts.
-export function take(tx, table, key, delay) {
-  if (holds(read(tx, table, key))) refuse('in-progress', `${table} ${key} is being worked on by another call`);
-  const former = 'process = NULL, turn = NULL, background = NULL, listener = NULL, deaf_since = NULL, dialog = NULL';
-  const fresh = `attempt = attempt + 1, hooks = ${HOOKS}, ${former}`;
-  const start = table === 'session' ? `, ${fresh}` : '';
-  tx.run(`UPDATE ${table} SET holder = ?, deadline = ?${start} WHERE ${KEY[table]} = ?`, identity(), Date.now() + delay, key);
-  if (table === 'session') forget(tx, key);
-  return read(tx, table, key);
-}
 
 // `taken` is the row that `take` returned. The window of a start takes its reservation over: only the attempt tells there.
 export function isMine(registry, table, taken) {

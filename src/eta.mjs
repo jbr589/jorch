@@ -3,18 +3,18 @@
 import { ceilingOf, ceilingShare, dated, percent } from './ceiling.mjs';
 import { loadAdapters, oneLine, refuse, tryOr } from './config.mjs';
 import { LAST } from './cost.mjs';
+import { wrote } from './finished.mjs';
 import { checkAccepted } from './gates.mjs';
 import { headOf } from './git.mjs';
+import { holding } from './guard.mjs';
 import { heavyState } from './heavy.mjs';
 import { asks } from './hold.mjs';
-import { holding } from './instruction.mjs';
-import { looked, observedState } from './launch.mjs';
-import { wrote } from './lifecycle.mjs';
+import { looked, observedState } from './observed.mjs';
 import { planAt, readyPlans } from './plan.mjs';
 import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
-import { labelOf } from './repo.mjs';
-import { liveRuns, missingOf, needs, queued, shares, slotsOf, waits } from './slots.mjs';
+import { labelOf, liveRuns } from './repo.mjs';
+import { missingOf, needs, queued, shares, slotsOf, waits } from './slots.mjs';
 
 const { dialogWaits } = await loadAdapters();
 

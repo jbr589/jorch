@@ -6,7 +6,8 @@ import { git, loadAdapters, orRefuse, quoted, refuse, runGit, tryOr } from './co
 import { addresses, closureAnswers, closureChoices, closureSaid, consult, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { foresee } from './foresee.mjs';
 import { commitOf, headOf, inFlight, touchedFiles } from './git.mjs';
-import { decided, holding, outdated, said } from './instruction.mjs';
+import { holding, said } from './guard.mjs';
+import { decided, outdated } from './instruction.mjs';
 import { LARGE, askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { midnight } from './quota.mjs';

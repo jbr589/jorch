@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { HOOKS } from '../src/config.mjs';
 import { fingerprint } from '../src/harness/claude-code.mjs';
-import { isAlive, take } from '../src/hold.mjs';
+import { isAlive } from '../src/hold.mjs';
+import { take } from '../src/reserve.mjs';
 import { ok, refused, startProject, until } from './helpers/e2e.mjs';
 
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');

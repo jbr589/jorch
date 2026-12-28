@@ -9,7 +9,7 @@ import { VERSION, git as gitIn } from '../src/config.mjs';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../src/config.mjs';
 import { aheadOf, ask as askWith, answer as receive, freedIn, pendingArbitration, withdraw, withdrawGo, yes } from '../src/gates.mjs';
 import { commitOf, createWorktree } from '../src/git.mjs';
-import { wrote } from '../src/lifecycle.mjs';
+import { wrote } from '../src/finished.mjs';
 import { evaluate, take } from '../src/pending.mjs';
 import { caller, notify } from '../src/registry.mjs';
 import { answer } from './helpers/answer.mjs';

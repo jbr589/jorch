@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { costLine, costs } from '../src/cost.mjs';
 import { costOf, fingerprint } from '../src/harness/claude-code.mjs';
-import { ACTS, TOOL } from '../src/registry.mjs';
+import { TOOL } from '../src/registry.mjs';
+import { ACTS } from '../src/names.mjs';
 import { planText } from './helpers/e2e.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 

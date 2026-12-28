@@ -1,9 +1,9 @@
 // The gates seen from the command line. Only the hook of the question tool records an answer; a go in writing comes this way.
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
+import { closable, ownYes } from '../finished.mjs';
 import { ask, keep as keepOpen, withdraw, yes } from '../gates.mjs';
 import { checkChrome, lastHolder } from '../launch.mjs';
-import { closable, ownYes } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { proposal } from '../update.mjs';
 import { named } from './talk.mjs';

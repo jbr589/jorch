@@ -1057,8 +1057,8 @@ Working:
 
 Maintainable:
 5. **One fact, one place**: each concept has a single writer and a single place of state (checkable by reading this spec).
-6. **Bounded size**: core (session, queue, message, handover, integration) under ~6,000 lines without tests; this spec read in
-   one sitting.
+6. **Readable**: no circle of imports in `src/`, held by a test, so that a module can be read without those that use it; this spec
+   read in one sitting.
 7. **Healthy churn**: under 20 % `fix` commits over the four weeks after each increment.
 
 **Measurement protocol** (thresholds as above).
@@ -1074,9 +1074,8 @@ Maintainable:
    replaced jobs. A missing day means the period is not shown.
 5. Check per fact (definition, decision, execution, evidence) its writer, its place and its views; two writable sources of the
    same fact invalidate the criterion.
-6. Publish with each increment the list of core files and the total of physical lines, helpers included, tests and dependencies
-   excluded; report any overrun of 6,000, an approximate target. Record date, duration and end of a complete reading by H in one
-   sitting.
+6. The test of the imports is green on the tested version: it reads the static imports of `src/`, `export ... from` included. Record
+   date, duration and end of a complete reading of this spec by H in one sitting.
 7. For 28 days after each release, on the public trunk, count the non-merge commits touching the scope declared at the start;
    numerator: `fix` subjects (scope optional), denominator: all these commits. Publish both numbers; no commit: not measurable;
    before the end: provisional. A follow-up indicator, not an observable condition at the end of an increment.

@@ -37,12 +37,12 @@ What is built. Other texts use these names.
 | **`jorch delegate`** | a brief about a repository handed to OpenCode |
 
 **Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
-carries, with published coverage (partial is not green); list of core files and total line count published (criterion 6); a public
-command of jorch replaced by the increment is removed in the same increment (no second path); code taken from an earlier project
-is named, justified and tested in the plan of the increment, otherwise it is refused at review; the release of the increment is
-distinct from its example run; `fix` rate followed for 28 days (criterion 7). From increment 1 on, the following increments are
-built as much as possible with the latest released version (a series of one-task size-S plans, one go each); what it cannot do yet
-stays with the previous tooling, and the gap is recorded as a friction of the increment.
+carries, with published coverage (partial is not green); a public command of jorch replaced by the increment is removed in the
+same increment (no second path); code taken from an earlier project is named, justified and tested in the plan of the increment,
+otherwise it is refused at review; the release of the increment is distinct from its example run; `fix` rate followed for 28
+days (criterion 7). From increment 1 on, the following increments are built as much as possible with the latest released version
+(a series of one-task size-S plans, one go each); what it cannot do yet stays with the previous tooling, and the gap is recorded
+as a friction of the increment.
 
 ## Order
 
@@ -175,7 +175,7 @@ Outside CI (recorded findings):
 14. **Coverage table** published. F7 and F8 full, scenarios E and H full.
 15. **Host check** on a workstation, with the real harness: a plan of two tasks, one go, the second session started by O alone. Replayed on
     the released version.
-16. **Size**: core files and total published; a mark, not a block: the size when the version starts, + 280 lines.
+16. **Structure**: no circle of imports in `src/`, its test is green.
 17. **Real use**: one real plan of three tasks or more, of size M, from one go to its acceptance, without H having to unblock anything.
 
 ### Tasks of 4b
@@ -327,7 +327,7 @@ Outside CI (recorded findings):
 
 13. **Coverage table**: scenario G full, F7 full with increment 4.
 14. **Host check** with the real commands, on a private throwaway project of each forge made by H.
-15. **Size**: a mark, not a block: the size when the version starts, + 400 lines. **Real use**: one real revert, or a rehearsed one on a copy
+15. **Structure**: no circle of imports in `src/`, its test is green. **Real use**: one real revert, or a rehearsed one on a copy
     if none is needed.
 
 ### Tasks of 6b

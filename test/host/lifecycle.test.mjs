@@ -10,8 +10,8 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY, cleanEnv } from '../../src/config.mjs';
-import { take } from '../../src/hold.mjs';
-import { observedState } from '../../src/launch.mjs';
+import { take } from '../../src/reserve.mjs';
+import { observedState } from '../../src/observed.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const PLAN = `---

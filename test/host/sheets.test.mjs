@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import * as adapters from '../../src/adapters.mjs';
 import { CHECK_DELAY } from '../../src/config.mjs';
-import { take } from '../../src/hold.mjs';
+import { take } from '../../src/reserve.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const SHEETS = ['orchestrate', 'run', 'talk', 'frame'];

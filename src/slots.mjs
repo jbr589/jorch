@@ -4,11 +4,11 @@ import { join, matchesGlob } from 'node:path';
 import { ceilingOf } from './ceiling.mjs';
 import { HOLDS_LEASE, Refusal, refuse, settingsOf, tryOr } from './config.mjs';
 import { list } from './git.mjs';
-import { holding, said } from './instruction.mjs';
+import { holding, said } from './guard.mjs';
 import { askGo, levelOf, planAt, revisionOf } from './plan.mjs';
 import { modelOf } from './policy.mjs';
 import { notify } from './registry.mjs';
-import { checkReady, refOf } from './repo.mjs';
+import { checkReady, liveRuns, refOf } from './repo.mjs';
 
 // How many runs may live at once, by the setting of the human in the state folder `dir`.
 export function slotsOf(dir) {
@@ -16,10 +16,6 @@ export function slotsOf(dir) {
   if (Number.isInteger(slots) && slots > 0) return slots;
   return refuse('bad-config', `slots in ${join(dir, 'config.json')} must be a whole number above 0, not ${JSON.stringify(slots)}`);
 }
-
-// Each holds a slot, whatever the state of its session.
-export const liveRuns = (tx) =>
-  tx.all('SELECT run.*, name, repo FROM run JOIN plan ON plan.id = plan WHERE live = 1 ORDER BY run.id');
 
 // The order is the one of the last go of each plan.
 export const queued = (tx) =>
