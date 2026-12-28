@@ -70,7 +70,8 @@ function setUp(t) {
     async merge(changes, attempt = 1, findings = 'no finding') {
       const head = work(changes);
       checked();
-      writeFileSync(join(root, 'review.md'), `Verdict: ${findings}, commit ${head}\n`);
+      const count = Number(/(\d+) (?:minor|findings?)\b/.exec(findings)?.[1] ?? 0); // each has its line, or jorch refuses
+      writeFileSync(join(root, 'review.md'), `${'minor src/a.js:1 - a name\n'.repeat(count)}Verdict: ${findings}, commit ${head}\n`);
       const { code, stderr } = await as('S2', attempt)('integrate', '--review', join(root, 'review.md'));
       assert.equal(code, 0, stderr);
       return head;
@@ -650,10 +651,10 @@ test('a submodule that git cannot read stops neither the integration nor the rep
 test('a review that found anything makes the report an anomaly to be read, whichever merge of the run it judged', async (t) => {
   const made = setUp(t);
   const first = await made.merge(WORK, 1, '2 findings');
-  const second = await made.merge({ 'src/b.js': 'b\n' }, 1, 'no finding that blocks, 1 critical');
+  const second = await made.merge({ 'src/b.js': 'b\n' }, 1, 'no finding that blocks, 1 minor');
   await made.merge({ 'src/c.js': 'c\n' });
   assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY\./);
-  const found = [`Verdict: 2 findings, commit ${first}`, `Verdict: no finding that blocks, 1 critical, commit ${second}`];
+  const found = [`Verdict: 2 findings, commit ${first}`, `Verdict: no finding that blocks, 1 minor, commit ${second}`];
   assert.deepEqual(JSON.parse(made.current().anomalies), [`review: ${found.join('; ')}`]);
   assert.equal(made.current().acknowledged, 0);
   assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\n.*ANOMALY\)\nreview: Verdict: 2 findings/);

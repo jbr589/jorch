@@ -190,6 +190,8 @@ proof.
   that others have removed and that comes back is not seen, nor is one that the merge adds or leaves elsewhere in the files that it
   changes, or that others had only moved. A line rewritten for a good reason is named too: the report has to say why. Above 32 MB of
   changes, jorch does not compare, and says `unknown`.
+- The merge is held on the grades that jorch reads in a file that the session has copied: it does not know who wrote it, nor how
+  much of the diff the reviewer was given.
 - A `jorch.json` that can be read, but whose `prepare` fails, still lands: the next check or merge of any run is refused
   (`prepare-failed`), until it is corrected on the trunk by hand.
 - A pattern of `jorch.json` that matches nothing for another reason than its first or last character is not pointed out.

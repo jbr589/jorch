@@ -49,7 +49,8 @@ test('two repositories with the same plan: two gates, two gos, two merges, each 
     ok(await S.jorch('status'));
     const head = await project.ready(WORK, address);
     assert.equal(ok(await S.jorch('integrate', '--review', project.out('review.md', address))).stdout,
-      `${head} is integrated: ${base}..${git('rev-parse', trunk)}\n`);
+      `${head} is integrated: ${base}..${git('rev-parse', trunk)}\ntests: 1 ran in 1 file: test/hello.test.mjs. \
+The criterion was not played again: the merge holds the files that the check has judged.\n`);
     assert.equal(git('show', '-s', '--format=%P', trunk), `${base} ${head}`);
     ok(await project.report({}, address));
     await S.endTurn();

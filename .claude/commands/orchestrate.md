@@ -310,9 +310,9 @@ shows them in full too. You may still send the report back, before you close, wh
   trunk and pushed, the search for secrets may let through what it found before. Tell the human which file and which session, whatever
   the report says of it, then acknowledge: to put it back is a new plan.
 - `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
-  was left: without it, send the report back to ask. Minor findings may stay. A critical or major one: tell the human what it is, then
-  acknowledge and close as for another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
-  One that they chose to deliver, as `Open points` says, is theirs already: say it, do not ask it again.
+  was left: without it, send the report back to ask. Minor findings may stay. A critical or major one is merged only on a yes of the
+  human, which the line names, `delivered on G<n>`: tell them what it is, do not ask it again, then acknowledge and close as for
+  another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
 
 - Justified, and every item of the definition of done has its evidence: `jorch ack <session>`. The command accepts the **current**
   report, even one filed after you read. Compare the version it prints with the one you read. If it is newer, read that one first: its

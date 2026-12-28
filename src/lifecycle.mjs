@@ -527,9 +527,9 @@ async function facts(registry, row, human) {
   const [tasks, changed, ahead] = [JSON.parse(background), files, commits].map((list) => list?.length ?? null);
   const last = { turn: row.failed ? 'failed' : ['over', 'running'][turn] ?? null, lastSign: row.turn_at };
   const flight = { ...last, background: tasks, files: changed, commits: ahead };
-  // The answers that start no act: for the session that holds a run, those of the ones that held it before too.
+  // The answers that start no act, and the yes to deliver: for the session that holds a run, those of the ones that held it before too.
   const sql = `SELECT id AS gate, type, iif(type = 'arbitration', subject, NULL) AS subject, answer FROM gate
-    WHERE session IN (${run ? LINE : '?1'}) AND state = 'decided' AND source = 'question' AND decision IS NULL
+    WHERE session IN (${run ? LINE : '?1'}) AND state = 'decided' AND source = 'question' AND (decision IS NULL OR decision = 'deliver')
     AND answer IS NOT NULL ORDER BY decided_at, id`;
   const decided = registry.all(sql, address).map((one) => ({ ...one, answer: one.answer.replace(/ \(Recommended\)$/, '') }));
   return { ...found, run, interactive, ...flight, decided, closure: await closureOf(registry, address) };

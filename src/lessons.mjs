@@ -6,6 +6,7 @@ import { quoted, shellQuote, shown, tryOr } from './config.mjs';
 import { SCHEMA, TOOL, openRegistry } from './registry.mjs';
 import { refOf, repoFor } from './repo.mjs';
 import { isNone } from './report.mjs';
+import { GRADES, findingsOf, totalOf } from './review.mjs';
 import { screened } from './secrets.mjs';
 
 export const LISTS = ['frictions', 'findings', 'refusals'];
@@ -56,18 +57,7 @@ const frictionOf = ({ fields }) => {
   return text && !isNone(text) ? text : null;
 };
 
-// After the marks of a list, of bold or of code. In lower case: a line that begins with `Minor` is prose.
-const FINDING = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(?:\*\*|__|`)*(critical|major|minor)(?![A-Za-z])/;
 const VERDICT = /^[*_`]*Verdict:[*_`]* (.*), commit [*_`]*\w+[*_`.]*\s*$/gm;
-
-// The number of findings that a verdict gives, or null when it gives none.
-function totalOf(findings) {
-  const count = /(\d+) +findings?\b/.exec(findings);
-  if (count) return Number(count[1]);
-  const grades = [...findings.matchAll(/(\d+) +(?:critical|major|minor)\b/g)];
-  if (grades.length) return grades.reduce((sum, [, number]) => sum + Number(number), 0);
-  return /\bno findings?\b/i.test(findings) ? 0 : null;
-}
 
 // The reviews of the output folder of a session: { path, findings, whole }. `whole`: its findings cannot be counted, so it is named
 // to be read, and never passes for a clean one. So is what cannot be read, the folder included.
@@ -87,10 +77,7 @@ function reviewsOf(folder) {
     if (text === undefined) return [unread(path)];
     if (texts.has(text)) return [];
     texts.add(text);
-    const findings = text.split(/\r\n|\r|\n/).flatMap((line) => {
-      const [, grade] = FINDING.exec(line) ?? [];
-      return grade ? [{ grade, line }] : [];
-    });
+    const findings = findingsOf(text);
     const [verdict, other] = text.matchAll(VERDICT);
     return [{ path, findings, whole: !verdict || Boolean(other) || totalOf(verdict[1]) !== findings.length }];
   });
@@ -176,7 +163,7 @@ export function lessons(registry, list, { since: given, repo: named }) {
   const naming = found.filter(frictionOf).length;
   const perSession = found.map(reviews);
   const counted = perSession.flat().filter(({ whole }) => !whole);
-  const grades = ['critical', 'major', 'minor']
+  const grades = GRADES
     .map((grade) => `${counted.flatMap(({ findings }) => findings).filter((one) => one.grade === grade).length} ${grade}`);
   const serious = ({ findings, whole }) => !whole && findings.some(({ grade }) => grade !== 'minor');
   const twice = perSession.filter((own) => own.filter(serious).length > 1).length;

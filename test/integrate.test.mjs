@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
+import { decide } from '../src/decide.mjs';
 import { answer as receive } from '../src/gates.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends, ok, refused, startProject, until, planText as wholePlan } from './helpers/e2e.mjs';
@@ -60,7 +61,8 @@ function setUp(t, files = {}, criterion) {
     return commitOf(path, 'HEAD');
   };
   const check = (commit) => fixture("UPDATE task SET state = 'done', checked_commit = ?", commit);
-  const judge = (commit) => writeFileSync(review, `minor code.js:1 - a name\n\nVerdict: 1 findings, commit ${commit}\n`);
+  const judge = (commit, lines = ['minor code.js:1 - a name'], said = `${lines.length} findings`) =>
+    writeFileSync(review, `${lines.join('\n')}\n\nVerdict: ${said}, commit ${commit}\n`);
   const count = (range) => Number(git('rev-list', '--merges', '--count', range ?? 'dev'));
   return {
     ...{ ...made, registry, fixture, base, path, review, write, work, check, judge },
@@ -80,6 +82,18 @@ function setUp(t, files = {}, criterion) {
 }
 
 const last = (made) => made.rows().at(-1);
+const COUNTS = { critical: 0, major: 0, minor: 1 }; // of the review that `judge` writes by default
+const CHECKED = 'The criterion was not played again: the merge holds the files that the check has judged.';
+const AGAIN = 'The criterion was played again on the merge.';
+const NO_TEST = 'tests: none, since no code changes and no test was selected.';
+const SUITE = 'The whole suite was played on the merge.';
+// The line of the tests, the second and last one that `jorch integrate` prints for a run.
+const printed = async (made) => {
+  const [range, tests, ...rest] = ok(await made.integrate()).stdout.split('\n');
+  assert.match(range, /^[0-9a-f]{40} is integrated: [0-9a-f]{40}\.\.[0-9a-f]{40}$/);
+  assert.deepEqual(rest, ['']);
+  return tests;
+};
 
 // A test file that says it has been reached, then waits for `free`, or for the end of this test. The real runner runs it.
 function slowTest({ root }) {
@@ -106,11 +120,12 @@ test('the work lands as the merge that was tested, with its evidence; asked agai
   const first = ok(await made.integrate());
   const { merge, evidence, at, ...row } = last(made);
   assert.ok(at);
-  assert.equal(first.stdout, `${head} is integrated: ${made.base}..${merge}\n`);
+  const line = `tests: 1 ran in 1 file: test/new.test.mjs. ${CHECKED}`;
+  assert.equal(first.stdout, `${head} is integrated: ${made.base}..${merge}\n${line}\n`);
   const done = { state: 'integrated', holder: null, deadline: null, head, expected: made.base };
   assert.deepEqual(row, { id: 1, session: 'S1', run: 1, ...done });
   assert.deepEqual(evidence, {
-    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` },
+    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}`, ...COUNTS },
     tests: { files: ['test/new.test.mjs'], ran: 1 },
   });
   assert.equal(made.dev(), merge);
@@ -130,7 +145,8 @@ test('killed before or after the landing, asked again: one merge, same range, re
       const { state, merge } = last(made);
       assert.deepEqual([state, made.merges()], ['prepared', landed]);
       const answer = ok(await made.integrate()).stdout;
-      assert.equal(answer, `${head} is integrated: ${made.base}..${merge}\n`);
+      // A call killed after its tests has recorded them: the merge found on the trunk says them.
+      assert.equal(answer, `${head} is integrated: ${made.base}..${merge}\ntests: 1 ran in 1 file: test/new.test.mjs. ${CHECKED}\n`);
       assert.deepEqual([made.merges(), made.dev(), made.rows().length], [1, merge, 1]);
       assert.partialDeepStrictEqual(last(made), { state: 'integrated', session: 'S1', run: 1, head, expected: made.base, merge });
       assert.equal(last(made).evidence.tests.ran, 1);
@@ -476,7 +492,7 @@ test('both', () => assert.equal(readFileSync('CHANGELOG.md', 'utf8'), ${JSON.str
   assert.deepEqual([state, expected, merge, made.rows().length], ['integrated', trunk, made.dev(), 1]);
   assert.equal(made.git('show', '-s', '--format=%P', merge), `${trunk} ${head}`);
   assert.equal(made.git('show', 'dev:CHANGELOG.md'), changelog('- mine\n', '- theirs\n').trimEnd());
-  assert.deepEqual(evidence.review, { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` });
+  assert.deepEqual(evidence.review, { file: made.review, verdict: `Verdict: 1 findings, commit ${head}`, ...COUNTS });
   // Its files are not those of the head any more: the criterion is played on the merge too.
   assert.deepEqual(evidence.tests, { files: ['test/new.test.mjs'], ran: 1, criterion: true });
   assert.deepEqual(made.notices(), []);
@@ -695,7 +711,7 @@ test('a framing lands its documents on the review alone: no go, no task, no prep
   ok(await made.integrate());
   const { session, run, state, merge, evidence } = last(made);
   assert.deepEqual([session, run, state, merge], ['S2', null, 'integrated', made.dev()]);
-  assert.deepEqual(evidence, { review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` } });
+  assert.deepEqual(evidence, { review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}`, ...COUNTS } });
   assert.match(made.git('show', '-s', '--format=%B', merge), /^Merge session S2\n\nJorch-Session: S2\nJorch-Attempt: 1$/);
 });
 
@@ -1405,7 +1421,7 @@ test('a plan that asks for it is merged after the yes of the human to its commit
   made.judge(head);
   const { stdout } = ok(await made.integrate());
   assert.deepEqual(last(made).evidence, {
-    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}` },
+    review: { file: made.review, verdict: `Verdict: 1 findings, commit ${head}`, ...COUNTS },
     accepted: 'G1',
     tests: { files: ['test/new.test.mjs'], ran: 1 },
   });
@@ -1981,4 +1997,314 @@ test('what the human says to be none lands, in this repository only, and nothing
   say(1, finding(two));
   assert.equal(ok(await made.integrate()).stderr, '');
   assert.deepEqual([made.merges(), last(made).state], [1, 'integrated']);
+});
+
+// ---- What `jorch integrate` says of the tests ----
+
+test('D1: the line of the tests names ten files at most, then says how many more', async (t) => {
+  for (const count of [10, 12]) {
+    const made = setUp(t);
+    const names = Array.from({ length: count }, (_, rank) => `test/t${String(rank).padStart(2, '0')}.test.mjs`);
+    made.ready({ 'code.js': '2\n', ...Object.fromEntries(names.map((name) => [name, GREEN])) });
+    const more = count > 10 ? ', and 2 more' : '';
+    const line = `tests: ${count} ran in ${count} files: ${names.slice(0, 10).join(', ')}${more}. ${CHECKED}`;
+    assert.equal(await printed(made), line);
+    assert.equal(await printed(made), line);
+  }
+});
+
+test('D1: without a test file, and with the criterion played again on the merge', async (t) => {
+  const made = setUp(t, { 'docs/a.md': 'a\n' });
+  made.ready({ 'docs/a.md': 'b\n' });
+  assert.equal(await printed(made), `${NO_TEST} ${CHECKED}`);
+  made.commit({ 'beside.txt': 'x\n' });
+  made.ready({ 'docs/a.md': 'c\n' });
+  assert.equal(await printed(made), `${NO_TEST} ${AGAIN}`);
+  made.commit({ 'beside.txt': 'y\n' });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const line = `tests: 1 ran in 1 file: test/new.test.mjs. ${AGAIN}`;
+  assert.equal(await printed(made), line);
+  assert.equal(await printed(made), line);
+});
+
+test('D1: the line says that the whole suite was played, with or without a file played apart', async (t) => {
+  const made = setUp(t, withSuite('true'));
+  made.ready({ 'docs/a.md': 'a\n' });
+  const none = 'tests: none played apart, since no code changes and no test of the work was selected.';
+  assert.equal(await printed(made), `${none} ${CHECKED} ${SUITE}`);
+  made.commit({ 'beside.txt': 'x\n' });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  const line = `tests: 1 ran in 1 file: test/new.test.mjs. ${AGAIN} ${SUITE}`;
+  assert.equal(await printed(made), line);
+  assert.equal(await printed(made), line);
+});
+
+test('D1: a merge whose evidence holds no tests says so, and no name of a file breaks the line', async (t) => {
+  const made = setUp(t);
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  made.fixture("UPDATE integration SET evidence = json_set(evidence, '$.tests.files', json_array('test/a' || char(10) || 'b.mjs'))");
+  assert.equal(await printed(made), `tests: 1 ran in 1 file: test/a b.mjs. ${CHECKED}`);
+  for (const sql of ["json_remove(evidence, '$.tests')", 'NULL']) {
+    made.fixture(`UPDATE integration SET evidence = ${sql}`);
+    assert.equal(await printed(made), 'tests: not recorded');
+  }
+});
+
+test('D1: a framing prints the range only, the first time and the next', async (t) => {
+  const made = framing(t);
+  const head = made.ready({ 'docs/a.md': 'a\n' });
+  const { stdout } = ok(await made.integrate());
+  assert.equal(stdout, `${head} is integrated: ${made.base}..${made.dev()}\n`);
+  assert.equal(ok(await made.integrate()).stdout, stdout);
+});
+
+// ---- A serious finding holds the merge ----
+
+const CRITICAL = 'critical code.js:1 - a wrong result';
+const MAJOR = 'major code.js:2 - a case not handled';
+const MINOR = 'minor code.js:3 - a name';
+
+// The reason of the refusal `code`, whole. Nothing has landed.
+async function held(made, code) {
+  const trunk = made.dev();
+  const result = await made.integrate();
+  refused(result, code);
+  assert.deepEqual([made.dev(), last(made).state, last(made).holder, last(made).evidence.code], [trunk, 'refused', null, code]);
+  return result.stderr.split('\n')[0].slice(`refused: ${code}: `.length);
+}
+const reason = (made, head, what, how = 'checked and reviewed') => `${made.review} holds ${what} on ${head}: have them \
+corrected, then ${how} again, or ask the human: jorch gate ask arbitration --file <question> --review ${made.review}`;
+
+test('D2: a critical or major finding holds the merge of a run and of a framing; minor ones do not', async (t) => {
+  const cases = [
+    [[CRITICAL, MINOR], '1 critical finding'],
+    [[MAJOR], '1 major finding'],
+    [[MAJOR, `- **${MAJOR}**`], '2 major findings'],
+    [[MAJOR, CRITICAL, MAJOR], '1 critical and 2 major findings'],
+  ];
+  for (const [kind, make, how, changes] of [
+    // The plan asks an acceptance and the test is red: the finding is said before both.
+    ['run', accepting, 'checked and reviewed', { 'code.js': '2\n', 'test/new.test.mjs': RED }],
+    ['framing', framing, 'reviewed', { 'docs/a.md': 'a\n' }],
+  ]) {
+    await t.test(kind, async (t) => {
+      const made = make(t);
+      const head = made.ready(changes);
+      for (const [lines, what] of cases) {
+        made.judge(head, lines);
+        assert.equal(await held(made, 'serious-findings'), reason(made, head, what, how));
+      }
+      made.judge(head, [MINOR, MINOR]);
+      assert.equal((await made.integrate()).stderr.match(/^refused: (\S+):/)?.[1], kind === 'run' ? 'not-accepted' : undefined);
+      assert.equal(made.merges(), kind === 'run' ? 0 : 1);
+    });
+  }
+});
+
+test('D2: a finding holds the merge before the scan of its secrets', async (t) => {
+  const made = pushing(t, setUp(t));
+  const head = made.ready({ ...CODE, 'token.txt': `${planted()}\n` });
+  made.judge(head, [MAJOR]);
+  assert.equal(await held(made, 'serious-findings'), reason(made, head, '1 major finding'));
+});
+
+test('D3: a review whose findings cannot be counted is refused, and says what its reviewer has to correct', async (t) => {
+  const cases = [
+    [[MINOR], '2 findings', 'a total of 2, and 1 line begins with a grade'],
+    [[], '1 finding', 'a total of 1, and 0 lines begin with a grade'],
+    [[MINOR], 'nothing that blocks', 'no total that can be read, and 1 line begins with a grade'],
+    [[MINOR], '1 critical', '1 critical, and 0 lines begin with critical'],
+    [[MINOR, MAJOR], '2 findings, 2 minor', '2 minor, and 1 line begins with minor'],
+    [[CRITICAL, MINOR], '2 findings, 1 major', '1 major, and 0 lines begin with major'],
+  ];
+  for (const [kind, make, changes] of [['run', setUp, CODE], ['framing', framing, { 'docs/a.md': 'a\n' }]]) {
+    await t.test(kind, async (t) => {
+      const made = make(t);
+      const head = made.ready(changes);
+      for (const [lines, said, gives] of cases) {
+        made.judge(head, lines, said);
+        assert.equal(await held(made, 'not-reviewed'), `${made.review}: its verdict gives ${gives}: have its reviewer correct \
+its answer, each finding on a line that begins with its grade`);
+      }
+      // A grade given in two places counts for their sum.
+      made.judge(head, [MAJOR, MAJOR], '1 major in code.js and 1 major elsewhere');
+      assert.equal(await held(made, 'serious-findings'), reason(made, head, '2 major findings', kind === 'run' ? undefined : 'reviewed'));
+    });
+  }
+});
+
+// ---- The yes to deliver with its findings ----
+
+const OPTIONS = [
+  { label: 'Go on', description: 'Fix and review again.' },
+  { label: 'Deliver as it is', description: 'The case of line 2 stays wrong.', deliver: true },
+  { label: 'Cut the plan', description: 'Merge nothing.' },
+];
+const FRAMING = { session: 'S2', attempt: 1 };
+// The question of the session that asks, on its review; `file` changes what its file holds.
+function toDeliver({ root, registry, review }, { actor = RUN, file = {}, ...more } = {}) {
+  const path = join(root, 'choice.json');
+  writeFileSync(path, JSON.stringify({ about: actor.session, subject: 'review-2', question: 'What now?', options: OPTIONS, ...file }));
+  return ask(registry, actor, 'arbitration', path, { review, ...more });
+}
+const choose = (made, rank, asked = toDeliver(made), actor = RUN) => void answer(made.registry, actor, reply(asked, rank));
+const gates = ({ registry }) => registry.all('SELECT * FROM gate ORDER BY id');
+
+// A run whose head, checked, has a review with these lines.
+function serious(t, lines = [MAJOR, MINOR], files = {}, changes = CODE) {
+  const made = setUp(t, files);
+  const head = made.ready(changes);
+  made.judge(head, lines);
+  return { ...made, head };
+}
+
+test('D4: the question says what its option lets through, and jorch gives its subject and its act', async (t) => {
+  const made = serious(t, [CRITICAL, MAJOR, MAJOR, MINOR]);
+  const [{ question }] = toDeliver(made).questions;
+  assert.equal(question, `What now?\n\n"Deliver as it is" lets commit ${made.head.slice(0, 12)} be merged with its findings: \
+1 critical, 2 major, 1 minor. Review: ${made.review}`);
+  const [{ subject, options, target }] = gates(made);
+  assert.match(subject, new RegExp(`^deliver ${made.head} [0-9a-f]{16}$`));
+  assert.equal(target, 'S1');
+  assert.deepEqual(JSON.parse(options).map(([label, act]) => [label, act]),
+    [['Go on (Recommended)', null], ['Deliver as it is', 'deliver'], ['Cut the plan', null]]);
+  // The label is named without the mark of the recommended one.
+  const [first] = toDeliver(made, { file: { options: [...OPTIONS].reverse().slice(1) } }).questions;
+  assert.match(first.question, /\n"Deliver as it is" lets /);
+});
+
+test('D4: the yes to this commit and these findings lifts the refusal, and the evidence names its gate', async (t) => {
+  const made = serious(t);
+  await held(made, 'serious-findings');
+  choose(made, 1);
+  const told = () => made.registry.all("SELECT recipient, object, text FROM notice WHERE kind = 'gate-decided' AND handled = 0");
+  const [notice, ...others] = told();
+  assert.deepEqual([notice.recipient, notice.object, others], ['S1', 'G1', []]);
+  assert.match(notice.text, /\nNext: run jorch integrate, after the acceptance if your plan asks for one$/);
+  // A minor finding more or other is no other question.
+  made.judge(made.head, [MINOR, MAJOR, 'minor code.js:4 - another']);
+  assert.match(await printed(made), /^tests: 1 ran/);
+  assert.deepEqual(last(made).evidence.review,
+    { file: made.review, verdict: `Verdict: 3 findings, commit ${made.head}`, critical: 0, major: 1, minor: 2, gate: 'G1' });
+  assert.deepEqual([told(), made.merges()], [[], 1]);
+});
+
+test('D4: a framing lands on such a yes too', async (t) => {
+  const made = framing(t);
+  const head = made.ready({ 'docs/a.md': 'a\n' });
+  made.judge(head, [CRITICAL]);
+  await held(made, 'serious-findings');
+  choose(made, 1, toDeliver(made, { actor: FRAMING }), FRAMING);
+  ok(await made.integrate());
+  assert.deepEqual([last(made).evidence.review.gate, made.merges()], ['G1', 1]);
+});
+
+test('D4: another choice and a decision recorded in writing lift nothing; a decision takes no yes back', async (t) => {
+  const made = serious(t);
+  const nothing = () => held(made, 'serious-findings');
+  choose(made, 0);
+  await nothing();
+  choose(made, 2, toDeliver(made, { again: 'once more' }));
+  await nothing();
+  assert.equal(made.registry.get("SELECT count(*) AS n FROM notice WHERE kind = 'gate-decided' AND handled = 0").n, 0);
+  const path = join(made.root, 'S1.jsonl');
+  const entry = { type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' }, message: { content: 'Deliver it.' } };
+  writeFileSync(path, JSON.stringify(entry));
+  made.fixture("INSERT INTO transcript VALUES ('S1', 'S1', ?)", path);
+  const [{ subject }] = gates(made);
+  const write = () => decide(made.registry, RUN, { about: 'S1', subject, words: 'Deliver it' });
+  await write();
+  await nothing();
+  choose(made, 1, toDeliver(made, { again: 'you wrote to deliver it' }));
+  await write();
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.review.gate, 'G4');
+});
+
+test('D4: a yes to one commit and its findings is none to another commit, nor to other findings', async (t) => {
+  const made = serious(t);
+  choose(made, 1);
+  made.judge(made.head, [`${MAJOR}, and worse`, MINOR]);
+  await held(made, 'serious-findings');
+  made.judge(made.head, [MAJOR, CRITICAL]);
+  await held(made, 'serious-findings');
+  const next = made.ready({ 'code.js': '3\n' });
+  made.judge(next, [MAJOR, MINOR]);
+  await held(made, 'serious-findings');
+  made.judge(made.head, [MAJOR, MINOR]);
+  gitIn(made.path, ['reset', '-q', '--hard', made.head]);
+  made.check(made.head);
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.review.gate, 'G1');
+});
+
+test('D4: asked again, the question takes the former yes back, until it is answered with that option again', async (t) => {
+  const made = serious(t);
+  choose(made, 1);
+  const open = toDeliver(made, { again: 'the findings are worse than said' });
+  await held(made, 'serious-findings');
+  receive(made.registry, RUN, reply(open, 1));
+  assert.equal(await held(made, 'serious-findings'), 'the answer to G2 is not judged yet: run this again, and if nothing \
+changes, end your turn: jorch tells you what it gives');
+  answer(made.registry, RUN, reply(open, 1));
+  ok(await made.integrate());
+  assert.equal(last(made).evidence.review.gate, 'G2');
+});
+
+test('D4: the yes taken back during the tests of the merge: nothing lands; given again, the evidence names the last', async (t) => {
+  const ways = {
+    'another choice': [(made) => choose(made, 0, toDeliver(made, { again: 'again' }))],
+    'a question that waits': [(made) => toDeliver(made, { again: 'again' })],
+    'a yes not judged yet': [(made) => receive(made.registry, RUN, reply(toDeliver(made, { again: 'again' }), 1))],
+    'a yes given again': [(made) => choose(made, 1, toDeliver(made, { again: 'again' })), 'G2'],
+  };
+  for (const [way, [act, gate]] of Object.entries(ways)) {
+    await t.test(way, async (t) => {
+      const made = setUp(t);
+      const slow = slowTest(made);
+      made.judge(made.ready({ 'code.js': '2\n', 'test/slow.test.mjs': slow.text }), [MAJOR]);
+      choose(made, 1);
+      const merging = made.integrate();
+      await slow.reached();
+      act(made);
+      slow.free();
+      if (gate) {
+        ok(await merging);
+        assert.deepEqual([last(made).evidence.review.gate, made.merges()], [gate, 1]);
+      } else {
+        refused(await merging, 'serious-findings');
+        assert.deepEqual([made.dev(), last(made).state], [made.base, 'refused']);
+      }
+    });
+  }
+});
+
+test('D4: what gets no question: another about, not one option to deliver, a mark without a review, nothing serious', (t) => {
+  const made = serious(t);
+  const no = (code, words, more) => assert.throws(() => toDeliver(made, more), (error) => error.code === code && words.test(error.message));
+  const marks = (...ranks) => ({ options: OPTIONS.map(({ deliver, ...option }, rank) => ({ ...option, deliver: ranks[rank] })) });
+  const shape = /gives, with --review, S1 as about, and "deliver": true in one option only$/;
+  no('bad-question', shape, { file: { about: 'hello' } });
+  no('bad-question', shape, { file: marks() });
+  no('bad-question', shape, { file: marks(true, true) });
+  no('bad-question', shape, { file: marks(false, 'true') });
+  no('bad-question', /marks an option to deliver, which counts only with --review <file>$/, { review: undefined });
+  made.judge(made.head, [MINOR]);
+  no('nothing-to-deliver', new RegExp(`holds no critical or major finding on ${made.head}: nothing is to be delivered$`));
+  made.judge(made.head, [MINOR], '1 major');
+  no('not-reviewed', /its verdict gives 1 major, and 0 lines begin with major/);
+  made.judge(made.base, [MAJOR]);
+  no('not-reviewed', new RegExp(`commit ${made.head}`));
+  assert.deepEqual(gates(made), []);
+});
+
+test('D4: the command takes the review with the file of the question, and only with it', async (t) => {
+  const made = serious(t);
+  const path = join(made.root, 'choice.json');
+  writeFileSync(path, JSON.stringify({ about: 'S1', subject: 'x', question: 'What now?', options: OPTIONS }));
+  const gate = (...args) => made.jorch(['gate', 'ask', 'arbitration', ...args], { env: { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' } });
+  const { stdout } = ok(await gate('--file', path, '--review', made.review));
+  assert.match(JSON.parse(stdout).questions[0].question, /"Deliver as it is" lets commit/);
+  assert.equal((await gate('--review', made.review)).code, 2);
 });

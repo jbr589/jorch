@@ -1,20 +1,21 @@
 // The work of a run, or the documents of a framing, go to the trunk: merge prepared, tested as it will land, then landed in the
 // transaction that checks the rights. Whatever stopped an earlier call, the next one first looks at what is really on the trunk.
-import { readFileSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { matchesGlob, relative, resolve } from 'node:path';
 import { INTEGRATION_DELAY, Refusal, git, heldOf, loadAdapters, oneLine, pushOf, readProject, refuse, shellQuote, tryOr } from './config.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
 import { selectTests } from './foresee.mjs';
-import { checkAccepted, freedIn } from './gates.mjs';
+import { checkAccepted, checkDelivered, freedIn } from './gates.mjs';
 import { inTurn } from './heavy.mjs';
 import { checkMine, finish, isMine, take } from './hold.mjs';
 import { wrote } from './lifecycle.mjs';
 import { checkPlans, planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
+import { readReview } from './review.mjs';
 import { scan } from './scan.mjs';
-import { hidden, screened } from './secrets.mjs';
+import { hidden } from './secrets.mjs';
 import { redOutput } from './task.mjs';
 import { playTexts } from './texts.mjs';
 
@@ -69,15 +70,6 @@ function goOn(tx, { session }) {
   tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session);
   tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
-}
-
-// The review is the answer of the reviewer, whose last line names the commit it judges.
-function readReview(file, head) {
-  const verdicts = [...tryOr(() => readFileSync(file, 'utf8'), '').matchAll(/^`?(Verdict: .*, commit (\w+))`?\.?\s*$/gm)];
-  if (verdicts.length === 1 && verdicts[0][2] === head) {
-    return { file: resolve(file), verdict: screened(verdicts[0][1], `the verdict of ${file}`) };
-  }
-  return refuse('not-reviewed', `${file} must hold one line "Verdict: <findings>, commit ${head}", of a review of that commit`);
 }
 
 // What others landed since the worktree was made, along the first parents of the trunk: each commit with the files that it changed,
@@ -239,7 +231,10 @@ async function work(registry, actor, row, now, review, place) {
   }
   const { files } = inFlight(repo, worktree, trunk, false);
   if (files.length) refuse('dirty-worktree', `files not committed: ${files.join(', ')}`);
-  const evidence = { review: readReview(review, head), accepted: type ? undefined : checkAccepted(registry, now) };
+  const { review: found, subject } = readReview(review, head);
+  // The gate of the yes that a serious finding needs, undefined without one: what has no such finding needs none.
+  const delivery = (tx) => (subject ? checkDelivered(tx, now, found, subject) : undefined);
+  const evidence = { review: { ...found, gate: delivery(registry) }, accepted: type ? undefined : checkAccepted(registry, now) };
   const expected = commitOf(repo, `refs/heads/${trunk}`);
   await checkSecrets(registry, repo, expected, head);
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
@@ -263,6 +258,8 @@ async function work(registry, actor, row, now, review, place) {
     else checkGo(tx, now);
     const accepted = type ? undefined : checkAccepted(tx, now); // taken back during the tests, or given again by another gate
     if (accepted) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.accepted', ?) WHERE id = ?", accepted, row.id);
+    const gate = delivery(tx); // and so for the yes to deliver
+    if (gate) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.review.gate', ?) WHERE id = ?", gate, row.id);
     land({ repo, trunk, commit: merge, expected });
   });
   if (warning) console.error(`warning: ${warning}`);

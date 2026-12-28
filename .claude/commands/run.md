@@ -52,7 +52,7 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 | --- | --- |
 | `sent-back` | go on with the work, or correct the report only, as it says. Then report again |
 | `closure-needed` | ask the closure gate |
-| `gate-decided` | the answer to your acceptance, or about a secret: `jorch ack <n>` at once, then go on as section 3 or 4 says |
+| `gate-decided` | the answer to your acceptance or about a secret, or the yes to "Deliver as it is": `jorch ack <n>` at once, then go on as section 3 or 4 says |
 | `go-withdrawn` | start and integrate nothing more. Commit what you have, and report `blocked` if you have not reported |
 | `gate-lapsed` | ask again only if the question still stands |
 | `gate-unanswered` | ask that gate again, once |
@@ -134,17 +134,22 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 4. **Minor findings alone.** They never send the work back: go on, and write each one under `Open points`, with those that an earlier
    review left.
 5. After **each** fix, `jorch task check`, then a fresh reviewer on the new head:
-   - the fix changes only tests, documentation or comments: the reviewer gets the diff from the last reviewed head to the new one, and
-     is told that it judges this fix only. Its `Verdict` line names the new head, as `jorch integrate` asks;
-   - anything else, a trunk merged since the last review, or a doubt: the whole diff, from the base of point 1. A text that a program
-     or an agent follows, such as a configuration, a session sheet or the instructions of an agent, is code here.
+   - a new head made after "Deliver as it is", or while the last review left a critical or major finding uncorrected: the whole
+     diff, from the base of point 1. A review of a fix alone says nothing of a finding that stays, so a yes to one commit would
+     let the next one through;
+   - else, when the fix changes only tests, documentation or comments: the reviewer gets the diff from the last reviewed head to the
+     new one, and is told that it judges this fix only. Its `Verdict` line names the new head, as `jorch integrate` asks;
+   - anything else, a trunk merged since the last review, or a doubt: the whole diff. A text that a program or an agent follows,
+     such as a configuration, a session sheet or the instructions of an agent, is code here.
 
 ### The question
 
 Count each review of this session that holds at least one critical or major finding, in a row or not, a review of a fix alone
 included. After the second, and after each later one that holds such a finding, correct nothing, and ask the human first.
 
-- It is a choice of your own (see "Asking a gate"), `about` your address, `subject` `review-<n>`, `n` being that count.
+- It is a choice of your own (see "Asking a gate"), `about` your address, `subject` `review-<n>`, `n` being that count. Ask it with
+  `jorch gate ask arbitration --file <file> --review "$JORCH_OUT/review.md"`, and put `"deliver": true` in the option "Deliver as it
+  is", in no other. jorch then replaces the `subject`, and says what that option lets through.
 - The question says in plain words what each serious finding of the last review would do to a user, how many reviews there were, and
   whether a former fix brought it. Under 1,500 characters, since Claude Code shows none above about 2,000: it names the file of the
   review, which has the details.
@@ -153,8 +158,9 @@ included. After the second, and after each later one that holds such a finding, 
   - **Go on**: fix and review again.
   - **Deliver as it is**: the reviewed head is integrated with its findings, after the acceptance when the plan asks for one. The
     option says what stays wrong. Each finding left goes under `Open points`, and a point of the definition of done that it breaks
-    says so in its evidence and under `Deviations`. It holds for the findings that it named: a new head, after `merge-conflict` or
-    `tests-red` for instance, is checked and reviewed again, and only a new serious finding asks again.
+    says so in its evidence and under `Deviations`. The yes holds for that commit and its findings: after a new one, for
+    `merge-conflict` or `tests-red` for instance, it is checked and reviewed again, and a serious finding asks again, even one that
+    the human knew.
   - **Cut the plan**: merge nothing. What is written stays committed on your branch. Report `blocked`: `Open points` says what works,
     what does not, and the cut that you propose.
 - No answer: as for any choice. The run waits, and is not `blocked`.
@@ -191,14 +197,15 @@ what you had started no longer runs: start it again before you ask. `jorch takeo
 ## 4. The integration
 
 `jorch integrate --review "$JORCH_OUT/review.md"`, on the very head that has both a green check and a review. It prints
-`<head> is integrated: <range>`: keep this line for the report. After it:
+`<head> is integrated: <range>`, then the line of the tests that it played: keep both for the report. After it:
 
 - commit nothing more;
 - never merge the trunk into your branch: your head would no longer be the one that was integrated.
 
 | Refusal | What to do |
 | --- | --- |
-| `not-checked`, `not-reviewed` | check or review the present head |
+| `not-checked`, `not-reviewed` | check or review the present head. When it says what a verdict gives, ask the same reviewer to correct its answer: never do it yourself |
+| `serious-findings` | have the findings corrected, then check and review again; or "The question", when it applies. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
 | `not-accepted` | there is no yes of the human to this head since the last go: section 3. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
 | `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again. The tests run before the criterion, where only `prepare` of the project file has run: one that needs what the criterion builds is red. For `the suite is red once merged`, first: a failed test that seems to have no link with your work, play its file alone on your branch, once; green, run the same `jorch integrate` again, once, and say it under `Frictions`: same head, no new check, review or acceptance. Red alone, red again, or tied to your work: as above |
 | `no-tests`, `tests-not-run` | have it corrected, then check and review again |
@@ -228,12 +235,13 @@ Detail:
 - Deviations: none
 Frictions: none
 Review: <the Verdict line of the review, on this same line>
-Tests: <what jorch integrate ran, or the criterion>
+Tests: <the line of the tests that jorch integrate printed>
 ```
 
 - One line of evidence for each `D` of the plan. Be exact about deviations and open points: the orchestrator is shown them, they
   hold nothing back, and `none` when there are some is a false report.
-- In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When `jorch integrate` ran no test, name the criterion.
+- In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When that line says that no test ran, name the criterion
+  too.
 - A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is, of
   an earlier review too. This is no reason to fix a minor one.
 - So does a line that others landed since your branch was made, and that your merge takes out or rewrites: say under `Deviations` which

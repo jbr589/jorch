@@ -10,8 +10,9 @@ import { decided, holding, outdated, said } from './instruction.mjs';
 import { LARGE, askGo, estimateText, findPlan, isBrief, levelOf, locate, namedPlan, planAt, plansNamed, readPlan, revisionOf } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { midnight } from './quota.mjs';
-import { checkOrchestrator, notify, ownRun } from './registry.mjs';
+import { checkOrchestrator, notify, ownRun, ownWork } from './registry.mjs';
 import { checkFolder, labelOf, refOf, repoFor } from './repo.mjs';
+import { GRADES, readReview, serious } from './review.mjs';
 import { strayFiles } from './scan.mjs';
 import { jsonIn, screened, textIn } from './secrets.mjs';
 import { goNext, needs, waits } from './slots.mjs';
@@ -228,8 +229,9 @@ export function planOf(tx, id) {
   return { ...row, ref: refOf(tx, row) };
 }
 
-// A choice of design or scope, which the session words itself. It allows no act: the answer is only recorded.
-function choice(file) {
+// A choice of design or scope, which the session words itself. It allows no act: the answer is only recorded. But with a review, the
+// one option that holds `deliver` has the act of that name, and the question is about the session that asks.
+function choice(file, session, delivering) {
   const { about, subject, question, options } = jsonIn('bad-question', file);
   const list = Array.isArray(options) ? options.map(Object) : [];
   const texts = [about, subject, question, ...list.flatMap(({ label, description }) => [label, description])];
@@ -239,8 +241,28 @@ function choice(file) {
   if (new Set(labels).size < Math.max(list.length, 2)) {
     refuse('bad-question', `${file} gives about, subject, question, two to four options: a label of its own, a description`);
   }
-  const marked = labels.map((label, rank) => [`${label}${rank ? '' : ' (Recommended)'}`, null, list[rank].description]);
+  const delivers = list.map(({ deliver }) => deliver === true);
+  const marks = delivers.filter(Boolean).length;
+  if (!delivering && marks) refuse('bad-question', `${file} marks an option to deliver, which counts only with --review <file>`);
+  if (delivering && (marks !== 1 || about.trim() !== session)) {
+    refuse('bad-question', `${file} gives, with --review, ${session} as about, and "deliver": true in one option only`);
+  }
+  const marked = labels.map((label, rank) =>
+    [`${label}${rank ? '' : ' (Recommended)'}`, delivers[rank] ? 'deliver' : null, list[rank].description]);
   return { about: about.trim(), subject: subject.trim(), question, options: marked };
+}
+
+// The question to deliver a commit with its findings. jorch gives its subject, so that another commit or another finding is another
+// question, and adds what the option lets through.
+function delivery(tx, actor, own, file) {
+  const head = headOf(ownWork(tx, actor).worktree);
+  const { review, subject } = readReview(file, head);
+  if (!subject) refuse('nothing-to-deliver', `${file} holds no critical or major finding on ${head}: nothing is to be delivered`);
+  const [label] = own.options.find(([, act]) => act === 'deliver');
+  const counts = GRADES.map((grade) => `${review[grade]} ${grade}`).join(', ');
+  const line = `"${label.replace(/ \(Recommended\)$/, '')}" lets commit ${head.slice(0, 12)} be merged with its findings: ${counts}. \
+Review: ${review.file}`;
+  return { ...own, subject, question: `${own.question}\n\n${line}` };
 }
 
 // The lines of the question of an acceptance on the files that would leave with the merge and that the plan did not foresee, five
@@ -293,6 +315,19 @@ export function checkAccepted(tx, { plan, name, repo, revision, head }) {
   const ref = refOf(tx, { repo, name });
   const needs = `plan ${ref} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
   return refuse('not-accepted', `${needs}${found}: jorch gate ask acceptance --file <what to try>`);
+}
+
+// The gate by which the human has this very commit delivered with these serious findings, both held by `subject`. The last question
+// on it counts, as for an acceptance. A decision recorded in writing is no question.
+export function checkDelivered(tx, { head, type }, review, subject) {
+  const last = tx.get("SELECT * FROM gate WHERE subject = ? AND source = 'question' ORDER BY id DESC", subject);
+  if (last?.decision === 'deliver') return `G${last.id}`;
+  const again = 'run this again, and if nothing changes, end your turn: jorch tells you what it gives';
+  if (last?.state === 'asked' && last.answer) refuse('serious-findings', `the answer to G${last.id} is not judged yet: ${again}`);
+  const { file } = review;
+  const fix = `have them corrected, then ${type ? '' : 'checked and '}reviewed again`;
+  const ask = `jorch gate ask arbitration --file <question> --review ${file}`;
+  return refuse('serious-findings', `${file} holds ${serious(review)} on ${head}: ${fix}, or ask the human: ${ask}`);
 }
 
 // The last question counts, whatever came of it: asked again, it has ended the former yes. It is about the role, so whatever the
@@ -553,15 +588,16 @@ ${type === 'closure' ? 'session' : 'plan or need'} named earlier under another n
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
 // returns a text to say instead, and nothing is shown.
-export function ask(registry, actor, type, file, { announce, limit, ...more } = {}) {
+export function ask(registry, actor, type, file, { announce, limit, review, ...more } = {}) {
   if (!Number.isInteger(limit)) throw new Error('ask: the caller gives the limit of the harness on what it shows');
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
-  const own = type === 'arbitration' && file ? choice(file) : null;
+  const own = type === 'arbitration' && file ? choice(file, actor.session, review !== undefined) : null;
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const row = record(tx, actor, type, file, { own, trial, announce, ...more });
+    const asked = review === undefined ? own : delivery(tx, actor, own, review);
+    const row = record(tx, actor, type, file, { own: asked, trial, announce, ...more });
     if (!announce) checkShown(row.question, JSON.parse(row.options), limit, shorter(more)); // thrown, it takes all of this back
     event.object = `G${row.id}`;
     if (more.again) event.detail = { again: more.again };
@@ -621,8 +657,10 @@ function record(tx, actor, type, file, { need, own, trial, again, proposal, tier
 // Applies a decision, and tells who has to carry it out. Returns what is left to do.
 function conclude(tx, gate, decision) {
   const { id, type, session, answer: chosen } = gate;
-  // Of an acceptance or a secret, the session is told: its merge may have been refused until now, and its turn be over.
-  const [reader, next] = [type === 'acceptance' || isSecret(gate) ? session : 'S0', apply(tx, gate, decision)];
+  // Of an acceptance, a secret or a yes to deliver, the session is told: its merge may have been refused until now, and its turn be
+  // over.
+  const told = type === 'acceptance' || isSecret(gate) || decision === 'deliver';
+  const [reader, next] = [told ? session : 'S0', apply(tx, gate, decision)];
   // Kept, and told to nobody, when nothing is left to carry out: unless the closure of a session that has reported waited for it.
   const over = type === 'instruction' || next.startsWith('nothing to ');
   const freed = over && reportOf(tx, session)?.verdict === 'done';
@@ -903,6 +941,7 @@ function apply(tx, gate, decision) {
     return ceilingOf(tx, tx.dir, now).held ? 'nothing to launch: the ceiling of the day holds the queue'
       : 'launch what can start: jorch status gives the queue';
   }
+  if (decision === 'deliver') return 'run jorch integrate, after the acceptance if your plan asks for one';
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {
     // Whatever the answer, it replaces the ones given before on the same need, there.

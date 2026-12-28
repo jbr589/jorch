@@ -19,9 +19,9 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate ask update <commit>
   | gate ask usage [--day <date> --to <percent>]
   | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
-  | gate ask arbitration [--file <json> [--again <reason>]]
+  | gate ask arbitration [--file <json> [--review <file>] [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
-const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep', 'day', 'to'];
+const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'review', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep', 'day', 'to'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
   ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
@@ -36,7 +36,7 @@ export function valid([act, what, ...rest], values) {
   }
   if (act === 'withdraw') return Boolean(what) && !rest.length && given.length < 2 && only(...either);
   if (!what || act !== 'ask') return false;
-  const { type, name, need, file, again, session, ahead, all, keep, until } = values;
+  const { type, name, need, file, again, review, session, ahead, all, keep, until } = values;
   if (what === 'closure' && ahead) return !rest.length && only('ahead', 'until') && until?.trim() !== '';
   if (what === 'closure' && all) return !rest.length && only('all', 'keep', 'announce') && keep?.trim() !== '';
   if (what === 'closure' && session !== undefined) return !rest.length && only('session', 'announce') && Boolean(session.trim());
@@ -49,12 +49,13 @@ export function valid([act, what, ...rest], values) {
   if (what === 'usage' && given.length) return !rest.length && only('day', 'to') && given.length === 2;
   if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
   const reasoned = again === undefined || Boolean(file && again.trim());
-  if (what === 'arbitration') return !rest.length && only('file', 'again') && reasoned;
+  const reviewed = review === undefined || Boolean(file);
+  if (what === 'arbitration') return !rest.length && only('file', 'again', 'review') && reasoned && reviewed;
   if (what === 'go') return only('tier', 'effort', 'announce') && rest.length === 1;
   return !given.length && !rest.length;
 }
 export async function run([act, what, ...rest], values) {
-  const { type, name, need, repo, file, again, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, day, to, ...either } = values;
+  const { type, name, need, repo, file, again, review, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, day, to, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
@@ -62,7 +63,7 @@ export async function run([act, what, ...rest], values) {
   const end = ahead ? until?.trim() ?? '' : undefined;
   if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep, closable });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
-  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), tier, effort, chrome, rival, announce };
+  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tier, effort, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
   const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes, day, to };
   // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.

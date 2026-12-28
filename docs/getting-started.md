@@ -423,7 +423,9 @@ Meanwhile, the run:
 2. has the commit checked by the criterion of the plan, in a clean checkout. Red twice, it asks you what to do;
 3. has it reviewed by another fresh agent;
 4. if the plan says `acceptance: yes`, which this one does not, [asks you to try it](#try-the-work-before-it-is-merged);
-5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`;
+5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`.
+   It then says which tests it has played, such as `tests: 1 ran in 1 file: test/greet.test.mjs.`, and whether it played the
+   criterion again;
 6. files its **report**, with one piece of evidence for each item of the definition of done.
 
 **A red check names its failed tests**, when it finds them in the output, then shows the end of it and the path of a file that
@@ -437,11 +439,16 @@ with the reviews of its plan.
 
 - **Go on**: it has the findings fixed, then reviewed again.
 - **Deliver as it is**: what was reviewed is merged with its findings, which the report lists. A plan with `acceptance: yes` still
-  asks you to try it first. You are asked again only if a later review holds a new serious finding.
+  asks you to try it first. Your yes covers that commit and those findings: after a new commit, a serious finding asks again, even
+  one that you knew.
 - **Cut the plan**: a run merges nothing, keeps its branch and reports `blocked`, with the cut that it proposes. End it with
   `jorch abandon <session>`, then have the cut [framed](#a-first-framing). A framing cuts its plan into several.
 
 Until you answer, the run waits.
+
+jorch holds the merge itself, of a run as of a framing: as long as the review of what is to be merged holds a critical or major
+finding, `jorch integrate` is refused with `serious-findings`, unless you have said yes to deliver it. Minor findings hold
+nothing. A review whose `Verdict:` line does not count the lines that begin with a grade is refused too (`not-reviewed`).
 
 Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
 to its closure question closes it. Approving an action does not count as writing, as long as you add no words; refusing one does.

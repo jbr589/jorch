@@ -309,9 +309,10 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
   const run = tryOr(() => ownRun(registry, { session: incoming }), null);
   // For a run, what every session before was told; for the role, whose list would never end, the last one only.
   const from = run ? registry.all(LINE, outgoing).map(({ it }) => it).reverse() : [outgoing];
-  // A choice allows no act. The go of a need belongs to the role, whoever asked it, and may still be used.
+  // A choice allows no act, but the yes to deliver, which the new holder has to know of. The go of a need belongs to the role,
+  // whoever asked it, and may still be used.
   const decided = registry.all(`SELECT * FROM gate WHERE state = 'decided'
-    AND (session IN (SELECT value FROM json_each(?)) AND type = 'arbitration' AND decision IS NULL
+    AND (session IN (SELECT value FROM json_each(?)) AND type = 'arbitration' AND (decision IS NULL OR decision = 'deliver')
       OR ? AND type = 'go' AND plan IS NULL AND decision = 'go' AND executed = 0) ORDER BY decided_at, id`,
   JSON.stringify(from), Number(!run));
   const marked = (gate) => `${described(registry, gate)}${gate.decided_at > at ? '\n  given after the note' : ''}`;

@@ -511,7 +511,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   dropped by S; a trunk moved back is for H to settle. Recording
   the deviations and the plan's `done` may happen in the same act. On refusal S stays active and corrects.
 - **Deciders.** Write: **S**. Validate the format and the presence of evidence: **T** (refusal otherwise). Check scope,
-  sensitive paths, evidence, the verdict of each review merged (anything but `no finding` is read) and what each merge takes out of the
+  sensitive paths, evidence, the verdict of each review merged (anything but `no finding` is read, with the gate of the yes to
+  deliver and the serious findings that it let through) and what each merge takes out of the
   work of others: a line that they landed since the worktree was made, and that is gone. **T** first (pre-check
   `OK | ANOMALY`, recorded in the registry); **O** reads only the
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
@@ -599,6 +600,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
     again; what goes beyond the plan is a replan. A no counts as no failure of the task. The run keeps its slot meanwhile.
+  - An `arbitration` of the session may let a commit be **delivered with its findings**. T takes the option that the session marks,
+    sets the subject from the head and a digest of the critical and major lines of its review, and says in the question what the
+    option lets through. The last question on that subject counts; a decision recorded in writing is none. No other choice allows
+    an act.
   - The question about a **secret** is worded by T and asked by the session whose merge it stops, or by O for a push. It names each finding
     by its commit, file, rule and line, never the text. "It is none" frees these findings in this repository, whoever asked, and nothing
     else; any other answer frees nothing.
@@ -802,9 +807,10 @@ in its scope, acknowledged or not.
     it. An idea plays none either.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
     prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
-    targeted tests selected and green (code without a test = refusal), review cited, clean worktree and, in a repository whose trunk T
-    pushes, no secret in the commits of the branch, but one that **H** has said to be none. Base change: T starts
-    again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
+    targeted tests selected and green (code without a test = refusal), review cited and countable (`not-reviewed`), without a
+    critical or major finding unless H has said to deliver this head with them (`serious-findings`), clean worktree and, in a
+    repository whose trunk T pushes, no secret in the commits of the branch, but one that **H** has said to be none. Base change:
+    T starts again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
     After a refusal S corrects and asks again.
   - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
     The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again. So do an
@@ -835,8 +841,11 @@ in its scope, acknowledged or not.
     it too, and says it in the report, after the merge: it refuses nothing.
   - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
     green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
-  - Reservation, go, `acceptance`, revision, holder, attempt and active instructions are checked again in the transaction that lands the
-    merge: a go withdrawn or a yes taken back during the tests, or a second call that took the reservation, lands nothing.
+  - **Evidence.** T keeps the review, with the number of findings of each grade and the gate of the yes to deliver, the
+    `acceptance`, and the tests that it played, which it says when it answers.
+  - Reservation, go, `acceptance`, the yes to deliver, revision, holder, attempt and active instructions are checked again in the
+    transaction that lands the merge: a go withdrawn or a yes taken back during the tests, or a second call that took the
+    reservation, lands nothing.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
     to launch.
   - `integrated → pushed`: **T** on a SHA verified green, the newest merge that it has landed, unless an instruction blocks it, for a
@@ -875,15 +884,16 @@ in its scope, acknowledged or not.
 - Review: always a fresh agent that did not write the work. In a run, critical and major findings are fixed before the merge. Minor
   ones alone never send the work back: it is integrated, and each one left, of an earlier review too, is under the open points of the
   report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix
-  only. After any other fix, once the trunk was merged into the branch, or in a doubt, the whole diff is reviewed again. A text that a
-  program or an agent follows is code here.
+  only. After any other fix, once the trunk was merged into the branch, or in a doubt, the whole diff is reviewed again. So it is
+  for any new head made while a critical or major finding stays uncorrected, a yes to "deliver as it is" included: a review of a
+  fix alone says nothing of it. A framing always gives the whole diff. A text that a program or an agent follows is code here.
 - **Reviews are kept.** A review stays in the output folder of its session, where `jorch lessons` counts its findings by grade, and names
   one that it cannot count to be read whole.
 - **Two reviews with a serious finding.** From the second review of a session with a critical or major finding on, in a run or a
   framing, the session corrects nothing and asks H first, by an `arbitration` of its own, at each such review: go on, deliver as it is,
-  or cut the plan. "Deliver as it is" is the only exception to the fix before the merge: it holds for the findings that the question
-  named, and a run lists them in its report. T counts no review and checks none of this: at the integration it reads the commit of the
-  verdict, not the grades.
+  or cut the plan. "Deliver as it is" is the only exception to the fix before the merge: it holds for that commit and its findings,
+  and a run lists them in its report. T counts no review and does not check when H is asked: at the integration it reads the
+  commit of the verdict and the grades, and holds the merge on a serious finding (see Integration).
 
 ## Epic (view)
 
@@ -1011,6 +1021,8 @@ tag), carried by the increment that publishes.
 - **W2** After two reviews with a serious finding, runs and framings ask H, wait with nothing corrected, and ask again after each
   later one. Decided by H on 27 December 2026. The other rules on a large plan and on this question were proposed by their plan, and
   accepted with it.
+- **W3** A critical or a major finding holds the merge, of a framing as of a run, until it is corrected or H says yes to deliver
+  as it is, for that commit alone (rejected: critical ones only; never hold). Decided by H on 28 December 2026.
 - **W4** A project may name its whole suite, which T plays on every merge of a run, and on no check (rejected: the whole suite at
   the check; once for several merges, which would leave the trunk red). Decided by H on 28 December 2026.
 - **K1** An estimate is one figure for the time and one for the dollars (rejected: a range; a size without a figure).

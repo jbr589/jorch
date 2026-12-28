@@ -39,6 +39,7 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 | `sent-back` | correct what it says, land it, then report again |
 | `closure-needed` | ask the closure gate |
 | `gate-unanswered` | ask that gate again, once, with the same command |
+| `gate-decided` | the answer about a secret, or the yes to "Deliver as it is": `jorch ack <n>` at once, then go on as section 3 says |
 | `gate-lapsed` | ask again only if the question still stands |
 | `request` | answer it: `jorch answer <id> --file <file>` |
 | `answer`, `request-lapsed` | take it into account; a choice left to the human is a gate. Then `jorch ack <n>` |
@@ -182,16 +183,18 @@ Plans run side by side:
 Count each review of this session that holds at least one critical or major finding, in a row or not, a review of a fix alone
 included. After the second, and after each later one that holds such a finding, correct nothing, and ask the human first.
 
-- It is a choice of your own, `about` your address, `subject` `review-<n>`, `n` being that count.
+- It is a choice of your own, `about` your address, `subject` `review-<n>`, `n` being that count. Ask it with
+  `jorch gate ask arbitration --file <file> --review "$JORCH_OUT/review.md"`, and put `"deliver": true` in the option "Deliver as it
+  is", in no other. jorch then replaces the `subject`, and says what that option lets through.
 - The question says in plain words what each serious finding of the last review would do to a user, how many reviews there were, and
   whether a former fix brought it. Under 1,500 characters, since Claude Code shows none above about 2,000: it names the file of the
   review, which has the details.
 - Three options, the one that the findings support first. Same place wrong again, or a defect brought by a fix: rather cut. Findings
   that are small and apart: rather go on.
   - **Go on**: fix and review again.
-  - **Deliver as it is**: the reviewed head lands with its findings, which the option says. They go in the note on the plan. It holds
-    for the findings that it named: a new head, after a refused merge for instance, is reviewed again, and only a new serious finding
-    asks again.
+  - **Deliver as it is**: the reviewed head lands with its findings, which the option says. They go in the note on the plan. The yes
+    holds for that commit and its findings: after a new one, for a refused merge for instance, it is reviewed again, and a serious
+    finding asks again, even one that the human knew.
   - **Cut the plan**: write several plans, as for a large need, then have them reviewed.
 - No answer: as for any choice.
 
@@ -204,7 +207,8 @@ only case in which a critical or major finding lands unfixed.
 
 | Refusal | What to do |
 | --- | --- |
-| `not-reviewed` | have the present head reviewed |
+| `not-reviewed` | have the present head reviewed. When it says what a verdict gives, ask the same reviewer to correct its answer: never do it yourself |
+| `serious-findings` | have the findings corrected, then reviewed again; or "The question", when it applies. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
 | `dirty-worktree` | commit or remove the files it names, then review the new head |
 | `secret` | it names `<commit>:<file>:<rule>:<line>`. Rewrite your branch, in this worktree, until no commit of it holds the secret: a new commit on top is not enough. Then review again. A false one: `jorch gate ask secret <finding>...`, ask it, and on "It is none" run the same command again. Never quote the secret |
 | `rules-file`, `not-a-document` | take that file out of your branch: it goes through a plan. Then review again |

@@ -193,7 +193,9 @@ export async function startProject(t, files = { 'p.md': planText() }, folder = f
     // The answer of a reviewer on a commit, kept by the session. Returns its file.
     review(commit, address = 'S2', findings = 'no finding') {
       const file = project.out('review.md', address);
-      writeFileSync(file, `Verdict: ${findings}, commit ${commit}\n`);
+      // A verdict that counts minor findings has their lines, or jorch refuses the review.
+      const count = Number(/^(\d+) (?:minor|findings?)\b/.exec(findings)?.[1] ?? 0);
+      writeFileSync(file, `${'minor src/hello.mjs:1 - a name\n'.repeat(count)}Verdict: ${findings}, commit ${commit}\n`);
       return file;
     },
     // From the start of the task to a commit checked green and reviewed.

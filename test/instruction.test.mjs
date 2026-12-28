@@ -441,7 +441,7 @@ for (const [blocks, acknowledged] of [['integration', true], ['all', false]]) {
     confirm(project.registry(), { blocks });
     if (acknowledged) ok(await project.S.jorch('ack', 'I1'));
     const first = ok(await project.integrate()).stdout;
-    assert.match(first, new RegExp(`is integrated: \\w+\\.\\.${trunk}\n$`));
+    assert.match(first, new RegExp(`is integrated: \\w+\\.\\.${trunk}\ntests: 1 ran in 1 file: [^\n]+\n$`));
     assert.equal(ok(await project.integrate()).stdout, first, 'asked again');
     assert.deepEqual((await project.rows('integration')).map(({ state }) => state), ['integrated']);
     if (!acknowledged) ok(await project.S.jorch('ack', 'I1'));

@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A serious finding holds the merge, and a merge says which tests it has played.** `jorch integrate`, of a run or of a framing, is
+  refused with `serious-findings` when the review of the commit holds a critical or major finding, until it is corrected or you
+  say yes to "Deliver as it is", for that commit alone: the report names that yes. A review whose findings cannot be counted is
+  refused too. Under the range, a run now prints how many tests ran, in which files, and whether the criterion was played again.
+  See "Follow the run".
 - **The question to send code to OpenCode says what a look for secrets found.** `jorch delegate` now runs `gitleaks` on the files of the
   commit, as git has recorded them, and on the diff of `--since`, and puts one line in what it shows: nothing found, the findings by file,
   line and rule, or that nothing was scanned, and why. It refuses nothing on a first turn. A follow-up with a new finding is refused. See

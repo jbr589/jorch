@@ -8,6 +8,7 @@ import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
 import { refOf, split } from './repo.mjs';
 import { openQuestions, pendingFor } from './request.mjs';
+import { serious } from './review.mjs';
 import { strays } from './scan.mjs';
 import { screened } from './secrets.mjs';
 
@@ -93,7 +94,11 @@ export function report(registry, actor, file) {
     if (held.length) refuse('pending', `before a done report: ${held.join('; ')}`);
     // Those of each commit too: what a later one takes out again leaves with the merge all the same.
     const touched = [...changed, ...merges.flatMap(({ expected, merge }) => touchedFiles(run.repo, expected, merge))];
-    const reviews = merges.map((row) => JSON.parse(row.evidence)?.review.verdict ?? 'not recorded');
+    // A merge made on a yes to deliver names it, and what it let through.
+    const reviews = merges.map((row) => {
+      const { verdict = 'not recorded', gate, ...counts } = JSON.parse(row.evidence)?.review ?? {};
+      return gate ? `${verdict} (delivered on ${gate} with ${serious(counts)})` : verdict;
+    });
     const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
     const review = doubts.join('; ') || 'none';
     const undone = [...new Set(merges.flatMap((row) => JSON.parse(row.evidence)?.undone ?? []))].join(', ') || 'none';

@@ -43,7 +43,8 @@ test('one run, from the go to the closure, with a review fix: the registry is th
   project.review(head);
   const integrated = ok(await project.integrate()).stdout;
   const merge = git('rev-parse', 'dev');
-  assert.equal(integrated, `${head} is integrated: ${base}..${merge}\n`);
+  assert.equal(integrated, `${head} is integrated: ${base}..${merge}\ntests: 1 ran in 1 file: test/hello.test.mjs. \
+The criterion was not played again: the merge holds the files that the check has judged.\n`);
 
   const filed = await project.report({ Detail: '\n- D1: src/hello.mjs\n- D2: test/hello.test.mjs\n- Deviations: none' });
   assert.equal(ok(filed).stdout, 'report 1 is filed: done, OK. What becomes of it will be handed to you\n');
@@ -144,7 +145,7 @@ Estimate: none given.`,
       ...{ id: 1, session: 'S2', run: 1, at: 'TIME', state: 'integrated', holder: null, deadline: null },
       ...{ head: 'HEAD', expected: 'BASE', merge: 'MERGE' },
       evidence: JSON.stringify({
-        review: { file: 'STATE/out/S2/review.md', verdict: 'Verdict: no finding, commit HEAD' },
+        review: { file: 'STATE/out/S2/review.md', verdict: 'Verdict: no finding, commit HEAD', critical: 0, major: 0, minor: 0 },
         tests: { files: ['test/hello.test.mjs'], ran: 1 },
       }),
     },
