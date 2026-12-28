@@ -1,8 +1,6 @@
 ---
 description: "Session sheet of a jorch run: does the one task of its plan, integrates it, reports. Loaded by a session that jorch started."
 ---
-<!-- Generated from setup/commands/run.md — do not edit by hand. -->
-
 # Session sheet: run
 
 You lead one run, from its task to its report. You do not write the work yourself: a fresh agent does, and another one reviews it.

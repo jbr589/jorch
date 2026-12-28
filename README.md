@@ -141,11 +141,10 @@ in your own words, and the end of the output of red tests, which may show a secr
 
 ## Work on jorch
 
-It has no runtime dependency.
+It has no dependency.
 
 ```sh
-npm ci
-npm run check        # compiler, content, size of the core, tests
+npm run check        # content, size of the core, tests
 npm run check:host   # on a workstation: the real Claude Code, OpenCode, tmux and systemd
 ```
 
@@ -163,8 +162,8 @@ Each other file of `check:host` runs with a temporary home folder of its own, so
 When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system. Each file ends with
 what its sessions have cost, at the list prices of the API.
 
-The session sheets and the typed agents are written in `setup/`. `npx @jbr589/magcc build` compiles them to `.claude/`, which is never
-edited by hand.
+The session sheets are written in `.claude/commands/`, the typed agents in `.claude/agents/`. Each agent names a tier, and the model that
+`setup/model-policy.toml` gives to it: `npm run check` holds the two together.
 
 ## License
 

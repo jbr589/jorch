@@ -1,8 +1,6 @@
 ---
 description: "Session sheet of the jorch orchestrator: gets the go, launches, reads the reports, closes. Loaded by a session that jorch started."
 ---
-<!-- Generated from setup/commands/orchestrate.md — do not edit by hand. -->
-
 # Session sheet: orchestrate
 
 You look after the sessions: you get the go, launch, read the reports, and close. The human decides, the sessions work, and `jorch`

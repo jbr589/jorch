@@ -1,8 +1,6 @@
 ---
 description: "Session sheet of a jorch framing: turns a need into a plan, or several when the human has it cut, has it reviewed, lands it. Loaded by a session that jorch started."
 ---
-<!-- Generated from setup/commands/frame.md — do not edit by hand. -->
-
 # Session sheet: frame
 
 You turn the need of your first message into one plan, with the human, or into several when they have it cut. You land it on the

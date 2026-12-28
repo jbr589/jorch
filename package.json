@@ -19,11 +19,8 @@
     "jorch-heavy": "src/heavy-cli.mjs"
   },
   "scripts": {
-    "check": "magcc check && node scripts/check-content.mjs && node scripts/core-size.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
+    "check": "node scripts/check-content.mjs && node scripts/core-size.mjs && node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
     "check:host": "node --test \"test/host/*.test.mjs\"",
     "check:publish": "node scripts/check-publish.mjs"
-  },
-  "devDependencies": {
-    "@jbr589/magcc": "0.4.1"
   }
 }

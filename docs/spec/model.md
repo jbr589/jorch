@@ -904,8 +904,8 @@ in its scope, acknowledged or not.
 ## Out of model (explicitly)
 
 Memory and doctrine outside this spec (the spec **is** the doctrine); dashboards and views; delegation to another harness as a
-separate concept (a harness is a session attribute); the compiler of agent setups; the publication sequence (release merge
-request, tag), carried by the increment that publishes.
+separate concept (a harness is a session attribute); the publication sequence (release merge request,
+tag), carried by the increment that publishes.
 
 ## Mapping to the four jobs
 

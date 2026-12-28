@@ -887,7 +887,7 @@ test('a yes to a question on screen, asked and answered after the words, closes 
 // What the sheet of the orchestrator orders on "Yes, but not S3", as it is written there: taken out of the sheet, a step is not
 // played here either. Returns what came of the yes to `gate`, the only one of these commands that may be refused.
 async function playYesButNotS3({ O }, gate, words) {
-  const sheet = readFileSync(new URL('../../setup/commands/orchestrate.md', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../../.claude/commands/orchestrate.md', import.meta.url), 'utf8');
   const [line] = /^- "Yes, but not S3": [^]*?(?=^- )/m.exec(sheet);
   let given;
   for (const [, command] of line.matchAll(/`jorch (gate [^`]*?) --words "<[^`]*>"`/g)) {

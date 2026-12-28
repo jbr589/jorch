@@ -30,6 +30,6 @@ export function modelOf({ tier, effort }) {
 // A level as the human reads it. What is not asked of a role is what its definition gives; of a session, what the harness has.
 export function levelText({ role, tier, effort }) {
   const model = tier ? models().get(tier) ?? 'no model' : role && field(`.claude/agents/${role}.md`, 'model');
-  const name = tier ?? (role && field(`setup/agents/${role}.md`, 'tier'));
+  const name = tier ?? (role && field(`.claude/agents/${role}.md`, 'tier'));
   return `${name ? `tier ${name} (${model} today)` : 'usual model'}, ${effort ? `effort ${effort}` : 'usual effort'}`;
 }

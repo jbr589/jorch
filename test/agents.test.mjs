@@ -1,4 +1,4 @@
-// The typed agents as Claude Code reads them, in `.claude/agents/`, against their sources and the policy of the tiers.
+// The typed agents as Claude Code reads them, in `.claude/agents/`, against the policy of the tiers.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -11,11 +11,15 @@ const field = (path, key) => new RegExp(`^${key}: (.*)$`, 'm').exec(read(path).s
 test('each agent has a tier of the policy, and the model that the policy gives to it', () => {
   const files = readdirSync(new URL('../.claude/agents/', import.meta.url));
   assert.ok(files.length, 'no agent found');
+  const wrong = [];
   for (const file of files) {
-    const tier = field(`setup/agents/${file}`, 'tier');
-    assert.ok(tier, `${file} has no tier`);
-    assert.equal(field(`.claude/agents/${file}`, 'model'), modelOf({ tier }), file); // refuses a tier that the policy lacks
+    const path = `.claude/agents/${file}`;
+    const tier = field(path, 'tier');
+    assert.ok(tier, `${path} has no tier`);
+    const model = modelOf({ tier }); // refuses a tier that the policy lacks
+    if (field(path, 'model') !== model) wrong.push(`${path}: set "model: ${model}", the model of the tier ${tier} in setup/model-policy.toml`);
   }
+  assert.ok(!wrong.length, wrong.join('\n'));
 });
 
 // Without this line, an agent gets every tool.

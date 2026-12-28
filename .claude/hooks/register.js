@@ -1,5 +1,7 @@
 // `/jorch:status`, in a session: the text of `jorch eta`, shown to the human and never given to the model. It answers the command by
-// itself, without `next`, which would cost a turn. Written by hand: magcc makes none of this folder.
+// itself, without `next`, which would cost a turn. Its file `status.md`
+// is in `plugin-commands/`: in `commands/`, it would be a command `/status` of this repository, which would take the place of the one
+// of Claude Code.
 export function register(on) {
   on('command.run', { command: 'jorch:status' }, async ($) => {
     let text;

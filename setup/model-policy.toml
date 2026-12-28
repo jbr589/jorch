@@ -1,4 +1,6 @@
-# The only file that names a model; agents and commands name a tier. Claude Code takes an alias per tier.
+# The model of each tier. An agent in `.claude/agents/` names its tier, and holds the model of that tier, which Claude Code reads.
+# Claude Code takes an alias per tier. To change the model of a tier: this file, then the `model` line of the agents of that tier,
+# which `npm run check` names.
 default_provider = "anthropic"
 
 [tiers.anthropic]

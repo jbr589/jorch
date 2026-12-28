@@ -1941,7 +1941,6 @@ git -C <folder of jorch> fetch origin <the branch that has the fix>
 git -C <folder of jorch> worktree add -b one-fix ../jorch-one-fix "$(git -C <folder of jorch> rev-parse HEAD)"
 cd <folder of jorch>/../jorch-one-fix
 git cherry-pick <commit of the fix>
-npm ci
 npm run check
 jorch update one-fix
 ```

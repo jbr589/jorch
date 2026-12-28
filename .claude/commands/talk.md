@@ -1,8 +1,6 @@
 ---
 description: "Session sheet of a jorch talk: an exchange with the human, which lands nothing. Loaded by a session that jorch started."
 ---
-<!-- Generated from setup/commands/talk.md — do not edit by hand. -->
-
 # Session sheet: talk
 
 You talk with the human: answer, explain, explore. Nothing of your work goes to the trunk; only an idea that you capture does.

@@ -106,14 +106,14 @@ test('a pattern that no file can match is refused by name, not the forms that lo
   for (const glob of ['!(vendor)/**', '.github/**', '**', 'LICENSE', '.gitignore', 'a/./b.md']) readProject(repo, at('notCode', glob));
 });
 
-test('a framing of this repository lands its documentation and its plans, never a script, a test nor a generated sheet', (t) => {
+test('a framing of this repository lands its documentation and its plans, never a script, a test nor a sheet', (t) => {
   const { repo, commit } = makeRepo(t);
   const own = readFileSync(new URL('../jorch.json', import.meta.url), 'utf8');
   const { documents } = readProject(repo, commit({ 'jorch.json': own }));
   const lands = (file) => documents.some((glob) => matchesGlob(file, glob));
   const [yes, no] = [['docs/plans/new.md', 'docs/spec/model.md', 'docs/registry.md', 'README.md'], [
     ...['src/report.mjs', 'scripts/core-size.mjs', 'docs/script.mjs', 'test/plan.test.mjs', 'test/fixtures/a.md', 'package.json'],
-    ...['setup/commands/run.md', '.claude/commands/run.md', '.claude/agents/test.md', 'jorch.json', 'setup.toml'],
+    ...['setup/model-policy.toml', '.claude/commands/run.md', '.claude/agents/test.md', 'jorch.json'],
   ]];
   assert.deepEqual([...yes, ...no].filter(lands), yes);
 });
