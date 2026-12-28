@@ -2,7 +2,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  HOLDS_LEASE, Refusal, loadAdapters, oneLine, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
+  HOLDS_LEASE, Refusal, loadAdapters, oneLine, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, shownJson, shownLines,
+  tryOr,
 } from './config.mjs';
 import { costLine } from './cost.mjs';
 import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
@@ -637,10 +638,11 @@ export async function status(words, { json, orders = true } = {}) {
       closes: type === 'closure' ? target.split(' ').filter((it) => rows.some((row) => row.address === it)) : null }));
   const ready = registry.all('SELECT * FROM repo ORDER BY label').flatMap((row) =>
     readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
-  if (json) return JSON.stringify({ human, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
+  if (json) return shownJson({ human, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
-  return [
+  // Cleaned as a whole, whatever part a text comes from.
+  return shownLines([
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
@@ -649,5 +651,5 @@ export async function status(words, { json, orders = true } = {}) {
     ...announced.map(({ gate, plan, closes }) =>
       `announced, still open: G${gate} ${plan ?? (closes ? `(to close ${closes.join(', ')})` : '(a need)')}`),
     ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...pushes.lines, ...problems,
-  ].join('\n') || 'no session is open';
+  ].join('\n') || 'no session is open');
 }

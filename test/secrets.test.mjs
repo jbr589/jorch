@@ -2,7 +2,7 @@
 // built by concatenation, so that no scanner takes them for real ones.
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { VERSION } from '../src/config.mjs';
@@ -14,19 +14,47 @@ const body = (length) => 'a1B2c3D4'.repeat(16).slice(0, length);
 const upper = 'Q7WX'.repeat(4);
 const url = (password) => ['postgres', '//admin', `${password}@db.example.com/app`].join(':');
 const TOKEN = 'glpat-' + body(20);
+const hex = (length) => 'a1b2c3d4'.repeat(8).slice(0, length);
+const letters = (length) => 'aBcDeFgH'.repeat(8).slice(0, length);
+// Every prefix of the list of GitLab, but that of the session cookie, which has its own letters.
+const PREFIXES = ['pat', 'oas', 'dt', 'rt', 'rtr', 'cbt', 'jsrt', 'ptt', 'ft', 'imt', 'agent', 'wt', 'soat', 'ffct', 'hcat']
+  .map((kind) => `gl${kind}-`);
+const COOKIE = '_gitlab_session=';
+const bearer = (token) => 'Authorization: Bearer ' + token;
 const FORMS = {
   'a private key': ['-----BEGIN ' + 'PRIVATE KEY-----', '-----BEGIN RSA ' + 'PRIVATE KEY-----',
     '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----', '-----BEGIN PGP ' + 'PRIVATE KEY BLOCK-----'],
   'a GitHub token': ['ghp_' + body(36), 'ghs_' + body(36), 'github_pat_' + body(22) + '_' + body(59)],
-  'a GitLab token': [TOKEN],
-  'an AI provider key': ['sk-ant-api03-' + body(40), 'sk-proj-' + body(40), 'sk-' + body(48)],
+  'a GitLab token': [TOKEN, ...PREFIXES.map((prefix) => prefix + body(20)), 'glcbt-64_' + body(20),
+    'glrt-t1_' + body(27) + '.01.' + body(7), COOKIE + hex(32),
+    COOKIE + 'cell-1-' + hex(32)],
+  'an AI provider key': ['sk-ant-api03-' + body(40), 'sk-proj-' + body(40), 'sk-' + body(48), 'sk-or-v1-' + hex(64)],
+  'a Hugging Face token': ['hf_' + letters(34), 'hf_' + body(34), 'hf_oauth_' + body(40)],
   'a Stripe live key': ['sk_live_' + body(24), 'rk_live_' + body(24)],
   'a Slack token': ['xoxb-' + '1234567890-' + body(24)],
   'an AWS access key id': ['AKIA' + upper, 'ASIA' + upper],
   'a Google API key': ['AIza' + body(35)],
+  'a Google OAuth client secret': ['GOCSPX-' + body(28), 'GOCSPX-' + body(10) + '_-' + body(16)],
+  'a bearer token': [bearer(body(40)), 'authorization: bearer ' + body(40), `curl -H '${bearer(body(40))}' https://example.com`,
+    '{"Authorization": "Bearer ' + body(12) + '.' + body(12) + '.' + body(12) + '"}',
+    'Proxy-Authorization=Bearer ' + 'ab~cd+ef/gh_ij-kl.mn7a1B2c3D4==', `headers = { 'Authorization' : 'Bearer ${body(40)}' }`, 'Authorization: Bearer  \t' + body(40),
+    // Opaque ones, in one case or the other, a full JWT, and one that holds what is one short of a mask.
+    bearer(hex(32)), bearer(hex(32).toUpperCase()), bearer('q7wm4zr9'.repeat(4)), bearer('Q7WM4ZR9'.repeat(4)),
+    bearer('eyJ' + body(17) + '.eyJ' + body(30) + '.' + body(20) + '-_' + body(20)), bearer(body(20) + '..'),
+    bearer(body(20) + '**'), bearer(body(20) + 'xxx'), bearer(body(20) + '.'),
+    // The random run may follow any of the other characters, the first one or a later one.
+    ...[...'._~+/-'].map((mark) => bearer(['ab', 'cdefgh', 'a1b2c3d4'].join(mark)))],
   'an npm token': ['npm_' + body(36)],
   'a password in a URL': [url('hunter2'), url('p$w0rd'), ['https', '//:s3cr3t@cache.example.com'].join(':')],
 };
+
+// A header of JWT looks random: what follows it says that the token is not there.
+const header = 'eyJhbGciOiJIUzI1NiJ9';
+const STANDS = ['$TOKEN', '${TOKEN}', '${API_TOKEN_V2}', '<token>', 'xxx', 'x'.repeat(40), '...', 'YOUR_ACCESS_TOKEN', '',
+  'YOUR_API_KEY_123456', 'YOUR_API_KEY_1234567890', 'YOUR_TOKEN_V2_HERE', 'sk-ant-api03-', 'sk-ant-api03-...',
+  'sk-ant-api03-xxxxxxxx', 'sk-ant-api03-********', 'sk-or-v1-...', 'sk-or-v1-xxxxxxxx', 'sk-or-v1-XXXXXXXX', 'glpat-...',
+  'glpat-****************', `${header}...`, `${header}…`, `${header}***`, `${header}xxxx`, `${header}.XXXXX.yyyyy`,
+  `${header}.<payload>.<signature>`, `${header}.payload...`];
 
 test('each known form is refused by its form and line, never by what it holds', () => {
   for (const [form, samples] of Object.entries(FORMS)) {
@@ -54,6 +82,87 @@ test('ordinary prose, commits, plan revisions and placeholders are never refused
     'a PRIVATE KEY block starts with BEGIN and PRIVATE KEY',
   ].join('\n');
   assert.equal(screened(prose, 'the text'), prose);
+});
+
+// The least that each form takes, and what misses it by one thing: its length, its letters or the word before it.
+const LEAST = [
+  ...PREFIXES.map((prefix) => ['a GitLab token', prefix + body(20), prefix + body(19)]),
+  ['a GitLab token', COOKIE + hex(32), COOKIE + hex(31)],
+  ['a GitLab token', COOKIE + 'cell-12-' + hex(32), COOKIE + 'cell-12-' + hex(31)],
+  ['a GitLab token', COOKIE + 'cell-1-' + hex(32), COOKIE + 'cell--' + hex(32)],
+  ['a GitLab token', TOKEN, 'x' + TOKEN],
+  ['a GitLab token', COOKIE + hex(32), 'x' + COOKIE + hex(32)],
+  ['an AI provider key', 'sk-or-v1-' + hex(32), 'sk-or-v1-' + hex(31)],
+  ['an AI provider key', 'sk-or-v1-' + hex(64), 'sk-or-v1-' + 'z'.repeat(64)],
+  ['a Hugging Face token', 'hf_' + letters(34), 'hf_' + letters(33)],
+  ['a Hugging Face token', 'hf_' + letters(34), 'hf_' + letters(16) + '_' + letters(20)],
+  ['a Hugging Face token', 'hf_' + letters(34), 'x' + 'hf_' + letters(34)],
+  ['a Hugging Face token', 'hf_oauth_' + body(20), 'hf_oauth_' + body(19)],
+  ['a Google OAuth client secret', 'GOCSPX-' + body(28), 'GOCSPX-' + body(27)],
+  ['a Google OAuth client secret', 'GOCSPX-' + body(28), 'xGOCSPX-' + body(28)],
+  // The digit may be the last letter of all.
+  ['a bearer token', bearer(letters(15) + '7'), bearer(letters(14) + '7')],
+  ['a bearer token', bearer(letters(30) + '7'), bearer(letters(31))],
+  ['a bearer token', bearer(body(20)), 'x' + bearer(body(20))],
+  // 8 in a row, with a digit and a letter.
+  ['a bearer token', bearer('abcdefgh-a1b2c3d4'), bearer('abcdefgh-a1b2c3d-e')],
+  ['a bearer token', bearer('abcdefgh-1234567a'), bearer('abcdefgh-12345678')],
+  ['a bearer token', bearer('1abcdefg-abcdefgh'), bearer('abcdefgh-1-abcdefgh')],
+];
+
+test('each new form is refused from its least length on, and nothing short of it', () => {
+  for (const [form, least, short] of LEAST) {
+    found(`use ${least}`, form, least);
+    assert.equal(screened(`use ${short}`, 'the text'), `use ${short}`);
+  }
+});
+
+test('what stands for a token, a prefix alone and prose about bearer tokens pass, coloured too', () => {
+  const text = [
+    ...STANDS.map(bearer), ...STANDS.map((token) => `\x1b[1mAuthorization:\x1b[0m Bearer \x1b[31m${token}\x1b[0m`),
+    `${PREFIXES.join(', ')} ${COOKIE} sk-or-v1- hf_ hf_oauth_ GOCSPX- are prefixes`,
+    'A bearer token goes in the Authorization header: whoever bears it is let in. Authorization: Bearer authentication.',
+    `Bearer ${body(40)} alone is not the header, and hf_hub_download_of_a_whole_snapshot_2 is a name`,
+  ].join('\n');
+  assert.equal(screened(text, 'the text'), text);
+});
+
+test('every document of the repository passes', () => {
+  const root = new URL('../', import.meta.url);
+  const documents = [...readdirSync(root), ...readdirSync(new URL('docs/', root), { recursive: true }).map((name) => `docs/${name}`)]
+    .filter((name) => name.endsWith('.md'));
+  assert.ok(['README.md', 'docs/registry.md', 'docs/concepts/README.md'].every((name) => documents.includes(name)));
+  for (const name of documents) screened(readFileSync(new URL(name, root), 'utf8'), name);
+});
+
+test('a line that holds a new form is hidden from what is read, with the name of the form', () => {
+  const hide = hider();
+  for (const [form, samples] of Object.entries(FORMS).filter(([name]) => name !== 'a private key')) {
+    for (const secret of samples) assert.equal(hide(`before\nuse ${secret}\nafter`), `before\n<hidden: looks like ${form}>\nafter`);
+  }
+});
+
+test('the output of a command and what is read hide what is refused, in the middle of a text, a header in any case too', () => {
+  const header = bearer(body(40));
+  const samples = [...Object.entries(FORMS).flatMap(([form, all]) => all.map((secret) => [form, secret])),
+    ...[header.toLowerCase(), header.toUpperCase()].map((secret) => ['a bearer token', secret])];
+  for (const [form, secret] of samples) {
+    const name = `<hidden: looks like ${form}>`;
+    // All that follows the first line of a key goes with it.
+    const last = form === 'a private key' ? name : 'after';
+    const text = `before\nuse ${secret} here\nafter`;
+    assert.throws(() => screened(text, 'the text'),
+      { code: 'secret', message: `line 2 of the text looks like ${form}: jorch records no secret, take it out` }, secret);
+    assert.equal(hidden(text), `before\n${name}\n${last}`, secret);
+    assert.equal(hider()(text), `before\n${name}\n${last}`, secret);
+  }
+});
+
+test('what stands for a token passes the output of a command unchanged', () => {
+  const text = [...STANDS.map(bearer), ...STANDS.map((token) => bearer(token).toLowerCase()),
+    ...STANDS.map((token) => `\x1b[1mAuthorization:\x1b[0m Bearer \x1b[31m${token}\x1b[0m`),
+    ...['${DB_PASSWORD}', '$PASSWORD', '<password>', '***', 'xxxx', '...', 'password', '{}'].map(url)].join('\r\n');
+  assert.equal(hidden(text), text);
 });
 
 test('a text with a NUL character is refused: the registry would keep its beginning alone', () => {
@@ -95,6 +204,12 @@ test('a secret that one sequence glues to the word before or after it, and anoth
   found(`${a1}\x1b[1m${a2}\x1b[0mfoo`, 'an AWS access key id');
   found(`key\x1b[31m${a1}\x1b[1m${a2}`, 'an AWS access key id');
   found(`key\x1b[31m${a1}\x1b[1m${a2} foo`, 'an AWS access key id');
+});
+
+test('each token of the new forms that sequences glue to the word before it and cut is refused', () => {
+  for (const form of ['a GitLab token', 'an AI provider key', 'a Hugging Face token', 'a Google OAuth client secret', 'a bearer token']) {
+    for (const secret of FORMS[form]) found(`key\x1b[31m${secret.slice(0, 2)}\x1b[0m${secret.slice(2)}`, form, secret);
+  }
 });
 
 test('a match that no sequence bounds hides neither a later one nor one that overlaps it', () => {

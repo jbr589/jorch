@@ -742,3 +742,65 @@ test('with nothing but a ready plan, the status is its line, and no session is n
   seed(registry, (tx) => void tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'repo')", made.repo));
   assert.equal(await status(), 'ready, no go: hello (p.md)\n');
 });
+
+test('status and gate list print no control character nor one that reverses a line, and the JSON keeps them escaped', async (t) => {
+  const made = setUp(t);
+  // Every kind: C0, DEL, C1, a tab, a carriage return, and marks that reverse a line.
+  const odd = '\x1b\t\r\x7f\x9b\u061c\u200e\u202e\u2066\u2069';
+  const clean = '\uFFFD'.repeat([...odd].length);
+  made.fixture('UPDATE session SET name = ? WHERE address = ?', `RUN${odd}`, 'S2');
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'other', 'S3', ?)", `notice${odd}`);
+  made.fixture(`INSERT INTO gate (session, type, target, subject, source, question, options, state, answer, note, entry, decided_at, repo)
+    VALUES ('S2', 'arbitration', ?, ?, 'question', ?, '[]', 'decided', ?, ?, ?, 0, ?)`,
+  `target${odd}`, `subject${odd}`, `question${odd}`, `answer${odd}`, `note${odd}`, `entry${odd}`, made.repo);
+  made.fixture(`INSERT INTO instruction (words, scope, blocks, gate, session) VALUES (?, 'all', 'all', 1, 'S1')`, `words${odd}`);
+  const raw = /(?!\n)[\p{Cc}\p{Bidi_Control}]/u;
+
+  const text = await made.status();
+  assert.doesNotMatch(text, raw);
+  const lines = text.split('\n');
+  assert.ok(lines[0].startsWith(`waits for you, S3: notice 1: notice${clean} since `), text);
+  assert.ok(lines.includes(`S2 run RUN${clean}: active`), text);
+  // What `JSON.stringify` escapes by itself stays as it writes it, the rest is replaced.
+  const quote = (word) => `"${word}\\u001b\\t\\r${'\uFFFD'.repeat(7)}"`;
+  assert.ok(lines.includes(`instruction I1 (blocks all, scope all): ${quote('words')}`), text);
+  // The line of the answers puts the blanks of a subject as one space.
+  const decided = `  decided there: G1 subject\uFFFD ${'\uFFFD'.repeat(7)} ${quote('answer')}`;
+  assert.ok(lines.includes(decided), text);
+
+  const listed = ok(await made.jorch(['gate', 'list'], { env: made.fake.env })).stdout;
+  assert.doesNotMatch(listed, raw);
+  assert.deepEqual(listed.split('\n'), [
+    `G1 arbitration decided, source question, S2, about ${quote('target')} on ${quote('subject')}`,
+    `  question: ${quote('question')}`,
+    `  answer: ${quote('answer')}, 1970-01-01T00:00:00.000Z`,
+    `  written in the place of an answer: ${quote('note')}`,
+    `  entry: ${quote('entry')}`,
+    '',
+  ]);
+
+  const json = await made.status('--json');
+  assert.doesNotMatch(json, raw);
+  assert.match(json, /\\u007f\\u009b\\u061c\\u200e\\u202e\\u2066\\u2069/);
+  const data = JSON.parse(json);
+  assert.equal(data.sessions.find((one) => one.address === 'S2').name, `RUN${odd}`);
+  assert.equal(data.human.find((one) => one.kind === 'notice').text, `notice 1: notice${odd}`);
+  assert.equal(data.instructions[0].words, `words${odd}`);
+  assert.deepEqual(data.sessions.find((one) => one.address === 'S2').decided,
+    [{ gate: 1, type: 'arbitration', subject: `subject${odd}`, answer: `answer${odd}` }]);
+});
+
+test('export and the question to ask are printed as they are, control characters and reversing marks included', async (t) => {
+  const made = setUp(t);
+  const word = 'red\x7f\x9b\u061c\u200e\u202e\u2066\u2069';
+  made.fixture("INSERT INTO notice (recipient, kind, object, text) VALUES ('H', 'other', 'S3', ?)", word);
+  const exported = ok(await made.jorch(['export'], { env: made.fake.env })).stdout;
+  assert.ok(exported.includes(word), exported);
+
+  const file = join(made.root, 'choice.json');
+  const options = [{ label: word, description: word }, { label: 'no', description: 'no' }];
+  writeFileSync(file, JSON.stringify({ about: 'S3', subject: 'colour', question: `${word}?`, options }));
+  const env = { ...made.fake.env, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
+  const asked = ok(await made.jorch(['gate', 'ask', 'arbitration', '--file', file], { env })).stdout;
+  assert.ok(asked.includes(`${word}?`), asked);
+});

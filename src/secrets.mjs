@@ -6,12 +6,21 @@ import { orRefuse, refuse } from './config.mjs';
 const FORMS = [
   ['a private key', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/],
   ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{36})/],
-  ['a GitLab token', /\bglpat-[\w-]{20}/],
-  ['an AI provider key', /\bsk-(?:(?:ant|proj|svcacct)-[\w-]{24}|[A-Za-z0-9]{32})/],
+  // Each prefix that https://docs.gitlab.com/security/tokens/ lists.
+  ['a GitLab token',
+    /\b(?:gl(?:pat|oas|dt|rt|rtr|cbt|jsrt|ptt|ft|imt|agent|wt|soat|ffct|hcat)-[\w-]{20}|_gitlab_session=(?:cell-\d+-)?[0-9a-z]{32})/],
+  ['an AI provider key', /\bsk-(?:(?:ant|proj|svcacct)-[\w-]{24}|or-v1-[0-9a-f]{32}|[A-Za-z0-9]{32})/],
+  ['a Hugging Face token', /\bhf_(?:oauth_[\w-]{20}|[A-Za-z0-9]{34})/],
   ['a Stripe live key', /\b[rs]k_live_[A-Za-z0-9]{16}/],
   ['a Slack token', /\bxox[abeoprs]-\d+-[\w-]{10}/],
   ['an AWS access key id', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
   ['a Google API key', /\bAIza[\w-]{35}/],
+  ['a Google OAuth client secret', /\bGOCSPX-[\w-]{28}/],
+  // The characters of RFC 6750. A true one is long and somewhere random: 8 letters and digits in a row that mix both, unlike
+  // `$TOKEN`, `<token>`, a published prefix or a name in words such as `YOUR_API_KEY_123456`. One that is cut or masked (`...`,
+  // `…`, `***`, `xxxx`, `.<`) stands for a token, even when what precedes looks random.
+  ['a bearer token',
+    /\bAuthorization["']?\s*[:=]\s*["']?Bearer\s+(?![\w.~+/-]*?(?:\.{3}|\.<|…|\*{3}|x{4}))(?=(?:[\w.~+/-]*?[._~+/-])?(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{8})[\w.~+/-]{16}/i],
   ['an npm token', /\bnpm_[A-Za-z0-9]{36}/],
   // Not what stands for one: `${VAR}`, `<password>`, `***`, `xxx`, `...`, or the word itself.
   ['a password in a URL',
@@ -56,7 +65,8 @@ const KEY_MARKS = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 
 // Every form without its bounds, in one: a line where it is in no reading has no form and opens no key. It is looked for in the
 // whole text at once: an output may hold 64 million characters, and only its lines that have it, or a terminal sequence, are read.
-const MAYBE = new RegExp(FORMS.map(([, { source }]) => source.replaceAll('\\b', '')).join('|'));
+// Each keeps its own flags: without the `i` of the bearer form, neither a header in lowercase nor a token in capitals is let through.
+const MAYBE = new RegExp(FORMS.map(([, { source, flags }]) => `(?${flags}:${source.replaceAll('\\b', '')})`).join('|'));
 const INTRODUCER = /[\x1b\x80-\x9f]/;
 const SUSPECT = new RegExp(`${MAYBE.source}|${INTRODUCER.source}`, 'g');
 const STOP = /[\r\n]/g;

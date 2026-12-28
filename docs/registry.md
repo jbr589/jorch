@@ -314,8 +314,10 @@ request, an answer, a note, the note of a handover, a report, a question, an ins
 of the human that `decide` keeps with their words. One that looks like a secret is refused with `secret`, which names
 the form and the line and never repeats the text: nothing of it is recorded. One that holds a NUL character is refused too, with
 `no-text`: only its beginning would be kept. The forms are few: the block of a private key; a
-token with a published prefix (GitHub, GitLab, an AI provider, Stripe, Slack, AWS, Google, npm); a password in a URL, unless a
-placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
+token with a published prefix (GitHub, GitLab with each prefix of its documentation and its session cookie, an AI provider,
+OpenRouter included, Hugging Face, Stripe, Slack, AWS, a Google API key or OAuth client secret, npm); the header
+`Authorization: Bearer` before a token of 16 characters or more, with 8 letters and digits in a row that mix both and no `...`,
+`…`, `***`, `xxxx` or `.<`; a password in a URL, unless a placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
 
 The output of a command of the project is read too, and there nothing is refused: a line that holds one of these forms is replaced by
 `<hidden: looks like ...>`, and so is each line of a private key, in all that jorch keeps or shows of the output. That is the
@@ -626,6 +628,10 @@ the question and that midnight. A new one lapses the former ones still open abou
 ## The status (`jorch status --json`)
 
 One object. `jorch status` prints the same facts as lines. A time is in milliseconds; what cannot be told is `null`.
+
+The lines of `jorch status` and of `jorch gate list` print no control character, nor one that reverses a line; the line feeds between
+them stay. A quoted text shows those that JSON escapes as JSON does (`\u001b`, `\t`). Any left raw is shown as `U+FFFD`. The JSON
+escapes them all, as `\uXXXX` or a short form such as `\t`, and holds the same data once parsed.
 
 | Key | Content |
 | --- | --- |

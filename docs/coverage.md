@@ -236,6 +236,12 @@ proof.
   the whole line is hidden. It does not read what a hook gives (a free answer in the dialog of a gate, the command of a background
   task), what a command run by `jorch-heavy` prints as it goes, nor the error lines of OpenCode. A token that a test writes in two
   lines, or with its colour codes spelled out in its name, passes. A file of output written before this version stays as it was.
+  A bearer token passes when its header is not on its line or is written another way than `Authorization: Bearer` (in code, with
+  escaped quotes), when it is shorter than 16 characters, holds no 8 letters and digits in a row that mix both, or is cut or masked
+  (`...`, `***`, `xxxx`). A long placeholder or a plain name behind a known prefix may be refused, or hidden. Hugging Face and Google
+  give no length for their secrets: one of another length than those seen may pass.
+- The lists of `jorch status` and `jorch gate list` print no control character. When a session runs them, what waits for it follows
+  on the error stream as it is, control characters included.
 
 - Only a line of a handover note that names an object of jorch together with a word of state is pointed out. A state told in
   other words passes: it changes no act of jorch, which reads no note to decide, but the new session may believe it.

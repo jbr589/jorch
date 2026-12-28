@@ -4,6 +4,12 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **More forms of secrets are known.** A key of OpenRouter, a token of Hugging Face, a token of GitLab with any prefix of its
+  documentation, a client secret of Google OAuth and a header `Authorization: Bearer` with a token are refused where a text is
+  recorded, and hidden by `jorch read`. A placeholder such as `$TOKEN` or `<token>` still passes. See "Read a closed session".
+- **The lists print no control character.** In `jorch status` and `jorch gate list`, a quoted text shows most of them as JSON does
+  (`\u001b`, `\t`). Any left raw, or a mark that reverses a line, is shown as `U+FFFD`. `jorch status --json` writes them
+  escaped. See "See what waits: `jorch status`".
 - **In the repository of jorch, `npm run check` now plays only the tests tied to your change**, and `npm run check:all` plays every test,
   as `check` did. When you take one fix without the rest, check it with `check:all`. See "One fix without the rest".
 - **A conversation that jorch has not started no longer acts for you.** A conversation of Claude Code that you opened by yourself could set

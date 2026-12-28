@@ -31,7 +31,13 @@ export const oneLine = (text) => text.trim().replace(/\s*\p{Cc}+\s*/gu, ' ');
 export const quoted = (text) => text.split(/\r\n|\r|\n/).map((line) => `  > ${line}`).join('\n');
 
 // For a text that a session may have written: no control character of it reaches a terminal, nor one that reverses a line.
-export const shown = (text) => text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '\uFFFD');
+const UNSHOWN = /[\p{Cc}\p{Bidi_Control}]/gu;
+export const shown = (text) => text.replace(UNSHOWN, '\uFFFD');
+// The same for a whole output, whose line feeds stay.
+export const shownLines = (text) => text.split('\n').map(shown).join('\n');
+// The same for JSON on one line, which stays the same data: `JSON.stringify` leaves raw what is above U+001F.
+export const shownJson = (value) => JSON.stringify(value)
+  .replace(UNSHOWN, (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 // One word for a shell, whatever it holds.
 export const shellQuote = (text) => `'${text.replaceAll("'", "'\\''")}'`;

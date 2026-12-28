@@ -1,6 +1,6 @@
 // What the human has decided already: the log of the gates, what stops a question from being asked twice, and the decisions that
 // they wrote freely in a session, which the session records and T can only show. And what they have said of the closure of a session.
-import { loadAdapters, refuse } from './config.mjs';
+import { loadAdapters, refuse, shownLines } from './config.mjs';
 import { findPlan, revisionOf } from './plan.mjs';
 import { labelOf, refOf } from './repo.mjs';
 import { screened } from './secrets.mjs';
@@ -117,5 +117,5 @@ export function list(tx, about = null) {
   const { id = null, name = about } = (about && findPlan(tx, about, () => null)) ?? {};
   const rows = tx.all(`SELECT * FROM gate WHERE ?1 IS NULL OR (target = ?1 OR type = 'closure' AND target <> 'S0'
     AND instr(' ' || target || ' ' || subject || ' ', ' ' || ?1 || ' ')) AND ifnull(plan = ?2, 1) ORDER BY id`, name, id);
-  return rows.map((row) => described(tx, row)).join('\n') || 'no gate';
+  return shownLines(rows.map((row) => described(tx, row)).join('\n') || 'no gate');
 }
