@@ -1143,15 +1143,37 @@ test('a command that the system refuses to start has a result too', async (t) =>
 
 test('an output too long to be kept is cut, and can no longer be read as a whole result', async (t) => {
   const { at, dev } = setUp(t);
-  const text = `<testcase name="${'x'.repeat(4096 - 19)}"/>`; // cut at the end of any block, what is left is well formed
+  const text = `<testcase name="${'x'.repeat(4096 - 20)}"/>\n`; // without its unfinished line, what is left is well formed
   assert.equal(text.length, 4096);
-  const script = `const text = '${text}'.repeat(2 ** 9); const end = Date.now() + 100_000;
+  const script = `const text = ${JSON.stringify(text)}.repeat(2 ** 9); const end = Date.now() + 100_000;
     (function more(n) { if (n && Date.now() < end) process.stdout.write(text, () => more(n - 1)); })(40);`;
   const { code, stdout } = await at(dev(), ['true'], ({ run: execute }) => execute([process.execPath, '-e', script]));
   assert.equal(code, 0);
   assert.ok(stdout.length < 2 ** 26 + 2 ** 21);
   assert.ok(readJunit(stdout) === null); // not `equal`: to show the difference, it would take all the memory of the machine
   assert.ok(readJunit(text.repeat(9)));
+});
+
+test('a cut output ends before its unfinished line, so no part of a secret is left, and nothing is added to it after', async () => {
+  // Each stream is one character too long, all of it written when it is cut: with part of a token on a last line that does not end.
+  // Each has its last line end of another kind, after one of the other kind. More comes later.
+  const script = `const part = ('glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20)).slice(0, -1);
+    for (const [stream, first, last] of [[process.stdout, '\\r', '\\n'], [process.stderr, '\\n', '\\r']]) {
+      const end = first + 'g' + last + 'use ' + part;
+      stream.write('f'.repeat(2 ** 26 + 1 - end.length) + end, () => setTimeout(() => stream.write('later\\n'), 200));
+    }`;
+  const { code, stdout, stderr } = await execute([process.execPath, '-e', script]);
+  assert.equal(code, 0);
+  const kept = (first, last) => `${'f'.repeat(2 ** 26 + 1 - 29 - 3)}${first}g${last}<`; // 29: `use ` and the part of the token
+  // Not `equal`: to show the difference, it would take all the memory of the machine.
+  assert.ok(stdout === kept('\r', '\n'), JSON.stringify(stdout.slice(-60)));
+  assert.ok(stderr === kept('\n', '\r'), JSON.stringify(stderr.slice(-60)));
+});
+
+test('an output as long as the limit is not cut: its unfinished line stays', async () => {
+  const script = "process.stdout.write('f'.repeat(2 ** 26 - 2) + '\\ng')";
+  const { stdout } = await execute([process.execPath, '-e', script]);
+  assert.ok(stdout === `${'f'.repeat(2 ** 26 - 2)}\ng`, JSON.stringify(stdout.slice(-60)));
 });
 
 test('a checkout with a read-only folder is removed too', async (t) => {
@@ -1206,6 +1228,23 @@ test('a checkout that cannot be prepared has its own answer, and judges nothing'
   await assert.rejects(at(dev(), ['sh', '-c', 'echo broken >&2; exit 1'], never), refused('prepare-failed'));
   await assert.rejects(at(dev(), ['no-such-command'], never), refused('prepare-failed'));
   assert.deepEqual(readdirSync(checkouts), []);
+});
+
+test('a preparation that fails quotes no secret of its error stream, nor of its output, even one that the cut would split', async (t) => {
+  const { dev, at } = setUp(t);
+  const token = 'glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20); // by concatenation: the file never holds one
+  const hidden = '<hidden: looks like a GitLab token>';
+  const [start, rest] = [token.slice(0, 5), token.slice(5)];
+  // The last 500 characters of what is printed begin in the middle of the token.
+  const print = `printf 'use %s%s\\n' ${start} ${rest}; printf 'f%.0s' $(seq 490); echo`;
+  for (const [script, end] of [[`{ ${print}; } >&2; echo other; exit 1`, 'on stderr'], [`${print}; echo ' ' >&2; exit 1`, 'on stdout']]) {
+    const command = ['sh', '-c', script];
+    await assert.rejects(at(dev(), command, () => {}), (error) => {
+      const shown = `${hidden}\n${'f'.repeat(490)}`.slice(-500);
+      assert.equal(error.message, `${command.join(' ')} at ${dev()} (1): ${shown}`, end);
+      return true;
+    });
+  }
 });
 
 test('nothing of the caller reaches the commands: a red test is red, the registry is out of reach', async (t) => {

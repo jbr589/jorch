@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { VERSION } from '../src/config.mjs';
 import { identity } from '../src/hold.mjs';
-import { screened } from '../src/secrets.mjs';
+import { hidden, hider, screened } from '../src/secrets.mjs';
 import { ok, planText, refused, startProject, WORK } from './helpers/e2e.mjs';
 
 const body = (length) => 'a1B2c3D4'.repeat(16).slice(0, length);
@@ -145,6 +145,80 @@ test('a text with colours and no secret is accepted', () => {
   const text = ['\x1b[32mok\x1b[0m 12 tests', '\x1b[1mthe task-runner\x1b[22m, ghp_ and \x1b[38:5:1mAKIA\x1b[m are prefixes',
     '\x1b]8;;https://example.com/a\x1b\\a link\x1b]8;;\x1b\\', '\x1b7\x1b(B\x9b2Kdone'].join('\n');
   assert.equal(screened(text, 'the text'), text);
+});
+
+const [GITLAB, KEY] = ['<hidden: looks like a GitLab token>', '<hidden: looks like a private key>'];
+const [BEGIN, END] = ['BEGIN', 'END'].map((mark) => `-----${mark} ` + 'PRIVATE KEY-----');
+
+test('the output of a command: each line with a form is named, its ends and all the rest kept to the byte', () => {
+  const plain = 'one\r\ntwo\rthree\n\n\x1b[32mgreen\x1b[0m\r\n-----BEGIN CERTIFICATE-----\nAKIA is a prefix';
+  assert.equal(hidden(plain), plain);
+  assert.equal(hidden(''), '');
+  assert.equal(hidden(`a\r\nuse ${TOKEN} here\rb ${TOKEN}\n\nc\r\n`), `a\r\n${GITLAB}\r${GITLAB}\n\nc\r\n`);
+  assert.equal(hidden(TOKEN), GITLAB);
+  assert.equal(hidden(`plain\rkept\ruse ${TOKEN}`), `plain\rkept\r${GITLAB}`, 'a return alone ends a line');
+  // A key: each line from its first to its last, an empty one too, and one that no form would have.
+  assert.equal(hidden(`a\r\nx ${BEGIN}\r\nMIIE\r\n\r\nq+/=\r${END} y\r\nb\n`),
+    `a\r\n${KEY}\r\n${KEY}\r\n${KEY}\r\n${KEY}\r${KEY}\r\nb\n`);
+  assert.equal(hidden(`${BEGIN}\nMIIE\n`), `${KEY}\n${KEY}\n`, 'without its end, and no line added');
+  // The end that a sequence cuts, and a line that ends one key and opens the next.
+  assert.equal(hidden(`${BEGIN}\n--\x1b[1m${END.slice(2)}\nb`), `${KEY}\n${KEY}\nb`);
+  assert.equal(hidden(`${BEGIN}\n${END} ${BEGIN}\nMIIE\n${END}\nb`), `${KEY}\n${KEY}\n${KEY}\n${KEY}\nb`);
+  // Terminal sequences, which cut a token, or glue it to a word and cut it.
+  assert.equal(hidden(`ok\nkey\x1b[31m${TOKEN.slice(0, 2)}\x1b[0m${TOKEN.slice(2)}\nb`), `ok\n${GITLAB}\nb`);
+  assert.equal(hidden(`\x1b]0;${TOKEN}\x07title`), GITLAB, 'in the text of a sequence');
+  assert.equal(hidden(`\x1b]0;${BEGIN.slice(0, 11)}\x07${BEGIN.slice(11)}`), KEY, 'seen only with a space for each sequence');
+  assert.equal(hidden(`\x1b[1m\n${url('hunter2')}`), '\x1b[1m\n<hidden: looks like a password in a URL>');
+});
+
+test('what is read has the same names, and `\\n` for every line end', () => {
+  const hide = hider();
+  assert.equal(hide(`a\r\nb\rc ${TOKEN}\r\n`), `a\nb\n${GITLAB}\n`);
+  assert.equal(hide(`${BEGIN}\r\nMIIE`), `${KEY}\n${KEY}`);
+  assert.equal(hide('more'), KEY, 'one for all the texts of an entry');
+  assert.equal(hide('\n'), `${KEY}\n`, 'an empty line of a key');
+  assert.equal(hider()('more'), 'more');
+});
+
+test('a very long line with sequences is read in pieces: a secret is seen across two of them, and a key opened and ended', () => {
+  const line = (length, at, secret) => `\x1b[m${'.'.repeat(at - 3)} ${secret} ${'.'.repeat(length - at)}`;
+  // Around the end of the first piece, of 2^20 characters, and of the second.
+  for (const at of [2 ** 20 - 12, 2 ** 20, 2 ** 21 - 2 ** 12 - 12]) assert.equal(hidden(line(2 ** 21, at, TOKEN)), GITLAB, `${at}`);
+  assert.equal(hidden(line(2 ** 22, 3 * 2 ** 20, TOKEN)), GITLAB);
+  assert.equal(hidden(line(2 ** 21, 2 ** 21 - 100, TOKEN)), GITLAB, 'at the end of the line');
+  const long = line(2 ** 22, 2 ** 21, 'nothing');
+  assert.equal(hidden(long), long);
+  assert.equal(hidden(`${line(2 ** 21, 100, BEGIN)}\nMIIE`), `${KEY}\n${KEY}`);
+  assert.equal(hidden(`${line(2 ** 21, 100, `${BEGIN} ${END}`)}\nb`), `${KEY}\nb`);
+  assert.equal(hidden(`${BEGIN}\n${line(2 ** 21, 100, END)}\nb`), `${KEY}\n${KEY}\nb`);
+});
+
+test('a line of tens of millions of sequences is read all the same, within the memory of the process', () => {
+  assert.equal(hidden(`${'\x1b7'.repeat(2 ** 25)}${TOKEN}`), GITLAB);
+});
+
+test('the start of a line with a form is found from it in a time that grows with the text alone, whatever ends the lines', () => {
+  for (const end of ['\r', '\n', '\r\n']) {
+    const before = `x${end}`.repeat(200_000);
+    const start = performance.now();
+    assert.equal(hidden(`${before}${TOKEN}`), `${before}${GITLAB}`);
+    assert.ok(performance.now() - start < 2000, JSON.stringify(end));
+  }
+});
+
+test('millions of hidden lines give a text that stays within its bound: past it, a line of a key goes, with its end', () => {
+  const lines = 600_000;
+  const hide = hider();
+  const out = hide(`${BEGIN}\n${'a\n'.repeat(lines)}`);
+  const named = Math.ceil(2 ** 24 / KEY.length);
+  assert.equal(out, `${KEY}\n`.repeat(named));
+  // The next text of the same entry: nothing of it is given, though no name stands for it.
+  assert.equal(hide('MIIEbody'), '');
+  assert.equal(hide(`MIIEbody\n${END}\nafter`), 'after');
+});
+
+test('a text that cannot be read for secrets is not given, and nothing is thrown', () => {
+  assert.match(hidden(undefined), /^<hidden: not read for secrets, .+>$/);
 });
 
 // `S1` is the orchestrator, whose transcript holds the words of the human, `S4` a talk with a worktree.

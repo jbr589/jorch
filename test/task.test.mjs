@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { CHECK_DELAY, VERSION, git } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
-import { ends, planText, refused, until } from './helpers/e2e.mjs';
+import { ends, ok, planText, refused, until } from './helpers/e2e.mjs';
 import { heavy } from './helpers/heavy.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
@@ -592,6 +592,54 @@ test('a red without a name says nothing of names, nothing for an empty stream, a
   assert.equal(why, `the criterion ended with 1\nno end of line\nWhole output: ${realpathSync(dirname(log))}/${log.split('/').at(-1)}`);
   const both = await red(t, 'out', 'err');
   assert.equal(readFileSync(both.log, 'utf8'), 'out\nerr');
+});
+
+// Built by concatenation: the plan, the tree and the registry never hold one.
+const TOKEN = 'glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20);
+const [GITLAB, KEY] = ['<hidden: looks like a GitLab token>', '<hidden: looks like a private key>'];
+const [BEGIN, END] = ['BEGIN', 'END'].map((mark) => `-----${mark} ` + 'PRIVATE KEY-----');
+const none = (text, where) => [TOKEN.slice(0, 12), TOKEN.slice(-8), 'MIIEbody']
+  .forEach((part) => assert.ok(!text.includes(part), `${where} holds ${part}`));
+
+test('a red keeps and shows no secret: in the names of the failed tests, at the two ends and in the file', async (t) => {
+  const [open, close] = [TOKEN.slice(0, 2), TOKEN.slice(2)];
+  // The last one and the end of each stream are cut in the middle of the token.
+  const out = [`✖ uses ${TOKEN} (1ms)`, `✖ key\x1b[31m${open}\x1b[0m${close} glued`, `✖ ${'x'.repeat(182)} ${TOKEN}`, '✖ plain name',
+    BEGIN, 'MIIEbody', END, `token ${TOKEN}`, 'd'.repeat(1990)];
+  const err = [`fail ${TOKEN}`, 'e'.repeat(985)];
+  const made = await red(t, `${out.join('\n')}\n`, `${err.join('\n')}\n`);
+  const shownOut = [GITLAB, GITLAB, GITLAB, '✖ plain name', KEY, KEY, KEY, GITLAB, 'd'.repeat(1990)].join('\n');
+  const shownErr = [GITLAB, 'e'.repeat(985)].join('\n');
+  const names = [GITLAB, GITLAB, GITLAB, 'plain name'];
+  assert.equal(made.why, `the criterion ended with 1\nFailed tests:\n${names.join('\n')}\n${shownOut.slice(-2000)}
+Error output:\n${shownErr.slice(-1000)}\nWhole output: ${realpathSync(made.log)}`);
+  assert.equal(readFileSync(made.log, 'utf8'), `${shownOut}\n${shownErr}\n`);
+  none(made.said, 'the answer');
+  none(ok(await made.jorch(['export'])).stdout, 'the registry');
+});
+
+test('each stream of a red is read for itself: a key left open in one hides nothing of the other', async (t) => {
+  const made = await red(t, `${BEGIN}\nMIIEbody`, 'still shown\n');
+  assert.equal(made.why, `the criterion ended with 1\n${KEY}\n${KEY}\nError output:\nstill shown\nWhole output: ${realpathSync(made.log)}`);
+  assert.equal(readFileSync(made.log, 'utf8'), `${KEY}\n${KEY}\nstill shown\n`);
+});
+
+test('a red without a secret is kept and shown to the byte, its line ends included', async (t) => {
+  const [out, err] = ['a\r\nb\rc\n\x1b[31md\x1b[0m\r\ne\r', 'f\r\ng\rh'];
+  const made = await red(t, out, err);
+  assert.equal(made.why, `the criterion ended with 1\n${out.trim()}\nError output:\n${err}\nWhole output: ${realpathSync(made.log)}`);
+  assert.equal(readFileSync(made.log, 'utf8'), `${out}\n${err}`);
+});
+
+test('a preparation that fails keeps no secret in the event of the check', async (t) => {
+  const script = `echo "use glpat""-${TOKEN.slice(6)}" >&2; exit 1`;
+  const made = setUp(t, { criterion: ['true'], prepare: () => ['sh', '-c', script] });
+  await made.task(1, 'start');
+  made.commitWork({ hello: 'x' });
+  const result = await made.task(1, 'check');
+  refused(result, 'prepare-failed');
+  const { detail } = made.registry.get("SELECT detail FROM event WHERE act = 'task-checked'");
+  assert.ok(JSON.parse(detail).error.endsWith(`: ${GITLAB}`), detail);
 });
 
 test('a red whose output cannot be written is given without its path', async (t) => {

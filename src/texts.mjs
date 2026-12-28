@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { oneLine, readProject, refuse, shown } from './config.mjs';
 import { atCommit } from './git.mjs';
 import { projectOf } from './repo.mjs';
+import { hidden } from './secrets.mjs';
 
 const DELAY = 60_000;
 
@@ -22,7 +23,8 @@ export async function playTexts(registry, { repo, expected, commit }) {
   const own = await play(commit);
   if (own.code === 0) return null;
   const { code, signal, stdout, stderr } = own;
-  const last = `${stdout}\n${stderr}`.slice(-5000); // the cleaning of a long run of spaces would take hours
+  // No secret, before any cut. And a cut before the cleaning, which would take hours on a long run of spaces.
+  const last = `${hidden(stdout)}\n${hidden(stderr)}`.slice(-5000);
   const end = shown(oneLine(stripVTControlCharacters(last))).slice(-500);
   const said = `(${signal ?? code ?? 'no start'}): ${end || 'no output'}`;
   const command = `the command texts, ${texts.join(' ')},`;

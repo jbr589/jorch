@@ -427,7 +427,9 @@ Meanwhile, the run:
 6. files its **report**, with one piece of evidence for each item of the definition of done.
 
 **A red check names its failed tests**, when it finds them in the output, then shows the end of it and the path of a file that
-holds it whole. So does a merge that is refused because the criterion, or the [`suite`](#your-own-project), is red.
+holds it whole. So does a merge that is refused because the criterion, or the [`suite`](#your-own-project), is red. In all that
+jorch keeps or shows of the output of a command of your project, a line that looks like it holds a secret is replaced by the name of
+its form, and so is each line of a private key. jorch knows a few forms only.
 
 **After a second review with a serious finding**, critical or major, the run corrects nothing and asks you in its window what to do,
 and again after each later review that holds one. The question says what each finding would do to a user. A framing does the same

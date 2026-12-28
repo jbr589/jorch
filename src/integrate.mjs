@@ -14,7 +14,7 @@ import { checkPlans, planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
 import { scan } from './scan.mjs';
-import { screened } from './secrets.mjs';
+import { hidden, screened } from './secrets.mjs';
 import { redOutput } from './task.mjs';
 import { playTexts } from './texts.mjs';
 
@@ -158,12 +158,12 @@ async function runTests(registry, repo, { expected, merge, head }, now, landed) 
     let ran = 0;
     for (const group of groups) {
       const { code, signal, stdout, stderr } = await run([...project.test.command, ...group]);
-      const why = `(${signal ?? code}) ${stderr.trim().slice(-500)}`;
-      const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why}`);
+      const why = () => `(${signal ?? code}) ${hidden(stderr).trim().slice(-500)}`;
+      const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why()}`);
       const red = cases.filter((one) => (one.failure || one.error) && !one.skipped).map((one) => one.name);
       // Some tools fail when all is skipped: alone in the second command, such files of others say nothing of this merge.
       const idle = group !== groups[0] && !signal && cases.every((one) => one.skipped);
-      if ((code !== 0 && !idle) || red.length) refuse('tests-red', `${red.join(', ')} ${why}`);
+      if ((code !== 0 && !idle) || red.length) refuse('tests-red', `${red.map((name = '') => hidden(name)).join(', ')} ${why()}`); // the names after the reading
       const unseen = group.filter((file) => !cases.some((one) => inTree(one.file) === file));
       if (unseen.length) refuse('tests-not-run', `the result does not name the file ${unseen.join(', ')}`);
       const isFile = (one) => inTree(one.name) === inTree(one.file);

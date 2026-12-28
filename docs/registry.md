@@ -317,10 +317,18 @@ the form and the line and never repeats the text: nothing of it is recorded. One
 token with a published prefix (GitHub, GitLab, an AI provider, Stripe, Slack, AWS, Google, npm); a password in a URL, unless a
 placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
 
+The output of a command of the project is read too, and there nothing is refused: a line that holds one of these forms is replaced by
+`<hidden: looks like ...>`, and so is each line of a private key, in all that jorch keeps or shows of the output. That is the
+criterion of a task or of a merge and the `suite` (the names of the failed tests, the end of each stream, the file of the whole
+output, what is kept with the check or the integration), the names of the red tests of a merge and the end of their error stream,
+a preparation that fails, the command `texts`, and the warning of `heavy.busy`. Each stream is read for itself. The line ends and
+every other line stay as they were. It changes nothing of what is green or red. Past 16 million characters of such names in one
+stream, a further hidden line is left out, with its end.
+
 This guards against a mistake, not against malice: a secret of another form, or a disguised one, passes. Not read: what a hook of
-the harness gives, which cannot be refused there (a free answer in the dialog of a gate, the command of a background task), the
-output of a criterion or of tests, and the files of the repository: where jorch pushes the trunk, the scanner reads these at the
-merge, as below.
+the harness gives, which cannot be refused there (a free answer in the dialog of a gate, the command of a background task), what a
+command run by `jorch-heavy` prints as it goes, the error lines of OpenCode, and the files of the repository: where jorch pushes the
+trunk, the scanner reads these at the merge, as below.
 
 ## The settings and the secrets of a branch
 

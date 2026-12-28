@@ -9,6 +9,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv, git, refuse, runGit, tryOr } from './config.mjs';
 import { fieldsOf, identity, isAlive } from './hold.mjs';
+import { hidden } from './secrets.mjs';
 
 // The commit that a name stands for, null when there is none.
 export const commitOf = (target, name) =>
@@ -268,9 +269,14 @@ export async function execute([command, ...args], cwd, env, limit, started, inpu
   const result = await new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: apart });
-    // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it.
-    const isLong = (text) => text.length > 2 ** 26;
-    const add = (name) => (text) => isLong(out[name]) || (isLong((out[name] += text)) && (out[name] += '<'));
+    // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it. Its unfinished last line goes too: a
+    // secret that the cut splits has no form left to be known by.
+    const cut = new Set();
+    const add = (name) => (text) => {
+      if (cut.has(name) || (out[name] += text).length <= 2 ** 26) return;
+      cut.add(name);
+      out[name] = `${out[name].slice(0, Math.max(out[name].lastIndexOf('\n'), out[name].lastIndexOf('\r')) + 1)}<`;
+    };
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
     child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
     if (child.pid) {
@@ -408,8 +414,8 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
     if (prepare) {
       const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);
-      const end = (stderr.trim() || stdout.trim()).slice(-500);
-      if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end}`);
+      const end = () => (hidden(stderr).trim() || hidden(stdout).trim()).slice(-500);
+      if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end()}`);
     }
     return await fn({ path, run });
   } finally {

@@ -9,6 +9,7 @@ import { CHECK_DELAY, HEAVY_DELAY, INTEGRATION_DELAY, cleanEnv, heavyOf, oneLine
 import { discardLeftovers, execute, playIn, stopGiven, stopGroup, stopProcess } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
 import { oomKills } from './runner/scope.mjs';
+import { hidden } from './secrets.mjs';
 
 export const MARK = 'JORCH_HEAVY'; // in the environment of what a command starts: the name of its place
 const LIMITS = { check: CHECK_DELAY, merge: INTEGRATION_DELAY, command: HEAVY_DELAY };
@@ -121,7 +122,7 @@ async function isProgramBusy(dir, busy) {
   const { code, signal, stdout, stderr } = await execute(busy, dir, cleanEnv(), 5000, () => {});
   if (code === 0 && !signal) return stdout !== '';
   const why = signal ? `ended by ${signal}` : code === null ? 'cannot start' : `exit code ${code}`;
-  warn(`heavy.busy says nothing, and counts as a no: ${oneLine(`${why} ${stderr}`).slice(0, 300)}`);
+  warn(`heavy.busy says nothing, and counts as a no: ${oneLine(`${why} ${hidden(stderr)}`).slice(0, 300)}`);
   return false;
 }
 

@@ -49,23 +49,89 @@ function boundedByCut({ source, flags }, { bare, cuts }) {
   return false;
 }
 
+// Without a cut, a match that `boundedByCut` would find is one that `pattern` finds too.
 const formOf = (read) =>
-  FORMS.find(([, pattern]) => read.seen.some((one) => pattern.test(one)) || boundedByCut(pattern, read))?.[0];
+  FORMS.find(([, pattern]) => read.seen.some((one) => pattern.test(one)) || (read.cuts.size && boundedByCut(pattern, read)))?.[0];
 const KEY_MARKS = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 
-// For what is read, not recorded: hides instead of refusing. Returns what one entry goes through, text by text: each line that has a
-// form is replaced by its name, and all that follows the first line of a private key, up to its end line.
-export function hider() {
+// Every form without its bounds, in one: a line where it is in no reading has no form and opens no key. It is looked for in the
+// whole text at once: an output may hold 64 million characters, and only its lines that have it, or a terminal sequence, are read.
+const MAYBE = new RegExp(FORMS.map(([, { source }]) => source.replaceAll('\\b', '')).join('|'));
+const INTRODUCER = /[\x1b\x80-\x9f]/;
+const SUSPECT = new RegExp(`${MAYBE.source}|${INTRODUCER.source}`, 'g');
+const STOP = /[\r\n]/g;
+// The names put in the place of lines may not exceed this: past it, a hidden line goes, with its end. Else millions of short lines
+// after a key without its end would give a text too long for a string, or for the memory.
+const NAMED = 2 ** 24;
+// A line with terminal sequences is read in pieces no longer than this, each going over the end of the one before it: all of one
+// that holds millions of sequences, read at once, takes more memory than the process has.
+const [PIECE, OVER] = [2 ** 20, 2 ** 12];
+
+// Returns what one stream or one entry goes through, text by text: each line that has a form is replaced by its name, and all that
+// follows the first line of a private key, up to its end line. Line ends stay, and a text with nothing to hide is returned itself.
+function lineHider() {
   let inKey = false;
-  return (text) => String(text).split(/\r\n|\r|\n/).map((line) => {
+  let named = 0;
+  const formOfPiece = (line) => {
+    const seen = INTRODUCER.test(line) ? [line, line.replace(SEQUENCE, ' $1 '), line.replace(SEQUENCE, '')] : [line];
+    const key = inKey && FORMS[0][0];
+    if (!seen.some((one) => MAYBE.test(one) || (inKey && one.includes('-----')))) return key;
     const read = readings(line);
-    const form = inKey ? FORMS[0][0] : formOf(read);
+    const form = key || formOf(read);
     // Of the reading that shows the most marks, the last one decides.
     const marks = read.seen.map((one) => [...one.matchAll(KEY_MARKS)]).reduce((most, more) => (more.length > most.length ? more : most));
     const mark = marks.at(-1)?.[1];
     if (mark) inKey = mark === 'BEGIN';
-    return form ? `<hidden: looks like ${form}>` : line;
-  }).join('\n');
+    return form;
+  };
+  const formIn = (line) => {
+    if (line.length <= PIECE || !INTRODUCER.test(line)) return formOfPiece(line);
+    let found = false;
+    for (let at = 0; at + OVER < line.length; at += PIECE - OVER) {
+      const form = formOfPiece(line.slice(at, at + PIECE));
+      found ||= form;
+    }
+    return found;
+  };
+  return (text) => {
+    let [out, from, at] = ['', 0, 0];
+    while (at < text.length) {
+      let start = at;
+      if (!inKey) {
+        SUSPECT.lastIndex = at;
+        start = SUSPECT.exec(text)?.index;
+        if (start === undefined) break;
+        while (start > at && text[start - 1] !== '\n' && text[start - 1] !== '\r') start -= 1;
+      }
+      STOP.lastIndex = start;
+      const end = STOP.exec(text)?.index ?? text.length;
+      at = end + (text.startsWith('\r\n', end) ? 2 : 1);
+      const form = formIn(text.slice(start, end));
+      if (form) {
+        const name = named < NAMED ? `<hidden: looks like ${form}>` : '';
+        named += name.length;
+        out += text.slice(from, start) + name;
+        from = name ? end : at;
+      }
+    }
+    return out || from ? out + text.slice(from) : text;
+  };
+}
+
+// For what is read, not recorded: hides instead of refusing. One for each entry. Every line end it gives is `\n`.
+export function hider() {
+  const hide = lineHider();
+  return (text) => hide(String(text)).replace(/\r\n?/g, '\n');
+}
+
+// The same for one stream of a command, or one name in it, which is kept or shown: the line ends stay as they were. It judges
+// nothing, and a failure of its own must not change what does: then nothing of the text is given.
+export function hidden(text) {
+  try {
+    return lineHider()(text);
+  } catch (error) {
+    return `<hidden: not read for secrets, ${error.message}>`;
+  }
 }
 
 // Returns the text, or refuses it by the form and the line: never by what it holds, not even a part of it.

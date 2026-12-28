@@ -719,6 +719,38 @@ test('a framing plays texts on the merge: red there and green on the trunk, noth
   assert.deepEqual([made.merges(), played(made)], [1, 3]);
 });
 
+test('texts quotes no secret, in its refusal as in its warning, even one that a cut of its output would split', async (t) => {
+  // A key without its end on the output, which hides nothing of the error stream. Then a token that the first cut, of 5000 characters,
+  // or the last one, of 500, would split; only the lines that no cut takes away are shown.
+  const script = `grep -q RED docs/a.md 2>/dev/null || exit 0
+printf -- '-----BEGIN %s-----\\nMIIE%s\\n' 'PRIVATE KEY' body
+b=${TOKEN.slice(6, 14)}; echo "use glpat""-$b$b""${TOKEN.slice(-4)}" >&2
+if grep -q far docs/a.md; then printf '%4990s\\n' end >&2; fi
+if grep -q near docs/a.md; then printf 'f%.0s' $(seq 490) >&2; fi; exit 1`;
+  const files = { 'jorch.json': project({ documents: DOCUMENTS, texts: ['sh', '-c', script] }) };
+  // Both streams, one after the other, made one line.
+  const end = (err) => `${KEY} ${KEY} ${GITLAB} ${err}`;
+  const far = framing(t, files);
+  far.ready({ 'docs/a.md': 'RED far\n' });
+  const result = far.integrate();
+  refused(await result, 'texts-red');
+  assert.ok((await result).stderr.endsWith(`correct what it names (1): ${GITLAB.slice(-8)} end\n`), (await result).stderr);
+  await none(far, result);
+  const near = framing(t, { ...files, 'docs/a.md': 'RED near\n' });
+  near.ready({ 'docs/b.md': 'b\n' });
+  const landed = near.integrate();
+  const { stderr } = ok(await landed);
+  assert.ok(stderr.endsWith(`is red on this text and on the trunk (1): ${end('f'.repeat(490)).slice(-500)}\n`), stderr);
+  await none(near, landed);
+  // Short enough to be shown whole: what each stream says.
+  const short = framing(t, { ...files, 'docs/a.md': 'RED\n' });
+  short.ready({ 'docs/b.md': 'b\n' });
+  const whole = short.integrate();
+  const said = ok(await whole).stderr;
+  assert.ok(said.endsWith(`is red on this text and on the trunk (1): ${end('').trim()}\n`), said);
+  await none(short, whole);
+});
+
 test('a framing whose texts is red on the trunk too lands, with a warning', async (t) => {
   const made = framing(t, withTexts({ 'docs/a.md': 'RED\n' }));
   made.ready({ 'docs/b.md': 'b\n' });
@@ -892,6 +924,56 @@ test('the criterion red once merged: one line with the failed tests, the two end
   assert.equal(result.stderr, `refused: tests-red: the criterion is red once merged (1) Failed tests: broken thing; second \
 ✖ broken thing (1ms) ✖ second Error output: noise Whole output: ${log}\n`);
   assert.equal(readFileSync(log, 'utf8'), '✖ broken thing (1ms)\n✖ second\nnoise\n');
+});
+
+// Built by concatenation, here and in the commands of these tests: the files, the tree and the registry never hold one.
+const TOKEN = 'glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20);
+const [GITLAB, KEY] = ['<hidden: looks like a GitLab token>', '<hidden: looks like a private key>'];
+const BUILT = "const t = 'glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20), k = '-----BEGIN ' + 'PRIVATE KEY-----';";
+const prints = (script) => ({ 'jorch.json': project({ test: { ...PROJECT.test, command: ['node', '-e', `${BUILT} ${script}`] } }) });
+async function none(made, result) {
+  const all = (await result).stderr + ok(await made.jorch(['export'])).stdout;
+  for (const part of [TOKEN.slice(0, 12), TOKEN.slice(-8), 'MIIEbody']) assert.ok(!all.includes(part), `${part} is shown or kept`);
+}
+
+test('the tests of a merge quote no secret: not in the names of the red ones, nor at the end of the error stream', async (t) => {
+  const failed = (name) => `'<testcase name="' + ${name} + '"><failure/></testcase>'`;
+  // The first name opens a key: it hides nothing of the next ones. The cut of the error stream would split the token.
+  const red = prints(`console.log('<testsuite file="test/new.test.mjs">' + ${failed('k')} + ${failed("'uses ' + t")} + ${failed("'plain'")}
+    + '</testsuite>'); process.stderr.write('use ' + t + '\\n' + 'f'.repeat(490) + '\\n');`);
+  const unreadable = prints("process.stderr.write('use ' + t + '\\n' + 'f'.repeat(440) + '\\n' + k + '\\nMIIEbody\\n'); process.exit(3);");
+  const cases = [
+    ['tests-red', red, `${KEY}, ${GITLAB}, plain (0) ${`${GITLAB}\n${'f'.repeat(490)}`.slice(-500)}`],
+    ['tests-unreadable', unreadable, `no whole JUnit result on stdout (3) ${[GITLAB, 'f'.repeat(440), KEY, KEY].join('\n').slice(-500)}`],
+  ];
+  for (const [code, files, reason] of cases) {
+    const made = setUp(t, files);
+    made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+    const result = made.integrate();
+    refused(await result, code);
+    assert.equal(last(made).evidence.reason, reason, code);
+    await none(made, result);
+  }
+});
+
+test('a red test without a name is named by nothing, as any empty name', async (t) => {
+  const report = '<testsuite file="test/new.test.mjs"><testcase><failure/></testcase><testcase name="b"><failure/></testcase></testsuite>';
+  const made = setUp(t, { 'jorch.json': project({ test: { ...PROJECT.test, command: ['echo', report] } }) });
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  refused(await made.integrate(), 'tests-red');
+  assert.equal(last(made).evidence.reason, ', b (0) ');
+});
+
+test('green tests whose names and output hold a form of secret stay green: their result is read as it is', async (t) => {
+  const made = setUp(t);
+  const named = `import { test } from 'node:test';
+const token = 'glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20);
+test(\`uses \${token}\`, () => {});
+test('-----BEGIN ' + 'PRIVATE KEY-----', () => {});
+`;
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': named });
+  ok(await made.integrate());
+  assert.deepEqual(last(made).evidence.tests, { files: ['test/new.test.mjs'], ran: 2 });
 });
 
 // A test of the trunk: green while `code.js` says what it did when the test was written, or what `allowed` says.

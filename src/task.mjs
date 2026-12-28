@@ -13,6 +13,7 @@ import { planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
 import { outDir } from './runner/tmux.mjs';
 import { strays } from './scan.mjs';
+import { hidden } from './secrets.mjs';
 
 const { QUESTION_LIMIT: limit } = await loadAdapters();
 
@@ -45,28 +46,40 @@ export function start(registry, actor) {
 // A line by which the usual tools say that a test has failed.
 const FAILED = /^\s*(?:[✖✘×✕●] |not ok \d|--- FAIL|FAIL(?:ED)?\b|\d+\) )(?!.*# (?:TODO|SKIP))/;
 
-// The names of the failed tests in an output, each once: without colours, mark, number, rule and duration.
+// The failed tests in an output, each once: its name, without colours, mark, number, rule and duration, and its line as it was.
 function failedIn(text) {
-  const names = stripVTControlCharacters(text).split(/\r\n|\r|\n/).filter((line) => FAILED.test(line)).map((line) => oneLine(line.slice(0, 2000))
-    // Playwright gives a number after its mark, or before it in its summary, where the name has a rule and no duration.
-    .replace(/^(?:✘ +\d+ +(?=.*›)|[✖✘×✕●] +|\d+\) +)/, '')
-    .replace(/ *─+$/, '')
-    .replace(/ *\(\d+(?:\.\d+)? ?(?:ms|s|m|h)\)$/, '')
-    .replace(/ *\(retry #\d+\)$/, '')
-    .slice(0, 200));
-  return [...new Set(names)].filter((name) => name && name !== 'failing tests:');
+  const found = new Map();
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const plain = stripVTControlCharacters(line);
+    if (!FAILED.test(plain)) continue;
+    const name = oneLine(plain.slice(0, 2000))
+      // Playwright gives a number after its mark, or before it in its summary, where the name has a rule and no duration.
+      .replace(/^(?:✘ +\d+ +(?=.*›)|[✖✘×✕●] +|\d+\) +)/, '')
+      .replace(/ *─+$/, '')
+      .replace(/ *\(\d+(?:\.\d+)? ?(?:ms|s|m|h)\)$/, '')
+      .replace(/ *\(retry #\d+\)$/, '')
+      .slice(0, 200);
+    if (name && name !== 'failing tests:' && !found.has(name)) found.set(name, line);
+  }
+  return [...found];
 }
 
 // What a red says of the output of the criterion: the failed tests found in all of it, joined by `between`, the end of each of the
-// two streams, and the file of the session that holds both, unless it cannot be written.
-export function redOutput(registry, session, name, { stdout, stderr }, between = '\n') {
-  const whole = `${stdout}${stdout && !stdout.endsWith('\n') ? '\n' : ''}${stderr}`;
-  const found = failedIn(whole);
-  const names = [...found.slice(0, 10), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
+// two streams, and the file of the session that holds both, unless it cannot be written. No secret of a known form is in any of
+// these: the failed tests are found in the output as it is, and a line of one that has a form is given as its name.
+export function redOutput(registry, session, name, output, between = '\n') {
+  const wholeOf = (one, other) => `${one}${one && !one.endsWith('\n') ? '\n' : ''}${other}`;
+  const found = failedIn(wholeOf(output.stdout, output.stderr));
+  const names = found.slice(0, 10).map(([test, line]) => {
+    const kept = hidden(line);
+    return kept === line ? test : kept;
+  });
+  if (found.length > 10) names.push(`and ${found.length - 10} more`);
+  const [stdout, stderr] = [hidden(output.stdout), hidden(output.stderr)];
   const file = tryOr(() => {
     const path = join(outDir(registry, session), name);
     rmSync(path, { force: true }); // what is there is not written into: a link or a pipe would take it elsewhere, or hang
-    writeFileSync(path, whole, { mode: 0o600, flag: 'wx' });
+    writeFileSync(path, wholeOf(stdout, stderr), { mode: 0o600, flag: 'wx' });
     return path;
   }, null);
   return [

@@ -777,6 +777,9 @@ test('a command that cannot tell, too slow, failed or missing, holds nothing bac
     failed: [['sh', '-c', 'echo yes; echo broken >&2; exit 3'], 'exit code 3 broken'],
     missing: [['no-such-command'], 'cannot start spawn no-such-command ENOENT'],
     killed: [['sh', '-c', 'echo yes; kill -9 $$'], 'ended by SIGKILL'],
+    // The token is built by the shell, and the cut of the warning would split it.
+    secret: [['sh', '-c', `printf 'f%.0s' $(seq 270) >&2; echo >&2; echo "glpat""-${'a1B2c3D4'.repeat(3).slice(0, 20)}" >&2; exit 3`],
+      `exit code 3 ${'f'.repeat(270)} <hidden: looks like a GitLab token>`.slice(0, 300)],
   };
   for (const [name, [busy, why]] of Object.entries(cases)) {
     await t.test(name, async (t) => {

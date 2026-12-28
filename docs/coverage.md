@@ -197,7 +197,8 @@ proof.
   says that the merge is integrated, and a trunk moved back after the report leaves the plan done. A `git revert` is not noticed: the
   commits are still there.
 - A test result of more than 64 million characters is cut, and refused as unreadable. A criterion with such an output is
-  judged on its exit code alone.
+  judged on its exit code alone. What is kept of such an output ends before the line that the cut would split: of one without any
+  line end, nothing.
 - A word of the criterion selects no test if it holds `..` or two `{`, or if it has about 1,000 characters or more.
 
 **Acceptance**
@@ -231,8 +232,10 @@ proof.
 
 - A request to a run that is still starting is accepted. If that start fails, the request lapses and its sender is told.
 - The guard against secrets catches a mistake, not malice. It knows a short list of forms: an unknown or a disguised secret
-  passes. It reads what a command is given to record, not what a hook gives (a free answer in the dialog of a gate, the command
-  of a background task) nor the output of a criterion or of the tests.
+  passes. It reads what a command is given to record, and what jorch keeps or shows of the output of a command of the project, where
+  the whole line is hidden. It does not read what a hook gives (a free answer in the dialog of a gate, the command of a background
+  task), what a command run by `jorch-heavy` prints as it goes, nor the error lines of OpenCode. A token that a test writes in two
+  lines, or with its colour codes spelled out in its name, passes. A file of output written before this version stays as it was.
 
 - Only a line of a handover note that names an object of jorch together with a word of state is pointed out. A state told in
   other words passes: it changes no act of jorch, which reads no note to decide, but the new session may believe it.
