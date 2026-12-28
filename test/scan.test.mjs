@@ -7,7 +7,7 @@ import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cleanEnv } from '../src/config.mjs';
-import { scan, strays } from '../src/scan.mjs';
+import { scan, scanLeaving, strays } from '../src/scan.mjs';
 import { ends } from './helpers/e2e.mjs';
 import { playCases } from './helpers/scan-cases.mjs';
 import { falseScanner, planted } from './helpers/scanner.mjs';
@@ -205,6 +205,50 @@ test('no scanner is said by its name, and one that never ends is stopped at the 
     const made = branch(t);
     await assert.rejects(ends(made.scan(3000), 'the limit of the scan', 60), { message: 'the scan did not end within its limit: SIGKILL, out of time' });
     assert.deepEqual(made.left(), []);
+  });
+});
+
+test('what leaves is given in one order, by file, the new content first, then line and rule, whatever the order of the scanner', async (t) => {
+  install(t);
+  const made = makeRepo(t, { 'a.txt': 'one\n', '.gitleaks.toml': '[extend]\nuseDefault = true\n' });
+  const needle = ['nee', 'dle12345678'].join('');
+  const rules = made.commit({ '.gitleaks.toml': `[extend]\nuseDefault = true\n\n[[rules]]\nid = "own"\nregex = '''needle[0-9]{8}'''\n` });
+  const base = made.commit({ 'b.txt': `${planted()}\nx\n` });
+  // The scanner gives the rules of the repository first, so line 10 before line 2; both rules on line 10, its own one first.
+  const head = made.commit({ 'b.txt': 'x\n', 'c.txt': `\n${planted()}\n${'\n'.repeat(7)}${needle} ${planted()}\n`, 'a.txt': `${needle}\n` });
+  const { findings: found } = await scanLeaving(made.repo, head, base, rules);
+  assert.deepEqual(found.map(({ file, line, rule, ofBase }) => `${ofBase ? '-' : ''}${file}:${line}:${rule}`),
+    ['a.txt:1:own', '-b.txt:1:gitlab-pat', 'c.txt:2:gitlab-pat', 'c.txt:10:gitlab-pat', 'c.txt:10:own']);
+});
+
+test('a look at what leaves that fails says why, without the temporary folder, and never takes a cut answer of git for a whole one', async (t) => {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await t.test('no temporary folder', async (t) => {
+    install(t);
+    const made = branch(t);
+    process.env.TMPDIR = join(made.root, 'gone');
+    await assert.rejects(scanLeaving(made.repo, made.head, null, made.base),
+      { message: "ENOENT: no such file or directory, mkdtemp 'jorch-scan'" });
+  });
+  // Cut, an answer keeps its whole lines only: it is then far shorter than the limit, and without a line feed nothing is left of it.
+  for (const [name, first] of [['git says too much, without a line feed', ''], ['git says too much after a whole line', 'echo line\n']]) {
+    await t.test(name, async (t) => {
+      install(t);
+      const made = branch(t);
+      const bin = join(made.root, 'bin');
+      mkdirSync(bin);
+      const lines = `#!/bin/sh\n[ "$1" = diff-tree ] || exec '${real}' "$@"\n${first}head -c 70000000 /dev/zero\n`;
+      writeFileSync(join(bin, 'git'), lines, { mode: 0o700 });
+      process.env.PATH = `${bin}:${process.env.PATH}`;
+      await assert.rejects(scanLeaving(made.repo, made.head, made.base, made.base), { message: 'git says more than can be read' });
+      assert.deepEqual(made.left(), []);
+    });
+  }
+  await t.test('endless', async (t) => {
+    install(t, 'sleep 600');
+    const made = branch(t);
+    await assert.rejects(ends(scanLeaving(made.repo, made.head, null, made.base, 3000), 'the limit of the scan', 60),
+      { message: 'the scan did not end within its limit: SIGKILL, out of time' });
   });
 });
 

@@ -348,6 +348,8 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 `push` is here and not in `jorch.json`: a plan could then change where the code goes.
 
 `delegate/`, beside it, holds the [named conversations](opencode.md#go-on-with-a-conversation) of `jorch delegate`: they are no part of the registry.
+The file of one keeps what the [look for secrets](opencode.md#the-look-for-secrets) of its first turn found, `scan`: `findings`, each the file,
+the rule, the line and the git id of the content, or `unscanned`. A follow-up is refused with `secret` or `not-scanned` by what it holds.
 
 `heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
 is kept there once a work is over.
@@ -369,6 +371,10 @@ of each session that jorch starts runs after a turn, never by hand. Two that wri
 
 `push/<name>.json`, beside it too, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
 and the `address` that it is about. The rest is about the tries and about the CI, below. One that cannot be read counts as missing.
+
+`jorch delegate` gives what leaves for OpenCode to the same scanner, with or without a push, by the rules of the trunk: each file of the
+commit, and what the diff of `--since` shows of the base, as git has recorded them:
+[not all of what the copy holds](opencode.md#the-look-for-secrets). Nothing of the findings that you have let through counts there.
 
 With both, `jorch integrate`, of a run or of a framing, gives the commits that the trunk lacks, and their other texts, to `gitleaks`.
 What it finds refuses the merge with `secret`. A finding is `<commit>:<file>:<rule>:<line>`, never the text. When it is in a text of the

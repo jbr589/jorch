@@ -1173,8 +1173,9 @@ resume after the update. The `/status` of Claude Code stays what it is.
 
 `jorch delegate` gives a brief about one of your repositories to [OpenCode](https://opencode.ai), another coding agent, and prints its answer: a
 review by another model, a question. It works in a throwaway copy, and its answer gives no right: it never stands for the review of a merge. You
-list the repositories that may leave, and a session sends nothing before your yes. With `--name`, you can send follow-ups to the same conversation
-with `--to`, and `--window` shows it in a tab. A session uses it when you ask for it, or agree to it. See [Hand a task to OpenCode](opencode.md).
+list the repositories that may leave, and a session sends nothing before your yes. Its question says in one line what `gitleaks` found in the
+files of the commit and in the diff, [not all of what would leave](opencode.md#the-look-for-secrets). With `--name`, you can send follow-ups
+to the same conversation with `--to`, and `--window` shows it in a tab. A session uses it when you ask for it, or agree to it. See [Hand a task to OpenCode](opencode.md).
 
 ## Requests between sessions
 

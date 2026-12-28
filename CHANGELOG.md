@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **The question to send code to OpenCode says what a look for secrets found.** `jorch delegate` now runs `gitleaks` on the files of the
+  commit, as git has recorded them, and on the diff of `--since`, and puts one line in what it shows: nothing found, the findings by file,
+  line and rule, or that nothing was scanned, and why. It refuses nothing on a first turn. A follow-up with a new finding is refused. See
+  "Ask another model".
 - **More forms of secrets are known.** A key of OpenRouter, a token of Hugging Face, a token of GitLab with any prefix of its
   documentation, a client secret of Google OAuth and a header `Authorization: Bearer` with a token are refused where a text is
   recorded, and hidden by `jorch read`. A placeholder such as `$TOKEN` or `<token>` still passes. See "Read a closed session".

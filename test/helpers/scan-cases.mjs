@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanEnv } from '../../src/config.mjs';
 import { prepareMerge } from '../../src/git.mjs';
-import { scan } from '../../src/scan.mjs';
+import { scan, scanLeaving } from '../../src/scan.mjs';
 import { noScripts } from './noexec.mjs';
 import { BINARY, OWN, RULE, excusing, planted, without } from './scanner.mjs';
 
@@ -70,7 +70,218 @@ export const BLINDS = {
   'i18n.commitEncoding': ({ git }) => git('config', 'i18n.commitEncoding', 'UTF-16LE'),
 };
 
+// The findings in what leaves, as `<file>:<line>:<rule>`, `-` before what is found in the base alone.
+const places = (found) => found.map(({ file, line, rule, ofBase }) => `${ofBase ? '-' : ''}${file}:${line}:${rule}`);
+const leaves = async (made, commit, base, rules = made.base) => places((await scanLeaving(made.repo, commit, base, rules)).findings);
+// `count` lines that say their number, so that a file that changes in part is still found again after a rename.
+const filler = (count, from = 1) => Array.from({ length: count }, (_, at) => `line ${from + at}\n`).join('');
+
 export function playCases(test) {
+  test('what leaves: each file of the commit is read, whatever brought it, and no message, each with the id of its content', async (t) => {
+    const made = setUp(t);
+    const secret = planted();
+    const old = made.commit({ 'src/\u00e9 b.txt': `x\n${secret}\n` }, `add ${planted()}`);
+    const head = made.commit({ 'b.txt': `${planted()}\n`, 'twice.txt': `${planted()} ${planted()}\n` }, 'more');
+    const { findings: found } = await scanLeaving(made.repo, head, null, made.base);
+    assert.deepEqual(places(found), [`b.txt:1:${RULE}`, `src/\u00e9 b.txt:2:${RULE}`, `twice.txt:1:${RULE}`]);
+    assert.deepEqual(found.map((one) => one.blob), ['b.txt', 'src/\u00e9 b.txt', 'twice.txt'].map((file) => made.git('rev-parse', `${head}:${file}`)));
+    assert.ok(!JSON.stringify(found).includes(secret.slice(8)));
+    assert.deepEqual(await leaves(made, old, null), [`src/\u00e9 b.txt:2:${RULE}`]);
+  });
+
+  test('what leaves with a base: a line that the diff takes out or shows is found, once, and one that it leaves out is not', async (t) => {
+    const token = () => `${planted()}\n`;
+    const [removed, context, shifted, far, renamed, moved, gone, link, unchanged] = Array.from({ length: 9 }, token);
+    const made = setUp(t, {
+      'removed.txt': `a\n${removed}b\n`,
+      'context.txt': `${context}b\n`,
+      'shifted.txt': `${filler(8)}${shifted}b\n`,
+      'far.txt': `${far}${filler(8)}end\n`,
+      'renamed.txt': `${renamed}${filler(8)}`,
+      'moved.txt': `${filler(8)}${moved}`,
+      'gone.txt': `x\n${gone}`,
+      'link.txt': link.trim(),
+      'unchanged.txt': unchanged,
+    });
+    const plain = made.commit({
+      'renamed.txt': null,
+      'moved.txt': null,
+      'removed.txt': 'a\nb\n',
+      'context.txt': `${context}c\n`,
+      // A line added just above, in the same part of the diff.
+      'shifted.txt': `${filler(8)}new\n${shifted}c\n`,
+      'far.txt': `${far}${filler(8)}END\n`,
+      'renamed2.txt': `${renamed}other\n${filler(7, 2)}`,
+      'moved2.txt': `${filler(8)}${moved}`,
+      'gone.txt': null,
+    });
+    // `link.txt` becomes a link whose target is, to the byte, what it held.
+    made.git('read-tree', plain);
+    made.git('update-index', '--cacheinfo', `120000,${made.git('rev-parse', `${made.base}:link.txt`)},link.txt`);
+    const head = made.git('commit-tree', made.git('write-tree'), '-p', plain, '-m', 'a link');
+    made.git('read-tree', 'HEAD');
+    const kept = ['context.txt:1', 'far.txt:1', 'link.txt:1', 'moved2.txt:9', 'renamed2.txt:1', 'shifted.txt:10', 'unchanged.txt:1'].map((one) => `${one}:${RULE}`);
+    const out = ['gone.txt:2', 'link.txt:1', 'removed.txt:2'].map((one) => `-${one}:${RULE}`);
+    const [gonePlace, linkPlace, removedPlace] = out;
+    const [contextPlace, farPlace, linkKept, movedPlace, renamedPlace, shiftedPlace, unchangedPlace] = kept;
+    assert.deepEqual(await leaves(made, head, made.base), [contextPlace, farPlace, gonePlace, linkKept, linkPlace, movedPlace, removedPlace,
+      renamedPlace, shiftedPlace, unchangedPlace]);
+    assert.deepEqual(await leaves(made, head, null), kept);
+    const { findings: found } = await scanLeaving(made.repo, head, made.base, made.base);
+    assert.equal(found.find((one) => one.file === 'gone.txt').blob, made.git('rev-parse', `${made.base}:gone.txt`));
+  });
+
+  test('what leaves with a base: a finding of several lines counts when the diff holds any of them, and one is not another', async (t) => {
+    const rules = `${OWN}
+[[rules]]
+id = "own-long"
+regex = '''BEGIN-k\\n(?:[a-z]+\\n){6}END-k'''
+
+[[rules]]
+id = "own-short"
+regex = '''BEGIN-s\\n[a-z]+\\nEND-s'''
+
+[[rules]]
+id = "own-before"
+regex = '''needle[0-9]{8}'''
+path = '''^old'''
+
+[[rules]]
+id = "own-after"
+regex = '''needle[0-9]{8}'''
+path = '''^new'''
+`;
+    const block = (sixth) => `BEGIN-k\na\nb\nc\nd\n${sixth}\nf\nEND-k\n`;
+    const short = 'BEGIN-s\nabc\nEND-s\n';
+    const needle = ['nee', 'dle12345678'].join('');
+    const made = setUp(t, {
+      '.gitleaks.toml': rules,
+      'long.txt': block('e'),
+      'broken.txt': `${short}${filler(8)}`,
+      'old.txt': `${needle}\n${filler(8)}`,
+    });
+    const head = made.commit({
+      'old.txt': null,
+      'long.txt': block('E'),
+      // The first block is cut in two, and the file holds another one further down.
+      'broken.txt': `BEGIN-s\n1\nabc\nEND-s\n${filler(8)}${short}`,
+      'new.txt': `${needle}\nother\n${filler(7, 2)}`,
+      // The same rule at the very line of the cut block, in another file.
+      'other.txt': short,
+    });
+    assert.deepEqual(await leaves(made, head, made.base), [
+      'broken.txt:13:own-short', '-broken.txt:1:own-short', '-long.txt:1:own-long', 'new.txt:1:own-after', '-old.txt:1:own-before', 'other.txt:1:own-short',
+    ]);
+  });
+
+  test('what leaves with a base: a block of several lines left in place counts once when its first line is not shown', async (t) => {
+    const rules = `${OWN}
+[[rules]]
+id = "own-long"
+regex = '''BEGIN-k\\n(?:[a-z]+\\n){6}END-k'''
+`;
+    const block = 'BEGIN-k\na\nb\nc\nd\ne\nf\nEND-k\n';
+    const made = setUp(t, {
+      '.gitleaks.toml': rules,
+      'intact.txt': `${block}port 1\n`,
+      'below.txt': `${filler(12)}${block}port 1\n`,
+      'split.txt': `${block}port 1\n`,
+    });
+    const head = made.commit({
+      'intact.txt': `${block}port 2\n`,
+      // Another part of the diff, above, moves the block down.
+      'below.txt': `new\n${filler(12)}${block}port 2\n`,
+      // A line added inside the block, far from its first one: it is no longer in the new content.
+      'split.txt': `${block.replace('f\n', 'f\ng\n')}port 1\n`,
+    });
+    assert.deepEqual(await leaves(made, head, made.base), ['below.txt:14:own-long', 'intact.txt:1:own-long', '-split.txt:1:own-long']);
+  });
+
+  test('what leaves with a base: a block that ends on a last line without a line feed goes on to the end of its file', async (t) => {
+    const rules = `${OWN}
+[[rules]]
+id = "own-long"
+regex = '''BEGIN-k\\n(?:[a-z]+\\n){6}END-k'''
+`;
+    const block = 'BEGIN-k\na\nb\nc\nd\ne\nf\nEND-k';
+    const token = planted();
+    const made = setUp(t, {
+      '.gitleaks.toml': rules,
+      'cut.txt': block,
+      'ended.txt': `${block}\n`,
+      'intact.txt': `port 1\n${block}`,
+      'one.txt': `${token}\n${filler(8)}port 1`,
+      'split.txt': block,
+    });
+    const head = made.commit({
+      // The line taken out is too far from the first one to show it.
+      'cut.txt': block.replace('e\n', 'E\n'),
+      'ended.txt': `${block.replace('e\n', 'E\n')}\n`,
+      // Left in place, moved down by a line, and shown in part.
+      'intact.txt': `new\nport 2\n${block}`,
+      'one.txt': `${token}\n${filler(8)}port 2`,
+      // Nothing is taken out, and the first line of the block is not shown.
+      'split.txt': block.replace('f\n', 'f\ng\n'),
+    });
+    assert.deepEqual(await leaves(made, head, made.base), ['-cut.txt:1:own-long', '-ended.txt:1:own-long', 'intact.txt:3:own-long',
+      `one.txt:1:${RULE}`, '-split.txt:1:own-long']);
+  });
+
+  test('what leaves: a file whose name cannot be matched with that of git counts, each time as the content of its commit', async (t) => {
+    const token = planted();
+    const made = setUp(t, { 'sub/kept.txt': `${planted()}\n` });
+    const input = (args, data) => execFileSync('git', ['-C', made.repo, ...args], { env: cleanEnv(), input: data, encoding: 'utf8' }).trim();
+    // The name is not UTF-8: a sequence of three bytes, cut after the second one.
+    const named = (parent, text) => {
+      made.git('read-tree', parent);
+      const blob = input(['hash-object', '-w', '--stdin'], text);
+      input(['update-index', '--index-info'], Buffer.from(`100644 ${blob}\t"c\\342\\202.t"\n`));
+      const commit = made.git('commit-tree', made.git('write-tree'), '-p', parent, '-m', 'a name');
+      made.git('read-tree', 'HEAD');
+      return commit;
+    };
+    const one = named(made.base, `${token}\n`);
+    const two = named(one, `${token}\nmore\n`);
+    const [name, kept] = ['c\ufffd\ufffd.t', 'sub/kept.txt'];
+    const of = async (commit, base) => (await scanLeaving(made.repo, commit, base, made.base)).findings
+      .map(({ file, ofBase, blob }) => [file, ofBase, blob]);
+    const keptBlob = made.git('rev-parse', `${made.base}:${kept}`);
+    assert.deepEqual(await of(one, null), [[name, false, one], [kept, false, keptBlob]]);
+    assert.deepEqual(await of(two, null), [[name, false, two], [kept, false, keptBlob]]);
+    // Deleted: found in the base alone, where the untouched file, which the diff does not hold, is not.
+    const gone = made.git('commit-tree', `${made.base}^{tree}`, '-p', one, '-m', 'gone');
+    assert.deepEqual(await of(gone, one), [[name, true, one], [kept, false, keptBlob]]);
+    const later = made.git('commit-tree', `${made.base}^{tree}`, '-p', two, '-m', 'gone later');
+    assert.deepEqual(await of(later, two), [[name, true, two], [kept, false, keptBlob]]);
+  });
+
+  test('what leaves: a file that the scanner would take for a binary one, or named in .gitattributes, is read, in the diff too', async (t) => {
+    const attributes = '*.dat binary\n*.txt -diff\n';
+    const files = () => ({
+      ...Object.fromEntries(BINARY.map(([at, magic], rank) => [`magic-${String(rank).padStart(2, '0')}`, `${' '.repeat(at)}${magic}\n${planted()}\n`])),
+      'nul.raw': `\0\n${planted()}\n`, 'set.dat': `${planted()}\n`, 'unset.txt': `${planted()}\n`,
+    });
+    const made = setUp(t, { '.gitattributes': attributes, ...files() });
+    const names = Object.keys(files());
+    const line = (file) => `${file}:${file.startsWith('magic') || file.startsWith('nul') ? 2 : 1}:${RULE}`;
+    const head = made.commit(Object.fromEntries(names.map((name) => [name, `\0changed\n`])));
+    assert.deepEqual(await leaves(made, made.base, null), names.sort().map(line));
+    assert.deepEqual(await leaves(made, head, made.base), names.map((name) => `-${line(name)}`));
+  });
+
+  test('what leaves: the rules are those of the commit given, not those that leave, and no list of freed findings counts', async (t) => {
+    const made = setUp(t);
+    const head = made.commit({ '.gitleaks.toml': excusing('b.txt'), 'b.txt': `${planted()}\n` });
+    assert.deepEqual(await leaves(made, head, null, made.base), [`b.txt:1:${RULE}`]);
+    assert.deepEqual(await leaves(made, head, null, head), []);
+    const mark = made.commit({ 'c.txt': `${planted()} # ${['gitleaks', 'allow'].join(':')}\n` });
+    assert.deepEqual(await leaves(made, mark, null, made.base), [`b.txt:1:${RULE}`, `c.txt:1:${RULE}`]);
+    assert.equal((await scanLeaving(made.repo, mark, null, made.base)).unusable, false);
+    const broken = made.commit({ '.gitleaks.toml': 'no rules at all\n' });
+    const { findings, unusable } = await scanLeaving(made.repo, mark, null, broken);
+    assert.deepEqual([places(findings), unusable], [[`b.txt:1:${RULE}`, `c.txt:1:${RULE}`], true]);
+  });
+
   test('a secret is found in each commit, corrected by a later one or not, and in a message, by its place and never by its text', async (t) => {
     const { of, commit } = setUp(t);
     const [first, second] = [planted(), planted()];

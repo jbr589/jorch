@@ -282,6 +282,21 @@ proof.
   absent credential fails instead of asking. Not seen: a credential helper or a keyring that opens a window by its own means, without the
   display that it is refused. The machine of the checks has none: its helpers are those of git, and the one of `glab` for one host.
 
+**Delegate**
+
+- The look for secrets of `jorch delegate` does not read what the preparation of the commit adds to the copy, nor what a push does not read:
+  a text in UTF-16, a file that the default rules of the scanner leave out by its name, what a file of Git LFS holds. Of these, the line of
+  the question names only the files left out by their name.
+- It reads what git has recorded, and the copy that leaves is a checkout of your repository. What a filter of git writes there, such as the
+  decryption of git-crypt, and what `git replace` puts in the place of an object, leave unread.
+- A finding, or a scan that cannot be made, stops no first turn: the human reads one line. A `--send` typed in a terminal without looking
+  first shows no line at all.
+- Of the base, a finding counts when the diff shows one of its lines. A secret of several lines that the diff shows in part is found only if
+  the scanner finds it in the whole file of the base.
+- A finding in a file of the base whose name jorch cannot match with git's, one that is not UTF-8, counts even where the diff does not
+  show it.
+- A follow-up compares findings, not contents: a secret that the scanner does not know leaves in it as in a first turn.
+
 **Closure**
 
 - Work can be lost here: the files that git ignores in the worktree of a run, a talk or a framing are removed with it,

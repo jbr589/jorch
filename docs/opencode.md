@@ -11,6 +11,8 @@ that a merge needs.
   jorch takes the program alone, as its own installer puts it: one that needs files beside it does not start.
 - **bubblewrap**, the command `bwrap`: `sudo apt install bubblewrap`.
 - A `jorch.json` on the trunk of the repository, as for a plan.
+- [`gitleaks`](https://github.com/gitleaks/gitleaks), for the [look for secrets](#the-look-for-secrets). Without it, the question says that
+  nothing was scanned.
 
 ## The setting
 
@@ -39,16 +41,47 @@ The first one gives the tip of the trunk. The second one gives the commit of the
 the prompt names. A commit is a full id or the name of a branch; `HEAD` is the one of the main checkout, not of a session. `--repo <name>` says which
 repository, when jorch cannot tell.
 
-Nothing is sent yet: it shows the repository, the full id of the commit, the number of its files, the range, the model and the whole brief. It also
+Nothing is sent yet: it shows the repository, the full id of the commit, the number of its files, the range, the model, one line on the
+[secrets](#the-look-for-secrets) and the whole brief. It also
 prints the same command with `--send` and full ids, since the trunk moves. In your terminal, this one sends at once. The answer comes on the standard
 output, after one line that names the model and the commit. OpenCode has 30 minutes.
 
 **From a session**, the first command also prints the question to ask you. `--send` is refused (`no-yes`) until you have chosen `Send it`, and only for what
-you have read: another commit, range, model, brief or repository is another question. The same yes serves again for the very same thing, after a failure
+you have read: another commit, range, model, brief or repository is another question, and another result of the look for secrets needs a new
+yes. The same yes serves again for the very same thing, after a failure
 for example, until you answer otherwise; the yes of a [named conversation](#go-on-with-a-conversation) opens it once. A Claude Code session that
 jorch did not start sends nothing (`no-session`).
 
 jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, and to say what was not checked.
+
+## The look for secrets
+
+Before anything leaves, `gitleaks` reads every file of the commit and, with `--since`, what the diff shows of the files of the base, the
+lines that it takes out included. It reads each file as git has recorded it, not as the copy that leaves holds it. Its rules are
+`.gitleaks.toml` and `.gitleaksignore` of the trunk, as for a [push](getting-started.md#the-push-of-the-trunk); an exception that names a
+commit does not count here, nor does what you have let through for a push. The line of the question is one of these:
+
+```
+Secrets: gitleaks found nothing. It skips some files by their name, such as a package-lock.json or a .svg
+Secrets: gitleaks found 4, the first 3: config/a.env line 2 (gitlab-pat); ... line 7 of the base (private-key)
+Secrets: nothing was scanned: gitleaks is not on this machine: install it
+```
+
+When the rules of the trunk cannot be used, those of `gitleaks` itself read, and the line says so.
+
+A finding is named by its file, its line and its rule, never by its text; `of the base` marks one in the content that the diff starts from.
+**A finding, or a scan that cannot be made, refuses nothing: you decide on the question.** In your terminal, `--send` sends at once, whatever
+the line would say: run the command without it first.
+
+A follow-up has no question. It is refused when what would leave has a finding that the first turn did not have (`secret`), or cannot be
+scanned while the first turn was (`not-scanned`): open another conversation, whose question shows it. A finding is the same when its file, its
+rule, its line and the content of that file are: once a file with a finding has changed, it is asked again. A conversation that an older
+version of jorch has opened counts as scanned, with nothing found.
+
+What is not looked at: what the preparation of the commit adds to the copy (its dependencies, the files that it makes, its submodules);
+what the checkout of your repository changes in it, by a filter of git, such as the decryption of git-crypt, or by `git replace`; the
+files that the rules of the scanner leave out by their name, such as a `package-lock.json`, a `.bin`, a `.svg`, a `.pdf` or a `node_modules/`
+folder; a text in UTF-16; what a file of Git LFS holds, which the copy may get; and a secret of a form that the scanner does not know.
 
 ## Go on with a conversation
 
@@ -62,7 +95,7 @@ jorch delegate S12 --to OC-REVIEW --file again.md --send
 
 A follow-up is played on a fresh copy of the commit that you give, by default the one of the turn before, with `--since` as in the first one. It keeps the
 repository and the model of the conversation, so it takes neither `--repo` nor `--model`. Without `--send`, it shows what would leave. Each brief
-has the limits of the first one.
+has the limits of the first one. One with a new [secret](#the-look-for-secrets) is refused.
 
 **One yes is for the whole conversation.** The question of the first brief says its name and that up to 5 follow-ups go, each with its own brief and
 commit, in the same repository and with the same model, without another question. Only the session that got the yes sends them, or you in a terminal; a
@@ -82,7 +115,8 @@ The session that opened it does that, or you, once no turn is played and no tab 
 
 **A conversation is no session of jorch**: no address, no slot, no report, no closure, and nothing in the registry but the gate. What names it is a
 file of the state folder, `delegate/<NAME>.json`, mode 600: the id of the conversation of OpenCode, the repository, the model, the commit, the session,
-the gate, the follow-ups sent, the first question, with its subject, by which the yes is read again, and the process that plays a turn. OpenCode keeps
+the gate, the follow-ups sent, the first question, with its subject, by which the yes is read again, what the look for secrets of the first
+turn found (file, rule, line and git id of the content, never a text), and the process that plays a turn. OpenCode keeps
 the conversation itself, in its data folder, which `--forget` does not touch.
 
 ## Watch it in a tab
@@ -121,8 +155,8 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 
 ## What to know
 
-- **The whole commit and the diff may reach the provider of the model.** No scanner looks at them for a secret. jorch only looks at the brief, for
-  a few known forms.
+- **The whole commit and the diff may reach the provider of the model.** The [look for secrets](#the-look-for-secrets) does not read all of
+  the copy, and stops nothing on a first turn. In the brief, jorch refuses a few known forms.
 - **The commit is prepared before any box**, by the `prepare` of `jorch.json`: it runs with your rights and with the network, the scripts of its dependencies
   included. Hand over no commit that you would not check with jorch.
 - **The yes is as strong as the other gates of jorch**: they stop mistakes, not malice. An instruction that blocks `push` does not hold it back.
@@ -143,6 +177,8 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 | `not-listed` | list the repository in the setting, if it may leave |
 | `bad-config` | correct the key `opencode` of `config.json` |
 | `brief-too-long` | shorten the brief: you read it whole in a question |
+| `secret` | a brief: take the secret out; a follow-up: open another conversation, whose question shows what was found |
+| `not-scanned` | open another conversation, or see that `gitleaks` works and send it again |
 | `unknown-commit`, `no-merge-base` | name a commit of that repository, and one that shares its history with it for `--since` |
 | `no-yes` | run the command without `--send`, and ask the question that it gives; for a follow-up, only the session that got the yes sends it |
 | `name-taken` | go on with `--to`, or give another name; `q` closes a tab of that name that is still open |

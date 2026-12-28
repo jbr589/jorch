@@ -61,7 +61,7 @@ const unnamed = (words) => words.replace(/[^\s'"]*jorch-scan-\w{6}/g, 'jorch-sca
 // What the commit `rules` excuses is left out, and so are the findings `freed`. `said`: why the rules of
 // that commit are not used, or may not all count, if so. It throws when the scan fails, or takes more than `limit` ms, and when nothing is
 // found where the names of the files cannot be trusted.
-export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000) {
+export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000, trees) {
   const end = Date.now() + limit;
   const folder = mkdtempSync(join(tmpdir(), 'jorch-scan-'));
   const [empty, config, ignored, wrapper] = ['empty', 'rules.toml', 'ignored', 'git'].map((name) => join(folder, name));
@@ -87,13 +87,80 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
     return { found, stderr };
   };
   const range = `${from}..${to}`;
-  const commits = async (...options) => {
-    const shown = ['--root', '--text', ...options, range];
+  const logged = async (revisions, ...options) => {
+    const shown = ['--root', '--text', ...options, revisions];
     const { stdout: counted } = await run(['git', 'log', '--numstat', '--format=', ...shown]); // its failure is a failed scan
     const { found, stderr } = await look(['git', `--log-opts=${shown.join(' ')}`, '.']);
     const read = / [1-9]\d* commits scanned/.test(stderr);
     if (!read && /^[1-9]/m.test(counted)) throw new Error('gitleaks has read nothing, where git counts added lines');
-    return found.map((one) => `${one.Commit}:${one.File}:${one.RuleID}:${one.StartLine}`);
+    return found;
+  };
+  const commits = async (...options) =>
+    (await logged(range, ...options)).map((one) => `${one.Commit}:${one.File}:${one.RuleID}:${one.StartLine}`);
+  // As `scanLeaving` says. The scanner reads the lines that a commit adds: of a commit without parent, all those of its tree.
+  const ofTrees = async ({ commit, base }) => {
+    const gitSays = async (...args) => {
+      const { stdout } = await run(['git', ...args]);
+      // `execute` ends with `<` what it cuts: names and lines would be missed. git ends a whole answer of these with a line feed or a NUL.
+      if (stdout.endsWith('<')) throw new Error('git says more than can be read');
+      return stdout;
+    };
+    const whole = async (of) => {
+      const who = ['-c', 'user.name=jorch', '-c', 'user.email=jorch'];
+      const alone = await gitSays(...who, 'commit-tree', `${of}^{tree}`, '-m', 'tree');
+      // Of a match of several lines that ends on a last line without a line feed, gitleaks gives the first line as the end, and 0 as the
+      // end column: it goes on to the last line of the file.
+      return (await logged(alone.trim())).map(({ File, RuleID, StartLine, EndLine, EndColumn }) =>
+        ({ file: File, rule: RuleID, line: StartLine, end: EndColumn === 0 ? Infinity : EndLine ?? StartLine }));
+    };
+    const ids = new Map((await gitSays('ls-tree', '-r', '-z', commit)).split('\0').filter(Boolean)
+      .map((entry) => [entry.slice(entry.indexOf('\t') + 1), entry.slice(0, entry.indexOf('\t')).split(' ')[2]]));
+    // A name that cannot be found again counts as a new content at each commit.
+    const head = (await whole(commit)).map(({ file, rule, line }) => ({ file, rule, line, blob: ids.get(file) ?? commit, ofBase: false }));
+    if (!base) return head;
+
+    const changed = new Map(); // of each file of the base that the diff is about, by its name there
+    const raw = (await gitSays('diff-tree', '-r', '-z', '-M', `${base}^{tree}`, `${commit}^{tree}`)).split('\0');
+    for (let at = 0; at < raw.length - 1; ) {
+      const [, , was, is, status] = raw[at++].split(' ');
+      const file = raw[at++];
+      const to = status.startsWith('R') ? raw[at++] : file;
+      changed.set(file, { was, is, status, to });
+    }
+    // The lines of the old content that the diff takes out, and those that it only shows, each with its place in the new one.
+    const hunks = async ({ was, is }) => {
+      const [out, shown] = [new Set(), new Map()];
+      let [old, now] = [0, 0];
+      for (const text of (await gitSays('diff', '--text', '-U3', was, is)).split('\n')) {
+        const [, a, b] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text) ?? [];
+        if (a) [old, now] = [Number(a), Number(b)];
+        else if (text.startsWith('-')) out.add(old++); // what comes before the first `@@` counts for nothing
+        else if (text.startsWith('+')) now++;
+        else if (text.startsWith(' ')) shown.set(old++, now++);
+      }
+      return { out, shown };
+    };
+    const removed = [];
+    const names = new Set((await gitSays('ls-tree', '-r', '-z', '--name-only', base)).split('\0'));
+    for (const { file, rule, line, end } of await whole(base)) {
+      const change = changed.get(file);
+      if (!change) {
+        // The diff does not touch it. A name that the base does not hold either cannot be matched with git's: it counts.
+        if (!names.has(file)) removed.push({ file, rule, line, blob: base, ofBase: true });
+        continue;
+      }
+      const within = (one) => one >= line && one <= end;
+      // Deleted, or of another type: the diff takes out all of it.
+      const { out, shown } = /^[DT]/.test(change.status) ? { out: new Set([line]), shown: new Map() } : await hunks(change);
+      // Shown and left in place, it is found in the new content, once. With nothing taken out, the lines before the first one shown are
+      // unchanged: its place there is that of this one, less their distance.
+      const first = [...shown.keys()].find(within);
+      const isThere = () => head.some((one) => one.file === change.to && one.rule === rule && one.line === shown.get(first) - (first - line));
+      if ([...out].some(within) || (first !== undefined && !isThere())) {
+        removed.push({ file, rule, line, blob: change.was, ofBase: true });
+      }
+    }
+    return [...head, ...removed];
   };
   // The commit objects as they are: `log` would rewrite a message by the encoding that its commit declares. A character is a byte.
   const commitObjects = async () => {
@@ -144,6 +211,7 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
       said = `${RULES} of ${rules} cannot be used, ${wrong}: the rules of the scanner itself are, without any exception`;
       use('', (excused = ''));
     }
+    if (trees) return { findings: await ofTrees(trees), unusable: Boolean(wrong) };
 
     const findings = await commits('--remerge-diff');
     // `--remerge-diff` says nothing of a merge of three parents or more, and `-m`, on the others, would find again what they bring.
@@ -191,6 +259,24 @@ export async function scan(repo, from, to, rules, freed = [], limit = 2 * 60_000
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+// What `gitleaks` finds in what leaves for another provider, by the rules of the commit `rules`: in each file of the tree of `commit`
+// and, with `base`, in what the diff from it holds of the files of `base`. It reads them as git has recorded them: what a checkout of the
+// true repository writes can differ, by a filter of git or by `git replace`. Returns { findings, unusable }: each finding
+// { file, rule, line, blob, ofBase }, once and in one order, which the scanner does not have, `blob` being the git id of the content of the
+// file; `unusable`, whether the rules of that commit cannot be used, so that those of the scanner itself are. It throws as `scan` does.
+export async function scanLeaving(repo, commit, base, rules, limit) {
+  let done;
+  try {
+    done = await scan(repo, null, null, rules, [], limit, { commit, base });
+  } catch (error) {
+    error.message = unnamed(error.message); // of the temporary folder that cannot be made
+    throw error;
+  }
+  const order = (one) => JSON.stringify([one.file, one.ofBase, String(one.line).padStart(12, '0'), one.rule]);
+  const once = new Map(done.findings.map((one) => [order(one), one]));
+  return { findings: [...once.keys()].sort().map((key) => once.get(key)), unusable: done.unusable };
 }
 
 // What a branch changes that has to be looked at: what no pattern of the `scope` matches, when there is one, and what changes what the

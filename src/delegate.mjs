@@ -9,7 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { cleanEnv, git, loadAdapters, orRefuse, quoted, readProject, refuse, runGit, settingsOf, shellQuote, tryOr } from './config.mjs';
+import {
+  cleanEnv, git, loadAdapters, oneLine, orRefuse, quoted, readProject, refuse, runGit, settingsOf, shellQuote, shown, tryOr,
+} from './config.mjs';
 import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
 import { isModel, withOpencode } from './harness/opencode.mjs';
@@ -17,7 +19,8 @@ import { identity, isAlive } from './hold.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
 import { wrap } from './runner/scope.mjs';
 import { openWindow, paneOf } from './runner/tmux.mjs';
-import { textIn } from './secrets.mjs';
+import { scanLeaving } from './scan.mjs';
+import { hider, textIn } from './secrets.mjs';
 import { outsideTmp } from './temporary.mjs';
 
 const LONGEST = 3000; // of a brief, in characters: the human reads it whole in a question
@@ -39,9 +42,48 @@ export function modelFor(dir, label) {
   return repos?.includes(label) ? model : refuse('not-listed', `config.json does not list ${label} under "opencode": nothing of it leaves`);
 }
 
+// A name of a file, or the reason of a failed scan, on one line and short, without what looks like a secret.
+const tame = (text, most) => {
+  const line = shown(hider()(oneLine(text).replace(/[\u2028\u2029]/g, ' ')));
+  return line.length > most ? `...${line.slice(-most)}` : line;
+};
+const places = (found) => found.slice(0, 3).map(({ file, rule, line, ofBase }) =>
+  `${tame(file, 80)} line ${line}${ofBase ? ' of the base' : ''} (${rule})`).join('; ');
+const counted = (found) => `${found.length}${found.length > 3 ? ', the first 3' : ''}: ${places(found)}`;
+
+// What the look for secrets in what leaves gives: the `line` of the question, the same for the same commits and result; `record`, what a
+// conversation keeps of it, never a text that was found; and `found` or `why`. It refuses nothing.
+async function secretsIn(repo, commit, base, rules) {
+  try {
+    const { findings: found, unusable } = await scanLeaving(repo, commit, base, rules);
+    const said = found.length ? `Secrets: gitleaks found ${counted(found)}`
+      : 'Secrets: gitleaks found nothing. It skips some files by their name, such as a package-lock.json or a .svg';
+    const line = unusable ? `${said}. The .gitleaks.toml of the trunk cannot be used: only the rules of gitleaks itself have read` : said;
+    const findings = found.map(({ file, rule, line, blob }) => JSON.stringify([file, rule, line, blob]));
+    return { line, found, record: { findings } };
+  } catch (error) {
+    const why = tame(error.message, 200);
+    return { line: `Secrets: nothing was scanned: ${why}`, why, record: { unscanned: true } };
+  }
+}
+
+// A follow-up has no question: it is refused when it would show more than the first turn did. `first`: the record of that turn. Without
+// one, as in a conversation of an older version, the turn counts as scanned, with nothing found.
+function refuseNew(name, first, { found, why, record }) {
+  const { findings, unscanned } = Object(first);
+  const another = 'open another conversation, under another name, whose question';
+  if (why !== undefined) {
+    if (unscanned !== true) refuse('not-scanned', `what would leave cannot be scanned, and the first turn of ${name} was: ${why}. ${another} says so`);
+    return;
+  }
+  const known = new Set(Array.isArray(findings) ? findings : []);
+  const added = found.filter((_, at) => !known.has(record.findings[at]));
+  if (added.length) refuse('secret', `what would leave has what the first turn of ${name} did not have, ${counted(added)}: ${another} shows it`);
+}
+
 // All that would leave, read once, with the question about it. `base`: where the diff starts, if one is asked. `held`: the conversation
 // that this follows up, which gives the repository, the model and the commit by default.
-function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named, name: called, to }, held) {
+async function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named, name: called, to }, held) {
   const row = repoFor(registry, actor, held?.label ?? named);
   const { path: repo, trunk, label } = row;
   const model = modelFor(registry.dir, label);
@@ -59,13 +101,15 @@ function leaving(registry, actor, { commit: name, file, since, model: asked, rep
   const what = { label, commit, base, model: held?.model ?? asked ?? model, brief, ...(called && { name: called }) };
   const files = list(repo, ['ls-tree', '-r', '-z', '--name-only', commit]);
   const range = base && `Range: ${base}..${commit}, as a diff; files changed: ${changedFiles(repo, base, commit).length}`;
+  const secrets = await secretsIn(repo, commit, base, known(`refs/heads/${trunk}`));
   const conversation = called ? `Conversation: ${called}. This yes is for it whole: up to ${FOLLOW_UPS} follow-ups, each with its own \
 brief and commit, in the same repository, with the same model, without another question.`
     : held && `Conversation: ${to}, follow-up ${held.sent + 1} of ${FOLLOW_UPS}`;
   const text = [`Repository: ${label}`, conversation, `Commit: ${commit}; files: ${files.length}`, range, `Model: ${what.model}`,
+    secrets.line,
     `The brief, which follows a preface of jorch on the copy and its limits:\n${quoted(brief)}`].filter(Boolean).join('\n');
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
-  return { ...what, repo, trunk, files, text, subject: `delegate-${digest.slice(0, 12)}`, question: `Send this to OpenCode?\n${text}` };
+  return { ...what, repo, trunk, files, secrets, text, subject: `delegate-${digest.slice(0, 12)}`, question: `Send this to OpenCode?\n${text}` };
 }
 
 // The latest gate about this very thing counts, whatever came of it. Its question is made again, with what `consult` would add now.
@@ -219,10 +263,12 @@ function claim(dir, actor, name, what, { gate, isFirst, viaTab, order }) {
       if (gate && existsSync(used(dir, gate))) {
         refuse('no-yes', `G${gate} has opened its conversation: only a new yes opens another one, asked with --again <reason>`);
       }
-      const { label, commit, model, subject, question } = what;
-      held = { id: order.id, label, model, commit, session: actor.session ?? null, gate, sent: 0, answered: false, subject, question };
+      const { label, commit, model, subject, question, secrets } = what;
+      held = { id: order.id, label, model, commit, session: actor.session ?? null, gate, sent: 0, answered: false, subject, question,
+        scan: secrets.record };
     } else {
       if (!inUse(held)) refuse('no-conversation', `no conversation is named ${name}`);
+      refuseNew(name, held.scan, what.secrets);
       if (open?.writes) refuse('human-writes', `the human writes in the tab OC ${name}: wait until they have quit`);
       // A turn whose answer its command has not taken yet is not over: the next one would take its place.
       const isOwed = alive(get(dir, name, 'done')?.waiter);
@@ -312,7 +358,7 @@ export async function delegate(registry, actor, asked) {
   if (called !== undefined && inUse(conversationOf(dir, called))) {
     refuse('name-taken', `a conversation is named ${called} already: go on with --to ${called}, or give another name`);
   }
-  const what = leaving(registry, actor, asked, held);
+  const what = await leaving(registry, actor, asked, held);
   const { label, commit, base, model, repo, trunk, text, subject, question } = what;
   const words = ['jorch delegate', commit, ...(to === undefined ? [] : ['--to', to]), '--file', shellQuote(resolve(asked.file)),
     ...(base ? ['--since', base] : []), ...(to === undefined ? ['--model', shellQuote(model), '--repo', label] : []),

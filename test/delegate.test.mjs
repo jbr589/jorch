@@ -1,4 +1,4 @@
-// A brief handed to OpenCode, with a false `opencode` and a false `bwrap` in PATH: no model, no network, and no true box. What only the true
+// A brief handed to OpenCode, with a false `opencode`, a false `bwrap` and a false `gitleaks` in PATH: no model, no network, and no true box. What only the true
 // ones show is in test/host/opencode.test.mjs. The tabs are on a true tmux, on the server of the registry of each test, with a false
 // `systemd-run`: without tmux, these are skipped.
 import { CLI, PROJECT, run, seed } from './helpers/repo.mjs';
@@ -21,10 +21,19 @@ import { answer as receive } from '../src/gates.mjs';
 import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
 import { available } from '../src/runner/tmux.mjs';
-import { MODEL, answered, falseScope, living, ok, refusal, setUp, until } from './fixtures/opencode/set-up.mjs';
+import { MODEL, answered, falseScope, living, ok, refusal, setUp as bare, until } from './fixtures/opencode/set-up.mjs';
 import { answer, writeRow } from './helpers/answer.mjs';
 import { stopAtEnd } from './helpers/cleanup.mjs';
+import { RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
 
+// As `setUp` of the fixtures, with the false scanner: `scanBin` holds it.
+function setUp(t, options) {
+  const made = bare(t, options);
+  const [scanBin] = falseScanner(t).env.PATH.split(':');
+  made.env.PATH = `${scanBin}:${made.env.PATH}`;
+  return { ...made, scanBin };
+}
+const CLEAN = 'Secrets: gitleaks found nothing. It skips some files by their name, such as a package-lock.json or a .svg';
 const TALK = { session: 'S2', attempt: 1 };
 const refused = (code) => (error) => error.code === code || assert.fail(`${error.code}, not ${code}: ${error.message}`);
 
@@ -46,6 +55,7 @@ test('without --send, what would leave is shown whole, and nothing starts', asyn
 Repository: web
 Commit: ${trunk}; files: 3
 Model: ${MODEL}
+${CLEAN}
 ${follows}
 ${quoted}
 
@@ -57,6 +67,7 @@ Repository: web
 Commit: ${head}; files: 3
 Range: ${base}..${head}, as a diff; files changed: 1
 Model: acme/big
+${CLEAN}
 ${follows}
 ${quoted}
 
@@ -145,11 +156,18 @@ function talk(t, options) {
   const made = setUp(t, options);
   const { registry, out, file, state } = made;
   const { PATH, JORCH_OUT } = process.env;
+  const scanning = `${made.scanBin}:${PATH}`;
   const none = join(made.root, 'git-alone');
   mkdirSync(none);
-  symlinkSync(PATH.split(':').map((folder) => join(folder, 'git')).find(existsSync), join(none, 'git'));
-  Object.assign(process.env, { JORCH_OUT: out });
-  t.after(() => (JORCH_OUT === undefined ? delete process.env.JORCH_OUT : (process.env.JORCH_OUT = JORCH_OUT)));
+  // What the scan needs too, so that the line of the question is the same when it is sent.
+  for (const name of ['git', 'sed']) symlinkSync(PATH.split(':').map((folder) => join(folder, name)).find(existsSync), join(none, name));
+  symlinkSync(join(made.scanBin, 'gitleaks'), join(none, 'gitleaks'));
+  Object.assign(process.env, { JORCH_OUT: out, PATH: scanning });
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (JORCH_OUT === undefined) delete process.env.JORCH_OUT;
+    else process.env.JORCH_OUT = JORCH_OUT;
+  });
   const show = async (asked = {}) => {
     const text = await delegate(registry, TALK, { file, ...asked });
     const [, path] = /^Ask the human: jorch gate ask arbitration --file '(.*)'$/m.exec(text);
@@ -165,7 +183,7 @@ function talk(t, options) {
     try {
       return await delegate(registry, TALK, { file, ...asked, send: true }).then(() => 'sent', ({ code }) => code);
     } finally {
-      process.env.PATH = PATH;
+      process.env.PATH = scanning;
     }
   };
   const change = (path, edit) => {
@@ -173,7 +191,7 @@ function talk(t, options) {
     edit(choice);
     writeFileSync(path, JSON.stringify(choice));
   };
-  return { ...made, state, show, reply, choose, send, change };
+  return { ...made, state, show, reply, choose, send, change, none };
 }
 const YES = 'no-opencode'; // past the yes: `bwrap` is then looked for
 
@@ -806,7 +824,8 @@ test('follow-ups go on in the same conversation, on a fresh copy, five times, an
   const file = fileIn(state, 'TRY.json');
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const { subject, question, ...kept } = conversation(state);
-  assert.deepEqual(kept, { id, label: 'web', model: MODEL, commit: base, session: null, gate: null, sent: 0, answered: true, holder: null });
+  assert.deepEqual(kept, { id, label: 'web', model: MODEL, commit: base, session: null, gate: null, sent: 0, answered: true, holder: null,
+    scan: { findings: [] } });
   assert.match(subject, /^delegate-/);
   assert.ok(question.includes('say one'));
 
@@ -1402,4 +1421,189 @@ test('the interface is refused where the repository is no longer listed, and say
   await sees(`${PROMPT} A follow-up: `, 4);
   answered(await delegate(['--to', 'TRY', '--file', brief('say five'), '--send']));
   await sees(`${PROMPT} Its 5 follow-ups are sent.`);
+});
+
+// ---- The secrets in what leaves ----
+
+const line = (said) => said.split('\n').filter((one) => one.startsWith('Secrets: '));
+// No part of it: the scanners hide it whole.
+const assertHidden = (said, ...secrets) => secrets.forEach((one) => assert.ok(!said.includes(one.slice(-12)), said));
+// A false scanner that fails, with a time of day that changes, in the place of the one of `scanBin`.
+const breaks = (scanBin, why = 'boom') => writeFileSync(join(scanBin, 'gitleaks'),
+  `#!/bin/sh\necho "$(($$ % 12 + 1)):$(($$ % 50 + 10))AM ERR ${why}" >&2; exit 1\n`);
+
+test('the question has one line on the secrets: nothing, or how many, with the file, rule and line of the first three, never their text', async (t) => {
+  const [one, two, three, four] = [planted(), planted(), planted(), planted()];
+  const { delegate, commit, file, show } = talk(t);
+  const said = async (...args) => ok(await delegate(['--file', file, ...args]));
+  assert.deepEqual(line(await said()), [CLEAN]);
+  const base = commit({ 'a.key': `\n${one}\n`, 'b.key': `${two}\n` });
+  assert.deepEqual(line(await said()), [`Secrets: gitleaks found 2: a.key line 2 (${RULE}); b.key line 1 (${RULE})`]);
+  const more = commit({ 'c.key': `${three}\n`, 'd.key': `${four}\n` });
+  const full = await said(more);
+  assert.deepEqual(line(full), [`Secrets: gitleaks found 4, the first 3: a.key line 2 (${RULE}); b.key line 1 (${RULE}); c.key line 1 (${RULE})`]);
+  assertHidden(full, one, two, three, four);
+  // Taken out since `base`: in the diff alone.
+  const gone = commit({ 'a.key': null, 'c.key': 'x\n', 'd.key': null });
+  assert.deepEqual(line(await said(gone)), [`Secrets: gitleaks found 1: b.key line 1 (${RULE})`]);
+  const since = await said(gone, '--since', more);
+  assert.deepEqual(line(since), [`Secrets: gitleaks found 4, the first 3: a.key line 2 of the base (${RULE}); b.key line 1 (${RULE}); \
+c.key line 1 of the base (${RULE})`]);
+  assertHidden(since, one, two, three, four);
+  const question = JSON.parse(readFileSync(await show({ commit: more }), 'utf8')).question;
+  assert.deepEqual(line(question), line(full), 'the question holds it');
+  assertHidden(question, one, two, three, four);
+});
+
+test('the rules are those of the trunk, not those of what leaves', async (t) => {
+  const { delegate, git, commit, repo, file } = setUp(t);
+  const trunk = commit({ 'a.key': `${planted()}\n` });
+  git('checkout', '-q', '-b', 'work', trunk);
+  writeFileSync(join(repo, '.gitleaks.toml'), excusing('a.key'));
+  git('add', '.gitleaks.toml');
+  git('commit', '-q', '-m', 'excuse it');
+  git('checkout', '-q', 'main');
+  assert.deepEqual(line(ok(await delegate(['work', '--file', file]))), [`Secrets: gitleaks found 1: a.key line 1 (${RULE})`]);
+  commit({ '.gitleaks.toml': excusing('a.key') });
+  assert.deepEqual(line(ok(await delegate(['work', '--file', file]))), [CLEAN]);
+  commit({ '.gitleaks.toml': 'no rules at all\n' });
+  assert.deepEqual(line(ok(await delegate(['work', '--file', file]))),
+    [`Secrets: gitleaks found 1: a.key line 1 (${RULE}). The .gitleaks.toml of the trunk cannot be used: only the rules of gitleaks itself have read`]);
+});
+
+test('a scan that cannot be made says why, the same at each try, and neither it nor a finding refuses the first turn', async (t) => {
+  const { delegate, commit, file, scanBin, env, root } = setUp(t);
+  breaks(scanBin);
+  const why = 'Secrets: nothing was scanned: gitleaks failed: ERR boom';
+  for (const _ of [1, 2]) assert.deepEqual(line(ok(await delegate(['--file', file]))), [why]);
+  assert.equal(answered(await delegate(['--file', file, '--send'])), 'done');
+  const only = join(root, 'system');
+  mkdirSync(only);
+  for (const name of ['git', 'sh', 'sed', 'find', 'true']) symlinkSync(env.PATH.split(':').map((folder) => join(folder, name)).find(existsSync), join(only, name));
+  rmSync(join(scanBin, 'gitleaks'));
+  const [, bin] = env.PATH.split(':');
+  const missing = { PATH: `${bin}:${only}` };
+  assert.deepEqual(line(ok(await delegate(['--file', file], missing))), ['Secrets: nothing was scanned: gitleaks is not on this machine: install it']);
+  assert.equal(answered(await delegate(['--file', file, '--send'], missing)), 'done');
+  writeFileSync(join(scanBin, 'gitleaks'), `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dirname, 'helpers/scanner.mjs')}' "$@"\n`, { mode: 0o700 });
+  commit({ 'a.key': `${planted()}\n` });
+  assert.equal(answered(await delegate(['--file', file, '--send'])), 'done');
+});
+
+test('a name or a reason that looks like a secret, is long or would break the line is tamed', async (t) => {
+  const token = `ghp_${'a'.repeat(36)}`;
+  const { delegate, commit, file, scanBin } = setUp(t);
+  const secret = planted();
+  commit({
+    [`1-${token}`]: `${secret}\n`,
+    [`2-a\u2028b\u202ec\td`]: `${secret}\n`,
+    [`3-${'n'.repeat(100)}`]: `${secret}\n`,
+  });
+  const said = ok(await delegate(['--file', file]));
+  assert.deepEqual(line(said), [`Secrets: gitleaks found 3: <hidden: looks like a GitHub token> line 1 (${RULE}); 2-a b\ufffdc d line 1 (${RULE}); \
+...${'n'.repeat(80)} line 1 (${RULE})`]);
+  assert.ok(!said.includes(token));
+  breaks(scanBin, `cannot read ${token}`);
+  assert.deepEqual(line(ok(await delegate(['--file', file]))), ['Secrets: nothing was scanned: <hidden: looks like a GitHub token>']);
+  breaks(scanBin, 'r'.repeat(250));
+  assert.deepEqual(line(ok(await delegate(['--file', file]))), [`Secrets: nothing was scanned: ...${'r'.repeat(200)}`]);
+});
+
+test('a yes holds for the line on the secrets that the human has read: another result asks a new one', async (t) => {
+  const { show, choose, send, commit, git, none } = talk(t);
+  const first = commit({ 'a.key': `${planted()}\n` });
+  choose(await show({ commit: first }), 0);
+  assert.equal(await send({ commit: first }), YES);
+  const scanner = join(none, 'gitleaks');
+  const usual = realpathSync(scanner);
+  rmSync(scanner);
+  assert.equal(await send({ commit: first }), 'no-yes', 'nothing can be scanned any more');
+  symlinkSync(usual, scanner);
+  assert.equal(await send({ commit: first }), YES);
+  commit({ '.gitleaks.toml': excusing('a.key') });
+  assert.notEqual(git('rev-parse', 'dev'), first);
+  assert.equal(await send({ commit: first }), 'no-yes', 'the finding is excused now');
+});
+
+// The trunk with a rule of its own, `own`, that reads what `form` matches.
+const owning = (form) => `[extend]\nuseDefault = true\n\n[[rules]]\nid = "own"\nregex = '''${form}'''\n`;
+
+test('a follow-up is refused when what would leave has a finding that the first turn did not have, and nothing leaves', async (t) => {
+  const [one, two] = [planted(), planted()];
+  const { delegate, commit, brief, state, first, assertClean } = setUp(t);
+  const needles = ['nee', 'dle'].join('');
+  commit({ '.gitleaks.toml': owning(`${needles}-[1]`) });
+  const start = commit({ 'a.key': `${needles}-1 ${needles}-2\n${needles}-2\n${one}\n`, 'b.txt': 'x\n' });
+  const send = (commit, ...more) => delegate([commit, '--to', 'TRY', '--file', brief('say x'), ...more, '--send']);
+  answered(await delegate([start, '--file', brief('say x'), '--name', 'TRY', '--send']));
+  const record = conversation(state).scan;
+  const blob = JSON.stringify(record.findings).match(/[0-9a-f]{40}/)[0];
+  assert.deepEqual(record.findings, [['a.key', 'own', 1], ['a.key', RULE, 3]].map((one) => JSON.stringify([...one, blob])));
+  assertHidden(JSON.stringify(conversation(state)), one);
+
+  // The same findings: on the same commit, on one that changes another file, and in the diff that takes one out.
+  answered(await send(start));
+  answered(await send(commit({ 'b.txt': 'y\n' })));
+  const without = commit({ 'a.key': null });
+  answered(await send(without, '--since', start));
+  const runsSoFar = runs(first).length;
+  const refused = async (commit, found, ...more) => {
+    const said = refusal(await send(commit, ...more), 'secret');
+    assert.equal(said, `refused: secret: what would leave has what the first turn of TRY did not have, ${found}: \
+open another conversation, under another name, whose question shows it\n`);
+    assertHidden(said, one, two);
+    ok(await delegate([commit, '--to', 'TRY', '--file', brief('say x'), ...more]));
+  };
+  commit({ 'a.key': `${needles}-1 ${needles}-2\n${needles}-2\n${one}\n` });
+  await refused(commit({ 'c.key': `${two}\n` }), `1: c.key line 1 (${RULE})`);
+  // Changed since: asked again, both.
+  const changed = commit({ 'c.key': null, 'a.key': `${needles}-1 ${needles}-2\n${needles}-2\n${one}\nmore\n` });
+  await refused(changed, `2: a.key line 1 (own); a.key line 3 (${RULE})`);
+  // The same content under another name.
+  await refused(commit({ 'a.key': null, 'd.key': `${needles}-1 ${needles}-2\n${needles}-2\n${one}\n` }), `2: d.key line 1 (own); d.key line 3 (${RULE})`);
+  // The same content of the same file: another line, then another rule.
+  commit({ '.gitleaks.toml': owning(`(?<=\\n)${needles}-[2]`) });
+  await refused(start, '1: a.key line 2 (own)');
+  commit({ '.gitleaks.toml': owning(`${needles}-[1]`).replace('"own"', '"other"') });
+  await refused(start, '1: a.key line 1 (other)');
+  assert.equal(runs(first).length, runsSoFar, 'nothing has left');
+  assert.deepEqual([conversation(state).sent, conversation(state).scan], [3, record], 'what the first turn had, not the later ones');
+  assertClean();
+});
+
+test('a follow-up that cannot be scanned is refused when the first turn was, and only then, and no record is a clean one', async (t) => {
+  const { delegate, commit, git, brief, state, scanBin, assertClean } = setUp(t);
+  const usual = readFileSync(join(scanBin, 'gitleaks'));
+  const heals = () => writeFileSync(join(scanBin, 'gitleaks'), usual);
+  const send = (name) => delegate(['--to', name, '--file', brief('say x'), '--send']);
+  const open = async (name) => answered(await delegate(['--file', brief('say x'), '--name', name, '--send']));
+  const notScanned = `refused: not-scanned: what would leave cannot be scanned, and the first turn of TRY was: gitleaks failed: ERR boom. \
+open another conversation, under another name, whose question says so\n`;
+  await open('TRY');
+  breaks(scanBin);
+  assert.equal(refusal(await send('TRY'), 'not-scanned'), notScanned);
+  await open('BLIND');
+  assert.deepEqual(conversation(state, 'BLIND').scan, { unscanned: true });
+  answered(await send('BLIND'));
+  heals();
+  answered(await send('BLIND'));
+  // Without a record, as written by an older version, or with one that cannot be read: scanned, with nothing found.
+  const write = (scan) => writeFileSync(fileIn(state, 'TRY.json'), JSON.stringify({ ...conversation(state), scan }));
+  for (const record of [undefined, null, 'x', {}, { findings: 'x' }, { unscanned: 'yes' }]) {
+    write(record);
+    breaks(scanBin);
+    refusal(await send('TRY'), 'not-scanned');
+    heals();
+  }
+  write(undefined);
+  answered(await send('TRY'));
+  commit({ 'a.key': `${planted()}\n` });
+  const next = git('rev-parse', 'dev');
+  for (const record of [undefined, { findings: 'x' }, { findings: 5 }]) {
+    write(record);
+    refusal(await delegate([next, '--to', 'TRY', '--file', brief('say x'), '--send']), 'secret');
+  }
+  // The first turn that was not scanned had no finding.
+  refusal(await delegate([next, '--to', 'BLIND', '--file', brief('say x'), '--send']), 'secret');
+  assertClean();
 });
