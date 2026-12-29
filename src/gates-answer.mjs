@@ -263,6 +263,9 @@ function apply(tx, gate, decision) {
     return ceilingOf(tx, tx.dir, now).held ? 'nothing to launch: the ceiling of the day holds the queue'
       : 'launch what can start: jorch status gives the queue';
   }
+  if (decision === 'deliver' && tx.get('SELECT type FROM session WHERE address = ?', session).type === 'talk') {
+    return 'ask the acceptance, the yes to the merge: jorch gate ask acceptance --file <text> --review <file>';
+  }
   if (decision === 'deliver') return 'run jorch integrate, after the acceptance if your plan asks for one';
   if (type === 'arbitration') return decision ? `run jorch abandon ${session}` : 'nothing to do';
   if (type === 'go' && !plan) {

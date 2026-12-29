@@ -170,6 +170,10 @@ export function checkPlans(repo, commit, files) {
   }
 }
 
+// The files that a commit has as plans or briefs, whatever their status, by their header.
+export const planFiles = (repo, commit) => headed({ path: repo }, '^id:', commit)
+  .filter(({ id, status }) => id && status !== undefined).map(({ file }) => file);
+
 // The command of a new go, as a text of jorch gives it. A brief is never announced: only its question shows what it says.
 export const askGo = (tx, { repo, path }) =>
   `jorch gate ask go ${isBrief(path) ? refOf(tx, { repo, name: path }) : '<plan file> --announce'}`;

@@ -214,6 +214,11 @@ proof.
 
 - The yes is about a commit. What the human tries is what the session starts from its worktree: jorch does not see whether it is
   that commit that runs, nor what files ignored by git add to it.
+- In a talk, a `suite` that is red, a secret or a conflict born after the yes costs another yes: what is corrected is another commit.
+- A talk reviews and tests what no pattern of `notCode` matches. jorch cannot tell a script that only draws a picture from other code:
+  to have it land without a review, its folder goes into `notCode`, by a plan, and its files need no test either.
+- The lists of `notCode` were written for tests alone, and some hold programs that no test can play: in a talk, they land on the yes
+  alone. The question names them among the files, not apart.
 - After a handover, `jorch takeover` does not list the last answer, yes or no: `jorch gate list --about <plan>` does.
 - After a **Not as it is** without a word, the run ends its turn to wait for what the human has to say, and `jorch status` does
   not show that it waits for them. Two hours later, the orchestrator is told that the run stays silent.

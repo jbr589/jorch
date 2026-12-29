@@ -1,17 +1,19 @@
 // What a gate is about: its target and its subject, found and checked before it is asked, and whether the human has said yes to it.
+import { matchesGlob, normalize } from 'node:path';
 import { ceilingOf, dayKey, dayName, figures, isCorrection, isUsage } from './ceiling.mjs';
-import { orRefuse, refuse, tryOr } from './config.mjs';
+import { oneLine, orRefuse, readProject, refuse, tryOr } from './config.mjs';
 import { addresses, closureSaid, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
-import { closable, ownYes } from './finished.mjs';
-import { foresee } from './foresee.mjs';
+import { closable, goOn, ownYes } from './finished.mjs';
+import { foresee, guarded, selectTests } from './foresee.mjs';
 import { aboutTalks, aheadFor, dayIn, given, keptFromAhead, liveRun, talks, unanswered, updatesIn } from './gates.mjs';
 import { UPDATE, USAGE } from './gates-texts.mjs';
 import { takeBack } from './gates-withdraw.mjs';
-import { commitOf, headOf, inFlight, touchedFiles } from './git.mjs';
-import { locate, planAt, readPlan, revisionOf } from './plan.mjs';
+import { changedFiles, checkTrunkFree, commitOf, headOf, inFlight, isAncestor, prepareMerge, touchedFiles } from './git.mjs';
+import { isBrief, locate, planAt, planFiles, readPlan, revisionOf } from './plan.mjs';
 import { midnight } from './quota.mjs';
+import { whereItGoes } from './push.mjs';
 import { checkOrchestrator, ownRun, ownWork } from './registry.mjs';
-import { labelOf, refOf, repoFor } from './repo.mjs';
+import { labelOf, projectOf, refOf, repoFor } from './repo.mjs';
 import { GRADES, readReview, serious } from './review.mjs';
 import { strayFiles } from './scan.mjs';
 import { jsonIn } from './secrets.mjs';
@@ -159,6 +161,127 @@ function trialOf(tx, actor) {
   return { plan, revision, target: name, subject: head, stray: strayLines(repo, trunk, head, scope) };
 }
 
+// The tests that the subject of the question of a talk names, under its commit.
+export const namedIn = (subject) => subject?.split('\n').slice(1) ?? [];
+
+// What a merge of a talk must hold, on the files that it would change on the trunk: before its question, so that no yes is lost, and
+// again when it lands. `named`: the tests of its question; `reviewed`: its review as `readReview` gives it, null without one.
+export function checkTalk(tx, { repo, session, head }, { expected, merge }, named, reviewed) {
+  if (tx.get('SELECT state FROM session WHERE address = ?', session).state === 'reported') {
+    const why = 'an answer to a question is not writing here';
+    refuse('reported', `${session} has reported, and the human has not written since: ${why}. Nothing more is merged before they do`);
+  }
+  const project = readProject(repo, expected, projectOf(tx, repo, expected));
+  const files = changedFiles(repo, expected, merge);
+  const check = guarded(tx, repo, 'a talk');
+  const plans = new Set([expected, merge].flatMap((commit) => planFiles(repo, commit)));
+  for (const file of files) {
+    check(file);
+    const way = 'a plan comes from a framing, a brief from the orchestrator';
+    if (isBrief(file) || plans.has(file)) refuse('plan-in-talk', `${file} is a plan or a brief, which a talk never lands: ${way}`);
+  }
+  const { own } = selectTests(repo, { expected, merge }, project, null, [], { named });
+  // A test is code too: it is reviewed like the rest.
+  const code = files.filter((file) => !project.notCode.some((glob) => matchesGlob(file, glob)));
+  if (code.length && !reviewed) {
+    refuse('not-reviewed', `code changes, ${code.join(', ')}: give --review <file>, the answer of a reviewer on ${head}`);
+  }
+  const gate = reviewed?.subject && checkDelivered(tx, { head, type: 'talk' }, reviewed.review, reviewed.subject);
+  return { project, files, code, own, gate };
+}
+
+// The last question of a talk about this commit, whatever came of it: its yes is the go. A reopening ends a former one, by `executed`.
+export function checkTalkAccepted(tx, { session, head }) {
+  const about = "type = 'acceptance' AND session = ? AND substr(subject, 1, ?) = ?";
+  const last = tx.get(`SELECT * FROM gate WHERE ${about} ORDER BY id DESC`, session, head.length, head);
+  if (last?.decision === 'accept' && !last.executed) return { gate: `G${last.id}`, subject: last.subject, tests: namedIn(last.subject) };
+  const again = 'run this again, and if nothing changes, end your turn: jorch tells you what it gives';
+  if (last?.state === 'asked' && last.answer) refuse('not-accepted', `the answer to G${last.id} is not judged yet: ${again}`);
+  const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state})` : '';
+  const ask = 'jorch gate ask acceptance --file <text> [--review <file>] [--test <file>]...';
+  return refuse('not-accepted', `the human has not said yes to merge commit ${head.slice(0, 12)} of ${session}${found}: ${ask}`);
+}
+
+const TALK_MERGE = [
+  ['Merge it (Recommended)', 'accept', 'This commit, and no other, is merged into the trunk once green there.'],
+  ['Not as it is', null, 'Nothing is merged. Say in this window what is missing.'],
+];
+const SHOWN = 10; // names of each list in the question, at most
+
+// The `count` first of these names, and how many are not named.
+function some(names, count) {
+  const [shown, more] = [names.slice(0, count).map(oneLine).join(', '), names.length - Math.min(count, names.length)];
+  if (!more) return shown;
+  return shown ? `${shown}, and ${more} more` : `${more} not named`;
+}
+
+function reviewLine({ code, gate }, review) {
+  if (!review) return 'Review: none, since no code changes.';
+  const { critical, major, minor } = review;
+  if (!critical && !major) return `Review: ${minor ? `no critical or major finding, ${minor} minor` : 'no finding'}.`;
+  return `Review: ${serious(review)}${minor ? `, ${minor} minor` : ''}, delivered on ${gate}.`;
+}
+
+// The tests that the work changes, then those that the talk names.
+function testsLines({ code, own, project }, named, session, count) {
+  const tests = [...own.filter((file) => !named.includes(file)), ...named];
+  const shown = tests.slice(0, count);
+  const [changed, given] = [false, true].map((of) => shown.filter((file) => named.includes(file) === of).map(oneLine).join(', '));
+  const parts = [changed, given && `${given}, named by ${session}`].filter(Boolean).join(', and ');
+  const more = tests.length - shown.length;
+  const rest = !more ? '' : parts ? `, and ${more} more` : `${more} not named`;
+  const none = code.length ? 'none, since no test is changed or named' : 'none, since no code changes';
+  const suite = project.suite ? `\nThe whole suite is played too: ${oneLine(project.suite.join(' '))}.` : '';
+  return `Tests: ${tests.length ? `${parts}${rest}` : none}.${suite}`;
+}
+
+// The question to merge the work of a talk. What jorch knows by itself comes first; too long, it names fewer files and tests, down to
+// their counts alone.
+function talkQuestion({ session, trunk, head, checked, named, review, stray, leaves, trial, limit }) {
+  const { files, code } = checked;
+  const others = files.filter((file) => !code.includes(file));
+  for (let count = SHOWN; ; count--) {
+    const of = [code.length && `of which code: ${some(code, count)}`, others.length && `${code.length ? 'others' : 'no code'}: ${some(others, count)}`];
+    const text = `Merge the work of ${session} into ${trunk}? Commit ${head.slice(0, 12)}. Nothing is merged yet.
+Files: ${files.length}, ${of.filter(Boolean).join('; ')}.${stray}
+${reviewLine(checked, review)}
+${testsLines(checked, named, session, count)}
+${leaves}
+
+${trial}`;
+    if (text.length <= limit || !count) return text;
+  }
+}
+
+// The question of a talk about the merge of its head: refused before the human sees it for all that would lose their yes.
+function talkTrial(tx, actor, work, { trial, review, tests = [], limit }) {
+  const { session, repo, trunk, worktree } = work;
+  goOn(tx, work); // their words since its report send it back to work
+  const head = headOf(worktree);
+  const { files: dirty } = inFlight(repo, worktree, trunk, false);
+  if (dirty.length) refuse('dirty-worktree', `files not committed: ${dirty.join(', ')}`);
+  if (isAncestor(repo, head, `refs/heads/${trunk}`)) {
+    if (head === worktree.base) refuse('nothing-to-merge', `${head} holds no commit of ${session}`);
+    refuse('already-merged', `${head} is on ${trunk} already`);
+  }
+  checkTrunkFree(repo, trunk);
+  const expected = commitOf(repo, `refs/heads/${trunk}`);
+  const merge = prepareMerge({ repo, expected, head, session, attempt: actor.attempt });
+  const named = [...new Set(tests.map((name) => normalize(name)))].sort();
+  const odd = named.find((name) => /\p{Cc}/u.test(name));
+  if (odd !== undefined) refuse('no-tests', `${oneLine(odd)}: no test file has a control character in its name here`);
+  const reviewed = review === undefined ? null : readReview(review, head);
+  const checked = checkTalk(tx, { repo, session, head }, { expected, merge }, named, reviewed);
+  const subject = [head, ...named].join('\n');
+  // The former question of this talk is replaced, answered or not.
+  tx.run("UPDATE gate SET state = 'lapsed' WHERE session = ? AND type = 'acceptance' AND state = 'asked' AND subject <> ?", session, subject);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", session);
+  const stray = strayLines(repo, trunk, head);
+  const leaves = whereItGoes(tx, tx.dir, tx.get('SELECT * FROM repo WHERE path = ?', repo));
+  const worded = talkQuestion({ session, trunk, head, checked, named, review: reviewed?.review, stray, leaves, trial, limit });
+  return { target: session, subject, worded, options: TALK_MERGE };
+}
+
 // The gate by which the human accepts this very commit, when its plan asks for it. The last question about it counts, whatever
 // came of it: open, or answered and not judged yet, it already takes a former yes back. So does a go given since.
 export function checkAccepted(tx, { plan, name, repo, revision, head }) {
@@ -248,13 +371,19 @@ export const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, ...list }) {
+export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, trial, review, tests, limit, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
   }
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
-  if (type === 'acceptance') return trialOf(tx, actor);
+  if (type === 'acceptance') {
+    const work = ownWork(tx, actor);
+    if (work.type === 'talk') return talkTrial(tx, actor, work, { trial, review, tests, limit });
+    const run = trialOf(tx, actor);
+    if (review !== undefined || tests?.length) refuse('not-a-talk', '--review and --test are for a talk: a run gives --file alone');
+    return run;
+  }
   if (findings) return secretOf(tx, actor, findings, named);
   if (update) {
     checkOrchestrator(tx, actor);

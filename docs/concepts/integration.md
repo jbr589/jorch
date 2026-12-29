@@ -9,7 +9,7 @@ shared main line of the code. Joining the two is called a **merge**.
 
 Several merges made carelessly can break the trunk, and then nobody knows which one did it. With integration, jorch
 checks the merged result before the trunk moves, with tests when it holds code, and keeps a note of what went in and
-what showed it was sound. When several sessions finish together, their work joins the trunk one after the other.
+what showed it was sound. The work made in a talk goes this way too, once you have said yes to it. When several sessions finish together, their work joins the trunk one after the other.
 
 Where you have set it up, jorch then sends the trunk to a server, and on GitLab or GitHub reads the **CI** of what is
 there, the checks that the server runs. A red one is told to you once, with every merge since the last green. jorch

@@ -21,6 +21,18 @@ export function wrote(tx, { address, interactive }, since = 0) {
   return who;
 }
 
+// The words of the human since the report of a talk or a framing, or since its closure was answered, send it back to work.
+export function goOn(tx, { session }) {
+  const sql = `SELECT session.*, report.at AS since FROM session JOIN report ON report.session = address AND stale = 0
+    WHERE address = ? AND state = 'reported'`;
+  const own = tx.get(sql, session);
+  const closure = "SELECT max(decided_at) AS at FROM gate WHERE session = ? AND type = 'closure'";
+  if (!own || wrote(tx, own, Math.max(own.since, tx.get(closure, session).at)) !== 'human') return;
+  tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'report' AND object = ?", session);
+  tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
+}
+
 // What makes a talk or a framing closable, on a yes of the human alone, without a word from it: null, else [code, reason].
 export function closable(tx, address) {
   const session = tx.get('SELECT * FROM session WHERE address = ?', address);

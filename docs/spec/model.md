@@ -314,7 +314,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Definition.** A harness running in a worktree it **owns**, on its branch, with an address `Sn` never reused.
 - **Types.** `framing` (input: an idea or a stated need; output: a `ready` plan, several when H has it cut, or the text of a brief);
   `run` (input: one task of a plan; output: its integration);
-  `talk` (exchange with the human, no formal input); `orchestrator`. No type requires an object that does not exist yet.
+  `talk` (exchange with the human, no formal input; output: the integrations of the work that H accepts in it, none at all when
+  nothing is kept); `orchestrator`. No type requires an object that does not exist yet.
 - **Type on screen.** Between address and name, a tab says `R` (run), `F` (framing) or `T` (talk), and the text of the status `run`,
   `framing` or `talk`; neither says anything for an orchestrator. The names of the window and of the session do not hold the type.
 - **Reaching a window.** Without an address, `resume` is about the holder of the lease, never the latest orchestrator, and for **H** it
@@ -373,8 +374,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   | `closed → launched` (reopen, not an outgoing one) | **H**, through the tool; T recognizes by its harness id a conversation resumed by hand, refuses its acts and names the command that reopens it in its own window | same address, stale report, branch recreated from the merge or the kept base if needed; no execution right restored: a reopened run no longer has a plan, see below; an agreement to close not carried out is over; T follows "Starting a harness" |
   | `closed → relieved` (former outgoing session) | **H** | read only, no branch recreated |
 
-- **Reopened run.** Its run ended with the closure, and another session may carry the plan since. T treats it as a talk: it reports a
-  verdict and its open points, lands nothing, is resumed without a go and closes on H's `closure` gate. Its failed start, its
+- **Reopened run.** Its run ended with the closure, and another session may carry the plan since. T treats it as a talk, but for the merge:
+  it reports a verdict and its open points, lands nothing, is resumed without a go and closes on H's `closure` gate. Its failed start, its
   closure and its abandon change neither the plan nor its go.
 - **Starting a harness.** One rule for a launch, a resume, a reopening and the start of the orchestrator; nothing else starts a
   harness.
@@ -536,7 +537,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice, whether what the scanner has found is a secret, whether to deliver a commit with its findings, or whether to launch above the ceiling of the day, or what that ceiling is on one day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
+  (design or scope choice, whether what the scanner has found is a secret, whether to deliver a commit with its findings, or whether to launch above the ceiling of the day, or what that ceiling is on one day); `acceptance` (of the work of a plan before its last merge, of the work of a talk before each of its merges, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved, or ahead, each finished one of these);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
@@ -610,6 +611,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     question about it counts, and a yes ends with the go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
     again; what goes beyond the plan is a replan. A no counts as no failure of the task. The run keeps its slot meanwhile.
+  - The `acceptance` of a talk is asked by the talk, to merge the head of its branch. It is about no plan: its target is the address
+    of the talk, its subject that commit, then the tests that the talk names. Its yes stands for the go, its files for the scope and
+    its tests for the criterion: H is asked once, after the tests and the review. jorch words what it knows by itself: the files that
+    the merge would change, the code apart, the review, the tests, and whether the trunk leaves; then comes the text of the talk. T
+    refuses the question for all that would lose a yes: a report that H has not answered in writing, files not committed, nothing to
+    merge, a trunk checked out, missing tests, a conflict, code without its review, a serious finding without a yes to deliver it,
+    what a framing may never land, and a plan or a brief. A yes holds for one commit and ends with the closure of the talk. The last
+    question about that commit counts, and another question of the same talk, on other tests for one, replaces the former, answered
+    or not. It is never announced nor given in writing.
   - An `arbitration` of the session may let a commit be **delivered with its findings**. T takes the option that the session marks,
     sets the subject from the head and a digest of the critical and major lines of its review, and says in the question what the
     option lets through. The last question on that subject counts; a decision recorded in writing is none. No other choice allows
@@ -816,12 +826,15 @@ in its scope, acknowledged or not.
     could not run.
     That is not the list of files that need no test, which may hold scripts and tests. Never landed so, whatever the project
     declares: the project file, the rules that a harness reads in every session (`CLAUDE.md` and the like), which go through a plan,
-    and a plan that is `queued`, `running` or `done` or that a live run carries. No plan `go` and no test evidence apply. A talk
-    lands nothing: what it decides for the project goes through a framing.
+    and a plan that is `queued`, `running` or `done` or that a live run carries. No plan `go` and no test evidence apply.
+    A talk has no run either. It lands the head that H has accepted (`not-accepted` without that yes), and may do so several times;
+    after its report, only once H has written there, as a framing. Its code is reviewed and tested as that of a run; what `notCode`
+    of the project file holds needs neither, so a picture, a model or a text lands on the yes alone. It never lands what a framing
+    may not land either, nor any plan or brief. A need that is not made in the talk goes through a framing, or a small task of O.
   - **The command of the texts.** A project may name in its project file, `texts`, a quick command. T reads it on the trunk and plays
     it on what a framing or a brief would land, without preparation nor turn, a minute at most. Red there and green on the trunk:
     refused, and nothing lands. Any other end that is not green: T warns, and the text lands. A run plays none: its criterion judges
-    it. An idea plays none either.
+    it. An idea plays none either. The merge of a talk plays it when no code changes and the project names no `suite`.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
     prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
     targeted tests selected and green (code without a test = refusal), review cited and countable (`not-reviewed`), without a
@@ -829,12 +842,12 @@ in its scope, acknowledged or not.
     repository whose trunk T pushes, no secret in the commits of the branch, but one that **H** has said to be none. Base change:
     T starts again from the observation, recomputes and retests; work change: new check, then new review, then a new `acceptance`.
     After a refusal S corrects and asks again.
-  - **One at a time.** The merge of a run waits until no other one is under way, then is prepared on the trunk that this one leaves.
+  - **One at a time.** The merge of a run, and that of a talk, waits until no other one is under way, then is prepared on the trunk that this one leaves.
     The landing of a framing, which runs no test, waits for nobody: a run whose tests it overtakes is prepared and tested again. So do an
     idea and a brief, which land without waiting for the turn of a merge. T prepares and tests a merge three times at most, and tries to
     land an idea or a brief ten times, then refuses with `trunk-moved`.
   - **Prepared, tested, then landed.** T computes the merge without touching any checkout, creates the merge commit with the run (or
-    the session, for a framing) and attempt numbers in its message, and records that commit (`prepared`). It runs the tests on that
+    the session, for a framing or a talk) and attempt numbers in its message, and records that commit (`prepared`). It runs the tests on that
     very commit, in a temporary checkout, then moves the trunk to it in one act that fails if the trunk is no longer the expected
     one. After a crash, the observation compares the recorded commit with the trunk: there, the merge is `done`; not there, it is
     `absent`; the work on the trunk through another commit is a `conflict`. A merge found `done` answers the request only if the
@@ -847,7 +860,9 @@ in its scope, acknowledged or not.
     commit the criterion too, when its files are not those of that head, and, without a `suite`, in every case the tests that
     others landed since the worktree was made, and those that the criteria of these runs name. The tests come first: they see
     what the preparation makes, not what the criterion does. The tests of the earlier tasks of the same plan count among them,
-    however old. Red, it refuses, and S merges the trunk into its branch and corrects.
+    however old. So do, for a talk, those that its earlier landings have changed or named, which never stand for the test that new
+    code needs; a talk has no criterion. The tests that a talk has named count for the later merges as those of the criterion of a
+    run. Red, it refuses, and S merges the trunk into its branch and corrects.
   - **Whole suite.** When the project file of the expected trunk names a `suite`, T plays it last on the merge commit, in every
     case, in place of the tests of others, which it holds; the tests of the work and the criterion are played as above. Red, it
     refuses: asked again on the same head, T plays it again, and the check, the review and the yes to that head still hold.
@@ -859,10 +874,11 @@ in its scope, acknowledged or not.
   - **Test evidence.** At least one selected test really ran, one of the work itself when it brings test files, and all are
     green. No test selected for code, none executed, only skipped ones, or an unreadable result: refusal.
   - **Evidence.** T keeps the review, with the number of findings of each grade and the gate of the yes to deliver, the
-    `acceptance`, and the tests that it played, which it says when it answers.
+    `acceptance`, and the tests that it played, which it says when it answers. A merge of a talk that changed no code holds no
+    review, and that is no anomaly of its report.
   - Reservation, go, `acceptance`, the yes to deliver, revision, holder, attempt and active instructions are checked again in the
     transaction that lands the merge: a go withdrawn or a yes taken back during the tests, or a second call that took the
-    reservation, lands nothing.
+    reservation, lands nothing. Nor does a yes to other tests than those played, given by a talk meanwhile.
   - The trunk is checked out in no worktree, otherwise that checkout would go stale: T refuses to integrate, and already refuses
     to launch.
   - `integrated → pushed`: **T** on a SHA verified green, the newest merge that it has landed, unless an instruction blocks it, for a
@@ -1067,6 +1083,11 @@ tag), carried by the increment that publishes.
 - **E2** The end is a range of clock times (rejected: one hour).
 - **E3** A table (rejected: short lines), its columns in this order, the first ones being those that a tablet shows without scrolling:
   the session, since when, the end, the step, why. E1 to E3 were chosen by H on 27 December 2026.
+
+- **L1** A talk lands the work that H accepts in it, on one yes at the end, after the tests and the review (rejected: a brief and a
+  run to take over what is made; a yes before the review and another one after). Decided by H on 29 December 2026.
+- **L2** The review by another agent stays as soon as code changes; pictures, models and texts land on the yes alone. Code without a
+  test is refused, as for a run, and what leaves for the forge is what leaves after a run. Decided by H on 29 December 2026.
 
 ## "Working and maintainable" criteria
 

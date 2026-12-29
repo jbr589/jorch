@@ -82,16 +82,17 @@ export function mustHold(tx, { id, type, plan, revision, target, subject, tier, 
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
 // returns a text to say instead, and nothing is shown.
-export function ask(registry, actor, type, file, { announce, limit, review, ...more } = {}) {
+export function ask(registry, actor, type, file, { announce, limit, review: given, ...more } = {}) {
   if (!Number.isInteger(limit)) throw new Error('ask: the caller gives the limit of the harness on what it shows');
   const known = type === 'instruction' || Object.hasOwn(TYPES, type);
   if (!known) refuse('gate-type', `this version asks ${Object.keys(TYPES).join(', ')}, not ${type}`);
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
-  const own = type === 'arbitration' && file ? choice(file, actor.session, review !== undefined) : null;
+  const own = type === 'arbitration' && file ? choice(file, actor.session, given !== undefined) : null;
+  const [delivered, review] = type === 'acceptance' ? [undefined, given] : [given, undefined]; // a talk gives its review to its question
   const trial = type === 'acceptance' ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
-    const asked = review === undefined ? own : delivery(tx, actor, own, review);
-    const row = record(tx, actor, type, file, { own: asked, trial, announce, ...more });
+    const asked = delivered === undefined ? own : delivery(tx, actor, own, delivered);
+    const row = record(tx, actor, type, file, { own: asked, trial, announce, review, limit, ...more });
     if (!announce) checkShown(row.question, JSON.parse(row.options), limit, shorter(more)); // thrown, it takes all of this back
     event.object = `G${row.id}`;
     if (more.again) event.detail = { again: more.again };
@@ -110,7 +111,7 @@ jorch gate yes ${event.object} --words "<their exact words>"`;
 // `checkPayer` then refuses one that could not. It comes from the command.
 export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, writer, chrome, checkPayer, rival, announce, ...more }) {
   if (chrome) checkPayer(tx);
-  const what = about(tx, actor, type, { file, need, own, proposal, ...more });
+  const what = about(tx, actor, type, { file, need, own, proposal, trial, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
   const plan = asked.plan && planOf(tx, asked.plan);
   if (announce) checkRead(tx, plan);

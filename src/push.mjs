@@ -113,6 +113,32 @@ function sorted(repo, merges, { commit, last = 0 }, head) {
   return { newest, sent, lost };
 }
 
+// Whether the trunk of this repository leaves this machine once something lands on it, in one line for the human.
+export function whereItGoes(tx, dir, row) {
+  const { path: repo, trunk, label } = row;
+  let setting;
+  try {
+    setting = pushOf(dir, label);
+    if (setting) checkFit(label, setting);
+  } catch (error) {
+    return `Whether ${trunk} then leaves this machine cannot be said: ${hide(oneLine(error.message))}`;
+  }
+  if (!setting) {
+    const way = 'docs/getting-started.md, "The push of the trunk"';
+    return `Then ${trunk} stays on this machine: jorch does not push this repository. To have it do so: ${way}`;
+  }
+  const [to, kept] = [hide(setting.address), heldOf(dir, label)];
+  if (!isKnown(row, setting, kept)) {
+    const way = `jorch push ${label}, then jorch push ${label} --first`;
+    return `Then ${trunk} stays on this machine: its first push to ${to} has not been made. You make it: ${way}.`;
+  }
+  const held = holding(tx, { repo }, 'push');
+  if (held) return `Then ${trunk} stays on this machine for now, ${said(held)}. It is to go to ${to}.`;
+  const failed = kept.why?.code;
+  if (failed) return `Then ${trunk} is to leave for ${to}, where the last try failed (${failed}): jorch status says more.`;
+  return `Then ${trunk} leaves for ${to}.`;
+}
+
 // ---- When: a live `wait` starts what is due, and awaits nothing ----
 
 // `began` is there from the beginning of a try to its end: past its limit, that try was killed.

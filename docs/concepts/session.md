@@ -78,7 +78,7 @@ It carries out a plan and brings the finished work back into the shared code.
 
 ### `talk`
 
-It is a conversation with you, with no plan behind it. Like a framing, it can be started with a stronger or a lighter model.
+It is a conversation with no plan: what you accept of it is merged. Like a framing, it can start with a stronger or lighter model.
 
 ### `orchestrator`
 

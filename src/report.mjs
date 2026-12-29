@@ -99,7 +99,9 @@ export function report(registry, actor, file) {
     // Those of each commit too: what a later one takes out again leaves with the merge all the same.
     const touched = [...changed, ...merges.flatMap(({ expected, merge }) => touchedFiles(run.repo, expected, merge))];
     // A merge made on a yes to deliver names it, and what it let through.
-    const reviews = merges.map((row) => {
+    // A merge of a talk that changed no code needed no review: its evidence says null.
+    const needed = merges.filter((row) => JSON.parse(row.evidence)?.review !== null);
+    const reviews = needed.map((row) => {
       const { verdict = 'not recorded', gate, ...counts } = JSON.parse(row.evidence)?.review ?? {};
       return gate ? `${verdict} (delivered on ${gate} with ${serious(counts)})` : verdict;
     });

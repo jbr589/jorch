@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A talk lands the work that you accept in it.** Once you say that a work made there is to be kept, the talk commits it, has its code
+  reviewed and tested, and asks you one question about one commit: the files, the review, the tests, and whether the trunk leaves. On
+  your yes, `jorch integrate` merges that very commit. Pictures, models and texts, by the `notCode` of `jorch.json`, land on your yes
+  alone: `notCode` now also means "no review in a talk". No brief and no run are needed any more to take over what a talk has made.
+  See "Land what a talk has made".
 - **OpenCode can write the code of a plan.** `jorch gate ask go <plan> --writer <provider/model[#variant]>` asks a go whose question says
   that OpenCode writes, with which model, and what leaves for its provider. The run then has it do the task with `jorch task write`, which
   brings its work back as one commit; Claude leads and reviews, and the controls before a merge do not change. `jorch cost` says who wrote,

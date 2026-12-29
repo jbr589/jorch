@@ -404,7 +404,8 @@ export async function reopen([address]) {
     const kept = existsSync(path) ? 'all' : commitOf(repo, `refs/heads/${branch}`) ? 'branch' : null;
     const landed = `SELECT "merge" AS it FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id DESC`;
     const sql = 'UPDATE worktree SET state = ?, base = ifnull(?, base) WHERE session = ?';
-    tx.run(sql, kept === 'all' ? 'owned' : 'wanted', tx.get(landed, address)?.it ?? null, address);
+    // A branch that is kept may lack that merge: what others landed before it would then be forgotten by the next one.
+    tx.run(sql, kept === 'all' ? 'owned' : 'wanted', (!kept && tx.get(landed, address)?.it) || null, address);
     // Nothing said before counts: neither the report, nor a closure or an arbitration that was not carried out.
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', address);
     tx.run("UPDATE gate SET executed = 1 WHERE session = ? AND state = 'decided' AND decision IS NOT NULL", address);

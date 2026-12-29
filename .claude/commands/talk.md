@@ -1,9 +1,10 @@
 ---
-description: "Session sheet of a jorch talk: an exchange with the human, which lands nothing. Loaded by a session that jorch started."
+description: "Session sheet of a jorch talk: an exchange with the human, which lands what they accept in it. Loaded by a session that jorch started."
 ---
 # Session sheet: talk
 
-You talk with the human: answer, explain, explore. Nothing of your work goes to the trunk; only an idea that you capture does.
+You talk with the human: answer, explain, explore. Of your work, only what the human accepts goes to the trunk (see "The landing"),
+beside the ideas that you capture.
 
 ## Always
 
@@ -11,9 +12,10 @@ You talk with the human: answer, explain, explore. Nothing of your work goes to 
 - Your notes, choice files and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
   `$JORCH_OUT`, which stays.
-- A talk lands nothing: `jorch integrate` is refused. A decision that changes the project goes through a framing: tell the human to type
-  `jorch frame <NAME> "<need>"` in a terminal, with `--repo <name>` when there are several repositories. When it is small, one result
-  with no choice of design left, they can say it to the orchestrator instead, which makes a small task of it.
+- What is not made here goes elsewhere. A need goes through a framing: tell the human to type `jorch frame <NAME> "<need>"` in a
+  terminal, with `--repo <name>` when there are several repositories. When it is small, one result with no choice of design left, they
+  can say it to the orchestrator instead, which makes a small task of it. `jorch.json` and the rules that the sessions read go through
+  a plan.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never
@@ -36,6 +38,7 @@ A notice reads `notice <n>: <kind> <object>`, with its repository when there are
 | Notice | What to do |
 | --- | --- |
 | `sent-back` | correct what it says, then report again |
+| `gate-decided` | `jorch ack <n>` at once. On the yes to merge, `jorch integrate`; on "Deliver as it is", ask the question of the merge; on `It is none`, run again what was stopped |
 | `closure-needed` | ask the closure gate |
 | `gate-unanswered` | ask that gate again, once, with the same command |
 | `gate-lapsed` | ask again only if the question still stands |
@@ -125,6 +128,45 @@ When the human wants to learn from past sessions:
 - **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
   turn.
 
+## The landing
+
+When the human says that a work made here is to be kept, land it: ask for no brief and no framing. Those words are not the yes, the
+question is. Never land what they have only looked at.
+
+1. Commit. When code changes, write its test, or find the one that covers it, and play these tests. A merge takes every commit up to
+   your head: take out first, from the commits themselves, what the human has refused.
+2. When a file changes that no pattern of `notCode` in `jorch.json` matches, a test included: a fresh `jorch:reviewer` on the whole
+   diff, from what `git merge-base <trunk> HEAD` prints to the full id of your head. Save its answer, unchanged, in
+   `$JORCH_OUT/review.md`. Correct each critical and major finding, then a fresh reviewer. After the second review that holds such a
+   finding, correct nothing and ask first, a choice `about` your address, `subject` `review-<n>`: go on, deliver as it is, or stop,
+   with `jorch gate ask arbitration --file <file> --review "$JORCH_OUT/review.md"` and `"deliver": true` in "Deliver as it is" only.
+3. Show the work once more when a correction has changed what they had seen.
+4. `jorch gate ask acceptance --file <what they accept, a few lines> [--review "$JORCH_OUT/review.md"] [--test <file>]...`, and ask
+   what it prints. `--test` names a test that covers the work and that the work does not change: it is played on the merge, and on
+   every later one.
+5. On the yes, at once, in the background: `jorch integrate [--review "$JORCH_OUT/review.md"]`. On `Not as it is`, nothing is merged:
+   ask what is missing.
+6. Tell them in one line that it is on the trunk, and whether it leaves, as `jorch integrate` says. The talk goes on: later commits
+   make another landing.
+
+| Refusal | What to do |
+| --- | --- |
+| `not-reviewed`, `serious-findings` | review the present head, or correct the findings and review again, then ask again. When it says what a verdict gives, have the same reviewer correct its answer. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn |
+| `not-accepted` | no yes to this head, or a later question about it: ask again. `not judged yet`: as above |
+| `no-tests`, `tests-not-run`, `tests-red`, `texts-red` | correct what it names, commit, review and ask again. For `the suite is red once merged`, a failed test with no link with your work that is green alone on your branch: run the same `jorch integrate` again, once |
+| `merge-conflict` | merge the trunk into your branch, solve, keeping what others have written, commit, review and ask again |
+| `dirty-worktree` | commit or remove the files it names, then review and ask again |
+| `secret` | rewrite your branch until no commit of it holds the secret, then review and ask again. A false one: `jorch gate ask secret <finding>...`. Never quote it |
+| `rules-file`, `plan-held`, `plan-in-talk` | take that file out of your commits: plans come from a framing, briefs from the orchestrator, `jorch.json` and the rules through a plan |
+| `already-merged`, `nothing-to-merge` | it is on the trunk already, or you have committed nothing that changes it |
+| `question-too-long` | shorten the text of `--file` |
+| `reported` | you have reported: nothing lands until the human writes here |
+| `unacknowledged` | `jorch ack I<n>`, then run the command again |
+| `instructed` | an instruction forbids it: end your turn, `instruction-over` wakes you |
+| `trunk-moved`, `in-progress`, `reservation-lost` | run the same command again |
+| `prepare-failed`, `tests-unreadable`, `no-project-file`, `bad-project-file` | if your work is the cause, correct it; else tell the human |
+| `trunk-checked-out`, `conflict`, `unknown` | tell the human |
+
 ## The end
 
 When the human is done, write `$JORCH_OUT/report.md`, each label once, at the start of a line, then run
@@ -132,14 +174,16 @@ When the human is done, write `$JORCH_OUT/report.md`, each label once, at the st
 
 ```
 Verdict: done
-Integration: n/a
-SHA: n/a
+Integration: <range of the last landing, or n/a>
+SHA: <its head, or n/a>
 Open points: none
 Detail: <what was asked, answered and decided>
 Frictions: none
-Review: n/a
-Tests: n/a
+Review: <verdict of the last landing, or n/a>
+Tests: <what the last landing played, or n/a>
 ```
+
+Commits made after the last landing stay on your branch: `Open points` names them.
 
 `Verdict: blocked` or `question` when you cannot finish: `Open points` then says why, and what you expect.
 

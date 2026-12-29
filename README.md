@@ -68,7 +68,8 @@ Several plans go at once, three unless you set another number, and a plan can wa
 suite, [take turns](docs/getting-started.md#heavy-commands-take-turns) on the machine. One orchestrator looks after
 [several repositories](docs/getting-started.md#a-second-repository), and a plan may ask a
 [level](docs/getting-started.md#the-level-of-a-plan) for the agent that writes it. Beside them, you can open a **talk**, to ask
-and explore, or a **framing**, to turn a need into a plan. A [small task](docs/getting-started.md#a-small-task) needs neither: say it to
+and explore, and have it [land what you accept](docs/getting-started.md#land-what-a-talk-has-made) of the work made there, or a
+**framing**, to turn a need into a plan. A [small task](docs/getting-started.md#a-small-task) needs neither: say it to
 the orchestrator in a sentence.
 
 The decisions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an
@@ -99,7 +100,8 @@ trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge
   jorch follows. [OpenCode](docs/opencode.md) answers `jorch delegate`, and may write the code of a plan when its go says so: it never leads a
   session.
 - **Not your whole test suite, unless the project names it.** Before a merge, jorch runs the tests that the change touches or that its plan
-  names. With a [`suite`](docs/getting-started.md#your-own-project) in `jorch.json`, it runs the whole suite on every merge of a run.
+  names. With a [`suite`](docs/getting-started.md#your-own-project) in `jorch.json`, it runs the whole suite on every merge of a run or of
+  a talk.
 - **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
   is not held back.
 - **No ceiling on cost.** Nothing stops a session that spends a lot: jorch says what it has cost once it is closed.

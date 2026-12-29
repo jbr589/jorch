@@ -200,6 +200,9 @@ ones, address included, such as `READ-CI` or `ARCHIVE-SESSIONS`, never a number 
 goes by the number. That go starts one session. With several repositories, add `--repo <name>`; from a terminal the human does too,
 outside the folder of one. `--tier` and `--effort` set the level of the session, as for a plan.
 
+Work that a talk has made is landed by that talk, on the yes of the human: write a brief for it only when the talk is closed and the
+human does not want it reopened.
+
 `--chrome` gives the session Claude in Chrome, in the browser of the human: add it only when they ask for the browser. Refused
 `no-chrome`, at the question or at the launch: tell them, and ask the go without it only on their word.
 

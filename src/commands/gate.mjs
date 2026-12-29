@@ -19,6 +19,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate yes closure --ahead [--until <date>] --words <their exact words>
   | gate keep <G<n>|addresses> --words <their exact words>
   | gate ask acceptance --file <what to try>
+  | gate ask acceptance --file <text> [--review <file>] [--test <file>]...   (a talk)
   | gate ask secret <finding>... [--repo <name>]
   | gate ask update <commit>
   | gate ask usage [--day <date> --to <percent>]
@@ -27,7 +28,8 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
 const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'review', 'about', 'session', 'until', 'tier', 'effort', 'writer', 'words', 'keep', 'day', 'to'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
-  ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
+  ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }]),
+  ['test', { type: 'string', multiple: true }]]);
 export function valid([act, what, ...rest], values) {
   const given = Object.keys(values);
   const only = (...names) => given.every((name) => names.includes(name));
@@ -51,7 +53,7 @@ export function valid([act, what, ...rest], values) {
   if (what === 'secret') return rest.length > 0 && only('repo');
   if (what === 'update') return rest.length === 1 && !given.length;
   if (what === 'usage' && given.length) return !rest.length && only('day', 'to') && given.length === 2;
-  if (what === 'acceptance') return !rest.length && only('file') && Boolean(file);
+  if (what === 'acceptance') return !rest.length && only('file', 'review', 'test') && Boolean(file) && review !== '';
   const reasoned = again === undefined || Boolean(file && again.trim());
   const reviewed = review === undefined || Boolean(file);
   if (what === 'arbitration') return !rest.length && only('file', 'again', 'review') && reasoned && reviewed;
@@ -60,7 +62,7 @@ export function valid([act, what, ...rest], values) {
   return !given.length && !rest.length;
 }
 export async function run([act, what, ...rest], values) {
-  const { type, name, need, repo, file, again, review, about, session, ahead, until, tier, effort, writer, chrome, announce, words, all, keep, day, to, ...either } = values;
+  const { type, name, need, repo, file, again, review, about, session, ahead, until, tier, effort, writer, chrome, announce, words, all, keep, day, to, test: tests, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
@@ -68,7 +70,7 @@ export async function run([act, what, ...rest], values) {
   const end = ahead ? until?.trim() ?? '' : undefined;
   if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
-  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tier, effort, writer, chrome, rival, announce };
+  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tests, tier, effort, writer, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
   const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], day, to };
   // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.

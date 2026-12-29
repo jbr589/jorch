@@ -58,8 +58,8 @@ out.
 
 ### `acceptance`
 
-Is the result what you wanted? You try the work of a [plan](plan.md) before it joins the shared code, or look at the
-whole of an [epic](epic.md), a group of plans with one goal.
+Is the result what you wanted? You try the work of a [plan](plan.md), or of a talk, before it joins the shared code, or
+look at the whole of an [epic](epic.md), a group of plans with one goal.
 
 ### `publication`
 

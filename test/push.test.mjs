@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../src/config.mjs';
 import { identity } from '../src/hold.mjs';
+import { whereItGoes } from '../src/push.mjs';
 import { removeAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
 import { ends, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
 import { ANSWERS, HOSTS, REFUSALS, falseForge, pushFile } from './helpers/forge.mjs';
@@ -2169,4 +2170,53 @@ test('what a silent try sees at another project ends nothing of this one', async
   git('remote', 'set-url', 'origin', setting.address);
   made.configure();
   assert.deepEqual(await codes(made), ['no-branch']);
+});
+
+// ---- A talk that lands ----
+
+test('the merge of a talk leaves like that of a run: the push sends the newest merge, whoever asked it', async (t) => {
+  const made = setUp(t);
+  const { H, due, forge, fixture, repo, git } = made;
+  made.merge();
+  ok(await H('push', 'repo', '--first'));
+  fixture(`INSERT INTO session (address, name, repo, type, state, attempt, process, turn, turn_at, permission_mode)
+    VALUES ('S4', 'CHAT', ?, 'talk', 'active', 1, ?, 0, ?, 'manual')`, repo, identity(), Date.now());
+  const on = git('rev-parse', 'dev');
+  const head = made.commit({ 'art.txt': 'x\n' }, 'art');
+  const merge = git('commit-tree', `${head}^{tree}`, '-p', on, '-p', head, '-m', 'Merge session S4');
+  git('branch', '-f', 'dev', merge);
+  fixture(`INSERT INTO integration (session, state, head, expected, "merge") VALUES ('S4', 'integrated', ?, ?, ?)`, head, on, merge);
+  assert.equal(ok(await due()).stdout, `repo: the remote holds ${merge}, 2 commits were sent\n`);
+  assert.equal(forge.tip(), merge);
+});
+
+test('whether the trunk leaves is said as it is: no setting, unreadable, before the first push, held, failed, or leaving', async (t) => {
+  const made = setUp(t);
+  const { H, state, setting, registry, repo, file, forge } = made;
+  const row = registry.get('SELECT * FROM repo WHERE path = ?', repo);
+  const said = () => whereItGoes(registry, state, row);
+  const to = forge.bare;
+  const first = `Then dev stays on this machine: its first push to ${to} has not been made. You make it: jorch push repo, then jorch push repo --first.`;
+  assert.equal(said(), first);
+  made.merge();
+  ok(await H('push', 'repo', '--first'));
+  assert.equal(said(), `Then dev leaves for ${to}.`);
+  const lift = made.instruct({ blocks: 'push' });
+  assert.match(said(), new RegExp(`^Then dev stays on this machine for now, instruction I\\d+ blocks every push: "nothing leaves tonight"\\. It is to go to ${to}\\.$`));
+  lift();
+  file.write({ ...file.read(), why: { code: 'no-access' } });
+  assert.equal(said(), `Then dev is to leave for ${to}, where the last try failed (no-access): jorch status says more.`);
+  made.configure({});
+  assert.equal(said(), 'Then dev stays on this machine: jorch does not push this repository. To have it do so: docs/getting-started.md, "The push of the trunk"');
+  const guide = readFileSync(new URL('../docs/getting-started.md', import.meta.url), 'utf8');
+  assert.match(guide, /^## The push of the trunk$/m); // the part that it names
+  made.configure({ repo: { remote: 'origin' } });
+  assert.match(said(), /^Whether dev then leaves this machine cannot be said: push in \S+config\.json must give /);
+  writeFileSync(join(state, 'config.json'), '{');
+  assert.match(said(), /^Whether dev then leaves this machine cannot be said: \S+config\.json cannot be read/);
+  made.configure({ repo: { ...setting, forge: 'gitlab', address: 'http://gitlab.example.com/a/b.git' } });
+  assert.match(said(), /cannot be said: .* is neither ssh nor https/);
+  // No credential is shown.
+  made.configure({ repo: { ...setting, address: 'https://me:secret@example.com/a.git' } });
+  assert.equal(said(), 'Then dev stays on this machine: its first push to https://example.com/a.git has not been made. You make it: jorch push repo, then jorch push repo --first.');
 });

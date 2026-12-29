@@ -540,9 +540,55 @@ comes. Once your words settle the matter, it records them and the question is ov
 
 When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then tells you, in its own window,
 [which finished sessions it can close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
-`jorch close S3`. Nothing of a talk reaches the trunk, but an [idea](#notes-and-ideas) that it
-captures. What it wrote and did not merge, if anything, is kept in its working copy. A decision that changes the project goes
-through [a framing](#a-first-framing) or, when it is small, through [a small task](#a-small-task) of the orchestrator.
+`jorch close S3`. Of its work, only what you [accept](#land-what-a-talk-has-made) reaches the trunk, beside the
+[ideas](#notes-and-ideas) that it captures. What it wrote and did not merge, if anything, is kept in its working copy. A need that is
+not made there goes through [a framing](#a-first-framing) or, when it is small, through [a small task](#a-small-task) of the
+orchestrator.
+
+### Land what a talk has made
+
+A talk often makes things: a model, a picture, a sketch of a screen, a small piece of code. When you want one of them kept, say so. The
+talk commits it, and takes out of its commits what you have refused. When code changes, it writes the test, or names the one that covers
+the work, and has a fresh agent review the whole change. Then it asks you, once:
+
+```
+Merge the work of S3 into dev? Commit 73bf3aedd696. Nothing is merged yet.
+Files: 3, of which code: src/greet.mjs, test/greet.test.mjs; others: README.md.
+Review: no critical or major finding, 1 minor.
+Tests: test/greet.test.mjs.
+Then dev stays on this machine: jorch does not push this repository. To have it do so: docs/getting-started.md, "The push of the trunk"
+```
+
+Below, after an empty line, the talk says what you accept. The last line says where the trunk goes from there. The answers are:
+
+- **Merge it**: the talk runs `jorch integrate`, which merges that very commit, and tells you whether it leaves.
+- **Not as it is**: nothing is merged. Say what is missing.
+
+Your yes holds for one commit. A new commit asks for another one, and so does a talk closed then reopened. The talk goes on after a
+landing, and may land again. After its report, it lands only once you have written in its window.
+
+What is code is what no pattern of `notCode` matches in [the project file](#the-project-file). The rest, such as pictures, models or
+texts, needs no review and no test: it lands on your yes alone, and the question says so. So `notCode` also means "no review in a
+talk". jorch cannot tell a script that only draws a picture from other code: to have one land without a review, add its folder to
+`notCode` by a plan, and its files need no test either. A list written for tests alone may hold programs too: they then land on your yes
+alone, and the question names them among the other files, so read it.
+
+The question shows only once the merge would take that commit. When something is in the way, the talk settles it first:
+
+| Code | What is in the way |
+| --- | --- |
+| `reported` | the talk has reported, and you have not written in its window since |
+| `dirty-worktree` | files are not committed |
+| `nothing-to-merge`, `already-merged` | the branch holds nothing that the trunk lacks |
+| `trunk-checked-out` | the trunk is checked out somewhere |
+| `merge-conflict` | what others have merged meanwhile conflicts |
+| `no-tests` | code changes without a test, or a test that it names does not exist |
+| `not-reviewed`, `serious-findings` | code changes without a review of this very commit, or the review holds a critical or major finding that you have not said to deliver |
+| `rules-file`, `plan-held`, `plan-in-talk` | it would change `jorch.json` or the rules of the sessions, or a plan or a brief: a talk never lands these |
+| `not-accepted` | at the merge only: you have not said yes to this commit |
+
+After your yes, the merge can still be refused: a red test or a red `suite`, a secret, a conflict born meanwhile. Once corrected, the
+commit is another one, and you are asked again.
 
 ### A talk with Chrome
 
@@ -831,10 +877,10 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
 | `prepare` | the command that makes a fresh checkout ready, `["npm", "ci"]` for example. With nothing to do: `["true"]` |
 | `test.command` | the command that runs tests. jorch adds the test files at its end |
 | `test.match` | which files are tests |
-| `notCode` | which files need no test: documentation, plans |
+| `notCode` | which files need no test: documentation, plans. In a [talk](#land-what-a-talk-has-made), they need no review either |
 | `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
 | `texts` | a quick command that checks texts, `["node", "scripts/check-content.mjs"]` for example. It is played on a [brief](#a-small-task) and on the documents of a framing before they are merged |
-| `suite` | the command that runs your whole test suite, `["npm", "test"]` for example. It is played on every merge of a run |
+| `suite` | the command that runs your whole test suite, `["npm", "test"]` for example. It is played on every merge of a run or of a talk |
 
 - The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
   the variables of your terminal are not passed, but for a few such as `PATH` and `HOME`: `prepare` has to make what your tests need,
@@ -1107,6 +1153,8 @@ plan gets a new go, you are asked again. What other runs merge meanwhile asks no
 To take a yes back before the merge has landed, say so in the window of the run: it asks again, and you answer **Not as it is**.
 Or withdraw the go, from your own terminal: `jorch gate withdraw greet-by-name`. Then nothing more is merged, and the plan needs a
 new go. Once merged, the work stays on the trunk.
+
+A talk asks a question of the same kind to [land what it has made](#land-what-a-talk-has-made), without a plan.
 
 The run keeps its [slot](#slots) while it waits, since it corrects at once after a no. The other runs go on, but a plan that
 `requires` this one waits. If you need more runs meanwhile, raise the number of slots.
@@ -1697,7 +1745,7 @@ next plan](#the-next-plan), where `git rebase dev` moves only the commits that y
 
 ### A secret
 
-The scanner reads what would leave, and, once the first push was made, each merge of a run or of a framing before it lands. A refusal
+The scanner reads what would leave, and, once the first push was made, each merge of a run, of a talk or of a framing before it lands. A refusal
 `secret` names each finding as `<commit>:<file>:<rule>:<line>`, never the text. At a merge, the session rewrites its own branch: the trunk
 has none of it yet. When `gitleaks` is missing or fails, the merge goes on with a line that begins with `warning:`, and the push does not
 leave.
