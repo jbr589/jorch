@@ -225,18 +225,54 @@ test('a run handed over is read by no handover, and has one line at its last clo
   assert.match(ok(await H('cost')).stdout, /^S3 HELLO: used: \d+ min, 1\.50 \$; no estimate\n$/);
 });
 
-test('a conversation that is gone is unknown, once and for all, and the closure is the same', async (t) => {
-  const project = await setUp(t);
-  await project.talk();
-  const [path] = (await project.rows('transcript')).filter(({ session }) => session === 'S2').map((row) => row.path);
-  const bytes = readFileSync(path);
+// A talk abandoned while its conversation was gone: what that closure said, and `back`, which puts it back with an amount.
+async function unread(project, address, name) {
+  await project.talk(address, name);
+  const [path] = (await project.rows('transcript')).filter(({ session }) => session === address).map((row) => row.path);
+  const bytes = readFileSync(path, 'utf8');
   rmSync(path);
-  const { stdout, stderr } = ok(await project.H('abandon', 'S2'));
-  assert.equal(used({ stdout }), 'amount unknown');
-  assert.equal(stderr, '');
-  assert.deepEqual(await costOf(project), {});
-  writeFileSync(path, bytes);
-  assert.match(ok(await project.H('cost')).stdout, /amount unknown\n$/);
+  const closed = ok(await project.H('abandon', address));
+  const back = (usd) => writeFileSync(path, `${bytes}${JSON.stringify({ type: 'cost-state', totalCostUSD: usd })}\n`);
+  return { ...closed, back };
+}
+
+test('a conversation that is gone is unknown: jorch close on that session reads it again, jorch cost does not', async (t) => {
+  const project = await setUp(t);
+  const { H } = project;
+  const S2 = await unread(project, 'S2', 'CHAT');
+  assert.equal(used(S2), 'amount unknown');
+  assert.equal(S2.stderr, '');
+  const S3 = await unread(project, 'S3', 'OTHER');
+  const once = ['S2 {"kept":true}', 'S3 {"kept":true}'];
+
+  // Still gone: nothing is written.
+  assert.equal(used(ok(await H('close', 'S2'))), 'amount unknown');
+  assert.deepEqual([await costOf(project), await project.acts()], [{}, once]);
+  S2.back(1);
+  S3.back(2);
+  assert.match(ok(await H('cost')).stdout, /^S3 .*amount unknown\nS2 .*amount unknown\n$/);
+  assert.deepEqual([await costOf(project), await project.acts()], [{}, once]);
+  assert.equal(used(ok(await H('close', 'S2'))), '1.00 $');
+  assert.deepEqual([(await costOf(project)).usd, await costOf(project, 'S3')], [1, {}]);
+  assert.deepEqual(await project.acts(), [...once, 'S2 {"kept":true}']);
+  // A figure that is there is read no more.
+  S2.back(9);
+  assert.equal(used(ok(await H('close', 'S2'))), '1.00 $');
+});
+
+test('of two closures that read an unknown cost again, the first figure stays', async (t) => {
+  const project = await setUp(t);
+  const { H } = project;
+  const S2 = await unread(project, 'S2', 'CHAT');
+  S2.back(1);
+  const first = H('close', 'S2', { POINT: 'cost:SIGSTOP' });
+  await paused(first);
+  assert.equal(used(ok(await H('close', 'S2'))), '1.00 $');
+  S2.back(9);
+  first.child.kill('SIGCONT');
+  assert.equal(used(ok(await first)), '1.00 $');
+  assert.deepEqual([(await costOf(project)).usd, await project.acts()],
+    [1, ['S2 {"kept":true}', 'S2 {"kept":true}', 'S2 {"kept":false}']]);
 });
 
 test('a session abandoned before its harness has started is not read, and has no amount', async (t) => {

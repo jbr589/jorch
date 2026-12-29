@@ -168,10 +168,22 @@ const rowsOf = (path, failed = () => undefined) => {
 };
 const folderOf = (path) => path.replace(/\.jsonl$/, '');
 
-// The first prompt of a conversation, its first row of type `user`, when jorch sent it: not of one that the human opened with
-// `/resume`, or began with `/clear`, nor of one whose beginning cannot be read.
+// A row of the results of tools alone, without a word of the human: neither beside them, nor in them.
+const toolsAlone = (row) => tryOr(() => row.message.content.every((block) => block.type === 'tool_result')
+  && whoWroteRow(row, [], [], []) === 'machine');
+
+// The first prompt of a conversation, when jorch sent it: not of one that the human opened with `/resume`, or began with `/clear`,
+// nor of one whose beginning cannot be read. It is its first row of type `user`, the notices of the harness passed, with the
+// results of the tools of their turns. A notice is told by its `origin`: its text, anybody can type.
 function promptOfJorch(rows, sentPrompts) {
-  const first = rows?.find((row) => !row || row.type === 'user');
+  let noticed = false;
+  const first = rows?.find((row) => {
+    if (!row) return true;
+    if (row.type !== 'user') return false;
+    if (row.origin?.kind !== 'task-notification') return !(noticed && toolsAlone(row));
+    noticed = true;
+    return false;
+  });
   const text = tryOr(() => [first.message.content].flat().map((block) => block.text ?? block).join('\n'));
   return text && sentPrompts.includes(fingerprint(text)) ? text : undefined;
 }

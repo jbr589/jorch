@@ -14,6 +14,21 @@ const markOf = (path) => (existsSync(fileOf(path)) ? JSON.parse(readFileSync(fil
 // As the human brings one back from the archive, in another window.
 const bringBack = (path) => writeFileSync(fileOf(path), JSON.stringify({ archived: false, at: new Date().toISOString(), by: 'cli' }));
 
+// As the harness writes them before the first prompt: a notice, then the calls of tools of the turn that it opens.
+function putNotice(path) {
+  const user = (content, more) => ({ type: 'user', message: { role: 'user', content }, ...more });
+  const call = (id) => [
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: {} }] } },
+    user([{ type: 'tool_result', tool_use_id: id, content: 'ok' }], { toolUseResult: {}, sourceToolAssistantUUID: id }),
+  ];
+  const origin = { kind: 'task-notification', producer: 'session-task' };
+  const notice = user('<task-notification>\n<summary>Stop hook feedback</summary>', { origin, promptSource: 'system' });
+  const rows = [notice, ...call('toolu_1'), ...call('toolu_2')];
+  const bytes = readFileSync(path, 'utf8');
+  const { timestamp } = JSON.parse(bytes.split('\n')[0]); // the harness has started: the time of the prompt, as nearly
+  writeFileSync(path, rows.map((row) => `${JSON.stringify({ timestamp, ...row })}\n`).join('') + bytes);
+}
+
 async function setUp(t) {
   const project = await startProject(t);
   await begun(project);
@@ -62,6 +77,16 @@ test('the closure of a run marks its conversation as Claude Code does, and write
   assert.deepEqual(await project.marks('S1'), [null]);
 });
 
+test('a conversation that begins with a notice of the harness is marked and counted', async (t) => {
+  const project = await setUp(t);
+  await (await project.talk()).spend({ usd: 1 });
+  const [path] = await project.paths('S2');
+  putNotice(path);
+  const { stdout } = ok(await project.H('abandon', 'S2'));
+  assert.deepEqual(await project.marks('S2'), [true]);
+  assert.match(stdout, /\nused: \d+ min, 1\.00 \$\n$/);
+});
+
 test('an abandon marks the conversation, but not when the harness cannot be stopped', async (t) => {
   const project = await setUp(t);
   await project.talk();
@@ -102,6 +127,8 @@ for (const [name, leave] of [
     await begun(project);
     const [own, left] = await project.paths('S2');
     assert.match(readFileSync(left, 'utf8'), /You are session S2 of jorch, resumed/);
+    // A notice before each: only what follows it tells them apart.
+    [own, left].forEach(putNotice);
     ok(await project.H('abandon', 'S2'));
     assert.deepEqual([markOf(own), markOf(left)], [true, null]);
   });

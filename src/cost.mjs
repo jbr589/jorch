@@ -27,20 +27,22 @@ async function orWarn(what, act, otherwise) {
 }
 
 // Keeps what each closed session has cost, once, when a look has seen its process group gone. It reads outside of any transaction:
-// whoever has reopened the session meanwhile, or has read it too, wins.
-const settleCosts = (registry) => orWarn('what closed sessions have cost is not kept', async () => {
-  const rows = registry.all(`${CLOSED} AND cost IS NULL AND ${TALKED} ${NEWEST}`);
+// whoever has reopened the session meanwhile, or has read it too, wins. `again`: the address of a session whose closure is run,
+// which is also read when nothing could be before.
+const settleCosts = (registry, again = null) => orWarn('what closed sessions have cost is not kept', async () => {
+  const unread = "(cost IS NULL OR cost = '{}' AND address = ?)";
+  const rows = registry.all(`${CLOSED} AND ${unread} AND ${TALKED} ${NEWEST}`, again);
   if (!rows.length) return;
   const { costOf, living } = await loadAdapters();
   const left = living(registry);
-  for (const { address, attempt } of rows.filter((row) => left && !left.includes(row.address))) {
+  for (const { address, attempt, cost: former } of rows.filter((row) => left && !left.includes(row.address))) {
     const starts = registry.all("SELECT at FROM event WHERE act = 'claim' AND actor = ?", address).map(({ at }) => at);
     const read = () => costOf(registry.all(CONVERSATIONS, address), heard(registry, address)[1], starts) ?? {};
     const cost = await orWarn(`what ${address} has cost cannot be read`, read);
-    if (!cost) continue;
+    if (!cost || JSON.stringify(cost) === former) continue;
     registry.write(TOOL, 'cost', (tx, event) => {
-      const sql = "UPDATE session SET cost = ? WHERE address = ? AND attempt = ? AND cost IS NULL";
-      const kept = tx.run(sql, JSON.stringify(cost), address, attempt).changes > 0;
+      const sql = 'UPDATE session SET cost = ? WHERE address = ? AND attempt = ? AND cost IS ?';
+      const kept = tx.run(sql, JSON.stringify(cost), address, attempt, former).changes > 0;
       Object.assign(event, { object: address, detail: { kept } });
     });
   }
@@ -109,7 +111,7 @@ function textOf({ minutes, resumed, reopened, cost, plan, estimate, total }) {
 
 // The line that ends a closure, in a list: none for a session whose run goes on in another one, or that was reopened meanwhile.
 export async function costLine(registry, address) {
-  await settleCosts(registry);
+  await settleCosts(registry, address);
   const rows = () => registry.all(`${CLOSED} AND address = ? AND ${LAST}`, address);
   return orWarn(`what ${address} has used cannot be told`, () => rows().map((row) => textOf(factsOf(registry, row))), []);
 }

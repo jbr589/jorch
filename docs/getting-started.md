@@ -508,7 +508,9 @@ closes: started and closed from terminals that set another `TMPDIR`, a folder st
 When jorch closes a session, it marks its conversation as archived, so that it leaves the lists of `claude --resume` and of Claude
 Desktop. No file is moved. In `claude --resume`, `Ctrl+S` shows the archived ones and `Ctrl+E` brings one back; in Desktop,
 "Unarchive" does. Claude Code hides them only where its list offers `Ctrl+E`. One that you bring back stays in the lists until the
-next closure of its session, or `jorch close <address>`, which also archives a session closed before this version.
+next closure of its session, or `jorch close <address>`, which also archives a session closed before this version. On a session
+already closed, it also repairs one whose conversation begins with a notice of Claude Code, which an earlier version left in the
+lists: it archives it, and reads [its cost](#what-it-takes-estimate-and-cost).
 
 What stays in the lists: a conversation that you began with `/clear` in the window of a session, which you archive yourself with
 `Ctrl+E`; and maybe one that you opened there with `/resume`. jorch never marks a conversation of yours. One of another session of jorch
@@ -703,7 +705,7 @@ used: 6 min, at least 3.10 $ (210k tokens read, 5k written), resumed once; estim
   process ends. The tokens read and written then follow. A conversation that the session did not begin, such as one of yours that you open in
   its window with `/resume`, is not counted either: its amount would hold what others have spent.
 - **Tokens alone**, `at least 210k tokens read, 5k written`, mean that the conversations were read and hold no amount. **`amount unknown`**
-  means that none could be read.
+  means that none could be read: `jorch close <address>` on that session, already closed, reads it again. `jorch cost` does not.
 - A session that lives has no figure: it has not ended.
 
 A talk, a framing or an orchestrator has the first half of the line alone, and a plan without an estimate says `no estimate`. A plan that had

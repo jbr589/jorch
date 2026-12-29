@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A conversation that begins with a notice of Claude Code is archived, and its cost is read.** A session that jorch closed could
+  stay in the lists, with `amount unknown`. `jorch close <address>` on a session already closed now repairs both: it archives the
+  conversation, and reads again a cost that could not be read. See "Closed conversations leave the lists" and
+  "What it takes: estimate and cost".
 - **Answer in your own words, and talk.** After words typed in `Type something else`, the session answers in text, and no dialog nor
   reminder comes back. A choice that a session has worded is settled by your words, unless its yes opens an act: the session records
   them, and the question is over. The other questions are asked again once the talk is settled. Several questions that wait may come in

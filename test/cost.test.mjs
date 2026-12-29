@@ -140,6 +140,35 @@ test('a conversation that the session did not begin is not counted, and the amou
   assert.deepEqual(read([own, { path: others['that is empty'], cleared: 1 }]), whole(5));
 });
 
+// A notice of the harness, and a result of a tool in the turn that it opens.
+const notice = (kind = 'task-notification') => ({ ...prompt(0, '<task-notification>\n<summary>Stop hook feedback</summary>'),
+  origin: { kind }, promptSource: 'system' });
+const result = (more, ...beside) => ({ ...prompt(0, [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }, ...beside]),
+  toolUseResult: {}, sourceToolAssistantUUID: 'u1', ...more });
+const QUESTION = { toolUseResult: { questions: [{}], answers: { q: 'yes' } } };
+
+test('the notices of the harness and the results of their turns are passed: the first other row alone is compared', (t) => {
+  const write = files(t);
+  const of = (before) => read([write(`${++ids}.jsonl`, [...before, prompt(1), answer(2, 100), amount(1, 100)])]);
+  assert.deepEqual(of([notice(), answer(0, 0), result(), answer(0, 0), result(), notice(), result()]), whole(1));
+  const left = {
+    'words of the human after a notice': [notice(), result(), prompt(0, 'my own words')],
+    'the text of a notice, without its origin': [prompt(0, notice().message.content)],
+    'a message of another session': [notice('peer')],
+    'a turn that goes on by itself': [notice('auto-continuation')],
+    'a result without a notice before': [result()],
+    'a text beside a result': [notice(), result({}, { type: 'text', text: 'and this' })],
+    'an image beside a result': [notice(), result({}, { type: 'image' })],
+    'words added to a refusal': [notice(), result({ userFeedback: 'not that' })],
+    'a question that the human has answered': [notice(), result(QUESTION)],
+    'a refusal with words of the human in it': [notice(),
+      prompt(0, [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'the user said: stop' }])],
+    'the rows of a /clear': [notice(), { ...prompt(0, '<local-command-caveat>x</local-command-caveat>'), isMeta: true }],
+    'a row that cannot be read': [notice(), '{"type":"us'],
+  };
+  for (const [name, before] of Object.entries(left)) assert.equal(of(before), null, name);
+});
+
 test('no form of a row is an error', (t) => {
   const write = files(t);
   const odd = ['null', '7', '"x"', '[]', '{"type":"assistant"}', '{"type":"assistant","message":null}', '{"type":"cost-state"}',

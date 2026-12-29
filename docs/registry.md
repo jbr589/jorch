@@ -256,9 +256,11 @@ Once a session is `closed` and its harness stopped, jorch marks its conversation
 {"archived":true,"at":"<date>","by":"sdk"}
 ```
 
-Only a conversation whose first row of type `user`, whatever its origin, has the fingerprint of a prompt of `sent_prompt` for that
-session is marked. The `.jsonl` is not touched. Nothing of the mark is in the registry: no table, no column and no act. `jorch close`
-on a closed session writes it again.
+Only a conversation whose first prompt has the fingerprint of a prompt of `sent_prompt` for that session is marked. That prompt is its
+first row of type `user`, whatever its origin, but for the notices of Claude Code that come before it, rows of `origin.kind`
+`task-notification`, and for the rows of their turns that hold results of tools alone, without a word of yours. No row further on is
+looked at. The `.jsonl` is not touched. Nothing of the mark is in the registry: no table, no column and no act. `jorch close` on a
+closed session writes it again.
 
 **None of this is documented**; it was seen with Claude Code 2.1.358. There, `claude --resume <id> -- <prompt>` finds a marked
 conversation and writes `"archived":false` itself, and the list of `claude --resume` follows the mark only where Claude Code shows the
@@ -271,7 +273,8 @@ At the end of `jorch close` and `jorch abandon`, and at `jorch cost`, jorch read
 its process group is seen gone, and keeps it in `session.cost`. A reopening empties the column. Nothing else reads a cost, nothing is
 decided on it, and what fails there is a warning: the closure has ended before, and the next of these commands tries again.
 
-The column holds JSON: `{}` when no conversation of the session could be read, which is never tried again, else
+The column holds JSON: `{}` when no conversation of the session could be read, which only `jorch close` on that session, already closed,
+tries again, writing nothing when it is still so; else
 
 | Key | What it is |
 | --- | --- |
@@ -282,9 +285,9 @@ The column holds JSON: `{}` when no conversation of the session could be read, w
 
 The amount of a conversation is its last row `cost-state`, a total that goes on after a resume. The amounts of the conversations are added.
 A part is missing when the harness was killed before it wrote that row, when it knows no price for a model, or when a conversation cannot
-be read. One that the session did not begin is not counted, and a part is then missing too: the first prompt of a conversation is one of
-`sent_prompt` for this session, or its `SessionStart` has the `source` `clear` in this session. Nor is a second one that begins with the same prompt, a
-branch: nobody can tell whether its amount holds the one of its origin. **None of these rows is documented**; they were seen with
+be read. One that the session did not begin is not counted, and a part is then missing too: the first prompt of a conversation, found
+[as for the mark](#the-mark-of-an-archived-conversation), is one of `sent_prompt` for this session, or its `SessionStart` has the
+`source` `clear` in this session. Nor is a second one that begins with the same prompt, a branch: nobody can tell whether its amount holds the one of its origin. **None of these rows is documented**; they were seen with
 Claude Code 2.1.358.
 
 `jorch cost --json` prints a list, the session closed last first, ten at most. A session without any conversation is left out, and a run that was
