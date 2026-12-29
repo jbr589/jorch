@@ -569,6 +569,26 @@ test('status: the slots, each plan with its command or why it waits and what it 
   renameSync(`${project.repo}-gone`, project.repo);
 });
 
+test('status: a plan that waits names each run whose files it shares, and counts those past the fifth', async (t) => {
+  const made = setUp(t);
+  const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `src/${name}.mjs`);
+  made.commit({
+    ...Object.fromEntries(six.map((file) => [file, ''])), 'p.md': planText('p', { scope: ['src/**'] }),
+    'five.md': planText('five', { scope: six.slice(1) }), 'q.md': planText('q', { scope: ['src/**'] }),
+  });
+  const revision = (file) => made.git('rev-parse', `dev:${file}`);
+  made.fixture('UPDATE run SET revision = ?', revision('p.md'));
+  made.fixture(`INSERT INTO session (address, name, repo, type, state, attempt, permission_mode)
+    VALUES ('S4', 'FIVE', ?, 'run', 'active', 1, 'manual')`, made.repo);
+  made.fixture("INSERT INTO plan (repo, name, path, state) VALUES (?, 'five', 'five.md', 'running')", made.repo);
+  made.fixture("INSERT INTO run (plan, session, revision, version) VALUES (2, 'S4', ?, ?)", revision('five.md'), VERSION);
+  made.fixture("INSERT INTO plan (repo, name, path, revision, state) VALUES (?, 'q', 'q.md', ?, 'queued')", made.repo, revision('q.md'));
+  // Of the first run, the six files and the pattern that both plans have; of the second one, five files: no count.
+  const shared = [`S2 (p): ${six.slice(0, 5).join(', ')} and 2 more`, `S4 (five): ${six.slice(1).join(', ')}`];
+  const line = `plan q has its go and waits: jorch launch q${shared.map((one) => `; shares files with ${one}`).join('')}`;
+  assert.deepEqual((await made.status()).match(/^plan q .*$/gm), [line]);
+});
+
 test('status: each session and plan with its repository, and a line for one with open work as long as it lacks something', async (t) => {
   const project = await startProject(t);
   const { H, fake, repo } = project;

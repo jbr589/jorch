@@ -1,8 +1,9 @@
 // The first act of a session that relieves another one: takes its job, then shows the state, read now, what the other one left,
 // and what to do of the former orchestrators.
 import { takeover, told } from '../handover.mjs';
-import { formers, status } from '../lifecycle.mjs';
+import { formers } from '../lifecycle.mjs';
 import { caller, openRegistry } from '../registry.mjs';
+import { status } from '../status.mjs';
 
 export const usage = 'jorch takeover';
 export const valid = (words) => !words.length;
