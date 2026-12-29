@@ -25,6 +25,7 @@ export function setUp(t, { files = {}, opencode = { model: MODEL, repos: ['web']
   const [bin, home, out, log] = ['bin', 'home', 'out', 'calls.log'].map((name) => join(made.root, name));
   for (const folder of [join(home, '.local/share/opencode'), out]) mkdirSync(folder, { recursive: true });
   install(bin, { bwrap: bwrap && { log, ...bwrap }, opencode: program });
+  const falseBwrap = (more) => install(bin, { bwrap: { log, ...more } });
   seed(registry, (tx) => {
     tx.run("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'web')", made.repo);
     tx.run("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S2', 'X', ?, 'talk', 'active', 1)", made.repo);
@@ -39,12 +40,14 @@ export function setUp(t, { files = {}, opencode = { model: MODEL, repos: ['web']
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
   return {
-    ...made, registry, out, home, bin, set, brief, env, calls,
+    ...made, registry, out, home, bin, set, brief, env, calls, bwrap: falseBwrap,
     file: brief('Read a.txt.\nsay done'),
     delegate: (args, more = {}) => made.jorch(['delegate', ...args], { env: { ...env, ...more } }),
     // The first boxes that ran `opencode <verb>`, and the second ones.
     first: (verb) => calls().filter(({ words }) => words[0].endsWith('/opencode') && words[1] === verb),
-    second: () => calls().filter(({ words }) => words[0] === '/bin/bash'),
+    second: () => calls().filter(({ words }) => words[0] === '/bin/bash' && words[3] !== '-'),
+    // The second boxes that jorch has started to try the programs: the script has `-` for its name.
+    tries: () => calls().filter(({ words }) => words[0] === '/bin/bash' && words[3] === '-'),
     // What a call of jorch must have taken away with it.
     assertClean() {
       const checkouts = join(made.state, 'checkouts');

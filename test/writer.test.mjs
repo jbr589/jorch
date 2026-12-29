@@ -4,6 +4,7 @@ import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { VERSION } from '../src/config.mjs';
@@ -140,6 +141,118 @@ test('before the human sees it, a go with a writer is refused for a repository n
   no(await asked(made, '--writer', 'zed/none'), 'unknown-model', /no model zed\/none: it has none of zed$/m);
   assert.deepEqual(gates(made), []);
   assert.equal(made.first('models').length, 2);
+});
+
+// ---- The programs of the box ----
+
+const at = (path) => fileURLToPath(new URL(`./fixtures/opencode/programs/${path}`, import.meta.url));
+const PROGRAMS = { hello: { run: at('current/hello'), repos: ['web'] }, other: { run: at('tools/other-tool'), repos: ['web'] } };
+const LINE = `hello (${at('current')}, read only); other (${at('tools')}, read only)`;
+const withPrograms = (programs) => ({ model: M, repos: ['web', 'site'], programs });
+
+test('the question of a go with a writer holds the programs of its box, just under who writes, and no other question does', async (t) => {
+  const made = setUp(t, { writer: false, opencode: withPrograms(PROGRAMS) });
+  noRun(made);
+  const lines = question(await asked(made, '--writer', M)).split('\n');
+  assert.deepEqual(lines.slice(1, 3), [`Writes the work: OpenCode, with ${M}. ${PROSE}`, `Programs in the box: ${LINE}`]);
+  assert.match(lines[3], /^Estimate: /);
+  assert.doesNotMatch(question(await asked(made)), /Programs in the box/);
+  // A program of another repository, missing from this machine: the question is the one without any.
+  made.set(withPrograms({ away: { run: '/nowhere/away', repos: ['site'] } }));
+  const elsewhere = question(await asked(made, '--writer', M));
+  made.set(withPrograms(undefined));
+  assert.equal(question(await asked(made, '--writer', M)), elsewhere);
+  assert.doesNotMatch(elsewhere, /Programs in the box/);
+  // One try for the one question of a go that had programs.
+  assert.deepEqual(made.tries().map(({ words }) => words.slice(4)), [[PROGRAMS.hello.run, PROGRAMS.other.run]]);
+});
+
+test('an announced go with a writer asks for the programs of its box in the text that the human reads', async (t) => {
+  const made = setUp(t, { writer: false, opencode: withPrograms(PROGRAMS) });
+  noRun(made);
+  const done = await asked(made, '--writer', M, '--announce');
+  assert.equal(done.code, 0, done.stderr);
+  assert.ok(done.stdout.includes(`\nWrites the work: OpenCode, with ${M}. ${PROSE}\nPrograms in the box: ${LINE}\n`), done.stdout);
+  assert.ok(done.stdout.includes(`which holds "G1", "hello", "OpenCode", "${M}", ${JSON.stringify(LINE)}: `), done.stdout);
+});
+
+test('a program that is wrong or missing is refused before the go is asked, and before OpenCode is', async (t) => {
+  const made = setUp(t, { writer: false });
+  noRun(made);
+  for (const [entry, code] of [[{ run: '/nowhere/x', repos: ['web'] }, 'no-program'], [{ run: 'x', repos: ['web'] }, 'bad-config']]) {
+    made.set(withPrograms({ tool: entry }));
+    no(await asked(made, '--writer', M), code, /programs\.tool/);
+    no(await asked(made, '--writer', M, '--announce'), code, /programs\.tool/);
+  }
+  assert.deepEqual([gates(made), made.calls(), made.tries()], [[], [], []]);
+});
+
+test('a go with a writer is not asked for programs with which the box does not start', async (t) => {
+  const made = withFalse(t, { files: { 'p.md': PLAN }, bwrap: { picky: 'bwrap: no' }, opencode: withPrograms(PROGRAMS) });
+  const done = await made.jorch(['gate', 'ask', 'go', 'p.md', '--writer', M], { env: { ...made.env, ...ORCHESTRATOR } });
+  no(done, 'bad-config', /the box does not start with hello \(.*: bwrap: no$/m);
+  assert.equal(made.first('models').length, 0);
+});
+
+test('jorch task write has the programs of the setting of each call, in its box and in the preface', async (t) => {
+  const made = setUp(t, { opencode: withPrograms(PROGRAMS) });
+  ok(await made.write('$ hello > said; other-tool >> said'));
+  assert.deepEqual(made.tries().map(({ words }) => words.slice(4)), [[PROGRAMS.hello.run, PROGRAMS.other.run]]);
+  assert.equal(made.git('show', 'HEAD:said'), 'hello from the program\nanother program');
+  assert.ok(made.calls()[0].prompt.includes('not a parameter of the tool. Beside the system and Node, your shell also has: hello, other-tool. What you \
+change in the copy'), made.calls()[0].prompt);
+  const { options } = made.second()[0];
+  assert.deepEqual(options.filter(([, from]) => from?.startsWith(at(''))), [at('current'), at('tools')].map((path) => ['--ro-bind', path, path]));
+  made.set(withPrograms({ other: PROGRAMS.other }));
+  ok(await made.write('$ other-tool > again'));
+  assert.equal(made.tries().length, 2);
+  assert.equal(made.calls()[1].prompt, `This follows what you were asked before, on a fresh copy at the head of the run: what is not in it was \
+not kept. Beside the system and Node, your shell also has: other-tool.\n\n$ other-tool > again`);
+  assert.deepEqual(made.second()[1].options.filter(([, from]) => from?.startsWith(at(''))), [['--ro-bind', at('tools'), at('tools')]]);
+  // Refused before anything is sent, and the task is as it was.
+  const before = made.task();
+  made.set(withPrograms({ gone: { run: '/nowhere/x', repos: ['web'] } }));
+  no(await made.write('more'), 'no-program', /programs\.gone/);
+  assert.deepEqual(made.task(), before);
+  assert.equal(made.calls().length, 2);
+});
+
+test('jorch task write tries the box outside the registry, and passes on the list that it has tried', async (t) => {
+  const made = withPrograms(PROGRAMS);
+  const run = setUp(t, { opencode: made });
+  const config = join(run.state, 'config.json');
+  // The setting changes while the box is tried: what was tried is what the call has.
+  const changed = JSON.stringify({ opencode: withPrograms({ other: PROGRAMS.other }) });
+  run.bwrap({ registry: join(run.state, 'registry.db'), rewrite: [config, changed] });
+  ok(await run.write('$ hello'));
+  assert.deepEqual(run.tries().map(({ held }) => held), [false]);
+  assert.equal(readFileSync(config, 'utf8'), changed);
+  assert.ok(run.calls()[0].prompt.includes('your shell also has: hello, other-tool.'), run.calls()[0].prompt);
+  assert.deepEqual(run.second()[0].options.filter(([, from]) => from?.startsWith(at(''))).map(([, from]) => from), [at('current'), at('tools')]);
+});
+
+test('jorch task write starts no box for a task that cannot be written, and says why', async (t) => {
+  const made = setUp(t, { opencode: withPrograms({ gone: { run: '/nowhere/x', repos: ['web'] } }), state: 'failed' });
+  no(await made.write('more'), 'task-not-running');
+  made.sql("UPDATE task SET state = 'running'");
+  made.set(withPrograms(PROGRAMS));
+  made.sql('UPDATE gate SET writer = NULL');
+  no(await made.write('more'), 'no-writer');
+  assert.deepEqual(made.calls(), []);
+  assert.deepEqual(made.tries(), []);
+});
+
+test('jorch task write with programs and a setting with no list of repositories is bad-config', async (t) => {
+  const made = setUp(t);
+  made.set({ model: M, programs: PROGRAMS });
+  no(await made.write('more'), 'bad-config', /opencode in .*config\.json must be/);
+});
+
+test('without programs, the preface of jorch task write is what it was', async (t) => {
+  const made = setUp(t);
+  ok(await made.write('say hi'));
+  assert.ok(made.calls()[0].prompt.includes('not a parameter of the tool. What you change in the copy'), made.calls()[0].prompt);
+  assert.deepEqual(made.tries(), []);
 });
 
 test('when OpenCode cannot list its models, no go is asked', async (t) => {

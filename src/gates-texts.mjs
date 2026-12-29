@@ -123,7 +123,7 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
     const replaced = former && next.writer !== former ? ` It replaces OpenCode with ${former}.` : '';
     return `\nWrites the work: OpenCode, with ${next.writer}. The plan, all the files of ${tx.get('SELECT label FROM repo WHERE path = ?', repo).label} at its commit, what the run \
 asks to correct and the output of a red check leave for this provider. Claude leads and reviews.${replaced}\
-${run ? ` ${run.session} has it from its next call.` : ''}`;
+${run ? ` ${run.session} has it from its next call.` : ''}${asked.programs ? `\n${asked.programs}` : ''}`;
   }
   const run = (former || what !== was) && liveRun(tx, id);
   const instead = former ? `, instead of OpenCode, with ${former}` : what === was ? '' : `, instead of ${was}`;
@@ -142,8 +142,8 @@ it may be better cut into several plans.` : '';
 }
 
 // What the question of a go holds under its first line: the level, what wins over its effort, Chrome, and what the text of a plan says.
-export function goLines(tx, gate, plan, { tier, effort, writer, chrome, rival }) {
-  const line = levelLine(tx, gate, { tier, effort, writer });
+export function goLines(tx, gate, plan, { tier, effort, writer, programs, chrome, rival }) {
+  const line = levelLine(tx, gate, { tier, effort, writer, programs });
   // The effort is the one of an agent of Claude: none writes with a writer.
   const wins = line && !writer && rival?.(gate.repo, tx.get('SELECT trunk FROM repo WHERE path = ?', gate.repo).trunk);
   const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';

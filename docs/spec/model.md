@@ -595,7 +595,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
     tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
     what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go. With a writer, the question
-    says in place of the level that OpenCode writes, with which model, and what leaves for its provider.
+    says in place of the level that OpenCode writes, with which model, and what leaves for its provider, and under it the programs that
+    `config.json` gives to the box of its commands, when there are some; the text of an announced go must hold that line too.
   - The question of the `go` of a plan gives its estimate, or says that there is none; for a plan of 10 points or more, it says that
     it is large; for a brief, it holds the whole file.
   - The harness shows no question, label nor description above a length, a constant of its adapter: T refuses one, whoever has worded
@@ -920,7 +921,8 @@ in its scope, acknowledged or not.
   at the go and may change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
 - **Writer.** At a go, H may have OpenCode write the task in place of the typed agent, with a model of another provider
   (`jorch gate ask go <plan> --writer`); a plan never says it. The session still leads, and the reviewer is still Claude's. S calls
-  `jorch task write`, which holds the reservation of the task: T sends the authorized text, what S asks to correct and the output of a red
+  `jorch task write`, which holds the reservation of the task: T gives the box of its commands the programs that `config.json` names for
+  the repository, sends the authorized text, what S asks to correct and the output of a red
   to the provider, has OpenCode work in a copy of the head, and brings what it changes back as one commit on the branch. The go is the yes
   of H to send. A try has one conversation. A call that ends early is a cut, no failed try; at the second one of a try, H chooses that Claude
   finishes, waits, or stops.

@@ -4,6 +4,12 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **OpenCode can have the programs that a repository needs.** The key `opencode` of `config.json` takes `programs`: a program installed
+  outside the system, such as a snap, is then in the box of its commands, read only, with the NVIDIA card when you ask for it. What
+  `jorch delegate` shows and asks, and the question of a go with a writer, say so in one line. jorch first tries the box with them: a wrong
+  value, or a program that the box does not start with or does not find, is `bad-config`, a program or a card that is not on this machine
+  `no-program`. Without the key, nothing changes. See "Ask another model", and
+  `docs/opencode.md`.
 - **You try a work before you are asked about it.** A run that asks for your acceptance now gives you one command, `jorch try <session>`,
   with what to look at, and runs it on your terminal. The question comes once you have tried, says how and when, and has no
   recommended answer; a new one, "Not tried yet", merges nothing. `jorch status` and `jorch eta` show a trial that waits. The schema of the

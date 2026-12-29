@@ -1,12 +1,14 @@
 // OpenCode in two boxes of `bwrap`. The first one has OpenCode, its login and the network, and no file of the repository. Each command that it
 // runs comes out by a socket, and is played in a second one, which has a copy of the repository and neither the login nor the network.
-import { spawn } from 'node:child_process';
-import { accessSync, constants, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  accessSync, constants, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { refuse, stateDir, tryOr } from '../config.mjs';
+import { oneLine, refuse, shown, stateDir, tryOr } from '../config.mjs';
 import { execute } from '../git.mjs';
 
 export const TESTED = '2.5.1';
@@ -37,6 +39,7 @@ export function tooFree(text) {
 // The program in PATH, or undefined.
 const find = (name) => (process.env.PATH ?? '').split(':').filter(isAbsolute).map((folder) => join(folder, name))
   .find((file) => tryOr(() => (accessSync(file, constants.X_OK), statSync(file).isFile()), false));
+const needed = (name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`);
 
 const dataHome = () => (isAbsolute(process.env.XDG_DATA_HOME ?? '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local/share'));
 const isIn = (path, folder) => !relative(folder, path).startsWith('..');
@@ -50,6 +53,74 @@ function nodeMount() {
   const mount = kept.some((path) => isIn(path, root)) ? node : root;
   return ['--ro-bind', mount, mount];
 }
+
+// ---- The programs of the setting ----
+
+// The devices of an NVIDIA card among the names that /dev holds, or null when there is no card to use.
+export function cardDevices(names) {
+  const found = names.filter((name) => /^(nvidia\d+|nvidiactl|nvidia-modeset|nvidia-uvm)$/.test(name));
+  return found.includes('nvidiactl') && found.some((name) => /^nvidia\d+$/.test(name)) ? found.map((name) => `/dev/${name}`) : null;
+}
+
+const characterDevices = () => tryOr(() => readdirSync('/dev', { withFileTypes: true }).filter((one) => one.isCharacterDevice())
+  .map(({ name }) => name), []);
+
+// The `snap` command starts no program in the box, which has not what it needs.
+const SNAP = ['/usr/bin/snap', '/usr/lib/snapd/snapd'];
+function leadsToSnap(path) {
+  let at = path;
+  for (let follows = 40; follows && !SNAP.includes(at); follows--) {
+    const target = tryOr(() => readlinkSync(at), null);
+    if (target === null) break;
+    at = resolve(dirname(at), target);
+  }
+  return SNAP.includes(at) || SNAP.includes(tryOr(() => realpathSync(path), path));
+}
+
+// Why `folder` cannot be in the box, or null. `state`: the state folder of jorch.
+function unfit(folder, state) {
+  const real = (path) => tryOr(() => realpathSync(path), path);
+  const both = (path) => [path, real(path)];
+  const [home, data] = [both(homedir()), both(join(dataHome(), 'opencode'))];
+  for (const path of both(folder)) {
+    if (path === '/') return 'it is /';
+    if (home.some((one) => isIn(one, path))) return 'it is the home folder, or above it';
+    const kept = [['the data folder of OpenCode', data], ['the state folder of jorch', both(state)]];
+    const held = kept.find(([, paths]) => paths.some((one) => isIn(one, path) || isIn(path, one)));
+    if (held) return `it is in or above ${held[0]}`;
+    const root = ['/proc', '/dev', '/tmp', '/run', '/etc', '/review'].find((one) => isIn(path, one));
+    if (root) return `it is, or is in, ${root}`;
+  }
+  return null;
+}
+
+// The program `name` of the setting as this machine has it, { name, run, folder, devices }, or a refusal. `entry`: its values, of the
+// right form. `state`: the state folder of jorch.
+export function programOf(name, { run, folder = dirname(run), graphics = false }, state) {
+  const wrong = (why, code = 'bad-config') => refuse(code, `opencode.programs.${name} of config.json: ${why}`);
+  if (leadsToSnap(run)) wrong(`${run} leads to snap itself, which does not start in the box: give /snap/<name>/current/<program>`);
+  const why = unfit(folder, state);
+  if (why) wrong(`the folder ${folder} cannot be in the box: ${why}`);
+  try {
+    accessSync(run, constants.X_OK);
+    if (!statSync(run).isFile()) wrong(`${run} is no file`);
+  } catch (error) {
+    if (error.code === 'bad-config') throw error;
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) wrong(`${run} is not on this machine`, 'no-program');
+    wrong(`${run} cannot be run: ${error.message}`);
+  }
+  const devices = graphics ? cardDevices(characterDevices()) : [];
+  if (!devices) wrong('it has "graphics": true, and /dev holds no NVIDIA card, with nvidia<number> and nvidiactl', 'no-program');
+  return { name, run, folder, devices };
+}
+
+// The line that the human reads of them, or undefined without any.
+export const programLine = (programs) => (programs.length ? `Programs in the box: ${programs.map(({ name, folder, devices }) =>
+  `${name} (${folder}, read only${devices.length ? ', with the NVIDIA card' : ''})`).join('; ')}` : undefined);
+
+// What a preface says of their commands, or nothing.
+export const commandsOf = (programs) => (programs.length
+  ? ` Beside the system and Node, your shell also has: ${[...new Set(programs.map(({ run }) => basename(run)))].join(', ')}.` : '');
 
 const same = (option, ...paths) => paths.flatMap((path) => [option, path, path]);
 const env = (values) => Object.entries(values).flatMap(([name, value]) => ['--setenv', name, value]);
@@ -76,8 +147,63 @@ function firstBox(bwrap, program, folder, ...more) {
 // option keeps a program of the box from pushing keys into the terminal, which the system does by itself where this setting holds 0.
 const keysHeld = () => tryOr(() => readFileSync('/proc/sys/dev/tty/legacy_tiocsti', 'utf8').trim() === '0', false);
 
-const secondBox = (bwrap, copy) => box(bwrap, ...same('--ro-bind-try', '/etc/alternatives'), ...nodeMount(), '--bind', copy, '/review',
-  '--chdir', '/review', ...env({ HOME: '/tmp', PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, LANG: 'C.UTF-8' }), '/bin/bash');
+// `programs`: those of the repository, each at the path that the setting writes, and the devices of the card for those that draw.
+function secondBox(bwrap, copy, programs) {
+  const unique = (values) => [...new Set(values)];
+  const path = [dirname(process.execPath), ...unique(programs.map(({ run }) => dirname(run))), '/usr/local/bin', '/usr/bin', '/bin'];
+  // A folder that holds another comes after it: bwrap cannot mount on a link with an absolute target that an earlier mount has brought.
+  const depth = (folder) => folder.split('/').filter(Boolean).length;
+  const folders = unique(programs.map(({ folder }) => folder)).sort((a, b) => depth(b) - depth(a));
+  return box(bwrap, ...same('--ro-bind-try', '/etc/alternatives'), ...nodeMount(), ...same('--ro-bind', ...folders),
+    ...same('--dev-bind', ...unique(programs.flatMap(({ devices }) => devices))), '--bind', copy, '/review', '--chdir', '/review',
+    ...env({ HOME: '/tmp', PATH: path.join(':'), LANG: 'C.UTF-8' }), '/bin/bash');
+}
+
+const TRY_LIMIT = 10_000; // for one start of the box, in ms
+// Of each `run` given to it, prints what is wrong with it in the box, ended by a NUL: nothing when all is well. It starts none.
+const EACH = 'for file; do if [ -f "$file" ] && [ -x "$file" ]; then [ "$(command -v -- "${file##*/}")" -ef "$file" ] || '
+  + 'printf "hidden %s\\0" "$file"; else printf "lost %s\\0" "$file"; fi; done';
+// A text of bwrap, or of its box, on one line of a reason.
+const onLine = (text) => shown(oneLine(stripVTControlCharacters(text ?? '').replace(/[\u2028\u2029]/g, ' '))).slice(0, 500);
+
+// Starts the second box once, with these programs, as `programOf` gives them, on an empty copy, and asks it for each `run`: a refusal
+// when the box does not start with them, or does not have one of them.
+export function tryPrograms(programs) {
+  const bwrap = needed('bwrap');
+  const copy = mkdtempSync('/tmp/jorch-');
+  const start = (list) => {
+    const [command, ...args] = secondBox(bwrap, copy, list);
+    return spawnSync(command, [...args, '-c', EACH, '-', ...list.map(({ run }) => run)],
+      { cwd: '/', env: {}, encoding: 'utf8', timeout: TRY_LIMIT, killSignal: 'SIGKILL' });
+  };
+  const failed = ({ error, signal, status, stderr }) => {
+    const late = error?.code === 'ETIMEDOUT' && `it was not over after ${TRY_LIMIT / 1000} seconds`;
+    return [late, onLine(stderr)].filter(Boolean).join(': ') || error?.message || `it ended with ${signal ?? status}`;
+  };
+  const wrong = (why) => refuse('bad-config', `opencode.programs of config.json: ${why}`);
+  const named = (list) => list.map(({ name, run }) => `${name} (${run})`).join(', ');
+  try {
+    const tried = start(programs);
+    if (tried.status !== 0) {
+      const without = start([]);
+      if (without.status !== 0) refuse('no-opencode', `bwrap cannot start a box on this machine: ${failed(without)}`);
+      wrong(`the box does not start with ${named(programs)}: ${failed(tried)}`);
+    }
+    if (!tried.stdout) return;
+    const said = tried.stdout.split('\0');
+    const of = (what) => programs.filter(({ run }) => said.some((one) => one.endsWith(`${what} ${run}`)));
+    const [lost, hidden] = [of('lost'), of('hidden')];
+    const whys = [
+      lost.length && `the box does not find, or may not run, ${named(lost)}, though this machine has it: a link on its way leads out of \
+what the box has, or the folder of another program hides it`,
+      hidden.length && `in the box, the name of the file of ${named(hidden)} starts something else: Node, the folder of another program or \
+the shell has that name first`,
+    ];
+    wrong(whys.filter(Boolean).join('; ') || `the try of the box with ${named(programs)} prints this: ${onLine(tried.stdout)}`);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
 
 // The arguments of a shell that a line of the socket holds, or null.
 function argsIn(line) {
@@ -137,8 +263,9 @@ export function answerOf({ code, signal, stdout, stderr }, limit = LIMIT) {
 // the conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something
 // has come out of OpenCode. `limit`: how long it may take, in ms, 30 minutes by default. When either returns, nothing works in the copy
 // any more. `say(...args)` runs `opencode <args>` in the first box, in a minute at most, and gives what `execute` gives.
-export async function withOpencode(fn) {
-  const [bwrap, found] = ['bwrap', 'opencode'].map((name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`));
+// `programs`: what the second box has beside the system and Node, as `programOf` gives it.
+export async function withOpencode(fn, programs = []) {
+  const [bwrap, found] = ['bwrap', 'opencode'].map(needed);
   const folder = mkdtempSync('/tmp/jorch-'); // short: the path of a socket holds 107 bytes
   try {
     const shell = readFileSync(new URL('./opencode-shell.mjs', import.meta.url), 'utf8');
@@ -157,7 +284,7 @@ export async function withOpencode(fn) {
     // Plays the commands of the shell of OpenCode in the copy `path` as long as `act` lasts.
     const served = async (path, act) => {
       const live = new Set();
-      const [command, ...args] = secondBox(bwrap, path);
+      const [command, ...args] = secondBox(bwrap, path, programs);
       let over = false;
       const start = (words) => {
         if (over) return null;

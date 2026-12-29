@@ -2,9 +2,9 @@
 // go that named the model is the yes of the human to what leaves. What jorch decides is in `task.writer`, never in the events.
 import { randomBytes } from 'node:crypto';
 import { CHECK_DELAY, WRITE_DELAY, git, oneLine, quoted, readProject, refuse, shown, tryOr } from './config.mjs';
-import { modelFor } from './delegate.mjs';
+import { modelFor, programsFor } from './delegate.mjs';
 import { headOf } from './git.mjs';
-import { withOpencode } from './harness/opencode.mjs';
+import { commandsOf, programLine, withOpencode } from './harness/opencode.mjs';
 import { finish } from './hold.mjs';
 import { locate, planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
@@ -17,17 +17,20 @@ const LONGEST = 120_000; // of a prompt, in bytes: it is one argument of a progr
 // What a call that has made its commit, and cannot merge it, is refused with.
 const KEPT = ['head-moved', 'dirty-worktree', 'merge-failed'];
 
-// Before the question of a go with a writer: the repository may leave, and OpenCode has the model.
+// Before the question of a go with a writer: the repository may leave, its programs are on this machine, and OpenCode has the model.
+// Returns the line of the question on those programs, undefined without any.
 export async function checkWriter(registry, { session }, file, model) {
   if (!session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
-  modelFor(registry.dir, locate(registry, file).label);
+  const { label } = locate(registry, file);
+  modelFor(registry.dir, label);
+  const line = programLine(programsFor(registry.dir, label));
   const name = model.split('#')[0]; // a variant is listed nowhere: a wrong one is seen at the first call, as a cut
   const listed = await withOpencode(async (ask, open, say) => {
     const { code, signal, stdout, stderr } = await say('models', '--standalone');
     if (code !== 0) refuse('opencode-failed', `opencode models ended with ${signal ?? code}: ${oneLine(stderr).slice(-500)}`);
     return stdout.split('\n').map((line) => line.trim()).filter(Boolean);
   });
-  if (listed.includes(name)) return;
+  if (listed.includes(name)) return line;
   const provider = name.slice(0, name.indexOf('/') + 1);
   const near = listed.filter((one) => one.startsWith(provider));
   const known = near.length ? `it has, of ${provider.slice(0, -1)}: ${near.join(', ')}` : `it has none of ${provider.slice(0, -1)}`;
@@ -43,9 +46,9 @@ for it.',
   edit: 'Write for a reader who has never seen the project, in plain words, and check each statement against the code. Change no code.',
 };
 
-const preface = (label, role) => `You write the work of one task of the repository ${label}, in a throwaway copy of it. Only your shell \
+const preface = (label, role, programs) => `You write the work of one task of the repository ${label}, in a throwaway copy of it. Only your shell \
 sees the copy. Each command starts at its root, without network: to work in a folder below, use cd in the command, not a parameter of \
-the tool. What you change in the copy comes back as one commit: commit nothing yourself. Read CLAUDE.md and AGENTS.md at the root, if \
+the tool.${commandsOf(programs)} What you change in the copy comes back as one commit: commit nothing yourself. Read CLAUDE.md and AGENTS.md at the root, if \
 they are there. ${RULES[role]} Do only the task, and change only files of its scope. Never weaken a test or the criterion. Play the \
 tests close to your change, not the whole suite: jorch plays the criterion. Say in your last message what you did and what you did not \
 check.\n\nThe task, as authorized:`;
@@ -59,10 +62,11 @@ function redOf(results) {
 }
 
 // What the call asks: all of it in a new conversation, else only the point of the call.
-function promptOf({ goesOn, cut, text, label, role, plan, red }) {
-  if (!goesOn) return [preface(label, role), plan, red, text].filter(Boolean).join('\n\n');
+function promptOf({ goesOn, cut, text, label, role, programs, plan, red }) {
+  if (!goesOn) return [preface(label, role, programs), plan, red, text].filter(Boolean).join('\n\n');
   const fresh = 'This follows what you were asked before, on a fresh copy at the head of the run: what is not in it was not kept.';
-  return [fresh, cut && 'Your last call was cut: go on with the task.', text].filter(Boolean).join('\n\n');
+  // A program may have come since the conversation began.
+  return [`${fresh}${commandsOf(programs)}`, cut && 'Your last call was cut: go on with the task.', text].filter(Boolean).join('\n\n');
 }
 
 const taskOf = (tx, run) => tx.get('SELECT * FROM task WHERE run = ?', run.id);
@@ -93,10 +97,9 @@ function giveOver(registry, actor, run) {
 }
 
 // What the call is, decided under the reservation of the task, which it then holds.
-function begin(registry, actor, run, { text, label, role, plan }) {
+function begin(registry, actor, run, { text, label, role, plan, programs }) {
   return registry.write(actor, 'task-write', (tx, event) => {
     const { task, writer } = writable(tx, run);
-    modelFor(registry.dir, label); // the list may have changed since the go
     const stored = storedOf(tx, run);
     const turn = task.failures + 1;
     const prior = stored.conversation;
@@ -114,7 +117,7 @@ function begin(registry, actor, run, { text, label, role, plan }) {
     const goesOn = sameTry && prior.model === writer && prior.begun;
     const conversation = goesOn ? prior : { id: `ses_${randomBytes(12).toString('hex')}`, model: writer, try: turn, begun: false };
     const red = turn > 1 ? redOf(task.results) : null;
-    const prompt = promptOf({ goesOn, cut, text: said, label, role, plan, red });
+    const prompt = promptOf({ goesOn, cut, text: said, label, role, programs, plan, red });
     const size = Buffer.byteLength(prompt);
     if (size > LONGEST) refuse('prompt-too-long', `the prompt would hold ${size} bytes, ${LONGEST} at most: shorten the text of --file`);
     const taken = take(tx, 'task', run.id, WRITE_DELAY);
@@ -189,7 +192,12 @@ export async function writeTask(registry, actor, { file, over }) {
   const { role } = planAt(run.repo, run.revision);
   const plan = git(run.repo, ['cat-file', 'blob', run.revision]);
   const { prepare } = readProject(run.repo, run.worktree.base);
-  const call = begin(registry, actor, run, { text, label, role, plan });
+  // All of this before the transaction: the box of the programs is tried, and one that hangs must not hold the registry. What no box
+  // can change is judged first, and again in it.
+  writable(registry, run);
+  modelFor(registry.dir, label); // the list may have changed since the go
+  const programs = programsFor(registry.dir, label);
+  const call = begin(registry, actor, run, { text, label, role, plan, programs });
   const { conversation, writer, prompt, turn, stored, head } = call;
 
   const title = tryOr(() => /^# +(.+)$/m.exec(plan)[1].trim(), run.name);
@@ -197,7 +205,7 @@ export async function writeTask(registry, actor, { file, over }) {
   const message = `${title}${nth}\n\nWritten by ${writer} with OpenCode, for ${run.session}.`;
   let [result, error, sent] = [null, null, null];
   try {
-    result = await write(registry.dir, { repo: run.repo, worktree: run.worktree, prepare, model: writer, id: conversation.id,
+    result = await write(registry.dir, { repo: run.repo, worktree: run.worktree, prepare, model: writer, programs, id: conversation.id,
       title: `jorch ${label} ${run.name} try ${turn}`, prompt, message, asking: () => (sent = Date.now()) });
   } catch (thrown) {
     error = thrown;

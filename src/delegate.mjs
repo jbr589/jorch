@@ -14,7 +14,7 @@ import {
 } from './config.mjs';
 import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
-import { isModel, withOpencode } from './harness/opencode.mjs';
+import { commandsOf, isModel, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
 import { identity, isAlive } from './hold.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
 import { wrap } from './runner/scope.mjs';
@@ -41,6 +41,44 @@ export function modelFor(dir, label) {
   const form = '{ "model": "<provider/model#variant>", "repos": ["<name>"] }';
   if (opencode !== undefined && !isRight) refuse('bad-config', `opencode in ${join(dir, 'config.json')} must be ${form}`);
   return repos?.includes(label) ? model : refuse('not-listed', `config.json does not list ${label} under "opencode": nothing of it leaves`);
+}
+
+const isObject = (value) => Object.prototype.toString.call(value) === '[object Object]';
+// Written as it will be mounted and read: absolute, with no `.`, `..` nor double slash. PATH is joined with `:`, and the line of the
+// question stays one line.
+const isPath = (path) => typeof path === 'string' && resolve(path) === path && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(path);
+const PATHS = 'an absolute path, with no ".", "..", ":" nor control character';
+
+// What is wrong in the form of one program, or nothing. `listed`: the repositories of the setting.
+function formOf(name, entry, listed) {
+  if (!/^[\w.-]+$/.test(name)) return 'its name may hold letters, digits, "_", "." and "-" alone';
+  if (!isObject(entry)) return 'it must be { "run", "folder", "graphics", "repos" }';
+  const { run, folder, graphics = false, repos, ...rest } = entry;
+  if (Object.keys(rest).length) return `${Object.keys(rest).map((key) => JSON.stringify(key)).join(', ')} is not a setting of a program`;
+  if (!isPath(run)) return `"run" must be ${PATHS}`;
+  if (folder !== undefined && !isPath(folder)) return `"folder" must be ${PATHS}`;
+  if (folder !== undefined && !run.startsWith(folder === '/' ? folder : `${folder}/`)) return `"folder" ${folder} does not hold "run" ${run}`;
+  if (typeof graphics !== 'boolean') return '"graphics" must be true or false';
+  const known = Array.isArray(repos) && repos.every((one) => listed.includes(one));
+  return known ? null : '"repos" must list names that opencode.repos has too';
+}
+
+// The programs that the second box of this repository has, in the order of the setting, which is read again at each call; after
+// `modelFor`, which judges the rest of the key. The form is judged for all, the machine for those of this repository alone, and the box
+// is then tried with them.
+export function programsFor(dir, label) {
+  const { programs, repos } = Object(settingsOf(dir).opencode);
+  if (programs === undefined) return [];
+  const file = join(dir, 'config.json');
+  if (!isObject(programs)) refuse('bad-config', `opencode.programs in ${file} must be { "<name>": { "run", "repos" } }`);
+  const all = Object.entries(programs);
+  for (const [name, entry] of all) {
+    const why = formOf(name, entry, repos);
+    if (why) refuse('bad-config', `opencode.programs.${/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} in ${file}: ${why}`);
+  }
+  const found = all.filter(([, entry]) => entry.repos.includes(label)).map(([name, entry]) => programOf(name, entry, dir));
+  if (found.length) tryPrograms(found);
+  return found;
 }
 
 // A name of a file, or the reason of a failed scan, on one line and short, without what looks like a secret.
@@ -88,6 +126,7 @@ async function leaving(registry, actor, { commit: name, file, since, model: aske
   const row = repoFor(registry, actor, held?.label ?? named);
   const { path: repo, trunk, label } = row;
   const model = modelFor(registry.dir, label);
+  const programs = programsFor(registry.dir, label);
   checkTrunk(row);
   const brief = textIn(file);
   const { length } = [...brief];
@@ -109,13 +148,13 @@ async function leaving(registry, actor, { commit: name, file, since, model: aske
 brief and commit, in the same repository, with the same model, without another question.`
     : held && `Conversation: ${to}, follow-up ${held.sent + 1} of ${FOLLOW_UPS}`;
   const text = [`Repository: ${label}`, conversation, `Commit: ${commit}; files: ${files.length}`, range, `Model: ${what.model}`,
-    secrets.line,
+    programLine(programs), secrets.line,
     `The brief, which follows a preface of jorch on the copy and its limits:\n${quoted(brief)}`].filter(Boolean).join('\n');
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
   const subject = `delegate-${digest.slice(0, 12)}`;
   const question = `Send this to OpenCode?\n${text}`;
   if (isAsked) await checkAsked(registry, actor, file, subject, question);
-  return { ...what, repo, trunk, files, secrets, text, subject, question };
+  return { ...what, programs, repo, trunk, files, secrets, text, subject, question };
 }
 
 // Refused here, not by `jorch gate ask` once the brief is accepted: the question as it would show it, measured as it measures it.
@@ -168,10 +207,10 @@ export function makeCopy(path, { repo, commit, base, files }) {
   return name;
 }
 
-const preface = ({ label, commit, base, isFollowUp }, diff) => `${isFollowUp ? 'This follows what you were asked before, on a fresh \
+const preface = ({ label, commit, base, isFollowUp, programs }, diff) => `${isFollowUp ? 'This follows what you were asked before, on a fresh \
 copy: nothing that you changed is in it. ' : ''}You are given a throwaway copy of the repository ${label} at the commit ${commit}. \
 Only your shell sees it. Each command starts at its root, without network: to work in a folder below, use cd in the command, not a parameter of \
-the tool. You may change the copy; nothing comes back from it but your answer.${diff ? ` The file ${diff}, at the root, holds the diff to read, \
+the tool.${commandsOf(programs)} You may change the copy; nothing comes back from it but your answer.${diff ? ` The file ${diff}, at the root, holds the diff to read, \
 from ${base}.` : ''} Give your whole answer in your last message, in the language of the brief, and say what you did not check.`;
 
 // No line of it may pass for the verdict that `jorch integrate` reads in a review: with `m`, a line starts after U+2028 too.
@@ -180,20 +219,20 @@ export const harmless = (answer) => stripVTControlCharacters(answer).replace(/\r
 // The answer to the brief `what`, in a copy of its own. `run`: how to run OpenCode, in the place of the usual. Of a conversation, the turn
 // is counted as soon as OpenCode has answered. The caller frees the conversation, with `release`.
 export async function play(dir, what, run) {
-  const { repo, commit, prepare, label, model, name, id } = what;
+  const { repo, commit, prepare, label, model, name, id, programs } = what;
   return withOpencode((ask) => atCommit({ repo, dir, commit, prepare }, (checkout) => {
     const diff = makeCopy(checkout.path, what);
     const title = `jorch ${label} ${name ?? commit.slice(0, 12)}`;
     const prompt = `${preface(what, diff)}\n\n${what.brief}`;
     return ask(run ? { ...checkout, run: run(checkout.path) } : checkout, model, title, prompt, id, name && (() => answered(dir, name, commit)));
-  }));
+  }), programs);
 }
 
 // The interface of OpenCode on the conversation `id`, in the copy of its last turn `what`.
-export const show = (dir, what) => withOpencode((ask, open) => atCommit({ ...what, dir }, (checkout) => {
+export const show = async (dir, what) => withOpencode((ask, open) => atCommit({ ...what, dir }, (checkout) => {
   makeCopy(checkout.path, what);
   return open(checkout, what.id);
-}));
+}), programsFor(dir, what.label));
 
 // ---- The files of a conversation ----
 

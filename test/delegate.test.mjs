@@ -1,24 +1,27 @@
-// A brief handed to OpenCode, with a false `opencode`, a false `bwrap` and a false `gitleaks` in PATH: no model, no network, and no true box. What only the true
-// ones show is in test/host/opencode.test.mjs. The tabs are on a true tmux, on the server of the registry of each test, with a false
-// `systemd-run`: without tmux, these are skipped.
+// A brief handed to OpenCode, with a false `opencode`, a false `bwrap` and a false `gitleaks` in PATH: no model, no network, and no true box
+// but for the last tries of the programs, played where the true `bwrap` can make one. What only the true ones show is in
+// test/host/opencode.test.mjs. The tabs are on a true tmux, on the server of the registry of each test, with a false `systemd-run`: without
+// tmux, these are skipped.
 import { CLI, PROJECT, run, seed } from './helpers/repo.mjs';
 import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs, {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
+import { release, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
-import { delegate, harmless, locked } from '../src/delegate.mjs';
+import { delegate, harmless, locked, programsFor } from '../src/delegate.mjs';
 import { answer as receive } from '../src/gates-answer.mjs';
-import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
+import { answerOf, cardDevices, isModel, programOf, tooFree, tryPrograms, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
 import { available } from '../src/runner/tmux.mjs';
 import { MODEL, answered, falseScope, living, ok, refusal, setUp as bare, until } from './fixtures/opencode/set-up.mjs';
@@ -152,17 +155,18 @@ test('only a repository that the human has listed leaves, and a wrong setting is
 // ---- The yes of the human, in a session ----
 
 // What the session S2 does: `show` writes the question, `question` reads it, `choose` asks and answers it, `send` tries to send in this process:
-// it is refused before anything starts, or else finds no `bwrap` in PATH, which has git alone.
+// it is refused before anything starts, or else finds no `opencode` in PATH, which has git and the false `bwrap`, for the try of a box.
 function talk(t, options) {
   const made = setUp(t, options);
   const { registry, out, file, state } = made;
   const { PATH, JORCH_OUT } = process.env;
-  const scanning = `${made.scanBin}:${PATH}`;
+  const scanning = `${made.scanBin}:${made.bin}:${PATH}`; // the false `bwrap`, for a try of the box
   const none = join(made.root, 'git-alone');
   mkdirSync(none);
   // What the scan needs too, so that the line of the question is the same when it is sent.
   for (const name of ['git', 'sed']) symlinkSync(PATH.split(':').map((folder) => join(folder, name)).find(existsSync), join(none, name));
   symlinkSync(join(made.scanBin, 'gitleaks'), join(none, 'gitleaks'));
+  symlinkSync(join(made.bin, 'bwrap'), join(none, 'bwrap'));
   Object.assign(process.env, { JORCH_OUT: out, PATH: scanning });
   t.after(() => {
     process.env.PATH = PATH;
@@ -194,7 +198,7 @@ function talk(t, options) {
   };
   return { ...made, state, show, reply, choose, send, change, none };
 }
-const YES = 'no-opencode'; // past the yes: `bwrap` is then looked for
+const YES = 'no-opencode'; // past the yes: `opencode` is then looked for
 
 test('a session is given the question, sends after a yes to it, and may send the same thing again', async (t) => {
   const { delegate, registry, out, file, choose, git, calls } = talk(t);
@@ -1688,4 +1692,521 @@ open another conversation, under another name, whose question says so\n`;
   // The first turn that was not scanned had no finding.
   refusal(await delegate([next, '--to', 'BLIND', '--file', brief('say x'), '--send']), 'secret');
   assertClean();
+});
+
+// ---- The programs of the setting ----
+
+// Programs that a box may have: they are in no folder that is refused. `current` is a link to `v1`, as the one of a snap.
+const at = (...path) => join(fileURLToPath(new URL('./fixtures/opencode/programs', import.meta.url)), ...path);
+const HELLO = { run: at('current/hello'), repos: ['web'] };
+const OTHER = { run: at('tools/other-tool'), repos: ['web', 'site'] };
+const setting = (programs) => ({ model: MODEL, repos: ['web', 'site'], ...(programs && { programs }) });
+const programsAre = (...programs) => `Programs in the box: ${programs.join('; ')}`;
+const HELLO_LINE = `hello (${at('current')}, read only)`;
+const OTHER_LINE = `other (${at('tools')}, read only)`;
+const HAS = ' Beside the system and Node, your shell also has: ';
+const variables = (path) => [['HOME', '/tmp'], ['PATH', path], ['LANG', 'C.UTF-8']].map((one) => ['--setenv', ...one]);
+// The options of a second box with these mounts of programs, and these folders of them in PATH.
+const boxWith = (copy, mounts, folders) => [...BOTH, same('--ro-bind-try', '/etc/alternatives'), ...NODE_MOUNT, ...mounts, ['--bind', copy, '/review'],
+  ['--chdir', '/review'], ...variables([`${NODE}/bin`, ...folders, '/usr/local/bin', '/usr/bin', '/bin'].join(':'))];
+const copyOf = ({ options }) => options.find(([option]) => option === '--bind')[1];
+const promptOf = ({ words }) => words.at(-1);
+// What the tries of the box, in their order, were asked to find.
+const triedOf = (tries) => tries().map(({ words }) => words.slice(4));
+// The false programs of `made` in the PATH of this process, for a call that plays a try here.
+function falsePath(t, { bin }) {
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}:${PATH}`;
+  t.after(() => {
+    process.env.PATH = PATH;
+  });
+}
+
+test('the second box, and it alone, has each program of the repository, read only, in PATH, in the order of the setting', async (t) => {
+  const programs = { zed: OTHER, abc: HELLO, twice: HELLO, away: { run: '/nowhere/away', repos: ['site'] } };
+  const { delegate, brief, first, second, tries, assertClean } = setUp(t, { opencode: setting(programs) });
+  const said = answered(await delegate(['--file', brief('$ hello; other-tool'), '--send']));
+  assert.equal(said, 'hello from the program\nanother program\n[0]');
+  const [one] = second();
+  const mounts = [same('--ro-bind', at('tools')), same('--ro-bind', at('current'))];
+  assert.deepEqual(one.options, boxWith(copyOf(one), mounts, [at('tools'), at('current')]));
+  // Tried once before, in that very box but for its copy, an empty folder that is gone: each `run`, and no program is started.
+  assert.equal(tries().length, 1);
+  const [tried] = tries();
+  assert.deepEqual(tried.words.slice(4), [OTHER.run, HELLO.run, HELLO.run]);
+  assert.deepEqual(tried.options, boxWith(copyOf(tried), mounts, [at('tools'), at('current')]));
+  assert.notEqual(copyOf(tried), copyOf(one));
+  assert.deepEqual([tried.holds, existsSync(copyOf(tried))], [[], false]);
+  for (const { options } of [...first('--version'), ...first('debug'), ...first('run')]) {
+    assert.deepEqual(options.flat().filter((word) => word.includes(at())), []);
+  }
+  assert.ok(promptOf(first('run')[0]).includes(`not a parameter of the tool.${HAS}other-tool, hello. You may change the copy`), promptOf(first('run')[0]));
+});
+
+test('without a program for the repository, the question, the box and the prompt are what they were', async (t) => {
+  const { delegate, set, file, first, second, tries, git, brief } = setUp(t);
+  const away = { away: { run: '/nowhere/away', graphics: true, repos: ['site'] }, refused: { run: '/tmp/none/x', repos: [] } };
+  const seen = [];
+  for (const programs of [undefined, {}, away]) {
+    set(setting(programs));
+    const shown = ok(await delegate(['--file', file]));
+    ok(await delegate(['--file', file, '--send']));
+    seen.push([shown, promptOf(first('run').at(-1))]);
+  }
+  assert.equal(seen[0][0], `Nothing is sent. This would leave:\nRepository: web\nCommit: ${git('rev-parse', 'dev')}; files: 2\nModel: ${MODEL}\n\
+${CLEAN}\nThe brief, which follows a preface of jorch on the copy and its limits:\n  > Read a.txt.\n  > say done\n\n\
+To send it: jorch delegate ${git('rev-parse', 'dev')} --file '${file}' --model '${MODEL}' --repo web --send\n`);
+  assert.ok(seen[0][1].includes('not a parameter of the tool. You may change the copy'), seen[0][1]);
+  assert.deepEqual(seen.slice(1), [seen[0], seen[0]]);
+  ok(await delegate(['--file', brief('$ true'), '--send']));
+  const [one] = second();
+  assert.deepEqual(one.options, boxWith(copyOf(one), [], []));
+  assert.deepEqual(tries(), []);
+});
+
+test('a follow-up has the programs of the setting of its call, and the human is not asked again', async (t) => {
+  const { show, choose, set, brief, delegate: jorch, out, second, first, tries, git } = talk(t, { opencode: setting({ hello: HELLO }) });
+  const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', JORCH_OUT: out };
+  choose(await show({ name: 'TRY' }), 0);
+  ok(await jorch(['--file', brief('Read a.txt.\nsay done'), '--name', 'TRY', '--send'], env));
+  set(setting({ hello: HELLO, other: OTHER }));
+  const file = brief('$ other-tool');
+  const before = tries().length;
+  const shown = ok(await jorch(['--to', 'TRY', '--file', file], env));
+  assert.deepEqual(triedOf(tries).slice(before), [[HELLO.run, OTHER.run]]);
+  assert.ok(shown.includes(`\nModel: ${MODEL}\n${programsAre(HELLO_LINE, OTHER_LINE)}\n`), shown);
+  const said = ok(await jorch(['--to', 'TRY', '--file', file, '--send'], env));
+  assert.equal(said, `Answer of ${MODEL} on web at ${git('rev-parse', 'dev')}:\nanother program\n[0]\n`);
+  assert.deepEqual(triedOf(tries).slice(before), [[HELLO.run, OTHER.run], [HELLO.run, OTHER.run]]);
+  const one = second().at(-1);
+  assert.deepEqual(one.options, boxWith(copyOf(one), [same('--ro-bind', at('current')), same('--ro-bind', at('tools'))], [at('current'), at('tools')]));
+  assert.ok(promptOf(first('run').at(-1)).includes(`${HAS}hello, other-tool.`));
+});
+
+test('the line of the programs is in what is shown and asked, and a yes does not hold once it has changed', async (t) => {
+  const { show, choose, send, set, registry, file } = talk(t, { opencode: setting({ hello: HELLO }) });
+  const path = await show();
+  const { question } = JSON.parse(readFileSync(path, 'utf8'));
+  assert.ok(question.includes(`\nModel: ${MODEL}\n${programsAre(HELLO_LINE)}\nSecrets: `), question);
+  assert.ok((await delegate(registry, TALK, { file })).includes(`\n${programsAre(HELLO_LINE)}\n`));
+  choose(path, 0);
+  assert.equal(await send(), YES);
+  for (const programs of [{ hello: HELLO, other: OTHER }, undefined, { hello: { ...HELLO, folder: at() } }, { renamed: HELLO }]) {
+    set(setting(programs));
+    assert.equal(await send(), 'no-yes', JSON.stringify(programs));
+  }
+  set(setting({ hello: HELLO, away: { run: '/nowhere/away', repos: ['site'] } }));
+  assert.equal(await send(), YES, 'the same line');
+});
+
+test('the card is in the box only for a program that draws, with the devices that this machine has', async (t) => {
+  const nodes = readdirSync('/dev', { withFileTypes: true }).filter((one) => one.isCharacterDevice()).map(({ name }) => name);
+  const devices = cardDevices(nodes);
+  const drawing = { ...HELLO, graphics: true };
+  const { delegate, set, file, brief, second, calls } = setUp(t, { opencode: setting({ hello: drawing, again: drawing, other: OTHER }) });
+  if (!devices) {
+    assert.match(refusal(await delegate(['--file', file, '--send']), 'no-program'), /programs\.hello of config\.json: .* no NVIDIA card/);
+    assert.deepEqual(calls(), []);
+    return;
+  }
+  const card = (text) => text.replace(/(hello|again) \([^)]*/g, '$&, with the NVIDIA card');
+  const shown = ok(await delegate(['--file', file]));
+  assert.ok(shown.includes(`\n${card(programsAre(HELLO_LINE, HELLO_LINE.replace('hello', 'again'), OTHER_LINE))}\n`), shown);
+  set(setting({ hello: drawing, again: drawing }));
+  ok(await delegate(['--file', brief('$ true'), '--send']));
+  const [one] = second();
+  const binds = devices.map((device) => same('--dev-bind', device));
+  assert.deepEqual(one.options, boxWith(copyOf(one), [same('--ro-bind', at('current')), ...binds], [at('current')]));
+});
+
+test('the devices of the card are those of NVIDIA alone, and only with a card and its control', () => {
+  const all = ['null', 'nvidia-caps', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-uvm-tools', 'nvidia0', 'nvidia12', 'nvidiactl', 'xnvidia1', 'nvidia1x', 'dri'];
+  assert.deepEqual(cardDevices(all), ['/dev/nvidia-modeset', '/dev/nvidia-uvm', '/dev/nvidia0', '/dev/nvidia12', '/dev/nvidiactl']);
+  assert.deepEqual(cardDevices(['nvidiactl', 'nvidia0']), ['/dev/nvidiactl', '/dev/nvidia0']);
+  for (const none of [[], ['nvidia0', 'nvidia-uvm'], ['nvidiactl', 'nvidia-uvm', 'nvidia-modeset'], ['dri', 'null']]) {
+    assert.equal(cardDevices(none), null, none.join(' '));
+  }
+});
+
+test('only a character device of /dev is one of the card, and a /dev that cannot be read holds none', (t) => {
+  const { root } = setUp(t);
+  const read = fs.readdirSync;
+  let entries;
+  fs.readdirSync = (path, ...more) => (path === '/dev' ? entries() : read(path, ...more));
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.readdirSync = read;
+    syncBuiltinESMExports();
+  });
+  const node = (name, isChar = true) => ({ name, isCharacterDevice: () => isChar });
+  const drawing = () => programOf('hello', { ...HELLO, graphics: true }, join(root, 'state')).devices;
+  entries = () => [node('nvidiactl'), node('nvidia0'), node('nvidia-uvm', false)];
+  assert.deepEqual(drawing(), ['/dev/nvidiactl', '/dev/nvidia0']);
+  for (const none of [() => [node('nvidiactl'), node('nvidia0', false)], () => [], () => { throw new Error('EACCES'); }]) {
+    entries = none;
+    assert.throws(drawing, (error) => error.code === 'no-program' && /NVIDIA/.test(error.message));
+    assert.deepEqual(programOf('hello', HELLO, join(root, 'state')).devices, []);
+  }
+});
+
+const wrongOf = (act, code, words) => assert.throws(act, (error) => {
+  assert.equal(error.code, code, error.message);
+  assert.match(error.message, words);
+  return true;
+});
+
+test('a wrong form is bad-config for every repository, and names what is wrong', (t) => {
+  const made = setUp(t);
+  const { set, state, tries } = made;
+  falsePath(t, made);
+  const read = (programs, label = 'web') => (set({ model: MODEL, repos: ['web', 'site'], programs }), programsFor(state, label));
+  for (const whole of [null, 1, 'blender', [HELLO], []]) wrongOf(() => read(whole), 'bad-config', /opencode\.programs in .* must be/);
+  const path = /"run" must be an absolute path/;
+  const cases = [
+    [null, /it must be \{/], [[HELLO], /it must be \{/], ['x', /it must be \{/],
+    [{ ...HELLO, args: 1, env: 2 }, /"args", "env" is not a setting/],
+    [{ repos: ['web'] }, path], ...[1, 'bin/x', './x', '/a/../b', '/a/./b', '/a//b', '/a/b/', '/a:b', '/a\nb', '/a\u001bb', '/a\u0085b', '/a\u2028b', '/a\u2029b']
+      .map((run) => [{ run, repos: ['web'] }, path]),
+    ...[1, null, 'x', '/a/../b', '/a:b', '/a\nb'].map((folder) => [{ ...HELLO, folder }, /"folder" must be an absolute path/]),
+    [{ ...HELLO, folder: at('tools') }, /"folder" \S+ does not hold "run"/], [{ ...HELLO, folder: at('cur') }, /does not hold/],
+    [{ ...HELLO, folder: HELLO.run }, /does not hold/],
+    ...[1, 'true', null].map((graphics) => [{ ...HELLO, graphics }, /"graphics" must be true or false/]),
+    ...[undefined, 'web', null, ['web', 'other'], [1]].map((repos) => [{ run: HELLO.run, repos }, /"repos" must list names/]),
+  ];
+  for (const [entry, words] of cases) {
+    wrongOf(() => read({ tool: entry }), 'bad-config', words);
+    wrongOf(() => read({ tool: entry }, 'site'), 'bad-config', /opencode\.programs\.tool in .*config\.json: /);
+  }
+  assert.throws(() => read({ tool: { ...HELLO, folder: '/' } }), /cannot be in the box: it is \/$/);
+  for (const name of ['a b', 'a;b', 'a\nb', '', 'a/b']) wrongOf(() => read({ [name]: HELLO }), 'bad-config', /its name may hold/);
+  assert.deepEqual(tries(), []);
+  assert.deepEqual(read({ 'A.b-c_9': HELLO }).map(({ name }) => name), ['A.b-c_9']);
+  assert.deepEqual(triedOf(tries), [[HELLO.run]]);
+});
+
+test('a folder that would open too much is refused, as written and by its real path, with the reason', (t) => {
+  const { root, home: of } = setUp(t);
+  const { HOME, XDG_DATA_HOME } = process.env;
+  t.after(() => {
+    Object.assign(process.env, { HOME });
+    if (XDG_DATA_HOME === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = XDG_DATA_HOME;
+  });
+  delete process.env.XDG_DATA_HOME;
+  process.env.HOME = of;
+  const data = join(of, '.local/share/opencode');
+  const state = join(root, 'deep/er/state');
+  for (const folder of [data, state]) mkdirSync(folder, { recursive: true });
+  const link = (name, target) => (symlinkSync(target, join(root, name)), join(root, name));
+  const refused = (folder, why, run = join(folder, 'p')) => wrongOf(() => programOf('tool', { run, folder }, state), 'bad-config',
+    new RegExp(`^opencode\\.programs\\.tool of config\\.json: the folder \\S+ cannot be in the box: ${why}$`));
+  refused('/', 'it is /', '/usr/bin/env');
+  refused(of, 'it is the home folder, or above it');
+  refused(root, 'it is the home folder, or above it');
+  for (const folder of [data, join(data, 'bin'), join(of, '.local')]) refused(folder, 'it is in or above the data folder of OpenCode');
+  for (const folder of [state, join(state, 'x'), join(root, 'deep')]) refused(folder, 'it is in or above the state folder of jorch');
+  process.env.HOME = '/nowhere/home'; // that of a test is in /tmp, which its reason would hide
+  for (const one of ['/proc', '/dev', '/tmp', '/run', '/etc', '/review']) {
+    if (one !== '/tmp') refused(one, `it is, or is in, ${one}`); // /tmp itself holds the state of this test
+    refused(`${one}/x`, `it is, or is in, ${one}`);
+  }
+  // By the real path alone: the written one is in no refused folder.
+  process.env.HOME = link('other-home', at('v1'));
+  refused(at('v1'), 'it is the home folder, or above it');
+  // By the written path alone: the real one is accepted.
+  process.env.HOME = of;
+  // Nor does a link hide the data folder or the state folder.
+  process.env.XDG_DATA_HOME = join(root, 'xdg');
+  mkdirSync(process.env.XDG_DATA_HOME);
+  link('xdg/opencode', at('tools'));
+  refused(at('tools'), 'it is in or above the data folder of OpenCode');
+  wrongOf(() => programOf('tool', { run: at('v1/hello') }, link('other-state', at('v1'))), 'bad-config', /the state folder of jorch$/);
+  refused(link('programs', at('tools')), 'it is, or is in, /tmp');
+});
+
+test('a run that would not work in the box is bad-config, and one that is not on this machine no-program', (t) => {
+  const { root, state } = setUp(t);
+  const of = (run, folder) => () => programOf('tool', { run, ...(folder && { folder }) }, state);
+  const bad = (act, words) => wrongOf(act, 'bad-config', words);
+  bad(of(at('v1/data')), /v1\/data cannot be run: EACCES/);
+  bad(of(at('v1'), at()), /v1 is no file/);
+  wrongOf(of(at('v1/none')), 'no-program', /opencode\.programs\.tool of config\.json: \S+v1\/none is not on this machine/);
+  wrongOf(of(at('v1/hello/x')), 'no-program', /hello\/x is not on this machine/);
+  wrongOf(of('/nowhere/at/all'), 'no-program', /\/nowhere\/at\/all is not on this machine/);
+  const snap = /leads to snap itself, which does not start in the box: give \/snap\/<name>\/current\/<program>/;
+  for (const name of ['/usr/bin/snap', '/usr/lib/snapd/snapd']) {
+    bad(of(name), snap);
+    const link = join(root, `to-${name.split('/').join('-')}`);
+    symlinkSync(name, link);
+    bad(of(link), snap);
+    bad(of(link, '/usr/bin'), snap);
+    symlinkSync(`to-${name.split('/').join('-')}`, `${link}-again`);
+    bad(of(`${link}-again`), snap);
+  }
+  if (existsSync('/usr/bin/snap')) { // reached through a linked folder, which only its real path tells
+    symlinkSync('/usr/bin', join(root, 'system'));
+    bad(of(join(root, 'system/snap')), snap);
+  }
+  const { folder, run, name, devices } = of(at('current/hello'))();
+  assert.deepEqual([name, folder, run, devices], ['tool', at('current'), at('current/hello'), []]);
+  assert.equal(of(at('current/hello'), at())().folder, at());
+  assert.equal(of('/usr/bin/env')().folder, '/usr/bin');
+  assert.equal(of('/bin/env')().folder, '/bin', 'its real path is in /usr');
+});
+
+test('snap is known by its two paths, also where it is not installed or is a program of its own', (t) => {
+  const { root, state } = setUp(t);
+  const { readlinkSync: read, realpathSync: real } = fs;
+  const names = ['/usr/bin/snap', '/usr/lib/snapd/snapd'];
+  const none = () => {
+    throw Object.assign(new Error('none'), { code: 'ENOENT' });
+  };
+  // As where neither is there: no link leads further, and no real path is found, but the links of this test are.
+  fs.readlinkSync = (path, ...more) => (names.includes(path) ? none() : read(path, ...more));
+  fs.realpathSync = (path, ...more) => (names.includes(path) || path.startsWith(`${root}/to-`) ? none() : real(path, ...more));
+  syncBuiltinESMExports();
+  t.after(() => {
+    Object.assign(fs, { readlinkSync: read, realpathSync: real });
+    syncBuiltinESMExports();
+  });
+  for (const [at, name] of names.entries()) {
+    symlinkSync(name, join(root, `to-${at}`));
+    symlinkSync(`to-${at}`, join(root, `to-${at}-again`));
+    for (const run of [name, join(root, `to-${at}`), join(root, `to-${at}-again`)]) {
+      wrongOf(() => programOf('tool', { run }, state), 'bad-config', /leads to snap itself/);
+    }
+  }
+});
+
+test('a folder that holds another is mounted after it, and PATH keeps the order of the setting', async (t) => {
+  const programs = { outer: { run: at('v1/hello'), folder: at(), repos: ['web'] }, inner: OTHER };
+  const { delegate, brief, second } = setUp(t, { opencode: setting(programs) });
+  answered(await delegate(['--file', brief('$ hello'), '--send']));
+  const [one] = second();
+  assert.deepEqual(one.options, boxWith(copyOf(one), [same('--ro-bind', at('tools')), same('--ro-bind', at())], [at('v1'), at('tools')]));
+});
+
+test('a wrong program is refused before the question, and before anything is sent', async (t) => {
+  const { delegate, set, file, calls, out, assertClean } = setUp(t);
+  const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', JORCH_OUT: out };
+  for (const [entry, code, words] of [[{ run: '/nowhere/x', repos: ['web'] }, 'no-program', /\/nowhere\/x is not on this machine/],
+    [{ run: at('v1/data'), repos: ['web'] }, 'bad-config', /cannot be run/]]) {
+    set(setting({ tool: entry }));
+    for (const more of [[], ['--send'], ['--name', 'TRY']]) {
+      const done = await delegate(['--file', file, ...more], env);
+      assert.match(refusal(done, code), words);
+      assert.equal(done.stdout, '');
+    }
+  }
+  assert.deepEqual([calls(), readdirSync(out)], [[], []]);
+  assertClean();
+});
+
+test('a tab plays its turns with the programs of the call, and the interface those of the setting of now', { skip: noTmux }, async (t) => {
+  const { delegate, brief, set, second, tries, screen, sees, enter, type, isOpen } = tabs(t, { opencode: setting({ hello: HELLO }) });
+  assert.equal(answered(await delegate(['--file', brief('$ hello'), '--name', 'TRY', '--window', '--send'])), 'hello from the program\n[0]');
+  await sees(PROMPT);
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', brief('$ hello'), '--send'])), 'hello from the program\n[0]');
+  await sees(PROMPT, 2);
+  assert.deepEqual(triedOf(tries), [[HELLO.run], [HELLO.run]], 'one for each command, none for what the tab plays of it');
+  set(setting({ hello: HELLO, other: OTHER }));
+  enter();
+  await sees('interface of ');
+  assert.deepEqual(triedOf(tries).slice(2), [[HELLO.run, OTHER.run]], 'the interface');
+  enter('$ other-tool');
+  await sees('another program');
+  const one = second().at(-1);
+  assert.deepEqual(one.options, boxWith(copyOf(one), [same('--ro-bind', at('current')), same('--ro-bind', at('tools'))], [at('current'), at('tools')]));
+  enter('quit');
+  await sees(PROMPT, 3);
+  const boxes = second().length;
+  set(setting({ gone: { run: '/nowhere/x', repos: ['web'] } }));
+  enter();
+  await sees('refused: no-program: opencode.programs.gone of config.json');
+  await sees(PROMPT, 4);
+  assert.equal(second().length, boxes, screen());
+  type('q');
+  await until(() => !isOpen(), 'the tab stays');
+});
+
+// ---- The try of the box ----
+
+test('a box that does not start with the programs is bad-config with what bwrap says, and no-opencode when it starts with none', async (t) => {
+  const said = "bwrap: Can't\n\u001b[31mbind\u001b[0m x\u2028y\u202ez";
+  const line = "bwrap: Can't bind x y\ufffdz";
+  const opencode = setting({ hello: HELLO, other: OTHER });
+  for (const [bwrap, code, words] of [
+    [{ picky: said }, 'bad-config', `opencode.programs of config.json: the box does not start with hello (${HELLO.run}), other (${OTHER.run}): ${line}`],
+    [{ broken: said }, 'no-opencode', `bwrap cannot start a box on this machine: ${line}`],
+    [{ picky: '' }, 'bad-config', `opencode.programs of config.json: the box does not start with hello (${HELLO.run}), other (${OTHER.run}): \
+it ended with 1`],
+  ]) {
+    const { delegate, file, calls, tries, out, assertClean } = setUp(t, { opencode, bwrap });
+    const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', JORCH_OUT: out };
+    for (const more of [[], ['--send']]) {
+      const done = await delegate(['--file', file, ...more], env);
+      assert.equal(refusal(done, code), `refused: ${code}: ${words}\n`);
+      assert.equal(done.stdout, '');
+    }
+    assert.deepEqual(triedOf(tries), [[HELLO.run, OTHER.run], [], [HELLO.run, OTHER.run], []]);
+    assert.equal(calls().length, 4, 'nothing but the tries');
+    assert.deepEqual(readdirSync(out), []);
+    assertClean();
+  }
+});
+
+test('a box that is not over after 10 seconds is killed, and its programs are bad-config', async (t) => {
+  const { delegate, file, tries } = setUp(t, { opencode: setting({ hello: HELLO }), bwrap: { hang: true } });
+  const started = Date.now();
+  const done = await delegate(['--file', file]);
+  const lasted = Date.now() - started;
+  assert.equal(refusal(done, 'bad-config'), `refused: bad-config: opencode.programs of config.json: the box does not start with \
+hello (${HELLO.run}): it was not over after 10 seconds\n`);
+  assert.ok(lasted >= 10_000 && lasted < 25_000, `${lasted} ms`);
+  assert.deepEqual(triedOf(tries), [[HELLO.run], []]);
+});
+
+test('with programs, without --send needs bwrap too, and without them it does not', async (t) => {
+  const { delegate, set, file, env, root } = setUp(t);
+  const only = join(root, 'no-bwrap');
+  mkdirSync(only);
+  for (const name of ['git', 'sh', 'sed', 'find', 'true']) symlinkSync(env.PATH.split(':').map((folder) => join(folder, name)).find(existsSync), join(only, name));
+  ok(await delegate(['--file', file], { PATH: only }));
+  set(setting({ hello: HELLO }));
+  assert.equal(refusal(await delegate(['--file', file], { PATH: only }), 'no-opencode'), 'refused: no-opencode: bwrap is not in PATH: install it\n');
+});
+
+// Runs `tryPrograms` in this process on programs that `programOf` need not accept: [name, run, folder, devices].
+const trying = (...list) => () => tryPrograms(list.map(([name, run, folder = dirname(run), devices = []]) => ({ name, run, folder, devices })));
+// A tree in a temporary folder. `exe` puts there a program, `link` a link whose target may start by `@`, the root of the tree.
+function tree(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tree-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const of = (path) => join(root, path);
+  const exe = (path, mode = 0o755) => {
+    mkdirSync(dirname(of(path)), { recursive: true });
+    writeFileSync(of(path), '#!/bin/sh\necho ran >> /review/ran\n', { mode });
+  };
+  const link = (path, target) => {
+    mkdirSync(dirname(of(path)), { recursive: true });
+    symlinkSync(target.replace('@', root), of(path));
+  };
+  return { of, exe, link };
+}
+const says = (words) => ({ code: 'bad-config', message: `opencode.programs of config.json: ${words}` });
+const lost = (...names) => says(`the box does not find, or may not run, ${names.join(', ')}, though this machine has it: a link on its \
+way leads out of what the box has, or the folder of another program hides it`);
+const hidden = (...names) => says(`in the box, the name of the file of ${names.join(', ')} starts something else: Node, the folder of \
+another program or the shell has that name first`);
+
+test('the try names each run that is no file, may not be run, or is not what its name starts in the box', (t) => {
+  const made = setUp(t);
+  falsePath(t, made);
+  const { of, exe } = tree(t);
+  for (const path of ['a/tool', 'b/tool', 'b/other', 'c/node']) exe(path);
+  exe('a/data', 0o644);
+  mkdirSync(of('a/folder'));
+  for (const path of ['a/none', 'a/data', 'a/folder']) assert.throws(trying(['x', of(path)]), lost(`x (${of(path)})`), path);
+  assert.throws(trying(['ok', of('a/tool')], ['x', of('a/none')], ['y', of('a/data')]), lost(`x (${of('a/none')})`, `y (${of('a/data')})`));
+  assert.throws(trying(['first', of('a/tool')], ['second', of('b/tool')]), hidden(`second (${of('b/tool')})`));
+  // The folder of the program before it has the name, though it is no program of the setting.
+  assert.throws(trying(['first', of('b/other')], ['second', of('a/tool')]), hidden(`second (${of('a/tool')})`));
+  assert.throws(trying(['js', of('c/node')]), hidden(`js (${of('c/node')})`));
+  assert.throws(trying(['ok', of('a/tool')], ['x', of('a/none')], ['second', of('b/tool')]), (error) => error.message
+    === `${lost(`x (${of('a/none')})`).message}; ${hidden(`second (${of('b/tool')})`).message.replace(/^[^:]+: /, '')}`);
+  trying(['once', of('a/tool')], ['again', of('a/tool')])(); // the same run twice is no conflict
+  mkdirSync(of('d'));
+  symlinkSync(of('a/tool'), of('d/tool'));
+  trying(['once', of('a/tool')], ['linked', of('d/tool')])(); // nor is one file by two paths
+  trying(['ok', of('a/tool')], ['other', of('b/other')])();
+});
+
+test('a try that prints something else is bad-config too, with 500 characters of it on one line, and what it says of a run still counts', (t) => {
+  const made = setUp(t, { bwrap: { says: `noise\n${'x'.repeat(600)}` } });
+  falsePath(t, made);
+  assert.throws(trying(['hello', HELLO.run]), says(`the try of the box with hello (${HELLO.run}) prints this: noise ${'x'.repeat(494)}`));
+  made.bwrap({ says: `a warning\nlost ${HELLO.run}\0` });
+  assert.throws(trying(['hello', HELLO.run]), lost(`hello (${HELLO.run})`));
+});
+
+// ---- The try, with the true bwrap ----
+
+const TRUE_BOX = spawnSync('bwrap', ['--unshare-all', '--ro-bind', '/usr', '/usr', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64',
+  '/lib64', '--proc', '/proc', '--dev', '/dev', '/usr/bin/true'], { encoding: 'utf8', timeout: 10_000 });
+const noBox = TRUE_BOX.status !== 0 && `bwrap cannot start a box here: ${TRUE_BOX.error?.message ?? TRUE_BOX.stderr.trim()}`;
+// The box does not start with them, and bwrap names the path.
+const unmounted = (path, ...names) => (error) => error.code === 'bad-config' && error.message.includes(path)
+  && error.message.startsWith(`opencode.programs of config.json: the box does not start with ${names.join(', ')}: bwrap: `)
+  || assert.fail(`${error.code}: ${error.message}`);
+
+test('in the true box, what the box has is found: folders, links of folders, nested folders and the system', { skip: noBox }, (t) => {
+  const { of, exe, link } = tree(t);
+  for (const path of ['v1/hello', 'tools/one', 'tools/sub/two', 'tools/in/x']) exe(path);
+  link('current', 'v1');
+  link('tools/abs', '@/tools/in');
+  link('v1/round', '../current/hello');
+  trying(['x', of('v1/hello')])();
+  trying(['x', of('current/hello')])();
+  trying(['x', of('current/round')])();
+  trying(['x', '/usr/bin/env'])();
+  trying(['x', '/bin/env'])();
+  trying(['one', of('tools/one')], ['two', of('tools/sub/two')])();
+  trying(['one', of('tools/one')], ['x', of('tools/abs/x')])();
+});
+
+test('in the true box, a run that a link leads out of what the box has is not found', { skip: noBox }, (t) => {
+  const { of, exe, link } = tree(t);
+  for (const path of ['v1/hello', 'data/ext/inner', 'tools/one']) exe(path);
+  link('current', 'v1');
+  link('v1/real', '@/v1/hello'); // the real folder behind `current`
+  link('v1/back', '../v1/hello'); // `current/..` is another folder in the box
+  link('tools/ext', '@/data/ext');
+  link('tools/above', '@/data');
+  link('tools/relative', '../data/ext');
+  for (const name of ['real', 'back']) assert.throws(trying(['x', of(`current/${name}`)]), lost(`x (${of(`current/${name}`)})`), name);
+  for (const path of ['tools/ext/inner', 'tools/above/ext/inner', 'tools/relative/inner']) {
+    trying(['inner', of(path)])(); // alone, it is there
+    assert.throws(trying(['one', of('tools/one')], ['inner', of(path)]), lost(`inner (${of(path)})`), path);
+  }
+});
+
+test('in the true box, a box that cannot be made with the programs is bad-config: a link of Node, of /usr, a device', { skip: noBox }, (t) => {
+  const { of, exe, link } = tree(t);
+  for (const path of ['node/bin/node', 'dev/pkg/src/cli', 'v1/hello']) exe(path);
+  link('node/lib/node_modules/pkg', '../../../dev/pkg');
+  const { execPath } = process;
+  process.execPath = of('node/bin/node'); // `nodeMount` reads it at each call
+  t.after(() => {
+    process.execPath = execPath;
+  });
+  const module = of('node/lib/node_modules/pkg');
+  for (const folder of [`${module}/src`, module]) {
+    assert.throws(trying(['cli', `${module}/src/cli`, folder]), unmounted('node_modules/pkg', `cli (${module}/src/cli)`), folder);
+  }
+  assert.throws(trying(['x', of('v1/hello'), of('v1'), ['/dev/nvidia77']]), unmounted('/dev/nvidia77', `x (${of('v1/hello')})`));
+});
+
+const BUILD = `/usr/lib/modules/${release()}/build`; // where a machine has the headers of its kernel: an absolute link
+const HEADERS = `${BUILD}/scripts/config`;
+const noBuild = noBox || (!(existsSync(HEADERS) && lstatSync(BUILD).isSymbolicLink() && readlinkSync(BUILD).startsWith('/'))
+  && `no absolute link below /usr with a program: ${HEADERS}`);
+
+test('in the true box, a folder that is an absolute link below /usr does not mount', { skip: noBuild }, () => {
+  assert.throws(trying(['config', HEADERS, BUILD]), unmounted(BUILD, `config (${HEADERS})`));
+});
+
+test('in the true box, jorch delegate without --send refuses a nested program that would be hidden, and writes no question', { skip: noBox }, async (t) => {
+  const programs = {
+    outer: { run: at('nested/outer/one'), repos: ['web'] },
+    inner: { run: at('nested/outer/ext/inner'), repos: ['web'] },
+  };
+  const { delegate, set, file, out, assertClean } = setUp(t, { opencode: setting(programs), bwrap: null });
+  const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1', JORCH_OUT: out };
+  const done = await delegate(['--file', file], env);
+  assert.equal(refusal(done, 'bad-config'), `refused: bad-config: ${lost(`inner (${programs.inner.run})`).message}\n`);
+  assert.deepEqual([done.stdout, readdirSync(out)], ['', []]);
+  assertClean();
+  set(setting({ inner: programs.inner }));
+  ok(await delegate(['--file', file], env));
+  assert.equal(readdirSync(out).length, 1);
 });

@@ -30,6 +30,75 @@ keep its other keys:
 
 - `model`: the one that `jorch delegate` asks, unless `--model` names another: `<provider>/<model>`, with `#<variant>` if it has some. `opencode models` lists them.
 - `repos`: the repositories that may leave, by the names that `jorch repo list` shows.
+- `programs`, optional: what the box of its commands has beside the system and Node, [below](#the-programs-of-a-repository).
+
+## The programs of a repository
+
+A command of OpenCode sees the system, Node and the copy. A program installed elsewhere, such as a snap, is not there until you name it:
+
+```json
+{
+  "opencode": {
+    "model": "openai/gpt-6-luna",
+    "repos": ["greetings", "models"],
+    "programs": {
+      "blender": { "run": "/snap/blender/current/blender", "graphics": true, "repos": ["models"] }
+    }
+  }
+}
+```
+
+- The key is the name that you read in the questions: letters, digits, `_`, `.` and `-`.
+- `run`: the absolute path of the program, a file that can be run. Its folder comes into PATH, after the one of Node and before those of
+  the system, so that its command is the name of that file. So two programs of one repository cannot have files of the same name, nor can
+  one be called `node`.
+- `folder`, optional: what the box has of your machine for it, an absolute path that holds `run`. By default, the folder of `run`.
+- `graphics`, optional, `false` by default: `true` gives the box the NVIDIA card.
+- `repos`: the repositories that have it, each one listed in `repos` above.
+
+No other key is taken. A path is written without `.`, `..`, `:` nor control character.
+
+The box has `folder`, read only, at the path that you write, also when it is a link, as `/snap/<name>/current` is, which each update of the
+snap moves. For a snap, give that path, not `/snap/bin/<program>`, which `which` gives: it is a link to `snap` itself, which does not start
+in the box, so it is refused by its name.
+
+`folder` is never `/`, your home folder or a folder above it, a folder in or above the data folder of OpenCode or the state folder of jorch,
+or `/proc`, `/dev`, `/tmp`, `/run`, `/etc`, `/review` or a folder in one of these. A folder of `/usr` is accepted: that is how a program of
+the system, which the box has already, gets the card.
+
+**The box is tried first.** jorch starts it once with the programs of the repository, on an empty folder in the place of the copy, and asks
+it whether each `run` is there, can be run, and is what the name of its file starts. No program is started. It is `bad-config` when the box
+does not start with these programs, with what `bwrap` says, when it does not find a `run` or may not run it, when the name of its file
+starts something else there, and when it is not over after 10 seconds. A link on the way of `run` may lead out of what the box has, the
+folder of another program may hide it, and `bwrap` cannot mount every folder: one reached by a link of the installation of Node, or by an
+absolute one below `/usr`, for instance. Giving the real path usually helps. When the box does not start without any program either, it is
+`no-opencode`. What the try does not see: a program that is there and lacks something to start, such as a library or the interpreter of a
+script.
+
+The try is made at each call that reads the setting: `jorch delegate`, its follow-ups and the interface of its tab, the question of a go with
+a writer, and `jorch task write`. So, for a repository with programs, `jorch delegate` needs `bwrap` without `--send` too.
+
+**What this opens.** The commands of the model can read every file of `folder`, so each may reach its provider: never give a folder that
+holds logins or private work. It is the second box alone that has it, for every command of `jorch delegate`, of its follow-ups, tab and
+interface, and of `jorch task write`, in the repositories that the program names. The first box, with your logins and the network, has
+none. With `"graphics": true`, the box also has the devices of the card, `/dev/nvidia<number>`, `nvidiactl`, `nvidia-modeset` and
+`nvidia-uvm`, for every command that it plays: they then speak to the driver of the card, which the box does not isolate. That is why it is
+off by default. A card of another maker was not tried.
+
+**You see it before anything leaves**, in one line of what `jorch delegate` shows and asks, and of the question of a go with a writer:
+
+```
+Programs in the box: blender (/snap/blender/current, read only, with the NVIDIA card)
+```
+
+The setting is read again at each call. After your yes to a go or to a named conversation, a change of `programs` is not asked again: you
+alone write `config.json`, which no command of jorch changes, and changing it is your word on what the box has. A first yes to
+`jorch delegate` does not hold once that line has changed. These paths are those of your machine: they never go in `jorch.json`, so that no
+commit opens the box.
+
+A wrong value, or a box that does not do what is said above, is `bad-config`; a program or a card that is not on this machine is
+`no-program`. Both come before the question and before anything is sent. A program that is missing stops only the repositories that it
+names; a key of the wrong form stops them all.
 
 ## Use it
 
@@ -44,7 +113,8 @@ The first one gives the tip of the trunk. The second one gives the commit of the
 the prompt names. A commit is a full id or the name of a branch; `HEAD` is the one of the main checkout, not of a session. `--repo <name>` says which
 repository, when jorch cannot tell.
 
-Nothing is sent yet: it shows the repository, the full id of the commit, the number of its files, the range, the model, one line on the
+Nothing is sent yet: it shows the repository, the full id of the commit, the number of its files, the range, the model, the line of the
+[programs](#the-programs-of-a-repository) if it has some, one line on the
 [secrets](#the-look-for-secrets) and the whole brief. It also
 prints the same command with `--send` and full ids, since the trunk moves. In your terminal, this one sends at once. The answer comes on the standard
 output, after one line that names the model and the commit. OpenCode has 30 minutes.
@@ -60,7 +130,8 @@ yes. The same yes serves again for the very same thing, after a failure
 for example, until you answer otherwise; the yes of a [named conversation](#go-on-with-a-conversation) opens it once. A Claude Code session that
 jorch did not start sends nothing (`no-session`).
 
-jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, and to say what was not checked.
+jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, the commands of its
+[programs](#the-programs-of-a-repository), and to say what was not checked.
 
 ## The look for secrets
 
@@ -174,6 +245,9 @@ variant says the effort. The text of a plan never names a writer. The question s
 Writes the work: OpenCode, with openai/gpt-6-luna. The plan, all the files of greetings at its commit, what the run asks to correct and the output of a red check leave for this provider. Claude leads and reviews.
 ```
 
+Just under it, when the repository has some, the line of its [programs](#the-programs-of-a-repository). The text of a go announced in
+writing holds it too.
+
 It is refused before you see it for a repository that is not listed (`not-listed`), and for a model that `opencode models` does not list
 (`unknown-model`). A variant is listed nowhere: a wrong one shows at the first call, as a cut.
 
@@ -183,7 +257,8 @@ The last go given on the text of the plan counts whole: one without `--writer` g
 
 Your yes to the go is the yes to send: no other question is asked. Each call sends to the provider of the model the authorized text of the
 plan, what the run asks to correct, the output of a red check for a second try, and, through the commands of OpenCode, any file of the
-repository at the commit of the run, prepared as `jorch.json` says. No look for secrets is made on that copy. jorch looks for a few known
+repository at the commit of the run, prepared as `jorch.json` says, and any file of the folder of a
+[program](#the-programs-of-a-repository). No look for secrets is made on them. jorch looks for a few known
 forms in the text of the run, and hides them in the output of a red.
 
 ### What a call does
@@ -199,7 +274,8 @@ begins another one, which is given what was red.
 
 ### What the box lacks
 
-No network, no login, no history of git, no tmux and no systemd. A new dependency cannot be installed: the preparation of the commit of the
+No network, no login, no history of git, no tmux and no systemd, and no program beside the system and Node but
+[those that you name](#the-programs-of-a-repository). A new dependency cannot be installed: the preparation of the commit of the
 run is what there is. A test that needs one of these fails there. It takes no turn among the heavy commands, so it is told to play only the
 tests close to its change. The check then plays the code that it has written with your rights, outside any box, as it does with the code of
 Claude.
@@ -212,7 +288,7 @@ it asks you: Claude finishes (`jorch task write --over`, which calls nobody), wa
 
 ### When it is refused
 
-Before anything is sent: `not-listed`, `no-writer`, `nothing-to-say`, `prompt-too-long`, `secret` (of the text of `--file`), `no-opencode`,
+Before anything is sent: `not-listed`, `bad-config`, `no-program`, `no-writer`, `nothing-to-say`, `prompt-too-long`, `secret` (of the text of `--file`), `no-opencode`,
 `opencode-rights`, `prepare-failed`, `dirty-worktree`, `task-not-running`, `in-progress`, `converted-files` (`core.autocrlf` is true, or a setting of attributes leads into the
 worktree), `git-too-old` and `no-identity`.
 
@@ -250,7 +326,8 @@ How to read it:
 It runs in a first box, with its program, its data folder, which holds your logins, the network, and an empty working folder. Your files are not there, nor
 your environment, nor your own settings, agents and plugins of OpenCode.
 
-Its only tool is the shell, and each command is played in a second box: the copy, which it may change, the system and Node, and an empty temporary folder. There
+Its only tool is the shell, and each command is played in a second box: the copy, which it may change, the system and Node, the
+[programs](#the-programs-of-a-repository) of the repository, and an empty temporary folder. There
 is no network there, no login, and nothing of the first box. The copy is a commit prepared as `jorch.json` says, in a git repository of its own, of
 one commit. All of it is removed at the end of the turn, or of the interface.
 
@@ -258,12 +335,13 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 
 ## What to know
 
-- **The whole commit and the diff may reach the provider of the model.** The [look for secrets](#the-look-for-secrets) does not read all of
-  the copy, and stops nothing on a first turn. In the brief, jorch refuses a few known forms.
+- **The whole commit and the diff may reach the provider of the model**, and the files of the folders of its
+  [programs](#the-programs-of-a-repository). The [look for secrets](#the-look-for-secrets) does not read all of the copy, nor those folders,
+  and stops nothing on a first turn. In the brief, jorch refuses a few known forms.
 - **The commit is prepared before any box**, by the `prepare` of `jorch.json`: it runs with your rights and with the network, the scripts of its dependencies
   included. Hand over no commit that you would not check with jorch.
 - **The yes is as strong as the other gates of jorch**: they stop mistakes, not malice. An instruction that blocks `push` does not hold it back.
-- **A tool installed in your home folder is not there**, Node apart. Node comes without `npm` when it is installed right in a folder such as `~/.local`,
+- **A tool installed in your home folder is not there**, Node and the [programs](#the-programs-of-a-repository) that you name apart. Node comes without `npm` when it is installed right in a folder such as `~/.local`,
   which holds much more.
 - **A test that needs the network, tmux or systemd fails there.** So does a git command that needs the history.
 - **Dependencies that share their files with a cache**, as pnpm makes them, are those of the cache: a command that changes one changes it there too.
@@ -273,12 +351,24 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 - **A call that is killed**, or a tab that is closed, stops both boxes. A call that waits for a tab is the exception: the tab goes on. The copy goes at
   the next check, merge or call; a small folder `/tmp/jorch-*` stays until the system cleans `/tmp`.
 
+## MCP servers
+
+OpenCode has no MCP server here, and jorch gives it none.
+
+- A program first: most of what an MCP server does, a command of the box does.
+- An MCP server that needs neither the network nor a login could run in the second box, named one by one in the setting as a program is.
+  jorch does not do it yet: it waits for a real need.
+- One that holds a login or reaches a service stays out: Claude reads there, and puts the text in the brief.
+- Never the MCP servers of your own settings: the first box does not have them. The one of Blender drives an open Blender, with your rights
+  and outside the box: not that one.
+
 ## When it is refused
 
 | Refusal | What to do |
 | --- | --- |
 | `not-listed` | list the repository in the setting, if it may leave |
-| `bad-config` | correct the key `opencode` of `config.json` |
+| `bad-config` | correct the key `opencode` of `config.json`, as the reason says |
+| `no-program` | install the program or the card that the reason names, or take the program or `graphics` out of the setting |
 | `brief-too-long` | shorten the brief; in a session, the limit of a first turn is for the whole question, brief included |
 | `secret` | a brief: take the secret out; a follow-up: open another conversation, whose question shows what was found |
 | `not-scanned` | open another conversation, or see that `gitleaks` works and send it again |
@@ -294,7 +384,7 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 | `no-window` | see that tmux works |
 | `no-session` | send it from a terminal |
 | `no-folder` | the session has lost its folder: `jorch resume` it |
-| `no-opencode` | install what is missing, or sign in: `opencode auth login` |
+| `no-opencode` | install what is missing, see that `bwrap` can start a box, or sign in: `opencode auth login` |
 | `opencode-rights` | nothing was sent: this version of OpenCode does not give up its tools as jorch asks |
 | `opencode-failed` | read the end of what OpenCode has written, then send it again; for a tab that closed or never started, see that `systemd-run --user` works |
 | `no-copy`, `prepare-failed` | see what the preparation does to the checkout |

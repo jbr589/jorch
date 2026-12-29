@@ -14,6 +14,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { answered, living, ok, setUp, until } from '../fixtures/opencode/set-up.mjs';
 import { stopAtEnd } from '../helpers/cleanup.mjs';
 import { cleanEnv } from '../../src/config.mjs';
+import { cardDevices } from '../../src/harness/opencode.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 import { write } from '../../src/write.mjs';
 
@@ -247,4 +248,30 @@ test('in the true box, a command goes with the shell that asked it, and all goes
   await running;
   rmSync(box[box.indexOf('/run/jorch') - 1], { recursive: true }); // in /tmp: the system would clean it
   await until(() => !living(mark).length && !living(join(bin, 'opencode')).length, 'something of the two boxes still runs');
+});
+
+// ---- A program of the setting, on this machine ----
+
+const BLENDER = '/snap/blender/current/blender';
+const noBlender = !existsSync(BLENDER) ? `no Blender at ${BLENDER}` : !cardDevices(readdirSync('/dev')) && 'no NVIDIA card';
+const SCENE = `import bpy, os
+for at, make in enumerate([bpy.ops.mesh.primitive_uv_sphere_add, bpy.ops.mesh.primitive_cone_add, bpy.ops.mesh.primitive_torus_add]):
+    make(location=(at * 2.5 - 2.5, 2.5, 0))
+scene = bpy.context.scene
+scene.render.engine = 'BLENDER_EEVEE'
+scene.render.filepath = os.path.abspath('render.png')
+bpy.ops.render.render(write_still=True)
+print('OBJECTS', len(scene.objects), scene.render.engine)
+`;
+
+test('in the true box, Blender of the setting renders a scene in Eevee on the card, to a file of the copy', { ...options, skip: options.skip || noBlender, timeout: 600_000 }, async (t) => {
+  const programs = { blender: { run: BLENDER, graphics: true, repos: ['web'] } };
+  const { delegate, brief, assertClean } = inBox(t, { opencode: { model: MODEL, repos: ['web'], programs }, files: { 'scene.py': SCENE } });
+  const started = Date.now();
+  const done = await delegate(['--send', '--file', brief('$ blender -b --factory-startup --python-exit-code 1 --python scene.py 2>&1; ls -l render.png')]);
+  const said = answered(done);
+  console.log(`${said}\n${((Date.now() - started) / 1000).toFixed(1)} s for the whole call`);
+  assert.match(said, /^OBJECTS 6 BLENDER_EEVEE$/m);
+  assert.match(said, /^-rw\S+ .* [1-9]\d{3,} .* render\.png\n\[0\]$/m);
+  assertClean();
 });

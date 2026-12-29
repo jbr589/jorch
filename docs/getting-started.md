@@ -2070,6 +2070,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
 | `unknown-model` | the go names a model that OpenCode does not list: give one of those that the reason names |
 | `not-listed` | list the repository under `opencode` in `config.json`, if it may leave |
+| `no-program` | a program or a card that `config.json` gives to OpenCode is not on this machine: see [its programs](opencode.md#the-programs-of-a-repository) |
 | `no-writer`, `nothing-to-say`, `prompt-too-long` | of `jorch task write`: no go names a writer or Claude finishes; nothing to ask without `--file`; shorten the text of `--file` |
 | `git-too-old` | OpenCode writes with git 2.41 or later: update git, or give the go without `--writer` |
 | `no-identity`, `converted-files` | of `jorch task write`, before anything is sent: see [the writer](opencode.md#when-it-is-refused) |

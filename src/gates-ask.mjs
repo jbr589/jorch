@@ -70,13 +70,15 @@ export const checkRead = (tx, plan) => isBrief(plan?.path)
   && refuse('brief-question', `a brief has its go by its question only, which shows the whole file: ${askGo(tx, plan)}`);
 
 // What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level and Chrome if
-// asked.
-export function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, writer, chrome }) {
+// asked. With a writer, also the programs of its box, as the question has them under the line of who writes.
+export function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, writer, chrome, question }) {
   if (type === 'closure') return [`G${id}`, ...addresses(target), ...addresses(subject)];
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
   const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort, writer }) : { tier, effort };
   // Who writes takes the place of the level, as in the question.
-  const who = level.writer ? ['OpenCode', level.writer] : [level.tier, level.effort];
+  const [, , third = ''] = level.writer ? question.split('\n') : [];
+  const programs = third.startsWith('Programs in the box: ') && third.slice('Programs in the box: '.length);
+  const who = level.writer ? ['OpenCode', level.writer, programs] : [level.tier, level.effort];
   return [`G${id}`, ref, subject.split(' ')[1], ...who, chrome && 'Claude in Chrome'].filter(Boolean);
 }
 
@@ -110,8 +112,9 @@ jorch gate yes ${event.object} --words "<their exact words>"`;
 
 // The row of a gate asked or announced. An open one is asked again unchanged, but for its level and Chrome. `rival`, of the adapter,
 // says when a setting of the harness wins over the effort. `chrome`: of the go of a need, whose session is to have Claude in Chrome;
-// `checkPayer` then refuses one that could not. It comes from the command.
-export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, writer, chrome, checkPayer, rival, announce, ...more }) {
+// `checkPayer` then refuses one that could not. It comes from the command, as `programs`, the line of `checkWriter` on the programs of
+// the writer.
+export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, writer, programs, chrome, checkPayer, rival, announce, ...more }) {
   if (chrome) checkPayer(tx);
   const what = about(tx, actor, type, { file, need, own, proposal, trial, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
@@ -140,7 +143,7 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
   const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
-  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, chrome, rival }) : '';
+  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, programs, chrome, rival }) : '';
   const text = question({ ...gate, label: labelOf(tx, repo), level }, plan);
   const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, writer, chrome, asks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,

@@ -633,6 +633,36 @@ test('an announced go with Chrome is given by a yes to a text that says Claude i
   assert.partialDeepStrictEqual(gate(4), { decision: 'go', chrome: 1 });
 });
 
+test('the yes to an announced go with a writer counts only after a text that holds the programs of its box, as they are now', async (t) => {
+  const estimated = plan('Say more.', 'more').replace('- role: implement', '- role: implement\n- estimate: 120 min, 12 $');
+  const made = written(t, { 'q.md': estimated });
+  const { say, type, yes, gate, announce } = made;
+  const writer = 'acme/small#low';
+  const lines = (folder) => ({ writer, programs: `Programs in the box: blender (${folder}, read only, with the NVIDIA card)` });
+  const held = (folder) => `"OpenCode", "${writer}", "blender (${folder}, read only, with the NVIDIA card)": `;
+  const spoken = (folder) => say(`G1 hello, by OpenCode with ${writer}${folder ? `, with blender (${folder}, read only, with the NVIDIA card)` : ''}.`);
+  const tried = async (words) => {
+    await pause(5);
+    type(words);
+    return yes('G1', words);
+  };
+  assert.ok(announce('p.md', lines('/snap/blender/current')).includes(held('/snap/blender/current')));
+  const unread = (folder) => (error) => error.code === 'not-shown' && error.message.includes(`${held(folder).slice(0, -2)} (the number first`);
+  spoken();
+  await assert.rejects(tried('yes for G1'), unread('/snap/blender/current'));
+  spoken('/snap/blender/current');
+  // Said again after a change of the setting, it keeps its number, and the former text does not hold the new line.
+  assert.ok(announce('p.md', lines('/opt/blender')).includes(held('/opt/blender')));
+  await assert.rejects(tried('go for G1'), unread('/opt/blender'));
+  assert.partialDeepStrictEqual(gate(), { id: 1, state: 'asked' });
+  spoken('/opt/blender');
+  assert.match(await tried('start G1'), /^G1: go given to plan hello\.\nWrites the work: OpenCode, [^\n]*\nPrograms in the box: blender \(\/opt\/blender, /);
+  // Without programs, the text holds nothing of what follows the line of who writes.
+  const without = announce('q.md', { writer });
+  assert.match(without, /\nEstimate: 120 min, 12 \$\.\n/);
+  assert.ok(without.includes(`which holds "G2", "more", "OpenCode", "${writer}": `), without);
+});
+
 test('the commands of an announcement and of a yes, and their usage', async (t) => {
   const made = written(t);
   const env = { ...APPROVED, JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };

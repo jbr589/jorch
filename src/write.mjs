@@ -277,12 +277,13 @@ function land(repo, worktree, head, commit) {
 }
 
 // Has OpenCode work in a copy of the head of the run, and commits what it has changed on the branch of the run, in its worktree. `what`:
-// { repo, worktree: { path, branch, state }, prepare, model, id, title, prompt, message, asking }. `dir` is the state folder, `asking`
+// { repo, worktree: { path, branch, state }, prepare, model, programs, id, title, prompt, message, asking }, `programs` being those of the
+// second box. `dir` is the state folder, `asking`
 // is called just before OpenCode is: nothing has left until then.
 // Returns { outcome, commit, files, left, answer, why, used }: `outcome` is `written`, `cut` or `nothing`, `commit` the head that the
 // run has then, `files` those of the new commit, `left` the entries that did not come back, `why` the reason of a cut, `used` the
 // totals of the conversation `id`. A refusal once the commit is made has its `commit`, `files` and `used`.
-export async function write(dir, { repo, worktree, prepare, model, id, title, prompt, message, asking }) {
+export async function write(dir, { repo, worktree, prepare, model, programs, id, title, prompt, message, asking }) {
   const head = headOf(worktree);
   const dirty = inFlight(repo, worktree, worktree.branch, false).files;
   if (dirty.length) refuse('dirty-worktree', `files not committed in ${worktree.path}: ${dirty.join(', ')}`);
@@ -317,7 +318,7 @@ export async function write(dir, { repo, worktree, prepare, model, id, title, pr
       ownFolders(root);
       const back = takeBack({ repo, temporary, root, before, after: walk(root, links), tree, links, worktree, head, atInput });
       return { ...back, answer: harmless(answer), why: why && harmless(why) };
-    }), used: await usedBy(say, id) }));
+    }), used: await usedBy(say, id) }), programs);
 
     const written = treeOf({ repo, head, tree: all, env }, done);
     const isSame = written === git(repo, ['rev-parse', `${head}^{tree}`]);

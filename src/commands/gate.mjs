@@ -79,8 +79,9 @@ export async function run([act, what, ...rest], values) {
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [['update', 'usage'].includes(what) ? 'arbitration' : what];
   const update = what === 'update' ? await proposal(registry, caller(), rest[0]) : undefined;
   // Before the transaction too: OpenCode is asked for its models.
-  if (writer !== undefined) await checkWriter(registry, caller(), rest[0], writer);
-  const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file, { ...given, findings, update, usage: what === 'usage' });
+  const programs = writer === undefined ? undefined : await checkWriter(registry, caller(), rest[0], writer);
+  const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file,
+    { ...given, programs, findings, update, usage: what === 'usage' });
   if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);
 }
