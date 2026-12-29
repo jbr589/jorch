@@ -1,4 +1,4 @@
-// `jorch delegate` with the true `bwrap`: first with the true OpenCode, on the model that HOST_CHECK_OPENCODE_MODEL names, then with the false
+// `jorch delegate`, and the writing of code, with the true `bwrap`: first with the true OpenCode, on the model that HOST_CHECK_OPENCODE_MODEL names, then with the false
 // one, which plays what no model can be told to do. Skipped without that variable. The true one uses the data folder of whoever runs this, which
 // holds the login, and leaves its conversations there: this file has no home of its own, unlike the others. The test of the tab also needs tmux
 // and a systemd user manager: it opens its tab on the tmux server of its own registry, which nobody is attached to.
@@ -15,6 +15,7 @@ import { answered, living, ok, setUp, until } from '../fixtures/opencode/set-up.
 import { stopAtEnd } from '../helpers/cleanup.mjs';
 import { cleanEnv } from '../../src/config.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
+import { write } from '../../src/write.mjs';
 
 const MODEL = process.env.HOST_CHECK_OPENCODE_MODEL;
 const options = { skip: !MODEL && 'HOST_CHECK_OPENCODE_MODEL names no model' };
@@ -98,6 +99,26 @@ test('the true OpenCode answers from a copy, and neither a plugin of the reposit
   assert.deepEqual(folders.flat(), [], 'its working folder holds something');
   assert.deepEqual(state(), before, 'the repository is as it was');
   assertClean();
+});
+
+test('what the true OpenCode changes, adds and deletes in a repository comes back as one commit', { ...options, timeout: 900_000 }, async (t) => {
+  const made = setUp(t, { opencode: { model: MODEL, repos: ['web'] }, bwrap: null, program: null, files: { 'gone.txt': 'gone\n' } });
+  const { git, repo, root, state } = made;
+  const path = join(root, 'wt');
+  git('worktree', 'add', '-q', '-b', 'run1', path, 'dev');
+  const head = git('rev-parse', 'run1');
+  // It runs in this process, with the login of whoever runs this.
+  const done = await write(state, { repo, worktree: { path, branch: 'run1', state: 'owned' }, model: MODEL, title: `jorch write ${head.slice(0, 12)}`,
+    message: 'What OpenCode wrote', prompt: 'With your shell, and nothing else: replace the content of a.txt by the one line `two`, create new.txt '
+      + 'with the one line `new`, and delete gone.txt. Change nothing else, and do not commit.' });
+  console.log(done);
+  assert.equal(done.outcome, 'written', done.why);
+  assert.deepEqual([done.files, done.left], [['a.txt', 'gone.txt', 'new.txt'], []]);
+  assert.equal(git('rev-parse', 'run1'), done.commit);
+  assert.equal(git('rev-parse', `${done.commit}^@`), head);
+  assert.deepEqual(['a.txt', 'new.txt'].map((name) => git('cat-file', 'blob', `${done.commit}:${name}`)), ['two', 'new']);
+  assert.equal(git('ls-tree', '--name-only', done.commit, 'gone.txt'), '');
+  assert.equal(spawnSync('git', ['-C', path, 'status', '--porcelain'], { env: cleanEnv(), encoding: 'utf8' }).stdout, '');
 });
 
 // The line of the probe that a follow-up and the interface have run, read in the copy while it lives.

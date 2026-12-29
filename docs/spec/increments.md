@@ -59,7 +59,7 @@ of them is built only if its absence is a hindrance several times in real use. T
     as no revert is managed.
 12. **Revert (6b)**, the second half of increment 6: it takes back what 4b writes, the finished tasks and the plans that depend on them,
     and carries C4.
-13. **OpenCode**, last. Code written by OpenCode for a repository is still to be framed. Nothing waits for it.
+13. **OpenCode**, last. Code written by OpenCode for a repository has two plans, `writer-files-back` then `opencode-writes`. Nothing waits for it.
 14. **Without a date**: the rest of the queue (5b), and publication and MR (7), replaceable until then by the final act of the human and a
     written procedure.
 

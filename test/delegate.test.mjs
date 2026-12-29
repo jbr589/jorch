@@ -764,6 +764,18 @@ test('OpenCode has 30 minutes, and nothing of the exchange stays after them', as
   assert.equal(existsSync(folder), false);
 });
 
+test('a caller of `ask` may give OpenCode another time, which the reason of the cut then says', async (t) => {
+  const { env, repo } = setUp(t);
+  const { PATH, HOME } = process.env;
+  Object.assign(process.env, env);
+  t.after(() => Object.assign(process.env, { PATH, HOME }));
+  let given;
+  const run = async (command, limit) => (given = limit, { code: null, signal: 'SIGKILL, out of time', stdout: '', stderr: '' });
+  const call = withOpencode((ask) => ask({ run, path: repo }, MODEL, 'title', 'prompt', undefined, undefined, 90 * 60_000));
+  await assert.rejects(call, { code: 'opencode-failed', message: '90 minutes are gone: it says nothing' });
+  assert.equal(given, 90 * 60_000);
+});
+
 // ---- A conversation that has a name ----
 
 const fileIn = (state, name) => join(state, 'delegate', name);

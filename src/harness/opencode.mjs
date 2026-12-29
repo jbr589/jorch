@@ -126,16 +126,17 @@ function serve(socket, start) {
 const lastOf = (stderr) => stripVTControlCharacters(stderr).trim().split('\n').slice(-10).join('\n') || 'it says nothing';
 
 // The answer of OpenCode, or a refusal.
-export function answerOf({ code, signal, stdout, stderr }) {
-  const end = signal?.includes('out of time') ? '30 minutes are gone' : `it ended with ${signal ?? code}`;
+export function answerOf({ code, signal, stdout, stderr }, limit = LIMIT) {
+  const end = signal?.includes('out of time') ? `${limit / 60_000} minutes are gone` : `it ended with ${signal ?? code}`;
   const why = code !== 0 ? end : stdout.trim() ? '' : 'its answer is empty';
   return why ? refuse('opencode-failed', `${why}: ${lastOf(stderr)}`) : stdout;
 }
 
 // Gives `fn` what asks OpenCode and what opens its interface, once it is seen to start in its box, with no more rights than the shell.
-// `ask({ run, path }, model, title, prompt, id, answered)` gives its answer, `run` and `path` being those of `atCommit`; `id` names the
-// conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something has
-// come out of OpenCode. When either returns, nothing works in the copy any more.
+// `ask({ run, path }, model, title, prompt, id, answered, limit)` gives its answer, `run` and `path` being those of `atCommit`; `id` names
+// the conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something
+// has come out of OpenCode. `limit`: how long it may take, in ms, 30 minutes by default. When either returns, nothing works in the copy
+// any more.
 export async function withOpencode(fn) {
   const [bwrap, found] = ['bwrap', 'opencode'].map((name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`));
   const folder = mkdtempSync('/tmp/jorch-'); // short: the path of a socket holds 107 bytes
@@ -174,11 +175,11 @@ export async function withOpencode(fn) {
         await Promise.all([...live].map((child) => new Promise((resolve) => child.on('close', resolve).kill('SIGKILL'))));
       }
     };
-    const ask = ({ run, path }, model, title, prompt, id, answered) => served(path, async () => {
+    const ask = ({ run, path }, model, title, prompt, id, answered, limit = LIMIT) => served(path, async () => {
       const asked = ['run', '--standalone', '--agent', 'build', ...(id ? ['-s', id] : []), '--archived', '-m', model, '--title', title, prompt];
-      const done = await run([...first, ...asked], LIMIT);
+      const done = await run([...first, ...asked], limit);
       if (done.stdout.trim()) answered?.(); // a run that fails after that has answered too
-      return answerOf(done);
+      return answerOf(done, limit);
     });
     const open = ({ path }, id) => served(path, () => new Promise((resolve, reject) => {
       const shown = firstBox(bwrap, realpathSync(found), folder, '--setenv', 'TERM', process.env.TERM || 'xterm-256color');

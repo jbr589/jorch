@@ -300,10 +300,13 @@ export async function execute([command, ...args], cwd, env, limit, started, inpu
   return result;
 }
 
+// Gives its owner back the rights on each folder: one that cannot be read would keep what it holds, or pass for empty.
+export const ownFolders = (folder) => spawnSync('find', [folder, '-type', 'd', '!', '-perm', '-700', '-exec', 'chmod', '700', '{}', ';']);
+
 // The owner file goes last. What cannot be removed now is left to a later call: it must not hide the result of a check.
 function discard(repo, folder) {
   try {
-    spawnSync('find', [folder, '-type', 'd', '!', '-perm', '-700', '-exec', 'chmod', '700', '{}', ';']); // else it stays
+    ownFolders(folder); // else it stays
     rmSync(join(folder, 'tree'), { recursive: true, force: true });
     runGit(repo, ['worktree', 'remove', '--force', '--force', join(folder, 'tree')], [0, 128]);
     rmSync(folder, { recursive: true, force: true });

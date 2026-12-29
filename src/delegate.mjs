@@ -126,7 +126,7 @@ function checkYes(tx, { session }, { subject, question }, way) {
 
 // The checkout becomes a repository of its own, of one commit, which says nothing of the true one, whatever git is told on this machine.
 // Returns the name of the file that holds the diff, one that nothing has at the root.
-function makeCopy(path, { repo, commit, base, files }) {
+export function makeCopy(path, { repo, commit, base, files }) {
   // Its link to the true one, without which git would work there, and those of submodules that the preparation has filled.
   const { status, stderr } = spawnSync('find', [path, '-name', '.git', '-type', 'f', '-delete'], { encoding: 'utf8' });
   if (status !== 0 || existsSync(join(path, '.git'))) refuse('no-copy', `the checkout keeps its link to ${repo}: ${stderr}`);
