@@ -7,7 +7,10 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { OWN_DELAY, VERSION, git as gitIn } from '../src/config.mjs';
 import { answer } from './helpers/answer.mjs';
-import { planText, refused } from './helpers/e2e.mjs';
+import { ask } from './helpers/ask.mjs';
+import { choice, reply } from './helpers/gates.mjs';
+import { planText, refused, startProject } from './helpers/e2e.mjs';
+import { SECRET, TYPES, UPDATE, USAGE } from '../src/gates-texts.mjs';
 import { approveAll } from './helpers/fake-harness.mjs';
 import { changedFiles, commitOf, createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
@@ -816,4 +819,69 @@ test('a new report of a talk or a framing ends the agreement to close and lapses
       assert.deepEqual(made.gates().at(-1), { state: 'lapsed', executed: 0 });
     });
   }
+});
+
+// ---- The choices that got words ----
+
+test('D3: a done report ends the choices of its run that got words, and jorch close is not held back', async (t) => {
+  const project = await startProject(t);
+  await project.launch();
+  const { S, O } = project;
+  await project.ready();
+  ok(await project.integrate());
+  // One about the plan, which its end would lapse without the time of its end; one about the session.
+  for (const about of ['hello', 'S2']) {
+    const file = project.text(JSON.stringify({ about, subject: 'colour', question: `Which colour, ${about}?`,
+      options: [{ label: 'Red', description: 'Warm.' }, { label: 'Blue', description: 'Cold.' }] }));
+    await S.answer(JSON.parse(ok(await S.jorch('gate', 'ask', 'arbitration', '--file', file))), 'Neither matters.');
+  }
+  const ended = async () => (await project.rows('gate')).slice(1).map(({ state, decided_at: at }) => [state, at !== null]);
+  ok(await project.report({ Verdict: 'blocked', 'Open points': 'the colour' }));
+  assert.deepEqual(await ended(), [['asked', false], ['asked', false]], 'it goes on: the talk too');
+  ok(await project.report());
+  assert.deepEqual(await ended(), [['lapsed', true], ['lapsed', true]]);
+  // Their words are writing in the run: its closure takes their yes, which nothing of the former choices holds back.
+  await project.gate(S, 'Close it (Recommended)', 'closure');
+  await S.endTurn();
+  ok(await O.jorch('close', 'S2'));
+});
+
+test('D3: a talk that reports done after words to its choice is announced for its closure', async (t) => {
+  const made = beside(t, 'talk');
+  made.says('Which colour is it to be?', Date.now() - 1000);
+  const question = ask(made.registry, { session: 'S3', attempt: 1 }, 'arbitration', choice(made.root, { about: 'S3' }));
+  answer(made.registry, { session: 'S3', attempt: 1 }, reply(question, 'Neither matters.'));
+  ok(await made.report());
+  assert.doesNotMatch((await made.O('close', 'S3')).stderr, /G1/);
+  const { stdout, stderr } = await made.O('gate', 'ask', 'closure', '--all', '--announce');
+  assert.match(stdout, /^S3 IDEA, talk/m, stderr);
+});
+
+test('D3, D4: a done report ends no choice without words, of another session or not judged, nor a question of jorch', async (t) => {
+  const made = setUp(t);
+  await made.merge(WORK);
+  const options = (list) => JSON.stringify(list.map(([label, act = null]) => [label, act, label]));
+  const own = options([['Red'], ['Blue']]);
+  const seeded = [
+    // [session, type, subject, options, note, tool_use, state after the report]
+    ['S2', 'arbitration', 'colour', own, 'why?', null, 'lapsed'],
+    ['S2', 'arbitration', 'silent', own, null, null, 'asked'],
+    ['S1', 'arbitration', 'other', own, 'why?', null, 'asked'],
+    ['S2', 'arbitration', 'judged', own, 'why?', 'toolu_1', 'asked'],
+    ['S2', 'arbitration', 'delegate-0123456789ab', options([['Send it'], ['Do not send it']]), 'why?', null, 'asked'],
+    ['S2', 'arbitration', 'secret', JSON.stringify(SECRET.slice(1)), 'why?', null, 'asked'],
+    ['S2', 'arbitration', 'update', JSON.stringify(UPDATE), 'why?', null, 'asked'],
+    ['S2', 'arbitration', 'usage', JSON.stringify(USAGE), 'why?', null, 'asked'],
+    ['S2', 'arbitration', '', JSON.stringify(TYPES.arbitration.slice(1)), 'why?', null, 'asked'],
+    ['S2', 'go', 'need', JSON.stringify(TYPES.go.slice(1)), 'why?', null, 'asked'],
+    ['S2', 'acceptance', 'criteria', own, 'why?', null, 'asked'],
+    ['S2', 'instruction', '', own, 'why?', null, 'asked'],
+  ];
+  for (const [session, type, subject, choices, note, call] of seeded) {
+    made.fixture(`INSERT INTO gate (session, type, repo, target, subject, question, options, note, tool_use)
+      VALUES (?, ?, ?, 'S2', ?, 'q', ?, ?, ?)`, session, type, made.repo, subject, choices, note, call);
+  }
+  ok(await made.S('report', made.write()));
+  const found = made.registry.all('SELECT state FROM gate ORDER BY id').map(({ state }) => state);
+  assert.deepEqual(found, seeded.map((row) => row.at(-1)));
 });

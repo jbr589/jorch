@@ -61,7 +61,7 @@ const lastMerge = ({ about }, line, until = Infinity) => {
 };
 
 // The times during which the sessions of a line waited for the human: from a gate that was asked to its answer, and from a dialog
-// to the next event of its session. A gate that has lapsed keeps no time of its end. `open`: since when the dialog of the present
+// to the next event of its session. Not every gate that has lapsed keeps the time of its end: a choice that its session has ended does. `open`: since when the dialog of the present
 // session shows.
 function waitsOf(tx, log, line, now, open) {
   const sql = `SELECT asked_at, decided_at, state FROM gate WHERE asks > 0

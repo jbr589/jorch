@@ -5,7 +5,9 @@ A gate is a closed question put to you, so that your decision is written down wh
 ## What it is for
 
 Agents do a lot on their own, but some choices are yours. A **closed question** comes with a short list of answers to
-pick from, with the recommended one first.
+pick from, with the recommended one first. A choice that a session words itself, and that you answer in your own words, is
+not asked again, unless its yes opens an act such as a merge: it stays `asked` while you talk, and ends as `lapsed` once
+your words are recorded.
 
 The question appears in a **session**, which is one agent working on one job in its own window. You answer in that
 window. The question and your answer go into the **gate log**, the record of everything you have been asked. Later, you

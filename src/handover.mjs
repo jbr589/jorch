@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr } from './config.mjs';
-import { described } from './decide.mjs';
+import { described, isChoice } from './decide.mjs';
 import { correctionIn, isCorrection, isUsage } from './ceiling.mjs';
 import { archiveClosed, endSession, kept, lost, sessionOf, settle } from './ending.mjs';
 import { wrote } from './finished.mjs';
@@ -195,11 +195,12 @@ export async function takeover(registry, actor) {
   return ready(registry, session);
 }
 
-// Whether the question `?2` was asked again, about the same repository; a go of a need whatever its name or type. About the session
+// Whether the question `?2` was asked again, or its words recorded as `jorch decide` links them, about the same repository; a go of a need whatever its name or type. About the session
 // that asked it, it is then about the next one that has the job. The one that closes ahead is, whatever its new end or repository:
 // asked once more, the former one would end the yes in force.
 const later = () => `SELECT 1 FROM gate JOIN gate AS former ON former.id = ?2 WHERE gate.id > ?2 AND gate.type = former.type
-  AND ((gate.subject = former.subject OR gate.type = 'go' AND (gate.plan IS NULL) = (former.plan IS NULL))
+  AND ((gate.subject = former.subject
+    OR gate.source = 'free' AND gate.subject GLOB 'review-*' AND former.subject GLOB 'deliver *' OR gate.type = 'go' AND (gate.plan IS NULL) = (former.plan IS NULL))
     AND ifnull(gate.repo, former.repo) IS former.repo OR gate.type = 'closure' AND gate.target = 'S0')
   AND (gate.target = former.target OR gate.target = gate.session AND former.target = former.session AND gate.session IN (${LINE}))`;
 
@@ -250,6 +251,10 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
   const again = JSON.parse(lapsed).map((id) => registry.get('SELECT * FROM gate WHERE id = ?', id))
     .filter(({ id, type, session, target }) => (type !== 'closure' || [session, 'S0'].includes(target))
       && !registry.get(later(), incoming, id));
+  // A choice that the human has answered in words is talked about, not asked again.
+  const talked = again.filter((gate) => isChoice(gate) && gate.note !== null);
+  const asked = again.filter((gate) => !talked.includes(gate));
+  const listed = (heading, gates) => gates.length && [heading, ...gates.map((gate) => question(registry, gate))].join('\n');
   const who = wrote(registry, sessionOf(registry, outgoing), at);
   const written = `written at ${new Date(at).toISOString()}, ${Math.round((Date.now() - at) / 60_000)} minutes ago`;
   const when = run ? 'at once if the work cannot go on without it' : 'if it still matters, once the human writes in this window';
@@ -257,8 +262,9 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
     run && work(registry, run),
     [`decided by the human in ${from.join(', ')}, beside the state above:`,
       ...(decided.length ? decided.map(marked) : ['nothing']), 'every gate, those of the earlier holders included: jorch gate list'].join('\n'),
-    again.length && [`lapsed at the transfer, to be asked again ${when}:`,
-      ...again.map((gate) => question(registry, gate))].join('\n'),
+    listed(`lapsed at the transfer, to be asked again ${when}:`, asked),
+    listed('answered by the human in their own words, then lapsed at the transfer: go on with the talk, and do not ask them \
+again, unless its yes opens an act (a commit to deliver, a merge on a forge):', talked),
     `files of ${outgoing}: ${join(registry.dir, 'out', outgoing)}`,
     who !== 'machine-only' && `the human ${who === 'human' ? 'wrote' : 'may have written'} in ${outgoing} after its note`,
     ...doubts(registry, note),

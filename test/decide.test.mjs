@@ -7,8 +7,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { decide } from '../src/decide.mjs';
 import { pendingArbitration } from '../src/gates.mjs';
+import { createWorktree } from '../src/git.mjs';
 import { answer } from './helpers/answer.mjs';
+import { choice } from './helpers/gates.mjs';
 import { fingerprint } from '../src/harness/claude-code.mjs';
+import { SECRET, TYPES, UPDATE, USAGE } from '../src/gates-texts.mjs';
 
 const MAIN = { session: 'S1', attempt: 1 };
 const RUN = { session: 'S2', attempt: 1 };
@@ -153,4 +156,87 @@ test('the command records, and says that it opens no right', async (t) => {
   assert.equal(code, 0, stderr);
   assert.match(stdout, /^G1 is recorded\. It opens no right: /);
   assert.equal((await jorch(args.slice(0, 5), { env })).code, 2);
+});
+
+// ---- The open choice that the decision ends ----
+
+const states = (gates) => gates().filter(({ source }) => source !== 'free').map(({ id, state }) => `G${id} ${state}`);
+const ending = (registry) => registry.all("SELECT id FROM gate WHERE state = 'lapsed' AND decided_at IS NOT NULL").map(({ id }) => id);
+
+test('D2: a decision ends the open choice of this session about the same thing, and no other', async (t) => {
+  const { registry, root, fixture, write, gates } = setUp(t);
+  const web = makeRepo(t, { 'p.md': 'y' });
+  fixture("INSERT INTO repo (path, trunk, label) VALUES (?, 'dev', 'web')", web.repo);
+  fixture("INSERT INTO plan (repo, name, path) VALUES (?, 'hello', 'p.md')", web.repo);
+  const asks = (actor, about, subject) => ask(registry, actor, 'arbitration', choice(root, { about, subject }));
+  asks(MAIN, 'repo:hello', 'colour'); // G1, the one
+  asks(MAIN, 'web:hello', 'colour'); // another plan of the same name
+  asks(MAIN, 'repo:hello', 'size'); // another subject
+  asks(MAIN, 'S2', 'colour'); // another target
+  asks(RUN, 'repo:hello', 'colour'); // another session
+  asks(MAIN, 'S1', 'colour'); // another session as target, of no plan either
+  write('S1', human('red is fine'));
+  await decide(registry, MAIN, said('red', 'repo:hello'));
+  assert.deepEqual(states(gates), ['G1 lapsed', 'G2 asked', 'G3 asked', 'G4 asked', 'G5 asked', 'G6 asked']);
+  assert.deepEqual(ending(registry), [1]);
+  assert.ok(Math.abs(Date.now() - gates()[0].decided_at) < 60_000, 'the time of its end');
+  assert.deepEqual(registry.all('SELECT kind FROM notice'), []);
+  await decide(registry, MAIN, said('red', 'S2'));
+  assert.deepEqual(ending(registry), [1, 4]);
+});
+
+test('D2: a choice whose answer waits to be judged is not ended', async (t) => {
+  const { registry, root, fixture, write, gates } = setUp(t);
+  ask(registry, MAIN, 'arbitration', choice(root));
+  fixture("UPDATE gate SET tool_use = 'toolu_9', answer = 'Red'");
+  write('S1', human('red is fine'));
+  await decide(registry, MAIN, said('red'));
+  assert.deepEqual(states(gates), ['G1 asked']);
+});
+
+test('D2: under review-<n>, a decision ends the question to deliver a commit, and no choice of another subject', async (t) => {
+  const { registry, repo, root, git, fixture, write, gates } = setUp(t);
+  const [path, base] = [join(root, 'S2'), git('rev-parse', 'dev')];
+  createWorktree(repo, { path, branch: 'S2', base });
+  fixture("INSERT INTO worktree VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
+  const review = join(root, 'review.md');
+  writeFileSync(review, `critical p.md:1 - wrong\nVerdict: 1 critical, commit ${base}\n`);
+  const options = [{ label: 'Cut', description: 'Cut it.' }, { label: 'Deliver', description: 'As it is.', deliver: true }];
+  const file = choice(root, { about: 'S2', subject: 'review-1', options });
+  ask(registry, RUN, 'arbitration', file, { review });
+  assert.match(gates()[0].subject, /^deliver /);
+  ask(registry, RUN, 'arbitration', choice(root, { about: 'S2', subject: 'size' }));
+  write('S2', human('cut it'));
+  // Neither another subject, nor the review of something else.
+  await decide(registry, RUN, said('cut', 'S2', 'review'));
+  await decide(registry, RUN, said('cut', 'hello', 'review-2'));
+  assert.deepEqual(states(gates), ['G1 asked', 'G2 asked']);
+  await decide(registry, RUN, said('cut', 'S2', 'review-2'));
+  assert.deepEqual(states(gates), ['G1 lapsed', 'G2 asked']);
+  assert.deepEqual(ending(registry), [1]);
+});
+
+test('D4: a decision ends the choice that a session words, and no other gate under its subject', async (t) => {
+  const { registry, repo, fixture, write, gates } = setUp(t);
+  const choices = (options) => JSON.stringify(options.map(([label, act = null]) => [label, act, label]));
+  const own = choices([['Red'], ['Blue']]);
+  const seeded = [
+    // [type, subject, options, state once decided]
+    ['arbitration', 'delegate-0123456789ab', choices([['Send it'], ['Do not send it']]), 'asked'],
+    ['arbitration', 'delegate-tests', own, 'lapsed'],
+    ['arbitration', 'delegate-0123456789abc', own, 'lapsed'],
+    ['arbitration', 'on-delegate-0123456789ab', own, 'lapsed'],
+    ['arbitration', 'secret', JSON.stringify(SECRET.slice(1)), 'asked'],
+    ['arbitration', 'update', JSON.stringify(UPDATE), 'asked'],
+    ['arbitration', 'usage', JSON.stringify(USAGE), 'asked'],
+    ['arbitration', 'failed', JSON.stringify(TYPES.arbitration.slice(1)), 'asked'],
+    ['acceptance', 'criteria', own, 'asked'],
+  ];
+  for (const [type, subject, options] of seeded) {
+    fixture(`INSERT INTO gate (session, type, repo, target, subject, question, options) VALUES ('S1', ?, ?, 'S2', ?, 'q', ?)`,
+      type, repo, subject, options);
+  }
+  write('S1', human('red is fine'));
+  for (const [, subject] of seeded) await decide(registry, MAIN, said('red', 'S2', subject));
+  assert.deepEqual(states(gates), seeded.map(([, , , state], rank) => `G${rank + 1} ${state}`));
 });

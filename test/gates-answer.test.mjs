@@ -143,6 +143,22 @@ test('one call may hold several questions: each gate is settled, and the call is
   assert.partialDeepStrictEqual(gate(2), { state: 'decided', tool_use: null });
 });
 
+test('D6: one call with the questions of two gates, words for one and an option for the other: each is settled alone', (t) => {
+  for (const worded of [0, 1]) {
+    const { registry, gate, commit } = setUp(t);
+    commit({ 'q.md': plan('Other.', 'other') });
+    const questions = ['p.md', 'q.md'].map((file) => ask(registry, MAIN, 'go', file).questions[0]);
+    const payload = reply({ questions }, 0);
+    payload.tool_response.answers[questions[worded].question] = 'Why now?';
+    const outcomes = [{ gate: 'G1' }, { gate: 'G2' }].map((one, rank) =>
+      ({ ...one, ...(rank === worded ? { note: 'Why now?' } : { answered: 'Give the go (Recommended)' }) }));
+    assert.deepEqual(answer(registry, MAIN, payload), outcomes);
+    assert.partialDeepStrictEqual(gate(worded + 1), { state: 'asked', note: 'Why now?', answer: null, decision: null });
+    // Not a call of answers to gates alone: the conversation holds words too.
+    assert.partialDeepStrictEqual(gate(2 - worded), { state: 'decided', note: null, decision: 'go', tool_use: null });
+  }
+});
+
 test('a free note joined to an answer: the decision stands, and the call is no longer a pure gate answer', (t) => {
   for (const [annotation, id] of [[{ notes: 'Mind the tests' }, null], [{ preview: 'x' }, 'toolu_1'], [null, 'toolu_1']]) {
     const { registry, gate, plan: row } = setUp(t);

@@ -202,10 +202,10 @@ function late(tx, now) {
   })];
 }
 
-// A gate that nobody answers is shown to the human, once.
+// A gate that nobody answers is shown to the human, once. Words in the place of an answer are one for this.
 function waiting(tx, now) {
   const sql = `SELECT id, type, session FROM gate WHERE state = 'asked' AND asks > 0 AND tool_use IS NULL
-    AND asked_at <= ? AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
+    AND note IS NULL AND asked_at <= ? AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-waiting' AND object = 'G' || gate.id)`;
   return tx.all(sql, now - SILENCE_DELAY).map(({ id, type, session }) => (own) => {
     const what = `G${id} (${type}) waits for your answer in ${session}`;
     notify(own, 'H', 'gate-waiting', `G${id}`, what, `answer it in the window of ${session}`);
@@ -269,7 +269,8 @@ function context(tx) {
   }];
 }
 
-// What T closes itself: a signal whose cause is over, an item about a gate that is no longer open.
+// What T closes itself: a signal whose cause is over, an item about a gate that is no longer open, or a reminder to the human about
+// one that they have answered in words. Not `gate-unanswered` for that: it also tells that a hook has answered.
 function over(tx) {
   const cause = `SELECT 1 FROM notice WHERE handled = 0 AND signalled = 1 AND ${ADDRESS} = signal.object`;
   const open = "SELECT 1 FROM gate WHERE state = 'asked' AND tool_use IS NULL AND 'G' || gate.id = signal.object";
@@ -279,7 +280,7 @@ function over(tx) {
     OR kind = 'deaf' AND NOT EXISTS (${same} AND deaf_since <= signal.at)
     OR kind = 'interrupted' AND NOT EXISTS (${same} AND attempt = signal.attempt)
     OR kind = 'turn-failed' AND EXISTS (${same} AND turn = 1)
-    OR kind IN ('gate-unanswered', 'gate-waiting') AND NOT EXISTS (${open}))`;
+    OR kind = 'gate-unanswered' AND NOT EXISTS (${open}) OR kind = 'gate-waiting' AND NOT EXISTS (${open} AND note IS NULL))`;
   const ended = tx.all(sql).map(({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id));
   // A session that can now be closed, its anomaly read for instance, is not resumed for that. Without its attempt, the item no
   // longer counts as told: kept open by the human, the session is told again.

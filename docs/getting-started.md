@@ -363,12 +363,21 @@ asks it at once, in the dialog where Claude Code asks its own:
 
 - **Give the go** allows this plan, as above;
 - **Not now** starts nothing, and takes back a go that this plan already had;
-- `Type something else`, which Claude Code adds to every question, decides nothing: the question stays open.
+- `Type something else`, which Claude Code adds to every question, decides nothing: the question stays open. The orchestrator answers
+  you in text, without the dialog and without a reminder, and you talk. It asks again once that is settled, unless your written yes is
+  enough.
 
-Answer this question in its dialog, in the terminal or by Remote Control: words typed beside it decide nothing. The same holds for every
-other question of jorch, such as the trial of a result. Only a go and [a closure](#close-finished-talks-and-framings) can be written. An
-answer that a hook gives in your place is refused. When Claude Code does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves
-it is yours.
+Answer this question in its dialog, in the terminal or by Remote Control: words typed beside it decide nothing. Only a go and
+[a closure](#close-finished-talks-and-framings) can be written. An answer that a hook gives in your place is refused. When Claude Code
+does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves it is yours.
+
+The other questions of jorch, such as the trial of a result, are the same: words bring a talk in text, not the dialog again, and the
+session asks once more when the talk is settled, since only an answer counts. A **choice** that a session has worded itself is
+different: your words can settle it. The session records them, goes on, and does not ask again, unless its yes opens an act, such as a
+commit to deliver or a merge on a forge. With no answer at all, a question is asked once more.
+
+Several questions that wait, and do not depend on each other, may come together in one dialog, four at most: each answer counts on its
+own.
 
 The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
 [estimate](#what-it-takes-estimate-and-cost) the plan has. A plan with 10 points or more in its definition of done is large, and both
@@ -523,6 +532,9 @@ S3 is a talk. See it with: tmux -L jorch-1a2b3c4d attach
 It has its own working copy, and lives beside the runs. From a terminal, the command takes you to its window: talk with it there. A choice
 that it asks you is a question with two to four answers. jorch records each question under a number, `G1`, `G2` and so on, and calls it a
 **gate**. A decision that you write in your own words is recorded with those words. `jorch gate list` shows them all.
+
+You may answer a choice in your own words, with `Type something else`: the session leaves the dialog and talks with you, and no reminder
+comes. Once your words settle the matter, it records them and the question is over. Several questions that wait may come in one dialog.
 
 When you are done, say so. It reports, says where to close it, and ends its turn. The orchestrator then tells you, in its own window,
 [which finished sessions it can close](#close-finished-talks-and-framings). Without an orchestrator, close it yourself with
@@ -1065,7 +1077,8 @@ corrects these first, so that your yes is not lost. A conflict born after your y
   is missing. The run has it corrected, checked and reviewed, then asks again. This is no failed attempt. Since you wrote there,
   the session is [yours](#6-follow-the-run): at the end, it asks you to close it.
 
-Words typed in `Type something else` decide nothing: the run takes them into account and asks again.
+Words typed in `Type something else` decide nothing. Words that say what is missing count as **Not as it is**. A question about the
+work is answered in text, and the run asks again once you have talked it through.
 
 While it waits, `jorch status` shows:
 
@@ -1075,7 +1088,7 @@ waits for you, S2: G2 (acceptance) waits for your answer since <time>
 
 Go to its window with `jorch show S2`. If you close the question without an answer, it is asked once more, then the run ends its
 turn and waits. To be asked again, say so in that window. After 2 hours without an answer, `jorch status` says so once more, in a
-notice addressed to you.
+notice addressed to you; none comes once you have answered in words.
 
 Your yes holds for **that commit only**. When the run changes its work after it, for a conflict to solve for example, or when the
 plan gets a new go, you are asked again. What other runs merge meanwhile asks nothing: the merge is tested with it.
@@ -1839,7 +1852,8 @@ The new orchestrator always proposes to close the former one. It says so in its 
 or `leave it open`. Kept open, it is not proposed again. A question shows only when your words are not enough.
 
 A question that was open in the former window lapses: an answer given there decides nothing any more. The new orchestrator asks
-again what still matters, once you have written in its window. You can also close the former one yourself, at any time. Its
+again what still matters, once you have written in its window. A choice that you had answered in your own words is not asked again,
+unless its yes opens an act: the new one goes on with the talk. You can also close the former one yourself, at any time. Its
 conversation is kept either way.
 
 ```sh
@@ -1848,7 +1862,7 @@ jorch close S1
 
 **A run** hands over in the same working copy and on the same branch. Its files stay as they are, committed or not, and no attempt
 of the go is used. The former session is stopped and closed at once. The new one asks again the questions that it cannot go on
-without. The branch and the folder keep the name of the first session, `S2` here, although the run now has another address. A run
+without, but not a choice that you have answered in your own words, unless its yes opens an act. The branch and the folder keep the name of the first session, `S2` here, although the run now has another address. A run
 cannot hand over under an instruction that blocks `launch`: it says in its report if it cannot go on.
 
 **A talk or a framing** is not handed over: it says where it stands, and you start another one.

@@ -53,8 +53,8 @@ of step 1, then go on with step 2.
 ## When you take over
 
 If your first message says that you relieve a session, `jorch takeover` came first; run it again after a resume. It printed the
-state, what the human decided there, the questions that lapsed, the note of the former orchestrator, then what to do of each
-former orchestrator still open.
+state, what the human decided there, the questions that lapsed, those that they answered in their own words, the note of the former
+orchestrator, then what to do of each former orchestrator still open.
 
 - First, before any other command, do what each of the last lines, `former orchestrator S<n>: ...`, says (see "The former
   orchestrator").
@@ -67,6 +67,7 @@ former orchestrator still open.
 - `the human wrote` (or `may have written`) after the note: what they said is not there. Ask them, once they write here.
 - Announce the lapsed gos again, at once, but the one of a brief (see "The go"). Until the human has written in your window, ask no lapsed gate, even one that still
   matters: a question on screen holds back every report.
+- A choice that they answered in their own words is no lapsed gate to ask again, unless its yes opens an act: go on with that talk.
 
 ## The go
 
@@ -88,7 +89,8 @@ former orchestrator still open.
 - A plan that they only talk or ask about is no go. A no: `jorch decide --about <plan> --subject go --words "<their words>"`.
 
 **A brief**, a plan of `docs/briefs/`, has its go by its question only: never announce it, never give it `gate yes`. Met elsewhere,
-such as a ready plan or a lapsed go, one line says that it waits, and its question shows when the human next writes.
+such as a ready plan or a lapsed go, one line says that it waits, and its question shows when the human next writes. Without a
+written yes, several briefs that wait are the usual case of several questions in one call.
 
 **The question** is `jorch gate ask go <plan file>`, the path as on the trunk, without `--announce`, then asked as in "Questions
 and decisions". Show it at once, since they have just written, in these cases only:
@@ -271,7 +273,7 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 - Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
   Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
-  question. Ask it: that is how the human sees what leaves.
+  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it.
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
@@ -282,10 +284,18 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 - A go and a closure have two ways; every other gate is a question. After a compaction, when you no longer see your announcement,
   `jorch gate list` has it: announce it again before you take a yes.
 - `jorch gate ask`, without `--announce`, prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as
-  its input: same question, same header, same labels with "(Recommended)", same descriptions, and no other question in the call.
-  Changed, the answer decides nothing.
-- No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
-  line what waits for the human, and end your turn.
+  its input: same question, same header, same labels with "(Recommended)", same descriptions. Changed, the answer decides nothing.
+- **Several questions.** Those that wait already, none of which depends on the answer to another, go in one call, four at most: run
+  each `jorch gate ask`, then put the `questions` entry that each printed, unchanged, in the same call. No question that `jorch` did not
+  print goes with them. Never hold one back to fill a call.
+- **Free words** instead of a choice: answer them in text, and leave the question tool.
+  - A choice that you have worded is not asked again, unless its yes opens an act (a commit to deliver, a merge on a forge). Talk if
+    there is something to talk about. Once their words settle it, record them, `jorch decide` with the same `about` and `subject`, which
+    ends the question, and go on.
+  - Every other question needs one of its options, since `jorch` waits for it: ask it again, with the same command, but only once the
+    talk is settled. For a go or a closure, a written yes is still enough where it is today.
+- **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
+  turn.
 - Before you ask about a plan or a session, read what is already decided: `jorch gate list --about <plan|session>`.
 - A decision that the human writes freely in your window: record it with their exact words,
   `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. When you cannot tell what it is about, ask a
@@ -440,7 +450,7 @@ Only when the human wants the work there, and on a private project only: on a pu
 3. The trunk must be protected on the forge: `glab api 'projects/:id/protected_branches'` names it, or `gh api
    'repos/{owner}/{repo}/branches/<trunk>' --jq .protected` prints `true`. If not: tell the human, and open nothing. Then open the request on
    the forge, without a push: `glab mr create --source-branch <trunk> --target-branch <main>`, or `gh pr create --head <trunk> --base <main>`, with a title and a description. Say its link.
-4. Once its **full** CI is green on its last commit, ask the human in your window: `jorch gate ask arbitration --file <json>`, with `{ "about": "<your address>", "subject": "<request and commit>", "question": "...", "options": [{ "label": "...", "description": "..." }, ...] }`, two to four options. A yes holds for that commit alone.
+4. Once its **full** CI is green on its last commit, ask the human in your window: `jorch gate ask arbitration --file <json>`, with `{ "about": "<your address>", "subject": "<request and commit>", "question": "...", "options": [{ "label": "...", "description": "..." }, ...] }`, two to four options. A yes holds for that commit alone. Its yes leads to a merge on the forge: after free words, ask it again until an option is chosen, although you have worded it. So is any choice whose yes opens an act outside your session.
 5. On the yes, on GitLab, keep the trunk first: `glab api -X PUT 'projects/:id/merge_requests/<n>' -F remove_source_branch=false`, and read `force_remove_source_branch` in what it prints: anything but `false`, merge nothing and tell the human. Then merge that commit, with a merge commit: `glab mr merge <n> --sha <commit> --auto-merge=false --remove-source-branch=false --yes`, or `gh pr merge <n> --merge --match-head-commit <commit>`. Then read on the forge the state of the request, and that the trunk is still there, and say both.
 
 A push meanwhile changes the commit: wait for its CI, then ask again. A red CI: merge nothing, and tell the human.

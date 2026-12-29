@@ -548,7 +548,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     T also compares the question and its options with what it recorded: the session must have changed nothing.
   - `asked → lapsed`: **T**, on closure, handover, abandonment or change of target. T refuses a late answer. A negative answer
     never authorizes the act, and the one to a `go` withdraws a go already given (see Plan). Every answer stays bound to the
-    target and its revision.
+    target and its revision. A **choice** that a session has worded (an `arbitration` whose options allow no act but delivering a
+    commit, the question of a brief for OpenCode apart) also ends `lapsed` when that session records the words of H about its target
+    and subject, under `review-<n>` also the choice to deliver a commit, or files a `done` report after H answered it in free words.
+    T gives such an end its time and no notice, leaves alone an answer not judged yet, and ends no other gate so.
   - **A go in writing.** O may announce a plan or a need, as text, instead of showing its question. The gate is `asked`, bound to the
     revision and the level, and holds nothing back: no dialog, no reminder, and it makes no session `waiting`. H answers in free words. O
     says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words,
@@ -617,13 +620,19 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     question or written yes counts: asked again, it ends the former yes at once, whatever comes of it, a "no", free words, or nothing.
     **H** also takes it back by its number. The status shows it while it is in force.
   - Unanswered (tool closed without a choice): asked again **once** by **S** on the next turn, then it stays the turn's output.
+  - **Free words** instead of a choice are no lack of answer: S answers in text, without the dialog. T signals neither the reminder to S
+    nor the one to H for that gate, and closes the latter. The gate stays `asked`, so S is `waiting` and not silent. S asks it again once
+    the talk is settled, but for a choice that it has worded and whose yes opens no act, which S records instead.
+  - Several gates that already wait, and depend on no answer of each other, may be shown in one call of the dialog, four at most: each
+    is settled alone.
   - **T** keeps the list of undecided gates and signals it to **H** (beyond N hours, at the top of the orchestrator's view).
 - **Invariants.** A gate is decided only by **H**, in the session that asked it: in its dialog or, for a `go` or a `closure`, announced,
   by the name of its plan or session, or ahead, by the words that T finds there. A message (even from `S0`) is never an answer and never changes a session's scope: a scope
   change is an `arbitration` gate asked in the session. A confirmed instruction may only restrict it. A decision the human writes freely in
   a session is **recorded by S** as a decided gate, quoting the human and naming its target, otherwise it does not exist for the system;
   when the target is not clear, S asks the gate. T cannot tell what the words were about: such a decision is shown with the next question on
-  its subject, and never replaces that question, a `go` given in writing apart. Only an answer to a question refuses the same question
+  its subject, and never replaces that question, a `go` given in writing apart; but it ends an open choice that the same session has worded
+  about the same target and subject. Only an answer to a question refuses the same question
   again, in two cases. An `arbitration` whose options the session wrote is refused for the same target, subject and revision; on another
   revision it is asked. The one that T words after a second failure is refused as long as the decision is not carried out. No answer ever
   stops a `go` or a `closure` from being asked again. T refuses a free decision whose words are in no
@@ -766,7 +775,8 @@ in its scope, acknowledged or not.
   even if it is over since, until a turn ends by itself. A question shown
   to the human is a turn that runs: their answer is recorded first, under the outgoing session. T keeps `interactive`, hands over
   everything pending, whatever the outgoing session was already given, shows what the human decided there, tells whether they have written
-  there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any answer. What was
+  there since the note, and has the incoming session ask again the gates still needed that lapsed, without relaying any answer. A choice that H answered in
+  free words is shown apart, to be talked about and not asked again, unless its yes opens an act. What was
   decided stays decided, and what is still to be carried out goes to the new holder.
 - **The former orchestrator.** The new one always proposes to close it. T says how at the end of the transfer, and in the status as
   long as the former one is open. With a yes given ahead, or a yes about it, O closes it and says so in its window. Else O announces its

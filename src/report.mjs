@@ -1,6 +1,7 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
+import { endChoices } from './decide.mjs';
 import { wrote } from './finished.mjs';
 import { aheadFor } from './gates.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
@@ -59,6 +60,9 @@ export function report(registry, actor, file) {
   const finished = done && ['talk', 'framing'].includes(type);
 
   return registry.write(actor, 'report', (tx, event) => {
+    // The human has answered these in words, and nothing is left to talk about. Before the plan is done, which would lapse those
+    // about it without the time of their end.
+    if (done) endChoices(tx, session, (gate) => gate.note !== null);
     // Of the session, whatever the attempt: an earlier one may have merged before a crash.
     const merges = tx.all("SELECT * FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id", session);
     const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));

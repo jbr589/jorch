@@ -66,12 +66,27 @@ export function consult(tx, { target, subject, plan, revision }, open, again) {
   return free.length ? `\n\nRecorded from what you have written, to confirm or correct:\n${free.map(recorded).join('\n')}` : '';
 }
 
+// A choice that a session has worded: an arbitration whose options have no act but `deliver`. One question of jorch looks the same,
+// the one to OpenCode, which its subject tells: a session words its own subjects, so nothing shorter is tested.
+export const isChoice = ({ type, subject, options }) => type === 'arbitration' && !/^delegate-[0-9a-f]{12}$/.test(subject)
+  && JSON.parse(options).every(([, act]) => act === null || act === 'deliver');
+
+// Ends the open choices of a session that are `counted`, but one whose answer waits to be judged. Not `lapse`, whose notice would
+// have the question asked again. `decided_at` is the end of the wait, which the time still to go is counted from.
+export function endChoices(tx, session, counted) {
+  const open = tx.all("SELECT * FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NULL", session);
+  for (const { id } of open.filter((gate) => isChoice(gate) && counted(gate))) {
+    tx.run("UPDATE gate SET state = 'lapsed', decided_at = ? WHERE id = ?", Date.now(), id);
+  }
+}
+
 // What tells what the human wrote in a session: the files of its conversation, and the prompts that jorch sent there.
 export const heard = (tx, session) => [['path', 'transcript'], ['fingerprint', 'sent_prompt']].map(([column, table]) =>
   tx.all(`SELECT ${column} AS it FROM ${table} WHERE session = ?`, session).map(({ it }) => it));
 
 // A decision written freely: the words must be in an entry of the human in this very session, which is kept whole. It allows
-// no act: its decision stays null.
+// no act: its decision stays null. It ends the choice that this session has open about the same thing. The one to deliver a commit
+// has a subject that jorch gives: the session records under `review-<n>` the words that answer it.
 export async function decide(registry, actor, { about, subject, words }) {
   if (!actor.session) refuse('no-session', 'a decision is recorded by the session in which the human wrote it');
   const { humanSaid } = await loadAdapters();
@@ -86,6 +101,8 @@ export async function decide(registry, actor, { about, subject, words }) {
       ifnull(?, (SELECT repo FROM session WHERE address = ?1)))`;
     const { lastInsertRowid } = tx.run(sql, actor.session, plan, revision, target, subject, found.text, words, found.at, repo);
     event.object = `G${lastInsertRowid}`;
+    const under = (asked) => asked === subject || subject.startsWith('review-') && asked.startsWith('deliver ');
+    endChoices(tx, actor.session, (gate) => gate.target === target && gate.plan === plan && under(gate.subject));
     return event.object;
   });
 }

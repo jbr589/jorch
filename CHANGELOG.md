@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Answer in your own words, and talk.** After words typed in `Type something else`, the session answers in text, and no dialog nor
+  reminder comes back. A choice that a session has worded is settled by your words, unless its yes opens an act: the session records
+  them, and the question is over. The other questions are asked again once the talk is settled. Several questions that wait may come in
+  one dialog. After a handover, the new session goes on with the talk. See "Give the go".
+
 - **A serious finding holds the merge, and a merge says which tests it has played.** `jorch integrate`, of a run or of a framing, is
   refused with `serious-findings` when the review of the commit holds a critical or major finding, until it is corrected or you
   say yes to "Deliver as it is", for that commit alone: the report names that yes. A review whose findings cannot be counted is

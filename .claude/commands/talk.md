@@ -78,7 +78,7 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 - Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
   Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
-  question. Ask it: that is how the human sees what leaves.
+  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it.
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
@@ -111,10 +111,19 @@ When the human wants to learn from past sessions:
 - A choice to ask: write `{ "about": "<plan|session>", "subject": "<short key>", "question": "...", "options": [{ "label": "...",
   "description": "..." }] }` in a file of `$JORCH_OUT`, with two to four options, the one you recommend first. Then
   `jorch gate ask arbitration --file <file>`. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
-- `jorch gate ask` prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as its input, and no other question
-  in the call. Changed, the answer decides nothing.
-- No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Still nothing: say in one
-  line what waits for the human, and end your turn.
+- `jorch gate ask` prints a JSON text. Call the question tool (AskUserQuestion) with exactly that text as its input. Changed, the answer
+  decides nothing.
+- **Several questions.** Those that wait already, none of which depends on the answer to another, go in one call, four at most: run
+  each `jorch gate ask`, then put the `questions` entry that each printed, unchanged, in the same call. No question that `jorch` did not
+  print goes with them. Never hold one back to fill a call.
+- **Free words** instead of a choice: answer them in text, and leave the question tool.
+  - A choice that you have worded is not asked again, unless its yes opens an act (a commit to deliver, a merge on a forge). Talk if
+    there is something to talk about. Once their words settle it, record them, `jorch decide` with the same `about` and `subject`, which
+    ends the question, and go on.
+  - Every other question needs one of its options, since `jorch` waits for it: ask it again, with the same command, but only once the
+    talk is settled.
+- **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
+  turn.
 
 ## The end
 

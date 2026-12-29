@@ -334,13 +334,48 @@ test('what the human decided there is shown, marked when it came after the note,
   inOrder(text, /^decided by the human in S1, beside the state above:$/m, /^G2 .*"port"/m, /^ {2}answer: "One \(Recommended\)"/m,
     /^G3 .*source free.*"parser"/m, /entry: "Keep the old parser\."/, /^G4 go decided.*: not used$/m,
     /^G6 .*"colour"/m, /^ {2}given after the note$/m,
-    /^every gate, .*jorch gate list$/m, /^lapsed at the transfer/m, /^G5 .*"name"/m,
+    /^every gate, .*jorch gate list$/m, /^answered by the human in their own words, then lapsed at the transfer/m, /^G5 .*"name"/m,
     /call it Bob/, /^ {2}option: "One \(Recommended\)": "The first\."$/m);
   assert.equal(text.match(/given after the note/g).length, 1);
   assert.doesNotMatch(text, /^G1 /m, 'a refused go allows nothing: jorch gate list has it');
   assert.doesNotMatch(text, /after its note/, 'an answer to a gate is told as such');
   assert.match(ok(await project.harness('S2').jorch('launch', '--gate', '4')).stdout, /^S3 is a talk/);
   ok(await H('gate', 'list'));
+});
+
+test('D5: a choice answered in words is to be talked about, apart from the questions to ask again, until it is settled', async (t) => {
+  const project = await setUp(t);
+  const { O, ask } = project;
+  // A choice about the orchestrator itself, as the one to deliver a commit is about its run.
+  const choice = (subject, about = 'S1') => project.text(JSON.stringify({ about, subject, question: `Which ${subject}?`,
+    options: [{ label: 'One', description: 'The first.' }, { label: 'Two', description: 'The second.' }] }));
+  const words = async (question) => O.answer(question, 'Why ask?');
+  await words(await ask(O, 'go', 'p.md')); // G1, words to another question
+  await words(await ask(O, 'arbitration', '--file', choice('name'))); // G2
+  await ask(O, 'arbitration', '--file', choice('port')); // G3, no answer
+  // G4, the question of jorch to deliver a commit, with words.
+  seed(project.registry(), (tx) => void tx.run(`INSERT INTO gate (session, type, repo, target, subject, question, options, note)
+    VALUES ('S1', 'arbitration', ?, 'S1', 'deliver abc def', 'q', ?, 'wait')`,
+  project.repo, JSON.stringify([['Deliver', 'deliver', 'As it is.'], ['Cut', null, 'Cut it.']])));
+  ok(await project.hand('S1'));
+  await O.endTurn();
+  const N = project.harness('S2');
+  const given = async () => ok(await N.jorch('takeover')).stdout;
+  const parts = (text) => {
+    const [head, talked = ''] = text.split(/^answered by the human in their own words.*$/m);
+    const [, asked = ''] = head.split(/^lapsed at the transfer, to be asked again.*$/m);
+    return [asked, talked.split(/^files of/m)[0]].map((part) => part.match(/^G\d+(?= )/gm) ?? []);
+  };
+  const text = await given();
+  assert.match(text, /^answered by .*: go on with the talk, and do not ask them again, unless its yes opens an act \(/m);
+  assert.deepEqual(parts(text), [['G1', 'G3'], ['G2', 'G4']]);
+  // A question under the subject of a review is no decision, and a decision under another subject settles no delivery.
+  await ask(N, 'arbitration', '--file', choice('review-1', 'S2'));
+  await N.type('Cut it.');
+  ok(await N.jorch('decide', '--about', 'S2', '--subject', 'reviews', '--words', 'Cut it.'));
+  assert.deepEqual(parts(await given()), [['G1', 'G3'], ['G2', 'G4']]);
+  ok(await N.jorch('decide', '--about', 'S2', '--subject', 'review-2', '--words', 'Cut it.'));
+  assert.deepEqual(parts(await given()), [['G1', 'G3'], ['G2']]);
 });
 
 test('words of the human after the note are signalled, not those before it', async (t) => {

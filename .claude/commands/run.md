@@ -93,7 +93,7 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 - Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
   Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
-  question. Ask it: that is how the human sees what leaves.
+  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it.
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
@@ -115,7 +115,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
    - `green`: go on with the review.
    - `red`, `First failure`: `jorch task start` again, then a **new** agent, which gets the names of the failed tests and the path of
      the whole output: read that file rather than play the criterion again to learn what failed. There is no third try.
-   - `red`, `Second failure`: ask the question that is printed (see "Asking a gate"), then report `blocked`.
+   - `red`, `Second failure`: ask the question that is printed (see "Asking a gate"), then report `blocked`. Words do not decide it:
+     the orchestrator waits for the option.
    - `red`, `The task stays done`: a fix broke it. Have it corrected and commit, then check again.
 5. The agent gave up without a commit: `jorch task failed <reason>`. It counts as a failure and prints the same follow-up.
 
@@ -163,6 +164,8 @@ included. After the second, and after each later one that holds such a finding, 
     the human knew.
   - **Cut the plan**: merge nothing. What is written stays committed on your branch. Report `blocked`: `Open points` says what works,
     what does not, and the cut that you propose.
+- Free words may choose to go on or to cut: record them under `review-<n>`, which ends the question. They never deliver a commit,
+  only the option does: when they mean that, ask again.
 - No answer: as for any choice. The run waits, and is not `blocked`.
 
 `Open points` of your report names their answer with its `G<n>`: "the human chose to cut", or "to deliver". "Deliver as it is" is the
@@ -183,8 +186,9 @@ and its fixes are done, or the human has chosen to deliver as it is, they try yo
    go on to the report; what is missing is a new plan, named under `Open points`.
 4. Still no answer after the second time: the run waits, it is not `blocked`, and what you started stays up.
 5. `Not as it is`, or words that say what is missing, which count as a no: if they have not said it, ask in the window and end
-   your turn. Have it corrected by a fresh agent, check and review again (section 2), restart what needs it, and only then ask
-   again: the new question replaces one left open, whose `gate-unanswered` you only acknowledge. It is no failure of the task.
+   your turn. A question about the work is only answered. Have it corrected by a fresh agent, check and review again (section 2),
+   restart what needs it, and only then ask again: the new question replaces one left open, whose `gate-unanswered`, if any, you only
+   acknowledge. It is no failure of the task.
    What they write in your window makes the closure theirs (section 6).
 6. `Accept it`: stop what you started, then integrate at once. Stop it too before any report: with something left in the
    background, your session cannot be closed.
@@ -269,10 +273,19 @@ Tests: <the line of the tests that jorch integrate printed>
    `{ "about": "<plan|session>", "subject": "<short key>", "question": "...", "options": [{ "label": "...", "description": "..." }] }`,
    two to four options, the one you recommend first. Refused `already-decided`: follow that answer, or give `--again "<reason>"`.
 2. Call the question tool (AskUserQuestion) with exactly that text as its input: same question, same header, same labels with
-   "(Recommended)", same descriptions, and no other question in the call. Changed, the answer decides nothing.
-3. No answer, or free words instead of a choice: answer the words, then ask once more, with the same command. Not after
-   words that are a no to an acceptance (section 3). Still nothing: say in one line what waits for the human and end your turn.
-4. "Keep it open" sends your report back. Ask the human what is missing, then report again.
+   "(Recommended)", same descriptions. Changed, the answer decides nothing.
+3. **Several questions.** Those that wait already, none of which depends on the answer to another, go in one call, four at most: run
+   each `jorch gate ask`, then put the `questions` entry that each printed, unchanged, in the same call. No question that `jorch` did not
+   print goes with them. Never hold one back to fill a call.
+4. **Free words** instead of a choice: answer them in text, and leave the question tool.
+   - A choice that you have worded is not asked again, unless its yes opens an act (a commit to deliver, a merge on a forge). Talk if
+     there is something to talk about. Once their words settle it, record them, `jorch decide` with the same `about` and `subject`, which
+     ends the question, and go on.
+   - Every other question needs one of its options, since `jorch` waits for it: ask it again, with the same command, but only once the
+     talk is settled.
+5. **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
+   turn.
+6. "Keep it open" sends your report back. Ask the human what is missing, then report again.
 
 ## When your context is full
 
@@ -302,8 +315,8 @@ stay as they are, and no attempt of the go is used. With little left to do, end 
 ## When you take over
 
 If your first message says that you relieve a session, `jorch takeover` comes before anything else; run it again after a resume.
-It prints the state, where the task stands, what the human decided, the questions that lapsed, then the note of the former
-session.
+It prints the state, where the task stands, what the human decided, the questions that lapsed, those that they answered in their own
+words, then the note of the former session.
 
 - The state counts. The note decides nothing: check what it says before you use it.
 - `jorch ack I<n>` each instruction that you are given: the former acknowledgement was not yours.
@@ -312,6 +325,7 @@ session.
   keep them, and have a fresh agent finish and commit. The base of your review is the one that section 2 says, never the one of
   `commits since the base`.
 - Ask again, at once, a lapsed question without which you cannot go on.
+- A choice that they answered in their own words is no lapsed question to ask again, unless its yes opens an act: go on with that talk.
 
 ## Resumed
 

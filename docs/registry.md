@@ -99,7 +99,7 @@ refused.
 | `PostToolUse` | the question tool has been used |
 | `gate-ask` | a gate is asked, or asked again |
 | `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it. Also a go or a closure given in writing by `jorch gate yes`, and what `jorch gate keep` keeps open, whose `detail.words` are the words quoted |
-| `decide` | a session records a decision that the human wrote freely |
+| `decide` | a session records a decision that the human wrote freely. It ends, as `lapsed` with its `decided_at` and no notice, the choice that this session has open about the same target and subject, and under `review-<n>` the one to deliver a commit |
 | `task-start` | a try of the task begins |
 | `task-check` | a check is asked on a commit |
 | `task-checked` | its result, or the error that prevented it |
@@ -113,7 +113,7 @@ refused.
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
 | `push-failed` | what holds the push back is told; `detail.code` says why |
-| `report` | a report is filed |
+| `report` | a report is filed. A `done` one ends in the same way the choices of its session that got free words |
 | `ack` | a report is acknowledged, or sent back when `detail.reason` is there |
 | `handled` | a session, or the human, has dealt with a notice |
 | `observed` | T has judged an answer, or has seen what somebody has to be told, a run that no longer runs, a late notice, a gate that waits, a session that is silent or deaf, a request past its deadline or whose revision has changed, or the end of one of these |
@@ -586,9 +586,9 @@ closes it. Nobody closes the notice of another: `jorch ack` refuses with `not-yo
 | `interrupted` | orchestrator | the agent of a session is gone; when it ended by `SIGKILL` within 5 seconds of a kill for lack of memory in its group, the text says that this is most likely why. When only its closure is left to do, it is told if none has come after the delivery delay. A talk or a framing that can be closed is not told at all, unless the human keeps it open |
 | `failed-start` | orchestrator | a start was cut before its agent had started |
 | `late` | orchestrator, the human when the orchestrator is late | a session has left a notice without delivery or without acknowledgement for too long. The go of a plan that cannot start is not late: its delay starts at the last closure of a run, or when `slot-free` named the plan |
-| `gate-unanswered` | the session that asked | a turn has ended on an open gate, or a hook has answered it: it is to be asked again |
+| `gate-unanswered` | the session that asked | a turn has ended on an open gate that got neither an answer nor free words, or a hook has answered it: it is to be asked again |
 | `gate-unproven` | human | an answer is counted, and nothing in the conversation proves who gave it |
-| `gate-waiting` | human | a gate has waited for the silence delay |
+| `gate-waiting` | human | a gate has waited for the silence delay without an answer nor free words. Free words given later close it |
 | `silent` | orchestrator | an active session has given no sign of life for the silence delay |
 | `deaf` | orchestrator, the human when the orchestrator is deaf | an idle session has had no live `jorch wait` for the delivery delay |
 | `slot-free` | orchestrator | plans of the queue can start, or wait for an act of the human. One is open at a time; a new plan or a new reason replaces it. Its `object` lists the plans by their number, `<id>` for one that can start, `<id>:<code>` for one that waits for the human; it is kept once the notice is closed, so that a plan is named once |

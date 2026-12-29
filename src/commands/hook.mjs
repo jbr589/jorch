@@ -18,8 +18,10 @@ const WAIT = /^\s*(?:\S*\/)?jorch wait\s*$/;
 function ended(tx, session, running = null) {
   tx.run('UPDATE session SET turn = 0, background = ?, dialog = NULL WHERE address = ?', running, session);
   tx.run(`UPDATE notice SET since = ? WHERE since IS NULL AND handled = 0 AND ${MINE}`, Date.now(), session, session);
-  // A question left open is asked again once: `asks` counts, and the item is written once whatever the number of turns.
+  // A question left open is asked again once: `asks` counts, and the item is written once whatever the number of turns. Not one that
+  // the human has answered in words: they talk, and the form does not come back by itself.
   const open = `SELECT 'G' || id AS gate, type FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NULL AND asks = 1
+    AND note IS NULL
     AND NOT EXISTS (SELECT 1 FROM notice WHERE kind = 'gate-unanswered' AND object = 'G' || gate.id)`;
   for (const { gate, type } of tx.all(open, session)) {
     const same = type === 'instruction' ? 'jorch instruct' : 'jorch gate ask';

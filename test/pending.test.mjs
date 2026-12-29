@@ -17,6 +17,9 @@ import { due, evaluate, take } from '../src/pending.mjs';
 import { newAddress, notify } from '../src/registry.mjs';
 import { ends, planText, until } from './helpers/e2e.mjs';
 import * as fakeAdapters from './helpers/fake-harness.mjs';
+import { answer } from './helpers/answer.mjs';
+import { ask } from './helpers/ask.mjs';
+import { choice, reply } from './helpers/gates.mjs';
 import { killAtEnd } from './helpers/cleanup.mjs';
 
 const APPROVED = await fakeAdapters.approveAll();
@@ -798,4 +801,54 @@ test('being kept back makes no notice late sooner: a turn begun within the 5 sec
     const [kept, plain] = [late(true, scenario), late(false, scenario)];
     assert.ok(plain < Infinity && kept >= plain, `late at ${kept} min, without the hold at ${plain}`);
   }
+});
+
+// ---- Free words to a question ----
+
+// The choices that the run asks, one of each subject.
+const choices = (made, ...subjects) => subjects.map((subject) =>
+  ask(made.registry, RUN, 'arbitration', choice(made.root, { about: 'S2', subject })));
+const told = (made, kind, handled = 0) =>
+  made.registry.all('SELECT object FROM notice WHERE kind = ? AND handled = ? ORDER BY id', kind, handled).map(({ object }) => object);
+const stateOf = (made) => observedState(made.registry, seen(made.one("SELECT * FROM session WHERE address = 'S2'")));
+
+test('D1: after free words, no reminder at the end of the turn nor to the human; with no answer at all, both', async (t) => {
+  const made = setUp(t);
+  const [words] = choices(made, 'colour', 'size');
+  answer(made.registry, RUN, reply(words, 'Why not green?'));
+  await made.hook('S2', 'Stop', { background_tasks: [] });
+  assert.deepEqual(told(made, 'gate-unanswered'), ['G2']);
+  made.look(Date.now() + S);
+  assert.deepEqual(told(made, 'gate-waiting'), ['G2']);
+});
+
+test('D1: two hours after free words, the session still waits for the human: never silent', async (t) => {
+  const made = setUp(t);
+  const [words] = choices(made, 'colour');
+  answer(made.registry, RUN, reply(words, 'Why not green?'));
+  await made.hook('S2', 'Stop', { background_tasks: [] });
+  made.look(Date.now() + 2 * 60 * MIN);
+  assert.equal(stateOf(made), 'waiting');
+  const sql = "SELECT kind, object FROM notice WHERE kind IN ('gate-unanswered', 'gate-waiting') OR kind = 'silent' AND object = 'S2'";
+  assert.deepEqual(made.registry.all(sql), []);
+  assert.equal(made.one('SELECT state FROM gate').state, 'asked');
+});
+
+test('D1: free words close the reminder to the human that is there, and not the one of another question', (t) => {
+  const made = setUp(t);
+  const [words] = choices(made, 'colour', 'size');
+  made.look(Date.now() + S);
+  assert.deepEqual(told(made, 'gate-waiting'), ['G1', 'G2']);
+  answer(made.registry, RUN, reply(words, 'Why not green?'));
+  made.look();
+  assert.deepEqual([told(made, 'gate-waiting'), told(made, 'gate-waiting', 1)], [['G2'], ['G1']]);
+});
+
+test('D1: asked again after free words, an answer that a hook gives is still told', (t) => {
+  const made = setUp(t);
+  const [words] = choices(made, 'colour');
+  answer(made.registry, RUN, reply(words, 'Why not green?'));
+  answer(made.registry, RUN, reply(words, 0, 'toolu_2'), 'hook');
+  made.look();
+  assert.deepEqual(told(made, 'gate-unanswered'), ['G1']);
 });
