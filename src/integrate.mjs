@@ -5,7 +5,7 @@ import { matchesGlob, relative, resolve } from 'node:path';
 import { INTEGRATION_DELAY, Refusal, UsageError, git, heldOf, oneLine, pushOf, readProject, refuse, shellQuote, tryOr } from './config.mjs';
 import { goOn } from './finished.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
-  prepareMerge } from './git.mjs';
+  prepareMerge, quotable } from './git.mjs';
 import { guarded, selectTests } from './foresee.mjs';
 import { freedIn } from './gates.mjs';
 import { checkAccepted, checkDelivered, checkTalk, checkTalkAccepted, namedIn } from './gates-about.mjs';
@@ -144,8 +144,12 @@ async function runTests(registry, repo, { expected, merge, head }, now, landed, 
     const groups = [own, apart.filter((file) => !own.includes(file))].filter((group) => group.length);
     let ran = 0;
     for (const group of groups) {
-      const { code, signal, stdout, stderr } = await run([...project.test.command, ...group]);
-      const why = () => `(${signal ?? code}) ${hidden(stderr).trim().slice(-500)}`;
+      const output = await run([...project.test.command, ...group]);
+      const { code, signal, stdout } = output;
+      const why = () => {
+        const { stderr, notes } = quotable(output, ['stderr']); // nothing of `stdout` is quoted: it is read as a result
+        return [`(${signal ?? code}) ${hidden(stderr).trim().slice(-500)}`, ...notes].join('\n');
+      };
       const cases = readJunit(stdout) ?? refuse('tests-unreadable', `no whole JUnit result on stdout ${why()}`);
       const red = cases.filter((one) => (one.failure || one.error) && !one.skipped).map((one) => one.name);
       // Some tools fail when all is skipped: alone in the second command, such files of others say nothing of this merge.

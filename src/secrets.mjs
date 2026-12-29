@@ -28,9 +28,10 @@ const FORMS = [
 ];
 
 // A terminal sequence: a string one (OSC, DCS, SOS, PM, APC) with its text, a CSI, another escape, or an 8-bit control alone. No
-// class holds an introducer, so that one without its end costs nothing.
+// class holds an introducer, so that one without its end costs nothing. SO or SI just after a sequence goes with it: the reset of
+// tmux, screen and the Linux console is `ESC[m` SI.
 const SEQUENCE =
-  /(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])([^\x07\x1b\x80-\x9f]*)(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|[\x80-\x9f]/g;
+  /(?:(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])([^\x07\x1b\x80-\x9f]*)(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|[\x80-\x9f])[\x0e\x0f]?/g;
 
 // The last letter of a sequence takes the word boundary before a token, and a sequence may cut one: a line is read as it is, with a
 // space for each sequence, which keeps the text of a string one, and without them. In the last reading, `cuts` are the places where
@@ -79,6 +80,7 @@ const [PIECE, OVER] = [2 ** 20, 2 ** 12];
 
 // Returns what one stream or one entry goes through, text by text: each line that has a form is replaced by its name, and all that
 // follows the first line of a private key, up to its end line. Line ends stay, and a text with nothing to hide is returned itself.
+// `asked`: a map whose keys are where some lines start; each one that is hidden is given the name of what it looks like.
 function lineHider() {
   let inKey = false;
   let named = 0;
@@ -103,7 +105,7 @@ function lineHider() {
     }
     return found;
   };
-  return (text) => {
+  return (text, asked) => {
     let [out, from, at] = ['', 0, 0];
     while (at < text.length) {
       let start = at;
@@ -118,7 +120,9 @@ function lineHider() {
       at = end + (text.startsWith('\r\n', end) ? 2 : 1);
       const form = formIn(text.slice(start, end));
       if (form) {
-        const name = named < NAMED ? `<hidden: looks like ${form}>` : '';
+        const found = `<hidden: looks like ${form}>`;
+        if (asked?.has(start)) asked.set(start, found);
+        const name = named < NAMED ? found : '';
         named += name.length;
         out += text.slice(from, start) + name;
         from = name ? end : at;
@@ -135,12 +139,14 @@ export function hider() {
 }
 
 // The same for one stream of a command, or one name in it, which is kept or shown: the line ends stay as they were. It judges
-// nothing, and a failure of its own must not change what does: then nothing of the text is given.
-export function hidden(text) {
+// nothing, and a failure of its own must not change what does: then nothing of the text is given, nor of the lines of `asked`.
+export function hidden(text, asked) {
   try {
-    return lineHider()(text);
+    return lineHider()(text, asked);
   } catch (error) {
-    return `<hidden: not read for secrets, ${error.message}>`;
+    const failed = `<hidden: not read for secrets, ${error.message}>`;
+    for (const at of asked?.keys() ?? []) asked.set(at, failed);
+    return failed;
   }
 }
 

@@ -789,6 +789,11 @@ test('a command that cannot tell, too slow, failed or missing, holds nothing bac
       assert.equal(ok(await made.heavy('true')).stderr, `warning: heavy.busy says nothing, and counts as a no: ${why}\n`);
     });
   }
+  await t.test('held', async (t) => {
+    const made = machine(t, { heavy: { busy: ['sh', '-c', 'setsid sleep 4 & printf "waiting for part" >&2; sleep 0.5; exit 3'] } });
+    const taken = 'stderr was not read to its end: its last word is taken out, as it may be the first part of a token';
+    assert.equal(ok(await made.heavy('true')).stderr, `warning: heavy.busy says nothing, and counts as a no: exit code 3 waiting for; ${taken}\n`);
+  });
   await t.test('hung', async (t) => {
     const made = programs(t, 1, 'echo "begin busy $$" >> "$1/log"; echo yes; exec sleep 60');
     const running = made.heavy('true', { ...made.late.env, OVER: '4000' });

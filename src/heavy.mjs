@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, HEAVY_DELAY, INTEGRATION_DELAY, cleanEnv, heavyOf, oneLine, refuse, tryOr } from './config.mjs';
-import { discardLeftovers, execute, playIn, stopGiven, stopGroup, stopProcess } from './git.mjs';
+import { discardLeftovers, execute, playIn, quotable, stopGiven, stopGroup, stopProcess } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
 import { oomKills } from './runner/scope.mjs';
 import { hidden } from './secrets.mjs';
@@ -150,10 +150,13 @@ const PROGRAM = 'another program at work on this machine (heavy.busy)';
 
 // Whether another program works on this machine, by the command of the human. What cannot tell counts as a no.
 async function isProgramBusy(dir, busy) {
-  const { code, signal, stdout, stderr } = await execute(busy, dir, cleanEnv(), 5000, () => {});
+  const output = await execute(busy, dir, cleanEnv(), 5000, () => {});
+  const { code, signal, stdout } = output;
   if (code === 0 && !signal) return stdout !== '';
   const why = signal ? `ended by ${signal}` : code === null ? 'cannot start' : `exit code ${code}`;
-  warn(`heavy.busy says nothing, and counts as a no: ${oneLine(`${why} ${hidden(stderr)}`).slice(0, 300)}`);
+  const { stderr, notes } = quotable(output, ['stderr']);
+  const missing = notes.map((note) => `; ${note}`).join('');
+  warn(`heavy.busy says nothing, and counts as a no: ${oneLine(`${why} ${hidden(stderr)}`).slice(0, 300)}${missing}`);
   return false;
 }
 

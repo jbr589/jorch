@@ -7,7 +7,7 @@ import { CHECK_DELAY, git, loadAdapters, oneLine, readProject, refuse, tryOr } f
 import { foresee } from './foresee.mjs';
 import { pendingArbitration } from './gates.mjs';
 import { ask } from './gates-ask.mjs';
-import { atCommit, headOf, inFlight, touchedFiles } from './git.mjs';
+import { atCommit, headOf, inFlight, quotable, touchedFiles } from './git.mjs';
 import { inTurn } from './heavy.mjs';
 import { finish } from './hold.mjs';
 import { planAt } from './plan.mjs';
@@ -53,10 +53,13 @@ export function start(registry, actor) {
 // A line by which the usual tools say that a test has failed.
 const FAILED = /^\s*(?:[✖✘×✕●] |not ok \d|--- FAIL|FAIL(?:ED)?\b|\d+\) )(?!.*# (?:TODO|SKIP))/;
 
-// The failed tests in an output, each once: its name, without colours, mark, number, rule and duration, and its line as it was.
-function failedIn(text) {
-  const found = new Map();
-  for (const line of text.split(/\r\n|\r|\n/)) {
+// Adds to `found` the failed tests of one stream, each name once, with where its line starts in it: the name is without colours,
+// mark, number, rule and duration.
+function failedIn(stream, found) {
+  let next = 0;
+  for (const line of stream.text.split(/\r\n|\r|\n/)) {
+    const at = next;
+    next += line.length + (stream.text.startsWith('\r\n', at + line.length) ? 2 : 1);
     const plain = stripVTControlCharacters(line);
     if (!FAILED.test(plain)) continue;
     const name = oneLine(plain.slice(0, 2000))
@@ -66,33 +69,38 @@ function failedIn(text) {
       .replace(/ *\(\d+(?:\.\d+)? ?(?:ms|s|m|h)\)$/, '')
       .replace(/ *\(retry #\d+\)$/, '')
       .slice(0, 200);
-    if (name && name !== 'failing tests:' && !found.has(name)) found.set(name, line);
+    if (name && name !== 'failing tests:' && !found.has(name)) found.set(name, { stream, at });
   }
-  return [...found];
 }
 
 // What a red says of the output of the criterion: the failed tests found in all of it, joined by `between`, the end of each of the
 // two streams, and the file of the session that holds both, unless it cannot be written. No secret of a known form is in any of
-// these: the failed tests are found in the output as it is, and a line of one that has a form is given as its name.
+// these: the failed tests are found in what `quotable` gives, and one whose line is hidden in its stream is given as the name that
+// hides it. What the output misses is said, before the path of the file, and at the end of it.
 export function redOutput(registry, session, name, output, between = '\n') {
   const wholeOf = (one, other) => `${one}${one && !one.endsWith('\n') ? '\n' : ''}${other}`;
-  const found = failedIn(wholeOf(output.stdout, output.stderr));
-  const names = found.slice(0, 10).map(([test, line]) => {
-    const kept = hidden(line);
-    return kept === line ? test : kept;
-  });
-  if (found.length > 10) names.push(`and ${found.length - 10} more`);
-  const [stdout, stderr] = [hidden(output.stdout), hidden(output.stderr)];
+  const quoted = quotable(output);
+  const streams = [quoted.stdout, quoted.stderr].map((text) => ({ text, asked: new Map() }));
+  const found = new Map();
+  for (const stream of streams) failedIn(stream, found);
+  const first = [...found].slice(0, 10);
+  for (const [, { stream, at }] of first) stream.asked.set(at, undefined);
+  const [stdout, stderr] = streams.map(({ text, asked }) => hidden(text, asked));
+  const names = first.map(([test, { stream, at }]) => stream.asked.get(at) ?? test);
+  if (found.size > 10) names.push(`and ${found.size - 10} more`);
+  const notes = quoted.notes.join('\n');
   const file = tryOr(() => {
     const path = join(outDir(registry, session), name);
     rmSync(path, { force: true }); // what is there is not written into: a link or a pipe would take it elsewhere, or hang
-    writeFileSync(path, wholeOf(stdout, stderr), { mode: 0o600, flag: 'wx' });
+    const whole = wholeOf(stdout, stderr);
+    writeFileSync(path, notes ? wholeOf(whole, `${notes}\n`) : whole, { mode: 0o600, flag: 'wx' });
     return path;
   }, null);
   return [
     names.length && `Failed tests:\n${names.join(between)}`,
     stdout.trim().slice(-2000),
     stderr.trim() && `Error output:\n${stderr.trim().slice(-1000)}`,
+    notes,
     file && `Whole output: ${file}`,
   ].filter(Boolean).join('\n');
 }

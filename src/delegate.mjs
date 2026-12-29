@@ -100,17 +100,18 @@ async function secretsIn(repo, commit, base, rules) {
       : 'Secrets: gitleaks found nothing. It skips some files by their name, such as a package-lock.json or a .svg';
     const line = unusable ? `${said}. The .gitleaks.toml of the trunk cannot be used: only the rules of gitleaks itself have read` : said;
     const findings = found.map(({ file, rule, line, blob }) => JSON.stringify([file, rule, line, blob]));
-    return { line, found, record: { findings } };
+    return { line, found, record: { findings, ...(unusable && { unusable: true }) } };
   } catch (error) {
     const why = tame(error.message, 200);
     return { line: `Secrets: nothing was scanned: ${why}`, why, record: { unscanned: true } };
   }
 }
 
-// A follow-up has no question: it is refused when it would show more than the first turn did. `first`: the record of that turn. Without
-// one, as in a conversation of an older version, the turn counts as scanned, with nothing found.
+// A follow-up has no question: it is refused when it would show more than the first turn did, or be read by less. `first`: the record of
+// that turn. Without one, as in a conversation of an older version, the turn counts as scanned, with nothing found, and by the rules of
+// the trunk.
 function refuseNew(name, first, { found, why, record }) {
-  const { findings, unscanned } = Object(first);
+  const { findings, unscanned, unusable } = Object(first);
   const another = 'open another conversation, under another name, whose question';
   if (why !== undefined) {
     if (unscanned !== true) refuse('not-scanned', `what would leave cannot be scanned, and the first turn of ${name} was: ${why}. ${another} says so`);
@@ -119,6 +120,10 @@ function refuseNew(name, first, { found, why, record }) {
   const known = new Set(Array.isArray(findings) ? findings : []);
   const added = found.filter((_, at) => !known.has(record.findings[at]));
   if (added.length) refuse('secret', `what would leave has what the first turn of ${name} did not have, ${counted(added)}: ${another} shows it`);
+  if (record.unusable && !unusable && !unscanned) {
+    refuse('not-scanned', `the .gitleaks.toml of the trunk cannot be used, so only the rules of gitleaks itself have read what would \
+leave, and the first turn of ${name} counts as one whose rules could be used: ${another} shows it`);
+  }
 }
 
 // All that would leave, read once, with the question about it. `base`: where the diff starts, if one is asked. `held`: the conversation

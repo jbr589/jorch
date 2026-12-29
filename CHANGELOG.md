@@ -4,6 +4,12 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Three gaps of the search for secrets are closed.** A token cut by the reset of tmux, screen or the Linux console, `ESC[m` followed
+  by SI, is now refused or hidden. In "Failed tests:", a line of a private key is no longer shown. Of an output of more than 64 million
+  characters without any line end, what is before its last white space is kept, and jorch says that it was cut. Of an output that was
+  not read to its end, at the time limit or 2 seconds after the exit of the command, the last word is no longer shown, and jorch says so.
+  A follow-up of `jorch delegate` is refused with `not-scanned` when the `.gitleaks.toml` of the trunk can no longer be used. See "Follow
+  the run" and "Ask another model", and `docs/opencode.md`.
 - **A message queued without its text no longer makes jorch ask you to close a session.** When an agent hands its work back, Claude
   Code queues a line without its text, and jorch could not tell who wrote it. It now reads it as the machine's when a message that
   Claude Code signs as the machine's was sent at the same moment. So a run in which nobody has written closes on criteria. See

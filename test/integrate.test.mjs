@@ -789,6 +789,23 @@ if grep -q near docs/a.md; then printf 'f%.0s' $(seq 490) >&2; fi; exit 1`;
   await none(short, whole);
 });
 
+test('texts quotes no last word of an output not read to its end, and says so, even where nothing else is left', async (t) => {
+  const taken = (name) => `${name} was not read to its end: its last word is taken out, as it may be the first part of a token`;
+  const script = `grep -q RED docs/a.md 2>/dev/null || exit 0
+setsid sleep 30 & if grep -q one docs/a.md; then printf part; else printf 'red part'; printf 'on error' >&2; fi; sleep 0.5; exit 1`;
+  const files = { 'jorch.json': project({ documents: DOCUMENTS, texts: ['sh', '-c', script] }) };
+  const cases = {
+    RED: `red on [${taken('stdout')}; ${taken('stderr')}]`,
+    'RED one': `nothing else [${taken('stdout')}]`,
+  };
+  for (const [text, said] of Object.entries(cases)) {
+    const made = framing(t, { ...files, 'docs/a.md': `${text}\n` });
+    made.ready({ 'docs/b.md': 'b\n' });
+    const { stderr } = ok(await made.integrate());
+    assert.ok(stderr.endsWith(`is red on this text and on the trunk (1): ${said}\n`), stderr);
+  }
+});
+
 test('a framing whose texts is red on the trunk too lands, with a warning', async (t) => {
   const made = framing(t, withTexts({ 'docs/a.md': 'RED\n' }));
   made.ready({ 'docs/b.md': 'b\n' });
@@ -990,6 +1007,36 @@ test('the tests of a merge quote no secret: not in the names of the red ones, no
     assert.equal(last(made).evidence.reason, reason, code);
     await none(made, result);
   }
+});
+
+const taken = (name) => `${name} was not read to its end: its last word is taken out, as it may be the first part of a token`;
+// What outlives a test command and keeps its output: it leaves its group, and goes with the checkout.
+const HOLD = "require('node:child_process').spawn('sleep', ['30'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }).unref();";
+
+test('the tests of a merge, red or unreadable, quote no last word of an error stream not read to its end, and say so', async (t) => {
+  const report = `'<testsuite file="test/new.test.mjs"><testcase name="b"><failure/></testcase></testsuite>'`;
+  const said = "process.stderr.write('waiting for part');";
+  const cases = [
+    ['tests-red', prints(`process.stdout.write(${report}); ${said} ${HOLD}`), `b (0) waiting for\n${taken('stderr')}`],
+    ['tests-unreadable', prints(`${said} ${HOLD} process.exitCode = 3;`),
+      `no whole JUnit result on stdout (3) waiting for\n${taken('stderr')}`],
+    ['tests-unreadable', prints("process.stdout.write('g '.repeat(2 ** 25) + 'g'); process.stderr.write('noise\\n'); process.exitCode = 3;"),
+      'no whole JUnit result on stdout (3) noise\nstdout was cut at 64 million characters: what follows is not kept'],
+  ];
+  for (const [code, files, reason] of cases) {
+    const made = setUp(t, files);
+    made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+    refused(await made.integrate(), code);
+    assert.equal(last(made).evidence.reason, reason, code);
+  }
+});
+
+test('a green merge whose result has no last line end stays green, with an output that is not read to its end', async (t) => {
+  const report = `'<testsuite file="test/new.test.mjs"><testcase name="a" file="test/new.test.mjs"/></testsuite>'`;
+  const made = setUp(t, prints(`process.stdout.write(${report}); ${HOLD}`));
+  made.ready({ 'code.js': '2\n', 'test/new.test.mjs': GREEN });
+  ok(await made.integrate());
+  assert.equal(made.merges(), 1);
 });
 
 test('a red test without a name is named by nothing, as any empty name', async (t) => {

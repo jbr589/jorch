@@ -168,10 +168,12 @@ A finding is named by its file, its line and its rule, never by its text; `of th
 **A finding, or a scan that cannot be made, refuses nothing: you decide on the question.** In your terminal, `--send` sends at once, whatever
 the line would say: run the command without it first.
 
-A follow-up has no question. It is refused when what would leave has a finding that the first turn did not have (`secret`), or cannot be
-scanned while the first turn was (`not-scanned`): open another conversation, whose question shows it. A finding is the same when its file, its
-rule, its line and the content of that file are: once a file with a finding has changed, it is asked again. A conversation that an older
-version of jorch has opened counts as scanned, with nothing found.
+A follow-up has no question. It is refused when what would leave has a finding that the first turn did not have (`secret`), when it cannot be
+scanned while the first turn was (`not-scanned`), or when the `.gitleaks.toml` of the trunk cannot be used while it could at the first turn
+(`not-scanned` too): open another conversation, whose question shows it. A first turn made while the trunk had no `.gitleaks.toml` counts as
+one whose rules could be used; one that was read without the rules of the trunk, or not scanned at all, holds no follow-up back for them.
+A finding is the same when its file, its rule, its line and the content of that file are: once a file with a finding has changed, it is
+asked again. A conversation that an older version of jorch has opened counts as scanned, with nothing found, and by the rules of the trunk.
 
 What is not looked at: what the preparation of the commit adds to the copy (its dependencies, the files that it makes, its submodules);
 what the checkout of your repository changes in it, by a filter of git, such as the decryption of git-crypt, or by `git replace`; the
@@ -211,7 +213,8 @@ The session that opened it does that, or you, once no turn is played and no tab 
 **A conversation is no session of jorch**: no address, no slot, no report, no closure, and nothing in the registry but the gate. What names it is a
 file of the state folder, `delegate/<NAME>.json`, mode 600: the id of the conversation of OpenCode, the repository, the model, the commit, the session,
 the gate, the follow-ups sent, the first question, with its subject, by which the yes is read again, what the look for secrets of the first
-turn found (file, rule, line and git id of the content, never a text), and the process that plays a turn. OpenCode keeps
+turn found (file, rule, line and git id of the content, never a text) and whether the rules of the trunk could be used, and the process
+that plays a turn. OpenCode keeps
 the conversation itself, in its data folder, which `--forget` does not touch.
 
 ## Watch it in a tab
@@ -387,7 +390,7 @@ OpenCode has no MCP server here, and jorch gives it none.
 | `no-program` | install the program or the card that the reason names, or take the program or `graphics` out of the setting |
 | `brief-too-long` | shorten the brief; in a session, the limit of a first turn is for the whole question, brief included |
 | `secret` | a brief: take the secret out; a follow-up: open another conversation, whose question shows what was found |
-| `not-scanned` | open another conversation, or see that `gitleaks` works and send it again |
+| `not-scanned` | open another conversation, or see that `gitleaks` works, or that the `.gitleaks.toml` of the trunk can be used, and send it again |
 | `unknown-commit`, `no-merge-base` | name a commit of that repository, and one that shares its history with it for `--since` |
 | `no-yes` | run the command without `--send`, and ask the question that it gives; for a follow-up, only the session that got the yes sends it |
 | `name-taken` | go on with `--to`, or give another name; `q` closes a tab of that name that is still open |

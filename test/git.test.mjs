@@ -1176,6 +1176,25 @@ test('an output as long as the limit is not cut: its unfinished line stays', asy
   assert.ok(stdout === `${'f'.repeat(2 ** 26 - 2)}\ng`, JSON.stringify(stdout.slice(-60)));
 });
 
+test('of an output too long and without any line end, what is before its last white space is kept, and the stream is named', async () => {
+  // Each stream is one character too long, with no line end: part of a token stands after its last white space, of another kind in each.
+  const script = `const part = ('glpat-' + 'a1B2c3D4'.repeat(3).slice(0, 20)).slice(0, -1);
+    const write = (stream, end) => stream.write('f'.repeat(2 ** 26 + 1 - end.length) + end);
+    write(process.stdout, ' g\\t' + part);
+    process.stdout.write('', () => write(process.stderr, 'g ' + part));`;
+  const { stdout, stderr, cut, unread } = await execute([process.execPath, '-e', script]);
+  // 25: the part of the token. Not `equal`: to show the difference, it would take all the memory of the machine.
+  assert.ok(stdout === `${'f'.repeat(2 ** 26 + 1 - 25 - 3)} g\t<`, JSON.stringify(stdout.slice(-60)));
+  assert.ok(stderr === `${'f'.repeat(2 ** 26 + 1 - 25 - 2)}g <`, JSON.stringify(stderr.slice(-60)));
+  assert.deepEqual([cut.sort(), unread], [['stderr', 'stdout'], undefined]);
+});
+
+test('a cut stream of a command killed at its limit is named as cut alone: nothing more is taken from it', async () => {
+  const script = "process.stdout.write('g'.repeat(2 ** 26 + 1), () => process.stderr.write('part')); setInterval(() => {}, 1000)";
+  const { signal, stdout, stderr, cut, unread } = await jorch.execute([process.execPath, '-e', script], '.', process.env, 5000, () => {});
+  assert.deepEqual([signal, stdout, stderr, cut, unread], ['SIGKILL, out of time', '<', 'part', ['stdout'], ['stderr']]);
+});
+
 test('a checkout with a read-only folder is removed too', async (t) => {
   const { at, dev, checkouts } = setUp(t);
   const prepare = ['sh', '-c', 'mkdir -p a/b && echo x > a/b/c && chmod 500 a/b a && mkdir z && chmod 0 z'];
@@ -1245,6 +1264,19 @@ test('a preparation that fails quotes no secret of its error stream, nor of its 
       return true;
     });
   }
+});
+
+test('a preparation whose output was not read to its end, or was cut, quotes no last part of a word, and says so', async (t) => {
+  const { dev, at } = setUp(t);
+  const says = async (command, shown) => assert.rejects(at(dev(), command, () => {}), (error) => {
+    assert.equal(error.message, `${command.join(' ')} at ${dev()} (1): ${shown}`);
+    return true;
+  });
+  const taken = (name) => `${name} was not read to its end: its last word is taken out, as it may be the first part of a token`;
+  await says(['sh', '-c', 'setsid sleep 30 & printf "waiting for part" >&2; sleep 0.5; exit 1'], `waiting for\n${taken('stderr')}`);
+  await says(['sh', '-c', 'setsid sleep 30 2>/dev/null & printf "on the output part"; sleep 0.5; exit 1'], `on the output\n${taken('stdout')}`);
+  const long = "process.stderr.write('g '.repeat(2 ** 25) + 'part'); process.exitCode = 1";
+  await says([process.execPath, '-e', long], ` ${'g '.repeat(249)}<\nstderr was cut at 64 million characters: what follows is not kept`);
 });
 
 test('nothing of the caller reaches the commands: a red test is red, the registry is out of reach', async (t) => {
@@ -1503,6 +1535,36 @@ test('a command that stays in the group of its caller keeps what it leaves', asy
   const lives = isLiving(left);
   process.kill(left, 'SIGKILL');
   assert.deepEqual([code, lives], [3, true]);
+});
+
+test('a command killed at its limit, or whose output is held 2 seconds after its exit, names the streams not read to their end', async () => {
+  const within = (limit, script) => jorch.execute(['sh', '-c', script], '.', process.env, limit, () => {});
+  assert.deepEqual(await within(700, "printf 'waiting for part'; sleep 9"),
+    { code: null, signal: 'SIGKILL, out of time', stdout: 'waiting for part', stderr: '', unread: ['stdout', 'stderr'] });
+  // One that has left the group keeps the output of one stream alone, here longer than the 2 seconds.
+  const held = await within(60_000, "setsid sleep 6 2>/dev/null & printf 'a part'; echo done >&2; sleep 0.5");
+  const left = await within(60_000, "setsid sleep 6 >/dev/null & echo done; printf 'b part' >&2; sleep 0.5");
+  assert.deepEqual([held.code, held.stdout, held.stderr, held.unread], [0, 'a part', 'done\n', ['stdout']]);
+  assert.deepEqual([left.code, left.stdout, left.stderr, left.unread], [0, 'done\n', 'b part', ['stderr']]);
+  assert.deepEqual(await within(60_000, "printf 'to the end'"), { code: 0, signal: null, stdout: 'to the end', stderr: '' });
+});
+
+test('of a stream that was not read to its end, what may be quoted lacks its last word, and words say so', () => {
+  const cut = (name) => `${name} was cut at 64 million characters: what follows is not kept`;
+  const taken = (name) => `${name} was not read to its end: its last word is taken out, as it may be the first part of a token`;
+  const output = { stdout: 'one two\tpart', stderr: 'three\npart', unread: ['stdout', 'stderr'] };
+  assert.deepEqual(jorch.quotable(output), { stdout: 'one two\t', stderr: 'three\n', notes: [taken('stdout'), taken('stderr')] });
+  assert.deepEqual(jorch.quotable(output, ['stderr']), { stdout: 'one two\tpart', stderr: 'three\n', notes: [taken('stderr')] });
+  assert.deepEqual(jorch.quotable({ ...output, unread: ['stderr'] }), { stdout: 'one two\tpart', stderr: 'three\n', notes: [taken('stderr')] });
+  assert.deepEqual(jorch.quotable({ stdout: 'part', stderr: '', unread: ['stdout', 'stderr'] }),
+    { stdout: '', stderr: '', notes: [taken('stdout')] });
+  // Ended by a line end or a white space, or read to its end: all of it stays, and nothing is said.
+  for (const end of ['\n', '\r', ' ', '\t']) {
+    assert.deepEqual(jorch.quotable({ stdout: `a b${end}`, stderr: '', unread: ['stdout'] }), { stdout: `a b${end}`, stderr: '', notes: [] });
+  }
+  assert.deepEqual(jorch.quotable({ stdout: 'a b', stderr: 'c d' }), { stdout: 'a b', stderr: 'c d', notes: [] });
+  // A cut stream is said even where nothing of it is quoted.
+  assert.deepEqual(jorch.quotable({ stdout: 'a <', stderr: 'b', cut: ['stdout'] }, ['stderr']), { stdout: 'a <', stderr: 'b', notes: [cut('stdout')] });
 });
 
 test('what does not end, though it was killed, hides no result: its group stays in the row, or its checkout is left', async (t) => {

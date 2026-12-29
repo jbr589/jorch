@@ -30,7 +30,7 @@ import { answer, writeRow } from './helpers/answer.mjs';
 import { stopAtEnd } from './helpers/cleanup.mjs';
 import { QUESTION_LIMIT } from './helpers/fake-harness.mjs';
 import { body, database, falseOpenai } from './helpers/openai.mjs';
-import { RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
+import { OWN, RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
 
 // As `setUp` of the fixtures, with the false scanner: `scanBin` holds it.
 function setUp(t, options) {
@@ -1611,6 +1611,57 @@ test('a yes holds for the line on the secrets that the human has read: another r
   commit({ '.gitleaks.toml': excusing('a.key') });
   assert.notEqual(git('rev-parse', 'dev'), first);
   assert.equal(await send({ commit: first }), 'no-yes', 'the finding is excused now');
+});
+
+const UNUSABLE = 'no rules at all\n';
+const UNREAD = 'what would leave cannot be scanned';
+
+test('a follow-up is refused when the rules of the trunk can no longer be used, and nothing leaves', async (t) => {
+  const refusedFor = (said) => assert.equal(refusal(said, 'not-scanned'), `refused: not-scanned: the .gitleaks.toml of the trunk cannot be \
+used, so only the rules of gitleaks itself have read what would leave, and the first turn of TRY counts as one whose rules could be used: \
+open another conversation, under another name, whose question shows it\n`);
+  // The trunk at the first turn: rules of its own, or none. `older`: the file of a version that says nothing of the rules, or of no scan.
+  for (const [rules, older] of [[OWN, null], [null, null], [OWN, (scan) => scan], [OWN, () => undefined]]) {
+    const { delegate, commit, first, brief, state } = setUp(t);
+    if (rules) commit({ '.gitleaks.toml': rules });
+    answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--send']));
+    assert.deepEqual(conversation(state).scan, { findings: [] });
+    if (older) writeFileSync(fileIn(state, 'TRY.json'), JSON.stringify({ ...conversation(state), scan: older(conversation(state).scan) }));
+    commit({ '.gitleaks.toml': UNUSABLE });
+    refusedFor(await delegate(['--to', 'TRY', '--file', brief('say two'), '--send']));
+    assert.equal(runs(first).length, 1, 'nothing has left');
+    assert.equal(conversation(state).sent, 0);
+    commit({ '.gitleaks.toml': OWN });
+    answered(await delegate(['--to', 'TRY', '--file', brief('say two'), '--send']));
+  }
+});
+
+test('a follow-up is not refused for the rules when the first turn was read without them, or not scanned', async (t) => {
+  for (const unscanned of [false, true]) {
+    const { delegate, commit, first, brief, state, scanBin } = setUp(t);
+    commit({ '.gitleaks.toml': UNUSABLE });
+    const scanner = readFileSync(join(scanBin, 'gitleaks'), 'utf8');
+    if (unscanned) breaks(scanBin);
+    answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--send']));
+    assert.deepEqual(conversation(state).scan, unscanned ? { unscanned: true } : { findings: [], unusable: true });
+    writeFileSync(join(scanBin, 'gitleaks'), scanner);
+    answered(await delegate(['--to', 'TRY', '--file', brief('say two'), '--send']));
+    assert.equal(runs(first).length, 2);
+    if (unscanned) continue;
+    // A scan that fails is still its own refusal.
+    breaks(scanBin);
+    assert.ok(refusal(await delegate(['--to', 'TRY', '--file', brief('say three'), '--send']), 'not-scanned').includes(UNREAD));
+  }
+});
+
+test('a new finding keeps the code secret, when the rules can no longer be used too', async (t) => {
+  const { delegate, commit, first, brief } = setUp(t);
+  commit({ '.gitleaks.toml': OWN });
+  answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--send']));
+  commit({ '.gitleaks.toml': UNUSABLE });
+  const added = commit({ 'a.key': `${planted()}\n` });
+  refusal(await delegate([added, '--to', 'TRY', '--file', brief('say two'), '--send']), 'secret');
+  assert.equal(runs(first).length, 1);
 });
 
 // The trunk with a rule of its own, `own`, that reads what `form` matches.

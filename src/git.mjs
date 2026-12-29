@@ -254,6 +254,32 @@ export function removeWorktree(repo, { path, branch, state }, trunk, keepBranch)
   if (!keepBranch && commitOf(repo, `refs/heads/${branch}`)) git(repo, ['branch', '--quiet', '-D', branch]);
 }
 
+const STREAMS = ['stdout', 'stderr'];
+const MOST = 2 ** 26; // the characters that are kept of one stream
+
+// Where the last word of a text begins: at its end when a white space ends it. Looked for from the end: `/\S+$/` takes a time that
+// grows with the square of such a text.
+function lastWord(text) {
+  let at = text.length;
+  while (at && !/\s/.test(text[at - 1])) at -= 1;
+  return at;
+}
+
+// What may be quoted of an output of `execute`, before `hidden`: { stdout, stderr, notes }. Of each stream of `quoted` that was not
+// read to its end, the last word is taken out: it may be the first part of a token. `notes` says so, and which stream was cut.
+export function quotable(output, quoted = STREAMS) {
+  const found = { stdout: output.stdout, stderr: output.stderr, notes: [] };
+  for (const name of STREAMS) {
+    if (output.cut?.includes(name)) found.notes.push(`${name} was cut at 64 million characters: what follows is not kept`);
+    if (!quoted.includes(name) || !output.unread?.includes(name)) continue;
+    const at = lastWord(found[name]);
+    if (at === found[name].length) continue;
+    found[name] = found[name].slice(0, at);
+    found.notes.push(`${name} was not read to its end: its last word is taken out, as it may be the first part of a token`);
+  }
+  return found;
+}
+
 // The place that this process has among the heavy works, or null: `heavy.mjs` gives it. It is looked at around each command.
 let place = null;
 export const playIn = (given) => void (place = given);
@@ -263,22 +289,28 @@ export const playIn = (given) => void (place = given);
 // after `limit` ms: a command without an end then gives its answer while the reservation of its caller holds. What left the group is not
 // waited for.
 // `apart` false: it stays in the group of the caller, whose terminal it can then read, and nothing of the above is done to it.
+// A stream longer than MOST is named in `cut`. One that was not read to its end, at the limit or 2 seconds after the exit, is named in
+// `unread`, and stays as it came: it judges, and `quotable` gives what may be shown of it.
 export async function execute([command, ...args], cwd, env, limit, started, input = 'ignore', apart = true) {
   place?.check();
   let group;
   const result = await new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     const child = spawn(command, args, { cwd, env, stdio: [input, 'pipe', 'pipe'], detached: apart });
-    // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it. Its unfinished last line goes too: a
-    // secret that the cut splits has no form left to be known by.
-    const cut = new Set();
+    // An output too long is cut, and a lone `<` says so: no reader of a JUnit result accepts it. Its unfinished last line goes too, or
+    // its last word when it has no line end: a secret that the cut splits has no form left to be known by.
+    const [cut, unread] = [new Set(), new Set()];
     const add = (name) => (text) => {
-      if (cut.has(name) || (out[name] += text).length <= 2 ** 26) return;
+      if (cut.has(name) || (out[name] += text).length <= MOST) return;
       cut.add(name);
-      out[name] = `${out[name].slice(0, Math.max(out[name].lastIndexOf('\n'), out[name].lastIndexOf('\r')) + 1)}<`;
+      const line = Math.max(out[name].lastIndexOf('\n'), out[name].lastIndexOf('\r')) + 1;
+      out[name] = `${out[name].slice(0, line || lastWord(out[name]))}<`;
     };
-    for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', add(name));
-    child.on('error', reject).on('close', (code, signal) => resolve({ code, signal, ...out }));
+    for (const name of STREAMS) child[name].setEncoding('utf8').on('data', add(name));
+    child.on('error', reject).on('close', (code, signal) => {
+      const open = (out.signal ? STREAMS : [...unread]).filter((name) => !cut.has(name)); // `out.signal`: killed at the limit
+      resolve({ code, signal, ...out, ...(cut.size && { cut: [...cut] }), ...(open.length && { unread: open }) });
+    });
     if (child.pid) {
       group = groupOf(child.pid);
       started(group);
@@ -290,7 +322,10 @@ export async function execute([command, ...args], cwd, env, limit, started, inpu
     child.on('exit', () => {
       clearTimeout(late);
       kill();
-      setTimeout(() => [child.stdout, child.stderr].forEach((stream) => stream.destroy()), 2000).unref();
+      setTimeout(() => STREAMS.forEach((name) => {
+        if (!child[name].readableEnded) unread.add(name);
+        child[name].destroy();
+      }), 2000).unref();
     });
   }).catch((error) => ({ code: null, signal: null, stdout: '', stderr: error.message }));
   // Killed is not gone: a large process takes a while to free its memory. One that does not end stays in the row, and hides no result.
@@ -416,8 +451,12 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
     if (prepare) {
-      const { code, signal, stdout, stderr } = await run(prepare, 10 * 60_000);
-      const end = () => (hidden(stderr).trim() || hidden(stdout).trim()).slice(-500);
+      const output = await run(prepare, 10 * 60_000);
+      const { code, signal } = output;
+      const end = () => {
+        const { stdout, stderr, notes } = quotable(output);
+        return [(hidden(stderr).trim() || hidden(stdout).trim()).slice(-500), ...notes].join('\n');
+      };
       if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end()}`);
     }
     return await fn({ path, run });

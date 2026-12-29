@@ -9,6 +9,7 @@ import { ends, ok, planText, refused, until } from './helpers/e2e.mjs';
 import { heavy } from './helpers/heavy.mjs';
 import { createWorktree } from '../src/git.mjs';
 import { identity, takeRights } from '../src/hold.mjs';
+import { redOutput } from '../src/task.mjs';
 
 const HURRY = new URL('./helpers/hurry.mjs', import.meta.url).href;
 const SCOPE = ['src/**', 'test/**', 'hello', 'bin', 'jorch.json'];
@@ -622,6 +623,57 @@ test('each stream of a red is read for itself: a key left open in one hides noth
   const made = await red(t, `${BEGIN}\nMIIEbody`, 'still shown\n');
   assert.equal(made.why, `the criterion ended with 1\n${KEY}\n${KEY}\nError output:\nstill shown\nWhole output: ${realpathSync(made.log)}`);
   assert.equal(readFileSync(made.log, 'utf8'), `${KEY}\n${KEY}\nstill shown\n`);
+});
+
+test('no line of a private key is shown in the names of the failed tests, each line a mark of failure or not', async (t) => {
+  // After a return and a line feed, to tell the lines apart. The key of the output stays open: it hides no name of the error stream.
+  const out = ['✖ before\r', BEGIN, 'FAIL MIIEbody1', '1) MIIEbody2', END, '✖ after', `✖ uses ${TOKEN}`, BEGIN, '✖ MIIEbody3'].join('\n');
+  const made = await red(t, out, '✖ on the error stream\n');
+  const names = ['before', KEY, KEY, 'after', GITLAB, KEY, 'on the error stream'];
+  assert.ok(made.why.startsWith(`the criterion ended with 1\nFailed tests:\n${names.join('\n')}\n✖ before`), made.why);
+  none(made.said, 'the answer');
+  none(ok(await made.jorch(['export'])).stdout, 'the registry');
+});
+
+test('a name after so many hidden lines that they are left out of the output is hidden too, and a later one is not', async (t) => {
+  const out = `${BEGIN}\n${'a\n'.repeat(600_000)}✖ MIIEbody\n${END}\n✖ after\n`;
+  const made = await red(t, out, '');
+  assert.ok(made.why.startsWith(`the criterion ended with 1\nFailed tests:\n${KEY}\nafter\n`), made.why.slice(0, 200));
+});
+
+test('where an output cannot be read for secrets, none of its names is shown, and the red is still given', (t) => {
+  const made = setUp(t);
+  const stdout = Object.assign(new String(`✖ MIIEbody\n${TOKEN}\n`), { slice: () => { throw new Error('boom'); } });
+  const failed = '<hidden: not read for secrets, boom>';
+  const why = redOutput(made.registry, 'S1', 'check.log', { stdout, stderr: '✖ plain\n' });
+  assert.equal(why, `Failed tests:\n${failed}\nplain\n${failed}\nError output:\n✖ plain\nWhole output: \
+${realpathSync(made.state)}/out/S1/check.log`);
+});
+
+const taken = (name) => `${name} was not read to its end: its last word is taken out, as it may be the first part of a token`;
+
+test('a red whose output was not read to its end shows no last word, in the names, the tails nor the file, and says so', async (t) => {
+  const script = `setsid sleep 30 & printf '✖ first\\n✖ waiting for part'; printf '✖ other\\nsecond part' >&2; sleep 0.5; exit 1`;
+  const made = setUp(t, { criterion: ['sh', '-c', script] });
+  await made.task(1, 'start');
+  const head = made.commitWork({ hello: 'x' });
+  says(await made.task(1, 'check'), /^red/);
+  const log = `${realpathSync(made.state)}/out/S1/check-${head.slice(0, 12)}.log`;
+  const notes = `${taken('stdout')}\n${taken('stderr')}`;
+  assert.equal(made.results()[head].why, `the criterion ended with 1\nFailed tests:\nfirst\nwaiting for\nother
+✖ first\n✖ waiting for\nError output:\n✖ other\nsecond\n${notes}\nWhole output: ${log}`);
+  assert.equal(readFileSync(log, 'utf8'), `✖ first\n✖ waiting for \n✖ other\nsecond \n${notes}\n`);
+});
+
+test('a red of a cut output says which stream was cut, and at how much', async (t) => {
+  const made = setUp(t, { criterion: [process.execPath, '-e', "process.stdout.write('g '.repeat(2 ** 25) + 'part'); process.exitCode = 1"] });
+  await made.task(1, 'start');
+  const head = made.commitWork({ hello: 'x' });
+  says(await made.task(1, 'check'), /^red/);
+  const { why } = made.results()[head];
+  const end = `g g <\nstdout was cut at 64 million characters: what follows is not kept\nWhole output: \
+${realpathSync(made.state)}/out/S1/check-${head.slice(0, 12)}.log`;
+  assert.ok(why.endsWith(end), why.slice(-300));
 });
 
 test('a red without a secret is kept and shown to the byte, its line ends included', async (t) => {

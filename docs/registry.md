@@ -347,15 +347,24 @@ the form and the line and never repeats the text: nothing of it is recorded. One
 token with a published prefix (GitHub, GitLab with each prefix of its documentation and its session cookie, an AI provider,
 OpenRouter included, Hugging Face, Stripe, Slack, AWS, a Google API key or OAuth client secret, npm); the header
 `Authorization: Bearer` before a token of 16 characters or more, with 8 letters and digits in a row that mix both and no `...`,
-`…`, `***`, `xxxx` or `.<`; a password in a URL, unless a placeholder stands for it (`${VARIABLE}`, `<password>`, `***`).
+`…`, `***`, `xxxx` or `.<`; a password in a URL, unless a placeholder stands for it (`${VARIABLE}`, `<password>`, `***`). A token cut by the reset of
+tmux, screen or the Linux console, `ESC[m` followed by SI (or SO), is found too, wherever jorch looks for these forms.
 
 The output of a command of the project is read too, and there nothing is refused: a line that holds one of these forms is replaced by
 `<hidden: looks like ...>`, and so is each line of a private key, in all that jorch keeps or shows of the output. That is the
 criterion of a task or of a merge and the `suite` (the names of the failed tests, the end of each stream, the file of the whole
 output, what is kept with the check or the integration), the names of the red tests of a merge and the end of their error stream,
 a preparation that fails, the command `texts`, and the warning of `heavy.busy`. Each stream is read for itself. The line ends and
-every other line stay as they were. It changes nothing of what is green or red. Past 16 million characters of such names in one
-stream, a further hidden line is left out, with its end.
+every other line stay as they were. It changes nothing of what is green or red. A failed test whose line is hidden in its stream, as
+each line of a private key is, is named by what hides it. Past 16 million characters of such names in one stream, a further hidden line
+is left out, with its end.
+
+Of an output of more than 64 million characters, what is past them is not kept, nor the line that this cut would split, or, without any
+line end, the word that it would split: a lone `<` ends what is left. The red of a criterion, `prepare-failed` and `tests-unreadable`
+say which stream was cut. When a command is killed at its time limit, or jorch stops reading its output 2 seconds after its exit, the
+last word of a stream that does not end with a line end or a white space is taken out of what is listed above, since it may be the first
+part of a token, the names of the failed tests of a criterion or a `suite` included, and words say so. What the command has written is
+judged as it came.
 
 This guards against a mistake, not against malice: a secret of another form, or a disguised one, passes. Not read: what a hook of
 the harness gives, which cannot be refused there (a free answer in the dialog of a gate, the command of a background task), what a
@@ -379,7 +388,8 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 
 `delegate/`, beside it, holds the [named conversations](opencode.md#go-on-with-a-conversation) of `jorch delegate`: they are no part of the registry.
 The file of one keeps what the [look for secrets](opencode.md#the-look-for-secrets) of its first turn found, `scan`: `findings`, each the file,
-the rule, the line and the git id of the content, or `unscanned`. A follow-up is refused with `secret` or `not-scanned` by what it holds.
+the rule, the line and the git id of the content, with `unusable` when the `.gitleaks.toml` of the trunk could not be used, or `unscanned`.
+A follow-up is refused with `secret` or `not-scanned` by what it holds.
 
 `heavy.db`, beside it, holds one row for each heavy work that waits or that is at work now: it is no part of the registry, and nothing
 is kept there once a work is over.

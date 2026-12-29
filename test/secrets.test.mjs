@@ -192,6 +192,19 @@ test('a secret that follows a terminal sequence, or that one cuts, is refused', 
   }
 });
 
+test('a token cut or preceded by the reset of tmux, screen or the Linux console, ESC[m and SI or SO, is refused and hidden', () => {
+  const token = 'ghp_' + body(36);
+  const name = '<hidden: looks like a GitHub token>';
+  for (const [shift, reset] of ['\x0f', '\x0e'].flatMap((shift) => ['\x1b[m', '\x1b[0m', '\x9bm'].map((reset) => [shift, reset + shift]))) {
+    const cut = `${token.slice(0, 20)}${reset}${token.slice(20)}`;
+    for (const text of [cut, `${reset}${token}`, `word${reset}${token}`]) {
+      found(text, 'a GitHub token', JSON.stringify(text));
+      assert.equal(hidden(`a\n${text} b\nc`), `a\n${name}\nc`, JSON.stringify([shift, text]));
+      assert.equal(hider()(text), name, JSON.stringify(text));
+    }
+  }
+});
+
 test('a secret that one sequence glues to the word before or after it, and another cuts, is refused', () => {
   const [t1, t2] = [TOKEN.slice(0, 10), TOKEN.slice(10)];
   const key = 'AKIA' + upper;

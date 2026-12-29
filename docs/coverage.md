@@ -208,8 +208,8 @@ proof.
   says that the merge is integrated, and a trunk moved back after the report leaves the plan done. A `git revert` is not noticed: the
   commits are still there.
 - A test result of more than 64 million characters is cut, and refused as unreadable. A criterion with such an output is
-  judged on its exit code alone. What is kept of such an output ends before the line that the cut would split: of one without any
-  line end, nothing.
+  judged on its exit code alone. What is kept of such an output ends before the line that the cut would split, or, of one without any
+  line end, before its last white space: of one without any of these, nothing.
 - A word of the criterion selects no test if it holds `..` or two `{`, or if it has about 1,000 characters or more.
 
 **Acceptance**
@@ -252,6 +252,8 @@ proof.
   the whole line is hidden. It does not read what a hook gives (a free answer in the dialog of a gate, the command of a background
   task), what a command run by `jorch-heavy` prints as it goes, nor the error lines of OpenCode. A token that a test writes in two
   lines, or with its colour codes spelled out in its name, passes. A file of output written before this version stays as it was.
+  Of an output that was not read to its end, or was cut without any line end, what follows its last white space alone is taken out: a
+  token that a terminal sequence with a space in it cuts in two may keep its first part there.
   A bearer token passes when its header is not on its line or is written another way than `Authorization: Bearer` (in code, with
   escaped quotes), when it is shorter than 16 characters, holds no 8 letters and digits in a row that mix both, or is cut or masked
   (`...`, `***`, `xxxx`). A long placeholder or a plain name behind a known prefix may be refused, or hidden. Hugging Face and Google
