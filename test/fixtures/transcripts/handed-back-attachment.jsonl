@@ -1,0 +1,5 @@
+{"type":"mode","mode":"normal"}
+{"type":"user","message":{"role":"user","content":"Follow the plan."},"origin":{"kind":"human"},"timestamp":"2000-01-01T10:00:00.000Z","sentAtMs":946720800000}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2000-01-01T10:00:05.000Z"}
+{"type":"queue-operation","operation":"remove","timestamp":"2000-01-01T10:00:05.010Z"}
+{"type":"attachment","timestamp":"2000-01-01T10:00:04.998Z","attachment":{"type":"queued_command","prompt":"An agent hands its work back.","origin":{"kind":"peer"}}}

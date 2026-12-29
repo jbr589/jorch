@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A message queued without its text no longer makes jorch ask you to close a session.** When an agent hands its work back, Claude
+  Code queues a line without its text, and jorch could not tell who wrote it. It now reads it as the machine's when a message that
+  Claude Code signs as the machine's was sent at the same moment. So a run in which nobody has written closes on criteria. See
+  "The end".
 - **A framing writes a first draft at half of its context.** At 100,000 tokens, it stops reading and writes the plan with what is known,
   and what is not known yet as open points. It also no longer advises a criterion that runs the whole suite to a project with `suite`.
   See `.claude/commands/frame.md`.

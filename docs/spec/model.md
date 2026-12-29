@@ -429,7 +429,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   start was not recorded is read too; a session of which no conversation is known is `unknown`, and so is one with a conversation that holds no input at all: an
   empty file proves nothing. A message seen only in the queue
   of the harness has no origin: it is the machine if it carries the mark that the harness gives to machine messages, or is the
-  prompt sent by T, else `unknown`. `unknown` does not make a session interactive, but forbids closing it on criteria: only H
+  prompt sent by T, else `unknown`. One queued without its text is the machine when a row sent within 100 ms of it holds a prompt
+  of T, or is signed by the harness as the machine's and accounts for no line queued with its text. `unknown` does not make a session interactive, but forbids closing it on criteria: only H
   closes it then. T never types into a window: the harness would record it as the human. A session learns of a decision by a waiting command that T keeps running in the background.
 - **Closure** (decision A3). The report's **verdict** (`done | blocked | question`) is a reported **fact**, not a closure
   decision. Who closes:

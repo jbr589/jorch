@@ -316,6 +316,9 @@ proof.
 - Work can be lost here: the files that git ignores in the worktree of a run, a talk or a framing are removed with it,
   without a word. A worktree
   nested in an ignored folder, in `.claude/worktrees/` for example, goes that way with its files not committed.
+- A message that Claude Code queues without its text is told from yours by a row signed as the machine's, sent within 100 ms of
+  it: a form seen on real conversations, not documented. A version that signs or times it otherwise leaves it `unknown`, and the
+  session asks for its closure.
 - A line of a conversation that cannot be read, cut by the death of the harness for example, or a conversation whose file
   is gone, counts as newer than any agreement: no closure is accepted, and the refusal sends the human to `jorch abandon <Sn>`.
   A plan that is done stays done, and the worktree is kept.

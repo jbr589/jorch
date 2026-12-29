@@ -264,6 +264,20 @@ export function costOf(conversations, sentPrompts, starts) {
 const MACHINE = ['peer', 'task-notification', 'auto-continuation'];
 const MACHINE_TEXT = /^<(?:task-notification|agent-message|cross-session-message)\b/;
 
+const textOfRow = (content) => (Array.isArray(content) ? content.filter((block) => block?.type === 'text').map((block) => block.text)
+  .join('\n') : content);
+
+// Whether this row, which the harness signs as the machine's, accounts for a line queued without its text at `at`: not one whose text
+// was queued, since that line accounts for it already.
+function signedThen(other, rows, at) {
+  const queued = other.type === 'attachment' && other.attachment?.type === 'queued_command';
+  if (other.type !== 'user' && !queued) return false;
+  if (!MACHINE.includes((queued ? other.attachment : other).origin?.kind)) return false;
+  if (!(Math.abs((queued ? Date.parse(other.timestamp) : other.sentAtMs) - at) < 100)) return false;
+  const text = textOfRow(queued ? other.attachment.prompt : other.message?.content);
+  return !rows.some((line) => line.type === 'queue-operation' && line.operation === 'enqueue' && line.content && line.content === text);
+}
+
 // Undefined for a row that does not count. `sent` loses the fingerprint it recognizes: the same text typed again is the human.
 function whoWroteRow(row, rows, sent, gateAnswers) {
   const { type, attachment, message } = row;
@@ -272,7 +286,8 @@ function whoWroteRow(row, rows, sent, gateAnswers) {
     const ours = (text) => sent.includes(fingerprint(String(text)));
     // At a resume, the prompt may be queued without its text: the row that it leaves says when it was sent, to the millisecond or so.
     const sentThen = (other) => Math.abs(other.sentAtMs - Date.parse(row.timestamp)) < 100 && ours(other.message?.content);
-    const machine = row.content ? MACHINE_TEXT.test(row.content) || ours(row.content) : rows.some(sentThen);
+    const machine = row.content ? MACHINE_TEXT.test(row.content) || ours(row.content)
+      : rows.some((other) => sentThen(other) || signedThen(other, rows, Date.parse(row.timestamp)));
     return machine ? 'machine' : 'unknown';
   }
   const queued = type === 'attachment' && attachment.type === 'queued_command';

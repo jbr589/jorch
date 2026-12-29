@@ -24,6 +24,8 @@ const EXPECTED = {
   'quoted-in-queue': 'unknown',
   'no-content-in-queue': 'unknown',
   'resumed-with-queue': 'machine-only',
+  'handed-back-user': 'machine-only', // a line queued without its text, that a row signed as the machine's accounts for
+  'handed-back-attachment': 'machine-only',
   'prompt-in-queue': 'machine-only',
   'taken-back': 'unknown',
   question: 'human',
@@ -58,6 +60,52 @@ for (const [name, expected] of Object.entries(EXPECTED)) {
 
 test('every fixture is read', () => {
   assert.deepEqual(readdirSync(folder).sort(), Object.keys(EXPECTED).map((name) => `${name}.jsonl`).sort());
+});
+
+test('a line queued without its text is the machine only when a row that is signed so, and has no line of its own, accounts for it', (t) => {
+  const path = join(tempDir(t), 'c.jsonl');
+  const line = (ms, content) => ({ type: 'queue-operation', operation: 'enqueue', timestamp: `2000-01-01T10:00:05.${ms}Z`, content });
+  const sent = (kind, ms) => ({
+    type: 'user', timestamp: '2000-01-01T10:00:09.000Z', message: { role: 'user', content: 'Handed back.' }, origin: { kind },
+    sentAtMs: Date.parse(`2000-01-01T10:00:05.${ms}Z`),
+  });
+  const queued = (kind, ms, type = 'queued_command') => ({
+    type: 'attachment', timestamp: `2000-01-01T10:00:05.${ms}Z`,
+    attachment: { type, prompt: [{ type: 'text', text: 'Handed back.' }], origin: { kind } },
+  });
+  const prompt = user(0, 'Follow the plan.');
+  const who = (...rows) => {
+    writeFileSync(path, [prompt, line('100'), ...rows].map((row) => JSON.stringify(row)).join('\n'));
+    return whoWrote([path], [PROMPT], []);
+  };
+  for (const row of [sent, queued]) {
+    for (const kind of ['peer', 'task-notification', 'auto-continuation']) assert.equal(who(row(kind, '100')), 'machine-only', kind);
+    assert.deepEqual(['001', '199', '000', '200'].map((ms) => who(row('peer', ms))), ['machine-only', 'machine-only', 'unknown', 'unknown']);
+    assert.equal(who(row('new-kind', '100')), 'unknown');
+    // A line queued with this text is the one that the row accounts for, whenever it was queued. Another text takes nothing from it.
+    assert.equal(who(row('task-notification', '100'), line('900', 'Handed back.')), 'unknown');
+    assert.equal(who(row('peer', '100'), line('900', '<agent-message>other</agent-message>')), 'machine-only');
+  }
+  // The queued line with the text of the row reads as the machine's by itself: only the rule on the same text holds the other one back.
+  const marked = '<agent-message>Handed back.</agent-message>';
+  const signed = (prompt) => ({ ...queued('peer', '100'), attachment: { type: 'queued_command', prompt, origin: { kind: 'peer' } } });
+  assert.equal(who(signed(marked), line('900', marked)), 'unknown');
+  assert.equal(who({ ...sent('peer', '100'), message: { role: 'user', content: marked } }, line('900', marked)), 'unknown');
+  // The text of a row in blocks is that of its text blocks, one line each.
+  const blocks = [{ type: 'text', text: marked }, { type: 'image' }, { type: 'text', text: 'More.' }];
+  assert.equal(who(signed(blocks), line('900', `${marked}\nMore.`)), 'unknown');
+  // Only an `enqueue` of the queue takes a row: neither another operation that holds its text, nor another row.
+  const remove = { ...line('900', marked), operation: 'remove' };
+  assert.equal(who(signed(marked), remove), 'machine-only');
+  assert.equal(who(signed(marked), { ...line('900', marked), type: 'system', isMeta: true }), 'machine-only');
+  // A signed row without a text has no line of its own.
+  assert.equal(who(signed(undefined)), 'machine-only');
+  // A human sent then, another attachment, and a row of a type that is neither: none of them accounts for it.
+  assert.equal(who(sent('human', '100')), 'human');
+  assert.equal(who(queued('peer', '100', 'edited_file')), 'unknown');
+  assert.equal(who({ ...sent('peer', '100'), type: 'summary' }), 'unknown');
+  // A reminder of the harness is the machine by itself, and is not signed: it accounts for nothing.
+  assert.equal(who({ ...sent('peer', '100'), origin: undefined, isMeta: true }), 'unknown');
 });
 
 test('the answer that decided a gate is not the human, another answer is', () => {
