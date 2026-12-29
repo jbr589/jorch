@@ -84,7 +84,7 @@ The criterion was not played again: the merge holds the files that the check has
   }
   const { event, meta, ...tables } = found;
   assert.match(meta[0].id, /^[0-9a-f]{8}$/);
-  assert.deepEqual(meta, [{ id: meta[0].id, schema: 9, tool: VERSION }]);
+  assert.deepEqual(meta, [{ id: meta[0].id, schema: 10, tool: VERSION }]);
   assert.deepEqual(tables, expected);
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
@@ -137,7 +137,7 @@ Estimate: none given.`,
       ]),
       ...{ tool_use: 'CALL', decided_at: 'TIME' },
       ...{ target: 'hello', subject: '', source: 'question', entry: null, asks: 1, asked_at: 'TIME' },
-      ...{ repo: 'REPO', tier: null, effort: null, writer: null },
+      ...{ repo: 'REPO', tier: null, effort: null, writer: null, trial: null },
     },
   ],
   integration: [

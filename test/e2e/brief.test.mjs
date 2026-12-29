@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 const FILE = 'docs/briefs/tidy.md';
 const GO = 'Give the go (Recommended)';
-const YES = 'Accept it (Recommended)';
+const YES = 'Accept it';
 const TEXT = planText('tidy', { level: ['estimate: 40 min, 3 $'] });
 const brief = async (project, text) => ok(await project.O.jorch('brief', '--file', project.text(text)));
 
@@ -86,7 +86,8 @@ test('a brief with an acceptance, its code covered by a test that its criterion 
   await project.ready({ 'src/hello.mjs': WORK['src/hello.mjs'] });
   refused(await project.integrate(), 'not-accepted');
   assert.equal(git('rev-parse', 'dev'), base);
-  await project.gate(S, YES, 'acceptance', '--file', project.text('Open the page.'));
+  await project.tried();
+  await project.gate(S, YES, 'acceptance');
   ok(await project.integrate());
   assert.deepEqual([project.merges(), git('diff', '--name-only', base, 'dev')], [1, 'src/hello.mjs']);
   const [{ evidence }] = (await project.rows('integration')).filter(({ state }) => state === 'integrated');

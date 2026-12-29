@@ -1,8 +1,8 @@
 // What a gate is about: its target and its subject, found and checked before it is asked, and whether the human has said yes to it.
 import { matchesGlob, normalize } from 'node:path';
 import { ceilingOf, dayKey, dayName, figures, isCorrection, isUsage } from './ceiling.mjs';
-import { oneLine, orRefuse, readProject, refuse, tryOr } from './config.mjs';
-import { addresses, closureSaid, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
+import { loadAdapters, oneLine, orRefuse, readProject, refuse, shown as cleaned, tryOr } from './config.mjs';
+import { addresses, closureSaid, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
 import { closable, goOn, ownYes } from './finished.mjs';
 import { foresee, guarded, selectTests } from './foresee.mjs';
 import { aboutTalks, aheadFor, dayIn, given, keptFromAhead, liveRun, talks, unanswered, updatesIn } from './gates.mjs';
@@ -17,6 +17,9 @@ import { labelOf, projectOf, refOf, repoFor } from './repo.mjs';
 import { GRADES, readReview, serious } from './review.mjs';
 import { strayFiles } from './scan.mjs';
 import { jsonIn } from './secrets.mjs';
+import { clock, trialAt, tryCommand } from './trials.mjs';
+
+const { typedSince } = await loadAdapters();
 
 // What the question about `findings` is about, whoever asks it: no plan, or the end of one would lapse it.
 function secretOf(tx, actor, findings, named) {
@@ -137,9 +140,9 @@ function strayLines(repo, trunk, head, scope) {
   }).join('');
 }
 
-// The work that the human is to try: the commit that the run would merge now. An unanswered question about another one is over,
-// unless the human is reading it. So is what the run was told of the former answers: it has acted on them.
-function trialOf(tx, actor) {
+// The commit that the run would merge now, refused when the merge or the yes of the human to it would be: by the trial of a run and
+// by the question of its acceptance alike.
+export function mergeable(tx, actor) {
   const run = ownRun(tx, actor);
   const { id, plan, name, revision, repo, trunk, worktree } = run;
   const none = `plan ${refOf(tx, { repo, name })} asks for none: once reviewed, jorch integrate`;
@@ -154,11 +157,54 @@ function trialOf(tx, actor) {
   if (files.length) refuse('not-checked', `files not committed: take them out, or commit and check them: ${files.join(', ')}`);
   const no = foresee(tx, run, head, actor.attempt);
   if (no) throw no; // the yes would be lost: corrected, then checked and asked again
+  return { run, head, scope };
+}
+
+// An unanswered question about another commit is over, unless the human is reading it. So is what the run was told of the former
+// answers: it has acted on them.
+export function lapseFormer(tx, actor, head) {
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE session = ? AND type = 'acceptance' AND state = 'asked' AND tool_use IS NULL
     AND subject <> ? AND (SELECT dialog ->> 'tool' FROM session WHERE address = gate.session) IS NOT 'AskUserQuestion'`,
   actor.session, head);
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", actor.session);
-  return { plan, revision, target: name, subject: head, stray: strayLines(repo, trunk, head, scope) };
+}
+
+// How the human has tried the commit, as the question says it. `words`: those of the human that say so, kept when they have typed
+// them in the window of the run since the trial was shown.
+function triedLine(tx, session, head, words) {
+  let trial = trialAt(tx, session, head);
+  const ask = 'jorch trial --file <json>';
+  if (words !== undefined) {
+    if (!trial) refuse('not-tried', `commit ${head.slice(0, 12)} was not shown to the human: ${ask}`);
+    if (trial.state === 'open') {
+      const said = typedSince(...heard(tx, session), words);
+      if (!said || said.at < trial.at) {
+        refuse('not-tried', `no message that the human has typed in this window since the trial was shown holds these words: \
+quote what they typed themselves, not what they pasted or quoted, nor an answer to a question`);
+      }
+      trial = { ...trial, tried_at: said.at, tried: JSON.stringify({ words }) };
+      tx.run('UPDATE trial SET tried_at = ?, tried = ? WHERE id = ?', trial.tried_at, trial.tried, trial.id);
+    }
+  }
+  if (!trial || trial.tried_at === null) {
+    const by = 'the human runs jorch try, or says in this window that they have tried: jorch gate ask acceptance --words "<words>"';
+    refuse('not-tried', `commit ${head.slice(0, 12)} has not been tried: show it (${ask}), then ${by}`);
+  }
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'tried' AND recipient = ?", session);
+  const how = JSON.parse(trial.tried);
+  const at = clock(trial.tried_at);
+  if (how.words !== undefined) return `Tried: you wrote "${cleaned(oneLine(how.words))}" at ${at}.`;
+  const end = how.signal ? `ended by ${how.signal}` : `exit code ${how.code}`;
+  return `Tried: ${tryCommand(session)}, over since ${at}, ${end}.`;
+}
+
+// The question of a run about the merge of its head, once the human has tried it.
+function trialOf(tx, actor, words) {
+  const { run, head, scope } = mergeable(tx, actor);
+  const { plan, name, revision, repo, trunk } = run;
+  lapseFormer(tx, actor, head);
+  const tried = () => triedLine(tx, actor.session, head, words);
+  return { plan, revision, target: name, subject: head, stray: strayLines(repo, trunk, head, scope), tried };
 }
 
 // The tests that the subject of the question of a talk names, under its commit.
@@ -295,7 +341,7 @@ export function checkAccepted(tx, { plan, name, repo, revision, head }) {
   const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state})` : '';
   const ref = refOf(tx, { repo, name });
   const needs = `plan ${ref} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
-  return refuse('not-accepted', `${needs}${found}: jorch gate ask acceptance --file <what to try>`);
+  return refuse('not-accepted', `${needs}${found}: jorch trial --file <json>, and once tried jorch gate ask acceptance`);
 }
 
 // The gate by which the human has this very commit delivered with these serious findings, both held by `subject`. The last question
@@ -371,7 +417,7 @@ export const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, trial, review, tests, limit, ...list }) {
+export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, trial, words, review, tests, limit, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -379,10 +425,16 @@ export function about(tx, actor, type, { file, need, kind, repo: named, own, fin
   if (own) return { ...targetOf(tx, own.about), subject: own.subject };
   if (type === 'acceptance') {
     const work = ownWork(tx, actor);
-    if (work.type === 'talk') return talkTrial(tx, actor, work, { trial, review, tests, limit });
-    const run = trialOf(tx, actor);
-    if (review !== undefined || tests?.length) refuse('not-a-talk', '--review and --test are for a talk: a run gives --file alone');
-    return run;
+    if (work.type === 'talk') {
+      if (words !== undefined) refuse('not-a-run', '--words is for a run: a talk asks with --file');
+      if (file === undefined) refuse('no-text', 'a talk asks with --file <text>: what the human accepts');
+      return talkTrial(tx, actor, work, { trial, review, tests, limit });
+    }
+    const { tried, ...run } = trialOf(tx, actor, words);
+    if (file !== undefined || review !== undefined || tests?.length) {
+      refuse('not-a-talk', '--file, --review and --test are for a talk: a run shows its work with jorch trial --file <json>');
+    }
+    return { ...run, tried: tried() };
   }
   if (findings) return secretOf(tx, actor, findings, named);
   if (update) {

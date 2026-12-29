@@ -26,7 +26,7 @@ const REFUSED = [
   ['instruct', '--lift', '1'], ['integrate', '--review', '{file}'], ['launch', 'hello'], ['note', 'hello', '--file', '{file}'],
   ['push'], ['push', 'repo'], ['push', 'repo', '--first'], ['push', 'repo', '--due'], ['reopen', 'S1'], ['report', '{file}'],
   ['start', '.', '--permission-mode', 'manual', '--replace'], ['takeover'], ['talk', 'CHAT'], ['task', 'start'],
-  ['update', 'HEAD'], ['usage', '--take', '[]'], ['wait'],
+  ['update', 'HEAD'], ['usage', '--take', '[]'], ['wait'], ['trial', '--file', '{file}'], ['try'], ['try', 'S1'],
   ['gate', 'ask', 'go', 'p.md'], ['gate', 'withdraw', 'hello'], ['gate', 'yes', 'G1', '--words', 'yes'],
   ['gate', 'keep', 'G1', '--words', 'no'], ['repo', 'add', '.'], ['repo', 'move', 'repo', '/nowhere'],
   ['request', 'JORCH', 'question', '--file', '{file}'], ['request', '--withdraw', '1'], ['request', '--lapse', '1', 'why'],

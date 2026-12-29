@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { DELIVERY_DELAY, SILENCE_DELAY } from '../../src/config.mjs';
 
-const YES = 'Accept it (Recommended)';
+const YES = 'Accept it';
 const NO = 'Not as it is';
 const plan = (id, header = {}) => planText(id, { acceptance: 'yes', ...header });
 // What the run asks, and what the human answers in its window: `accept(harness, YES)`.
-const asking = (project) => (harness, option) =>
-  project.gate(harness, option, 'acceptance', '--file', project.text('Open the page.\nNew: the greeting.'));
+const asking = (project, address) => async (harness, option) => {
+  await project.tried(address);
+  await project.gate(harness, option, 'acceptance');
+};
 
 test('a plan with an acceptance, from the go to the closure: a no, its fix, a yes, one merge', async (t) => {
   const project = await startProject(t, { 'p.md': plan() });
@@ -20,14 +22,14 @@ test('a plan with an acceptance, from the go to the closure: a no, its fix, a ye
   await project.launch();
   const base = git('rev-parse', 'dev');
   await project.ready();
-  refused(await project.integrate(), 'not-accepted', /jorch gate ask acceptance --file/);
+  refused(await project.integrate(), 'not-accepted', /jorch trial --file <json>, and once tried jorch gate ask acceptance/);
   await accept(S, NO);
   refused(await project.integrate(), 'not-accepted', /Not as it is/);
 
   // The human says what is missing in the window; the run corrects, has it checked and reviewed, then asks again.
   await S.type('it must also say goodbye');
   const head = project.commit({ 'src/bye.mjs': "export const bye = 'bye';\n", 'test/bye.test.mjs': testFile('says goodbye') });
-  refused(await S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Again.')), 'not-checked');
+  refused(await S.jorch('gate', 'ask', 'acceptance'), 'not-checked');
   ok(await S.jorch('task', 'check'));
   project.review(head);
   refused(await project.integrate(), 'not-accepted');
@@ -63,7 +65,8 @@ test('an acceptance not answered: asked again once, then shown; the slot is held
   const { H, O, S } = project;
   await project.launch();
   await project.ready();
-  const words = ['gate', 'ask', 'acceptance', '--file', project.text('Open the page.')];
+  await project.tried();
+  const words = ['gate', 'ask', 'acceptance'];
   const asked = JSON.parse(ok(await S.jorch(...words)).stdout);
   const told = async (kind) => (await project.rows('notice')).filter((one) => one.kind === kind).map((one) => one.recipient);
   for (const times of [1, 2, 3]) {
@@ -104,8 +107,8 @@ async function checked(project, files, address) {
 test('a yes holds for one commit and the last question counts; what others land without a conflict asks nothing', async (t) => {
   const project = await startProject(t, { 'p.md': plan(), 'q.md': planText('other') });
   const { git } = project;
-  const accept = asking(project);
-  const words = () => ['gate', 'ask', 'acceptance', '--file', project.text('Open the page.')];
+  const accept = asking(project, 'S3');
+  const words = () => ['gate', 'ask', 'acceptance'];
   const gates = async () => (await project.rows('gate')).filter(({ type }) => type === 'acceptance');
 
   // A plan that asks for none has no such question, and merges without one, as before.
@@ -124,6 +127,7 @@ test('a yes holds for one commit and the last question counts; what others land 
   refused(await S.jorch(...words()), 'not-checked', /left\.txt/);
   rmSync(join(project.path('S3'), 'left.txt'));
   // Left unanswered, a question about a former commit is over with the next one.
+  await project.tried('S3');
   const former = JSON.parse(ok(await S.jorch(...words())).stdout);
   await S.answer(former);
   await S.endTurn();
@@ -141,7 +145,7 @@ test('a yes holds for one commit and the last question counts; what others land 
   refused(await merge(), 'dirty-worktree', /trial\.log/);
   rmSync(join(project.path('S3'), 'trial.log'));
   await checked(project, { 'src/hello.mjs': "export const hello = 'hey';\n" }, 'S3');
-  refused(await merge(), 'not-accepted', /jorch gate ask acceptance --file/);
+  refused(await merge(), 'not-accepted', /once tried jorch gate ask acceptance/);
   await accept(S, YES);
 
   // A conflict solved is another work.
@@ -178,7 +182,7 @@ test('a doubt once the work is merged: jorch says that it is on the trunk; a lat
   const project = await startProject(t, { 'p.md': plan() });
   const { S } = project;
   const accept = asking(project);
-  const again = () => S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Look again.'));
+  const again = () => S.jorch('gate', 'ask', 'acceptance');
   await project.launch();
   const head = await project.ready();
   await accept(S, YES);
@@ -215,7 +219,8 @@ for (const way of ['comes late', 'never comes']) {
     project.fake.listen();
     await project.launch();
     await project.ready();
-    const words = ['gate', 'ask', 'acceptance', '--file', project.text('Open the page.')];
+    await project.tried();
+    const words = ['gate', 'ask', 'acceptance'];
     const row = await received(project, JSON.parse(ok(await S.jorch(...words)).stdout), YES);
     refused(await project.integrate(), 'not-accepted', /the answer to G2 is not judged yet/);
     refused(await S.jorch(...words), 'answered', /end your turn, jorch tells what it gives/);
@@ -224,7 +229,7 @@ for (const way of ['comes late', 'never comes']) {
       ok(await H('gate', 'list')); // somebody else reads it, the run being still in its turn
     }
     await S.endTurn();
-    const what = /gate-decided G2\nG2 \(acceptance, S2\): "Accept it \(Recommended\)"\nNext: run jorch integrate\n/;
+    const what = /gate-decided G2\nG2 \(acceptance, S2\): "Accept it"\nNext: run jorch integrate\n/;
     await until('S2 woken with its yes', async () =>
       (await S.woken()).some((text) => what.test(text)) && (await project.session()).turn === 1);
     ok(await project.integrate());
@@ -305,7 +310,7 @@ for (const [way, act] of Object.entries(TAKEN_BACK)) {
 test('missing tests, then a conflict: the question is refused and nothing is asked, until corrected and checked', async (t) => {
   const project = await startProject(t, { 'p.md': plan() });
   const { S, git } = project;
-  const words = () => ['gate', 'ask', 'acceptance', '--file', project.text('Open the page.')];
+  const words = () => ['gate', 'ask', 'acceptance'];
   const gates = async () => (await project.rows('gate')).filter(({ type }) => type === 'acceptance');
   await project.launch();
   ok(await S.jorch('task', 'start'));
@@ -339,12 +344,13 @@ test('the question names the files outside the scope, five at most, one that a l
   await project.launch();
   await project.ready();
   const question = async () => {
-    const asked = JSON.parse(ok(await S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Open the page.'))).stdout);
-    return asked.questions[0].question;
+    await project.tried();
+    const asked = JSON.parse(ok(await S.jorch('gate', 'ask', 'acceptance')).stdout);
+    return asked.questions[0].question.replace(/over since \d\d:\d\d/, 'over');
   };
   const expected = (line = '') => {
     const head = project.inTree('S2', 'rev-parse', 'HEAD').slice(0, 12);
-    return `Accept the work of plan hello, commit ${head} of S2? Nothing is merged yet.${line}\n\nOpen the page.`;
+    return `Accept the work of plan hello, commit ${head} of S2? Nothing is merged yet.\nTried: jorch try S2, over, exit code 0.${line}`;
   };
   const outside = (files) => `\nOutside the scope of the plan, in the commits of the branch: ${files}.`;
   const add = async (...names) => checked(project, Object.fromEntries(names.map((name) => [name, 'x\n'])), 'S2');

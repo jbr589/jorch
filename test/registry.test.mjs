@@ -27,11 +27,11 @@ function edit(state, sql, ...values) {
   db.close();
 }
 
-test('a new registry is the one of schema 9, byte for byte', (t) => {
+test('a new registry is the one of schema 10, byte for byte', (t) => {
   // Changed with a new schema only, never by an edit of one that was released.
   const rows = makeRepo(t).registry().all('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name');
   const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  assert.equal(digest, '4fd11af0bb7997cf17c4a0edada9af402096e36534288a464b7b066c70e5fcc4');
+  assert.equal(digest, 'e5c3c9e84fb83e44a8835751abb0b86bf47573d81f8dd9760fccd1d85d8da20a');
 });
 
 test('five processes on a fresh registry: one reservation, four refusals, no lock error', async (t) => {

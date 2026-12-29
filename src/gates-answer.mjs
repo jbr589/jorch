@@ -15,6 +15,7 @@ import { namedPlan, plansNamed, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify } from './registry.mjs';
 import { refOf } from './repo.mjs';
 import { screened } from './secrets.mjs';
+import { trialAt, tryCommand } from './trials.mjs';
 import { goNext, needs, waits } from './slots.mjs';
 
 // Applies a decision, and tells who has to carry it out. Returns what is left to do.
@@ -276,7 +277,7 @@ function apply(tx, gate, decision) {
     const held = holding(tx, { repo }); // then `followNeeds` keeps it true
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
-  if (type === 'acceptance') return decision ? 'run jorch integrate' : 'have it corrected, then ask again';
+  if (type === 'acceptance') return acceptance(tx, gate, decision);
   if (decision === 'ahead') return 'nothing to wait for: run each jorch close that jorch status gives, then those of the reports';
   if (decision === 'close' && aboutTalks(tx, gate)) {
     const open = talks(tx).filter((row) => addresses(target).includes(row.address));
@@ -314,6 +315,20 @@ function apply(tx, gate, decision) {
     tx.run('UPDATE report SET stale = 1 WHERE session = ?', session);
   }
   return 'nothing to do';
+}
+
+// The answer about a tried commit, and what it does to its trial. A talk has none.
+function acceptance(tx, { session, subject, decided_at: at }, decision) {
+  const trial = trialAt(tx, session, subject);
+  if (decision === 'not-yet') {
+    // It waits again, from the time of this answer.
+    if (trial) tx.run("UPDATE trial SET state = 'open', at = ?, tried_at = NULL, tried = NULL, ended_at = NULL WHERE id = ?", at, trial.id);
+    const again = `say the message of the trial again in one line, with ${tryCommand(session)}, and end your turn`;
+    return `nothing is merged: ${again}: no other question comes before a new trial`;
+  }
+  if (trial) tx.run('UPDATE trial SET state = ? WHERE id = ?', decision === 'accept' ? 'good' : 'bad', trial.id);
+  if (decision === 'accept') return 'run jorch integrate';
+  return `have it corrected, then ${trial ? 'show it again with jorch trial and ' : ''}ask again`;
 }
 
 const ofAnother = ({ type, session, target }) => type === 'closure' && target !== session && target !== 'S0';

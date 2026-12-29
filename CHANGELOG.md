@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **You try a work before you are asked about it.** A run that asks for your acceptance now gives you one command, `jorch try <session>`,
+  with what to look at, and runs it on your terminal. The question comes once you have tried, says how and when, and has no
+  recommended answer; a new one, "Not tried yet", merges nothing. `jorch status` and `jorch eta` show a trial that waits. The schema of the
+  registry is number 10, and no way leads back but a copy: a program that reads the registry, such as the console, must know it first.
+  See "Try the work before it is merged".
 - **A brief for OpenCode that is too long for its question is refused at once.** In a session, `jorch delegate` accepted 3,000 characters,
   then `jorch gate ask` refused the question, which holds 1,990 at most, brief included. `jorch delegate` now refuses such a brief with
   `brief-too-long`, and says how many characters to take off. A terminal and a follow-up keep 3,000. The sheets also say to publish a page

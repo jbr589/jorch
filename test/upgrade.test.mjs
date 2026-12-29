@@ -17,11 +17,13 @@ import { ok, refused, startProject, until } from './helpers/e2e.mjs';
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.sql`, import.meta.url), 'utf8');
 const [OLD, SECOND, THIRD, FOURTH, FIFTH, SIXTH, SEVENTH] = [1, 2, 3, 4, 5, 6, 7].map((version) => read(`registry-${version}`));
 const MAIN = { session: 'S1', attempt: 1 };
-// What schema 9 adds to a row: no go names a writer, and no task has one.
-const ninth = (table) => (['gate', 'task'].includes(table) ? { writer: null } : {});
-// What schemas 8 and 9 add: nobody has Chrome, and no go gives it.
+// What schema 10 adds to a row: no go says where its trial stands.
+const tenth = (table) => (table === 'gate' ? { trial: null } : {});
+// What schemas 9 and 10 add: no go names a writer, and no task has one.
+const ninth = (table) => ({ ...(['gate', 'task'].includes(table) && { writer: null }), ...tenth(table) });
+// What schemas 8 to 10 add: nobody has Chrome, and no go gives it.
 const eighth = (table) => ({ ...(['gate', 'session'].includes(table) && { chrome: 0 }), ...ninth(table) });
-// What schemas 6 to 9 add to a row of a registry of one repository, whose folder is not there.
+// What schemas 6 to 10 add to a row of a registry of one repository, whose folder is not there.
 const sixth = (table) => ({
   ...(table === 'repo' && { label: 'repo', root: null }),
   ...(table === 'gate' && { repo: '/tmp/jorch-fixture/repo' }),
@@ -29,7 +31,7 @@ const sixth = (table) => ({
   ...(table === 'session' && { cost: null }),
   ...eighth(table),
 });
-const NEW = ['acknowledgement', 'handover', 'instruction', 'note', 'note_plan', 'request']; // the tables of schemas 3 and 5
+const NEW = ['acknowledgement', 'handover', 'instruction', 'note', 'note_plan', 'request', 'trial']; // of schemas 3, 5 and 10
 
 // Works on the file as sqlite alone does.
 function onFile(state, fn) {
@@ -41,10 +43,10 @@ function onFile(state, fn) {
   }
 }
 
-// Every row of `before` is in `after`, at schema 9, with what `added` puts in the rows of its table, and no other row.
+// Every row of `before` is in `after`, at schema 10, with what `added` puts in the rows of its table, and no other row.
 function sameRows(before, after, added) {
   for (const [table, rows] of Object.entries(before)) {
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 9, tool: after.meta[0].tool }), ...added(table) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 10, tool: after.meta[0].tool }), ...added(table) }));
     assert.deepEqual(after[table].map((row) => ({ ...row })), expected, table);
   }
 }
@@ -72,7 +74,7 @@ test('an old registry is upgraded with the same rows, and no time is made up for
   for (const [table, rows] of Object.entries(before)) {
     const cut = (row, index) => Object.fromEntries(Object.keys(rows[index] ?? {}).map((key) => [key, row[key]]));
     const kept = after[table].map(cut);
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 9, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 10, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
     for (const row of after[table]) {
       for (const [key, value] of Object.entries(row)) {
@@ -91,10 +93,10 @@ test('an old registry is upgraded with the same rows, and no time is made up for
 });
 
 // Several runs added no table to schema 2: what a new registry has is the tables of schema 2, those of 2b and the handover.
-test('a new registry is at schema 9, with these tables and no other', (t) => {
+test('a new registry is at schema 10, with these tables and no other', (t) => {
   const made = makeRepo(t);
   made.registry();
-  assert.equal(schema(made.state), 9);
+  assert.equal(schema(made.state), 10);
   const tables = ['event', 'gate', 'integration', 'lease', 'meta', 'notice', 'plan', 'repo', 'report', 'run', 'sent_prompt'];
   const second = [...tables, 'session', 'task', 'transcript', 'worktree'];
   assert.deepEqual(Object.keys(everyRow(made.state)), [...second, ...NEW].sort());
@@ -108,7 +110,7 @@ test('processes that upgrade at once make one upgrade', async (t) => {
     const one = () => run(process.execPath, ['--input-type=module', '-e', code], { env });
     const ends = await Promise.all(Array.from({ length: 5 }, one));
     assert.deepEqual(ends.map(({ code, stderr }) => code || stderr), Array(5).fill(''));
-    assert.equal(schema(state), 9);
+    assert.equal(schema(state), 10);
   }
 });
 
@@ -180,7 +182,8 @@ test('a registry of schema 2 keeps every row and id, and its gates can then be o
   const after = everyRow(made.state);
   assert.deepEqual(Object.keys(after), [...Object.keys(before), ...NEW].sort());
   sameRows(before, after, (table) => ({ ...(table === 'session' && { noted: null, key_file: null }), ...sixth(table) }));
-  assert.deepEqual(triggers(), [...former, 'handover_at', 'handover_ended', 'instruction_at', 'note_at', 'request_at'].sort());
+  const added = ['handover_at', 'handover_ended', 'instruction_at', 'note_at', 'request_at', 'trial_at', 'trial_ended'];
+  assert.deepEqual(triggers(), [...former, ...added].sort());
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
   seed(registry, (tx) => {
     tx.run("INSERT INTO gate (session, type, target, question, options) VALUES ('S3', 'instruction', 'x', 'q', '[]')");
@@ -207,7 +210,7 @@ test('a registry of schema 3 keeps every row, and every session of it is paid as
   const before = everyRow(made.state);
   made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'handover'].sort());
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'handover', 'trial'].sort());
   sameRows(before, after, (table) => ({ ...(table === 'session' && { key_file: null }), ...sixth(table) }));
   assert.deepEqual(after.session.map(({ type, state }) => `${type} ${state}`), ['orchestrator active', 'run closed', 'talk active']);
   // What the fixture holds for the upgrade to carry.
@@ -224,9 +227,9 @@ test('a registry of schema 4 keeps every row, and its lease can then be handed o
   const before = everyRow(made.state);
   const registry = made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual({ ...after.meta[0] }, { ...before.meta[0], schema: 9, tool: after.meta[0].tool });
+  assert.deepEqual({ ...after.meta[0] }, { ...before.meta[0], schema: 10, tool: after.meta[0].tool });
   for (const [table, rows] of Object.entries(before)) rows.forEach((row) => Object.assign(row, sixth(table)));
-  assert.deepEqual({ ...after, meta: before.meta }, { ...before, handover: [] });
+  assert.deepEqual({ ...after, meta: before.meta }, { ...before, handover: [], trial: [] });
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
   // What the fixture holds for the upgrade to carry: a former orchestrator, one that a key pays, and an open question of closure.
   assert.deepEqual(after.lease.map(({ session, state }) => `${session} ${state}`), ['S1 closed', 'S2 active']);
@@ -254,7 +257,7 @@ test('a registry of schema 5 with two repositories keeps every row: each has a n
   assert.deepEqual(after.gate.map(({ repo }) => repo), [...Array(5).fill(first), ...Array(3).fill(second)]);
   for (const [table, rows] of Object.entries(before)) {
     const kept = after[table].map((row, index) => Object.fromEntries(Object.keys(rows[index]).map((key) => [key, row[key]])));
-    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 9, tool: after.meta[0].tool }) }));
+    const expected = rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 10, tool: after.meta[0].tool }) }));
     assert.deepEqual(kept, expected, table);
   }
   assert.deepEqual([...after.gate, ...after.session].filter(({ tier, effort }) => tier !== null || effort !== null), []);
@@ -284,7 +287,7 @@ test('a registry of schema 6 keeps every row, and the sessions closed before get
   const before = everyRow(made.state);
   const registry = made.registry();
   const after = everyRow(made.state);
-  assert.deepEqual(Object.keys(after), Object.keys(before));
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'trial'].sort());
   sameRows(before, after, (table) => ({ ...(table === 'session' && { cost: null }), ...eighth(table) }));
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
   // What the fixture holds for the upgrade to carry.
@@ -326,8 +329,8 @@ test('a registry of schema 7 keeps every row, and no session nor go of it has Ch
   const before = everyRow(made.state);
   made.registry();
   const after = everyRow(made.state);
-  assert.equal(schema(made.state), 9);
-  assert.deepEqual(Object.keys(after), Object.keys(before));
+  assert.equal(schema(made.state), 10);
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'trial'].sort());
   sameRows(before, after, eighth);
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
   // What the fixture holds for the upgrade to carry: sessions of each type but none with a run at work, and every kind of go.
@@ -351,6 +354,24 @@ test('a conversation resumed by hand is told the way out by a registry that is n
   await told(FOURTH, 'S3', /one of S3: .* jorch (resume|reopen) S3$/m);
 });
 
+test('a registry of schema 9 keeps every row, and its gates say nothing of a trial', (t) => {
+  // The one that the version before wrote: schema 7 with its released steps.
+  const made = old(t, `ALTER TABLE gate ADD chrome INTEGER NOT NULL DEFAULT 0 CHECK (chrome IN (0, 1));
+    ALTER TABLE session ADD chrome INTEGER NOT NULL DEFAULT 0 CHECK (chrome IN (0, 1));
+    ALTER TABLE gate ADD writer TEXT; ALTER TABLE task ADD writer TEXT;
+    UPDATE gate SET writer = 'a/b' WHERE id = 1;
+    UPDATE meta SET schema = 9;`, SEVENTH);
+  const before = everyRow(made.state);
+  assert.ok(before.gate.length && before.session.length, 'there are rows to keep');
+  made.registry();
+  const after = everyRow(made.state);
+  assert.equal(schema(made.state), 10);
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'trial'].sort());
+  assert.deepEqual(after.trial, []);
+  sameRows(before, after, tenth);
+  assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
+});
+
 test('a registry of schema 8 keeps every row, and no go of it names a writer, nor any task of it', (t) => {
   // The one that the version before wrote: schema 7 with its step, which is released.
   const made = old(t, `ALTER TABLE gate ADD chrome INTEGER NOT NULL DEFAULT 0 CHECK (chrome IN (0, 1));
@@ -361,8 +382,8 @@ test('a registry of schema 8 keeps every row, and no go of it names a writer, no
   assert.ok(before.gate.length && before.task.length, 'there are rows to keep');
   made.registry();
   const after = everyRow(made.state);
-  assert.equal(schema(made.state), 9);
-  assert.deepEqual(Object.keys(after), Object.keys(before));
+  assert.equal(schema(made.state), 10);
+  assert.deepEqual(Object.keys(after), [...Object.keys(before), 'trial'].sort());
   sameRows(before, after, ninth);
   assert.deepEqual(onFile(made.state, (db) => db.prepare('PRAGMA foreign_key_check').all()), []);
 });

@@ -15,6 +15,7 @@ import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
 import { labelOf, liveRuns } from './repo.mjs';
 import { missingOf, needs, queued, shares, slotsOf, waits } from './slots.mjs';
+import { waitingTrial } from './trials.mjs';
 
 const { dialogWaits } = await loadAdapters();
 
@@ -36,7 +37,8 @@ const LINE = `WITH RECURSIVE line (it) AS (SELECT ?1 UNION SELECT outgoing FROM 
 function logOf(tx) {
   const [by, about] = [new Map(), new Map()];
   const add = (map, key, event) => (map.get(key) ?? map.set(key, []).get(key)).push(event);
-  const sql = "SELECT at, actor, act, object FROM event WHERE act NOT IN ('listen', 'deliver') ORDER BY id";
+  const sql = `SELECT at, actor, act, object, iif(act = 'UserPromptSubmit', detail ->> 'typed', NULL) AS typed
+    FROM event WHERE act NOT IN ('listen', 'deliver') ORDER BY id`;
   for (const event of tx.all(sql)) {
     add(by, event.actor, event);
     add(about, event.object, event);
@@ -60,8 +62,30 @@ const lastMerge = ({ about }, line, until = Infinity) => {
   return found.length ? Math.max(...found.map(({ at }) => at)) : undefined;
 };
 
-// The times during which the sessions of a line waited for the human: from a gate that was asked to its answer, and from a dialog
-// to the next event of its session. Not every gate that has lapsed keeps the time of its end: a choice that its session has ended does. `open`: since when the dialog of the present
+// The times during which a line waited for the human to try its work: from a trial shown, or opened again by "Not tried yet", to
+// what ends this wait: the try, the question asked about the acceptance, the report or the end of the run. A check or a call of the
+// writer says that it works again, on what they have written: from the last message that they have typed before it, if any.
+function trialWaits(tx, log, line, now) {
+  const [about, by] = [each(log.about, line), each(log.by, line)];
+  const at = (events, ...acts) => events.filter(({ act }) => acts.includes(act)).map((event) => event.at);
+  const gates = tx.all(`SELECT decision, asked_at, decided_at FROM gate WHERE type = 'acceptance' AND asks > 0
+    AND session IN (${line.map(() => '?').join(', ')})`, ...line);
+  const starts = [...at(about, 'trial'), ...gates.filter(({ decision }) => decision === 'not-yet').map((gate) => gate.decided_at)];
+  const ends = [...at(about, 'try', 'report', 'close', 'abandoned'), ...gates.map((gate) => gate.asked_at)];
+  const works = at(by, 'task-check', 'task-write');
+  const typed = by.filter(({ act, typed: human }) => act === 'UserPromptSubmit' && human).map((event) => event.at);
+  return starts.map((from) => {
+    const [ended, worked] = [ends, works].map((times) => Math.min(...times.filter((time) => time >= from)));
+    const wrote = (before) => Math.max(...typed.filter((time) => time > from && time < before));
+    const last = (before) => (wrote(before) > from ? wrote(before) : undefined);
+    if (worked < ended) return [from, last(worked) ?? worked];
+    if (ended < Infinity) return [from, ended];
+    return [from, line.some((address) => waitingTrial(tx, address)) ? now : last(now) ?? now];
+  });
+}
+
+// The times during which the sessions of a line waited for the human: from a gate that was asked to its answer, for a trial, and
+// from a dialog to the next event of its session. Not every gate that has lapsed keeps the time of its end: a choice that its session has ended does. `open`: since when the dialog of the present
 // session shows.
 function waitsOf(tx, log, line, now, open) {
   const sql = `SELECT asked_at, decided_at, state FROM gate WHERE asks > 0
@@ -71,6 +95,7 @@ function waitsOf(tx, log, line, now, open) {
     const events = log.by.get(address) ?? [];
     events.forEach(({ act, at }, rank) => act === 'PermissionRequest' && found.push([at, events[rank + 1]?.at]));
   }
+  found.push(...trialWaits(tx, log, line, now));
   if (open !== undefined) found.push([open, now]);
   return found.filter(([from, to]) => from !== null && to !== null && to !== undefined).sort(([one], [other]) => one - other);
 }
@@ -223,7 +248,8 @@ function atWork(tx, row, { log, run, heavy, now }) {
 
   const claimed = (log.by.get(address) ?? []).findLast(({ act }) => act === 'claim')?.at;
   let since = began ?? claimed ?? start;
-  if (waiting) since = dialog?.since ?? Math.min(...gates.map(({ asked_at: at }) => at));
+  const trial = waiting && !gate && !dialog ? waitingTrial(tx, address) : undefined;
+  if (waiting) since = dialog?.since ?? trial?.at ?? Math.min(...gates.map(({ asked_at: at }) => at));
 
   const words = {
     run: ['writes the change', isReviewed(row) ? 'is reviewed' : 'checks and corrects', 'merged, reports'],
@@ -231,7 +257,7 @@ function atWork(tx, row, { log, run, heavy, now }) {
     talk: ['talks with you'],
   }[type][step];
   const onTurn = heavy?.works.some((work) => work.session === address && !['works', 'killed'].includes(work.state));
-  const named = gate ? `G${gate.id} (${gate.type})` : dialog?.tool;
+  const named = gate ? `G${gate.id} (${gate.type})` : dialog?.tool ?? 'a trial';
   let said = onTurn ? 'waits for its turn' : words;
   if (again) said = again;
   if (answered) said = `${named} is answered, not counted yet`;

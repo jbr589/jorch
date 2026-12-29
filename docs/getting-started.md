@@ -266,7 +266,7 @@ Before the address of each tab, one sign says where its session stands:
 | Sign | Its session | When |
 | --- | --- | --- |
 | `●` then `○`, a second each | works | a turn runs or the session is starting; or something that it has left in the background is still at work, such as a command or an agent; or it is a run between two turns, which goes on without you; or a request that it has sent is still open |
-| `?` | waits for you | a question or a permission is open in its window; or its last turn ended on an error, or you stopped it; or it has reported `blocked` or `question`; or you have written there since its `done` report, or jorch cannot tell who has; or it is a talk, a framing or a reopened run that has ended its turn |
+| `?` | waits for you | a question or a permission is open in its window, or a trial waits for you; or its last turn ended on an error, or you stopped it; or it has reported `blocked` or `question`; or you have written there since its `done` report, or jorch cannot tell who has; or it is a talk, a framing or a reopened run that has ended its turn |
 | `✓` | has finished | it has reported `done`; or it is an orchestrator that has ended its turn and asks nothing; or it has handed its job over |
 
 Where several of these hold at once, the first of this list wins: it has handed its job over (`✓`); a question or a permission is open
@@ -371,7 +371,7 @@ Answer this question in its dialog, in the terminal or by Remote Control: words 
 [a closure](#close-finished-talks-and-framings) can be written. An answer that a hook gives in your place is refused. When Claude Code
 does not say who answered, the answer is counted, and `jorch status` tells you that nothing proves it is yours.
 
-The other questions of jorch, such as the trial of a result, are the same: words bring a talk in text, not the dialog again, and the
+The other questions of jorch, such as the acceptance of a result, are the same: words bring a talk in text, not the dialog again, and the
 session asks once more when the talk is settled, since only an answer counts. A **choice** that a session has worded itself is
 different: your words can settle it. The session records them, goes on, and does not ask again, unless its yes opens an act, such as a
 commit to deliver or a merge on a forge. With no answer at all, a question is asked once more.
@@ -431,7 +431,7 @@ Meanwhile, the run:
 1. gives the task to a fresh agent, which commits;
 2. has the commit checked by the criterion of the plan, in a clean checkout. Red twice, it asks you what to do;
 3. has it reviewed by another fresh agent;
-4. if the plan says `acceptance: yes`, which this one does not, [asks you to try it](#try-the-work-before-it-is-merged);
+4. if the plan says `acceptance: yes`, which this one does not, [has you try it](#try-the-work-before-it-is-merged), then asks you;
 5. asks jorch for the merge. jorch prepares it, runs the tests of the change on the merged result, and only then moves `dev`.
    It then says which tests it has played, such as `tests: 1 ran in 1 file: test/greet.test.mjs.`, and whether it played the
    criterion again;
@@ -448,7 +448,7 @@ with the reviews of its plan.
 
 - **Go on**: it has the findings fixed, then reviewed again.
 - **Deliver as it is**: what was reviewed is merged with its findings, which the report lists. A plan with `acceptance: yes` still
-  asks you to try it first. Your yes covers that commit and those findings: after a new commit, a serious finding asks again, even
+  has you try it first. Your yes covers that commit and those findings: after a new commit, a serious finding asks again, even
   one that you knew.
 - **Cut the plan**: a run merges nothing, keeps its branch and reports `blocked`, with the cut that it proposes. End it with
   `jorch abandon <session>`, then have the cut [framed](#a-first-framing). A framing cuts its plan into several.
@@ -1111,10 +1111,40 @@ never names a writer.
 Some results you want to see or to handle first: a screen, the output of a command. Write `acceptance: yes` in the header of such
 a plan. A framing proposes it. Its run is checked and reviewed as any other, then **nothing is merged until you say yes**.
 
-The run starts what you need in its working copy, and asks you in its window:
+First you try it, then you are asked. The run writes a command that shows you the work, and says in its window:
+
+```
+To try, S2 (greet-by-name):
+
+    jorch try S2
+
+- http://localhost:4321/ greets by name.
+- An empty name is refused.
+Not done: the translation.
+It runs: node /path/of/the/run/try.mjs
+```
+
+Type `jorch try S2` in a terminal of your own, never in a session, not even with `!`: it is refused there (`human-only`). It shows
+what to look at, then runs the command in the working copy of the run, on your terminal, with no time limit and with an empty jorch
+state folder of its own. Ctrl+C stops it. Once it has ended, the trial is recorded and the run is told. `jorch try`, without an
+address, lists the trials that wait. A command that cannot start records nothing: the run is told, corrects it and shows it again.
+You may also say in the window of the run that you have tried: your words then count, when you have typed them there since the
+trial was shown.
+
+What a trial is refused with:
+
+| Code | What it means, and what you do |
+| --- | --- |
+| `not-tried` | the run asks you nothing before this very commit is tried: type the `jorch try` of its message, or say in its window that you have tried. If you have no message for this commit, ask the run there to show it |
+| `no-trial` | of your `jorch try`: nothing is to be tried at that address. Nothing was shown there, or it is judged already, or the branch has moved on, the go is withdrawn or the run has ended. The reason lists the trials that wait. A run that has moved on shows its new commit once checked; a withdrawn go is given again |
+| `dirty-worktree` | of your `jorch try`: files are not committed in the working copy of the run, so you would not try what gets merged. Say so in its window, with the files that the reason names: the run commits or removes them, then tells you what to type |
+| `bad-trial` | the file of `jorch trial`, written by the run, has a wrong form: the run corrects it, and you have nothing to do |
+
+Then the run asks you:
 
 ```
 Accept the work of plan greet-by-name, commit 73bf3aedd696 of S2? Nothing is merged yet.
+Tried: jorch try S2, over since 14:02, exit code 0.
 ```
 
 When the work changes files outside the `scope` of the plan, or what the scanner of secrets excuses, a line says so, with five
@@ -1124,20 +1154,27 @@ files of each at most. It refuses nothing:
 Outside the scope of the plan, in the commits of the branch: docs/a.md, private.txt.
 ```
 
-Below, after an empty line, it says what to try: where, the steps, what is new, what is not done. The question only shows once
-the merge would refuse neither missing tests (`no-tests`) nor a conflict with what others have landed (`merge-conflict`): the run
-corrects these first, so that your yes is not lost. A conflict born after your yes still asks for another one. The two answers are:
+The trial and the question only show once the merge would refuse neither missing tests (`no-tests`) nor a conflict with what others
+have landed (`merge-conflict`): the run corrects these first, so that your yes is not lost. A conflict born after your yes still
+asks for another one. The three answers, none recommended, are:
 
-- **Accept it**: "This commit, and no other, may be merged into the trunk once green there." The run stops what it had started,
-  merges, and goes on to its report.
+- **Accept it**: "This commit, and no other, may be merged into the trunk once green there." The run merges, and goes on to its
+  report.
 - **Not as it is**: "Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again." Write what
-  is missing. The run has it corrected, checked and reviewed, then asks again. This is no failed attempt. Since you wrote there,
-  the session is [yours](#6-follow-the-run): at the end, it asks you to close it.
+  is missing. The run has it corrected, checked and reviewed, shows you a new trial, then asks again. This is no failed attempt.
+  Since you wrote there, the session is [yours](#6-follow-the-run): at the end, it asks you to close it.
+- **Not tried yet**: "Nothing is merged. The trial stays in the list, and you are asked again once you have tried."
 
 Words typed in `Type something else` decide nothing. Words that say what is missing count as **Not as it is**. A question about the
 work is answered in text, and the run asks again once you have talked it through.
 
-While it waits, `jorch status` shows:
+While a trial waits for you, `jorch status` shows it, and the run counts as `waiting`, not silent:
+
+```
+waits for you, S2: to try (greet-by-name): jorch try S2 since <time>
+```
+
+Once the question is asked, it shows:
 
 ```
 waits for you, S2: G2 (acceptance) waits for your answer since <time>
@@ -1149,6 +1186,10 @@ notice addressed to you; none comes once you have answered in words.
 
 Your yes holds for **that commit only**. When the run changes its work after it, for a conflict to solve for example, or when the
 plan gets a new go, you are asked again. What other runs merge meanwhile asks nothing: the merge is tested with it.
+
+A trial holds for one commit too: another commit or the end of the run ends it. A withdrawn go suspends it until the go comes back
+on the same revision: then it counts again, though a new yes is needed. A run that hands over keeps it,
+and `jorch try` with the former address finds it.
 
 To take a yes back before the merge has landed, say so in the window of the run: it asks again, and you answer **Not as it is**.
 Or withdraw the go, from your own terminal: `jorch gate withdraw greet-by-name`. Then nothing more is merged, and the plan needs a
@@ -1188,7 +1229,7 @@ such line. A repository whose trunk cannot be read adds no such line.
 With [the push](#the-push-of-the-trunk) set up, one line for each of these repositories says what has not left, and what the CI says.
 
 Then comes each open session, with its type between its address and its name, `run`, `framing` or `talk`, none for the orchestrator,
-and with what forbids its closure. `waiting` means that a question or a permission is open in its window:
+and with what forbids its closure. `waiting` means that a question or a permission is open in its window, or that a trial waits for you:
 `jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
 If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
 
@@ -2063,16 +2104,20 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `relieved` | that session has handed its job over: go to the one that the reason names |
 | `start-failed` | the agent ended before it was ready. The reason gives its exit code and the last lines of its window. When its command was missing, as during an update, jorch has already waited 10 seconds, and no attempt of the go is used: try again. After a wait of 2 minutes, with a key, see [What to know about the key](#what-to-know-about-the-key) |
 | the machine has restarted | `jorch resume`: the orchestrator finds the other sessions `interrupted`, and resumes them with their files. If the resume fails, start it again with `--replace`: `jorch status` gives both commands |
-| `waiting` in `jorch status` | a question is open in the window of that session |
+| `waiting` in `jorch status` | a question or a permission is open in the window of that session: `jorch show S1`. Or a [trial](#try-the-work-before-it-is-merged) waits for you: `jorch try S1` |
+| `not-tried` | the run cannot ask for your yes yet: run the `jorch try` of its message, or say in its window that you have [tried](#try-the-work-before-it-is-merged) |
+| `no-trial` | nothing is to be tried at that address: `jorch try` lists the trials that wait. After a change of the work, wait for the run to show it again; after `jorch gate withdraw`, give the go again |
+| `dirty-worktree` from `jorch try` | files are not committed in the working copy of the run: say so in its window, with the files that the reason names |
+| `bad-trial` | nothing: the run has written a wrong file for `jorch trial`, and corrects it |
 | the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 | `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`), `JORCH` or `MAIN`: the reason says what to type instead |
 
-`jorch start`, `jorch talk`, `jorch frame`, `jorch update`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
+`jorch try`, `jorch start`, `jorch talk`, `jorch frame`, `jorch update`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
 `jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
-out what you have decided in a question. To a [conversation of Claude Code](#from-a-conversation-of-claude-code) that it has not
+out what you have decided in a question, which never goes for `jorch try`. To a [conversation of Claude Code](#from-a-conversation-of-claude-code) that it has not
 started, it refuses more, but allows `jorch resume` without an address.
 
 An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them

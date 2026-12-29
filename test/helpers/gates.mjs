@@ -139,7 +139,8 @@ export function conversation({ jorch, root }, session, registry) {
   };
 }
 
-// The run S2 of a plan that asks the acceptance, its worktree at `head`, a commit checked green. `trial`: what to try.
+// The run S2 of a plan that asks the acceptance, its worktree at `head`, a commit checked green and tried by the human: `check`
+// writes both. `trial`: the file of a trial.
 export function accepting(t) {
   const made = setUp(t, plan().replace('acceptance: no', 'acceptance: yes').replace('["src/**"]', '["src/**", "work.txt"]'));
   const { root, repo, state, git, registry, fixture } = made;
@@ -151,17 +152,27 @@ export function accepting(t) {
   const base = git('rev-parse', 'dev');
   createWorktree(repo, { path, branch: 'S2', base });
   fixture("INSERT INTO worktree (session, path, branch, base, state) VALUES ('S2', ?, 'S2', ?, 'owned')", path, base);
-  const trial = join(root, 'trial.md');
-  writeFileSync(trial, 'Open http://localhost:4000, then add a line.\nNew: the total.\n');
+  const trial = join(root, 'trial.json');
+  writeFileSync(trial, JSON.stringify({ run: ['true'], look: ['Open the page.'], note: 'New: the total.' }));
   const work = (text) => {
     writeFileSync(join(path, 'work.txt'), text);
     gitIn(path, ['add', '-A']);
     gitIn(path, ['commit', '-q', '-m', 'work']);
     return commitOf(path, 'HEAD');
   };
-  const check = (commit) => fixture("UPDATE task SET state = 'done', checked_commit = ?", commit) ?? commit;
+  const check = (commit) => {
+    fixture("UPDATE task SET state = 'done', checked_commit = ?", commit);
+    tried(commit);
+    return commit;
+  };
+  // As `jorch try` leaves it: this commit was shown, then run with exit code 0.
+  const tried = (commit) => {
+    fixture("UPDATE trial SET state = 'dropped' WHERE state = 'open'");
+    fixture(`INSERT INTO trial (session, plan, head, what, tried_at, tried) VALUES ('S2', 1, ?, '{}', ?, '{"code":0}')`,
+      commit, Date.now());
+  };
   const head = check(work('1\n'));
-  return { ...made, path, trial, work, check, head, ask: (by = RUN) => ask(registry, by, 'acceptance', trial) };
+  return { ...made, path, trial, work, check, head, ask: (by = RUN, more) => ask(registry, by, 'acceptance', undefined, more) };
 }
 
 // Another run, S3, of the plan `other`, which asks the acceptance too. `question()`: it waits for an answer; `tell()`: it has it.

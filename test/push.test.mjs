@@ -1582,7 +1582,8 @@ test('nominal: runs land and leave by a live wait, however slow the remote; work
   let looks = 0;
   await waits('some looks of a wait', async () => (await pause(100), ++looks > 30));
   assert.equal(pushes(), 2, 'nothing to push before the yes');
-  await project.gate(harness('S4'), 'Accept it (Recommended)', 'acceptance', '--file', project.text('Open the page.'));
+  await project.tried('S4');
+  await project.gate(harness('S4'), 'Accept it', 'acceptance');
   await land('S4');
   await waits('the last push', holdsAll);
   assert.equal(pushes(), 3);

@@ -169,6 +169,12 @@ export async function startProject(t, files = { 'p.md': planText() }, folder = f
       await harness.answer(JSON.parse(ok(await harness.jorch('gate', 'ask', ...ask)).stdout), option);
       ok(await project.H('gate', 'list')); // any command of jorch judges what has been answered
     },
+    // The trial of the head of a run, shown by the run and made by the human.
+    async tried(address = 'S2') {
+      const file = project.text(JSON.stringify({ run: ['true'], look: ['Open the page.'] }));
+      ok(await project.harness(address).jorch('trial', '--file', file));
+      ok(await project.H('try', address));
+    },
     go: (file = 'p.md', option = 'Give the go (Recommended)') => project.gate(project.O, option, 'go', file),
     async launch(file = 'p.md', name = 'hello') {
       await project.go(file);

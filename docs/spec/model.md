@@ -341,7 +341,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   at the file of the user and at those of the checkout, not at the trunk nor at what an organization manages. A command that T proposes to
   start the orchestrator again names its key file. The agents can read that file.
 - **Stored states**: `launched`, `active`, `reported`, `relieved`, `closed`. **Observed states**, computed at each reading and
-  never stored: `waiting` (a blocking gate is open, an identified answer is missing, or the harness shows the human a permission or a question outside any gate) and `interrupted` (the session is
+  never stored: `waiting` (a blocking gate is open, an identified answer is missing, the harness shows the human a permission or a question outside any gate, or a trial waits for H) and `interrupted` (the session is
   `active` or `reported`, no start is in progress, and either its **harness process** is gone, whether or not descendants survive
   it, or its last start was never reported and its reservation no longer holds, or its rights were taken away and nobody has
   closed it yet). An observed state hides the stored one without
@@ -605,7 +605,11 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     role, so a new holder may use it. A later `go` gate on the same need, once answered, yes or no, replaces it; **H** withdraws it by
     its number.
   - The `acceptance` of a plan is asked by **S**, the run of its last task, once this task is checked green and reviewed, and **before**
-    the merge. The question says what to try and where: the result is in the worktree of the run. It names the files of the commits
+    the merge. S first shows a **trial**: a command of at most a few words that shows the work in the worktree of the run, and what to
+    look at. H runs it with `jorch try`, or says in the window of S that the work was tried; T refuses the question until this commit
+    is tried. The question says how and when it was tried, and offers to accept it, not as it is, or not tried yet, which merges
+    nothing and leaves the trial to make. A trial counts for one commit while its run is live and its plan running: another commit or
+    the end of the run ends it, a withdrawn go suspends it. The question names the files of the commits
     that are outside the scope or change what the scanner excuses, and T refuses to ask it as long as the merge would refuse that
     commit for missing tests or for a conflict. It is about one commit; the last
     question about it counts, and a yes ends with the go. Yes:

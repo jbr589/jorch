@@ -18,7 +18,7 @@ import { isAlive } from '../../src/hold.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
 const CLI = new URL('../../src/cli.mjs', import.meta.url).pathname;
-const YES = 'Accept it (Recommended)';
+const YES = 'Accept it';
 const NO = 'Not as it is';
 const PLAN = `---
 id: hello
@@ -63,7 +63,7 @@ const server = createServer((request, response) => response.end(readFileSync(new
 server.listen(0, '127.0.0.1', () => {
   const file = process.env.JORCH_OUT + '/try.md';
   const address = 'http://127.0.0.1:' + server.address().port + '/';
-  writeFileSync(file + '.new', 'Open ' + address + ' and read the page.\\nNew: the greeting.\\nNot done: nothing else.\\n');
+  writeFileSync(file + '.new', address + '\\n');
   renameSync(file + '.new', file);
 });
 setTimeout(() => process.exit(), 600_000);
@@ -71,7 +71,7 @@ setTimeout(() => process.exit(), 600_000);
 // The command of the gate, by the path of this checkout: a `jorch` of the machine may be another version. What it prints is kept,
 // to be compared with what the question tool was given.
 const ASK = `for turn in $(seq 100); do [ -s "$JORCH_OUT/try.md" ] && break; sleep 0.1; done
-${shellQuote(process.execPath)} ${shellQuote(CLI)} gate ask acceptance --file "$JORCH_OUT/try.md" | tee "$JORCH_OUT/asked.json"
+${shellQuote(process.execPath)} ${shellQuote(CLI)} gate ask acceptance | tee "$JORCH_OUT/asked.json"
 `;
 // No permission dialog can show, whatever the model tries: this hook decides every call before the harness would ask. It says
 // nothing about the question, which the human alone answers, nor about ToolSearch, by which the harness may load that tool.
@@ -169,10 +169,10 @@ test('a run starts a server and asks: a no, a fix, a yes by the keys of the term
     // What keeps jorch from lapsing a question that the human reads: recorded, not judged here.
     console.log(`question ${number}: the dialog that jorch has noted: ${row().dialog ?? 'none'}`);
     const shown = flat();
-    const words = [`commit ${head.slice(0, 12)} of S2? Nothing is merged yet.`, 'and read the page.', 'New: the greeting.',
-      'Not done: nothing else.', YES, 'may be merged into the trunk', NO, 'Say in this window what is missing'];
+    const words = [`commit ${head.slice(0, 12)} of S2? Nothing is merged yet.`, 'Tried: jorch try S2, over since', YES,
+      'may be merged into the trunk', NO, 'Say in this window what is missing', 'Not tried yet'];
     for (const one of words) assert.ok(shown.includes(one), `the question does not show "${one}":\n${screen()}`);
-    const [, address] = /Open (http:\/\/127\.0\.0\.1:\d+\/) and read/.exec(gates().at(-1).question);
+    const address = readFileSync(join(state, 'out/S2/try.md'), 'utf8').trim();
     const page = await (await fetch(address, { signal: AbortSignal.timeout(5000) })).text();
     assert.equal(gates().at(-1).state, 'asked');
     return { address, page };
@@ -213,7 +213,7 @@ test('a run starts a server and asks: a no, a fix, a yes by the keys of the term
     const { questions } = calls.at(-1).input;
     assert.ok(isDeepStrictEqual(questions, printed.questions),
       `the question tool was not given what jorch printed:\n${JSON.stringify(printed)}\n${JSON.stringify(calls.at(-1).input)}`);
-    assert.ok(questions[0].question.includes('\n\n'), 'no line break in the question');
+    assert.ok(questions[0].question.includes('\n'), 'no line break in the question');
     console.log(`question ${number}: given to the question tool as jorch printed it, line breaks included`);
   }
 
@@ -248,6 +248,11 @@ test('a run starts a server and asks: a no, a fix, a yes by the keys of the term
       const head = inTree('rev-parse', 'HEAD');
       assert.match(await run('task', 'check'), new RegExp(`^green: ${head}\n`));
       writeFileSync(review, `Verdict: no finding, commit ${head}\n`);
+      // Shown by the run, then tried by the human, from a terminal of their own.
+      const trial = join(root, 'trial.json');
+      writeFileSync(trial, JSON.stringify({ run: ['true'], look: ['Read the page.'] }));
+      await run('trial', '--file', trial);
+      ok(await jorch(['try', 'S2']));
       return head;
     }
     await run('task', 'start');

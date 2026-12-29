@@ -561,7 +561,7 @@ test('a yes that a hook gave accepts nothing; what the human answers, with a row
   assert.throws(() => made.ask(), refused('answered'));
   await talk.endTurn();
   assert.partialDeepStrictEqual(made.gate(2), { state: 'decided', decision: 'accept' });
-  const text = 'G2 (acceptance, S2): "Accept it (Recommended)"\nNext: run jorch integrate';
+  const text = 'G2 (acceptance, S2): "Accept it"\nNext: run jorch integrate';
   assert.deepEqual(talk.told('gate-decided').map((one) => ({ ...one })), [{ recipient: 'S2', text }]);
   assert.partialDeepStrictEqual(talk.told('gate-unproven'), [{ recipient: 'H' }]);
 
@@ -572,7 +572,7 @@ test('a yes that a hook gave accepts nothing; what the human answers, with a row
   (await talk.hook(again, 1, {}, 'toolu_3'))(HUMAN_SAID);
   assert.equal((await made.jorch(['status'])).code, 0);
   assert.deepEqual(open().map((one) => ({ ...one })), [{ recipient: 'S2', object: 'G3' }]);
-  assert.match(talk.told('gate-decided').at(-1).text, /Not as it is"\nNext: have it corrected, then ask again$/);
+  assert.match(talk.told('gate-decided').at(-1).text, /Not as it is"\nNext: have it corrected, then show it again with jorch trial and ask again$/);
 });
 
 // ---- A go in writing ----

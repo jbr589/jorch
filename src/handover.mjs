@@ -19,6 +19,7 @@ import { checkFolder, refOf } from './repo.mjs';
 import { forget } from './reserve.mjs';
 import { textIn } from './secrets.mjs';
 import { removeTmps } from './temporary.mjs';
+import { openTrial } from './trials.mjs';
 import { whoWrites } from './writer-of.mjs';
 
 const { dialogWaits, preflight, stop, takeFailure } = await loadAdapters();
@@ -134,7 +135,7 @@ function transfer(tx, { id, outgoing, incoming }) {
     OR kind IN ('turn-failed', 'handover-failed') AND object = ?`, outgoing, outgoing, outgoing);
   tx.run('UPDATE notice SET recipient = ? WHERE recipient = ? AND handled = 0', incoming, outgoing);
   tx.run("UPDATE notice SET object = ? WHERE kind = 'integration-blocked' AND object = ? AND handled = 0", incoming, outgoing);
-  const held = ['run.session', 'worktree.session', 'integration.session', 'request.sender', 'request.addressee'];
+  const held = ['run.session', 'worktree.session', 'integration.session', 'trial.session', 'request.sender', 'request.addressee'];
   for (const [table, column] of held.map((name) => name.split('.'))) {
     tx.run(`UPDATE ${table} SET ${column} = ?1 WHERE ${column} = ?2`, incoming, outgoing);
   }
@@ -260,8 +261,12 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
   const who = wrote(registry, sessionOf(registry, outgoing), at);
   const written = `written at ${new Date(at).toISOString()}, ${Math.round((Date.now() - at) / 60_000)} minutes ago`;
   const when = run ? 'at once if the work cannot go on without it' : 'if it still matters, once the human writes in this window';
+  const trial = openTrial(registry, incoming);
   return [
     run && work(registry, run),
+    trial && `a trial is open: commit ${trial.head.slice(0, 12)}, ${trial.tried_at === null ? 'not tried yet' : 'tried'}. The message \
+that the human has gives the address of ${outgoing}: show it again under yours, with jorch trial --file <json>, and say it. It holds:
+${quoted(trial.what)}`,
     [`decided by the human in ${from.join(', ')}, beside the state above:`,
       ...(decided.length ? decided.map(marked) : ['nothing']), 'every gate, those of the earlier holders included: jorch gate list'].join('\n'),
     listed(`lapsed at the transfer, to be asked again ${when}:`, asked),

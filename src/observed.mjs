@@ -1,5 +1,6 @@
 // What a session row does not say by itself: its present conversation, whether its harness lives, and what stands in its way.
 import { asks, holds, isAlive, seen } from './hold.mjs';
+import { waitingTrial } from './trials.mjs';
 
 // The file of the present conversation of a session, never of one that the human has cleared; undefined when none is known.
 export const transcriptOf = (tx, { address, harness_id: id }) =>
@@ -20,5 +21,5 @@ export function observedState(tx, session) {
   const alive = session.holder ? holds(session) : isAlive(session.process);
   if (!alive) return 'interrupted';
   const gated = tx.get("SELECT 1 FROM gate WHERE session = ? AND state = 'asked' AND asks > 0", session.address);
-  return gated || asks(session) ? 'waiting' : null;
+  return gated || asks(session) || waitingTrial(tx, session.address) ? 'waiting' : null;
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const YES = 'Accept it (Recommended)';
+const YES = 'Accept it';
 // A clock that runs 200 times faster, and is the monotonic one: the 90 s of `takeover` pass in half a second.
 const FAST = 'const at = Date.now(); Date.now = () => at + Math.round(performance.now() * 200);';
 const HURRY = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(FAST)}` };
@@ -14,10 +14,12 @@ const HURRY = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponen
 async function tried(t) {
   const project = await startProject(t, { 'p.md': planText('hello', { acceptance: 'yes' }) });
   await project.launch();
-  return { ...project, head: await project.ready() };
+  const head = await project.ready();
+  await project.tried();
+  return { ...project, head };
 }
-const words = (project) => ['acceptance', '--file', project.text('Open the page.')];
-const ask = async (project, harness = project.S) => JSON.parse(ok(await harness.jorch('gate', 'ask', ...words(project))).stdout);
+const words = () => ['acceptance'];
+const ask = async (project, harness = project.S) => JSON.parse(ok(await harness.jorch('gate', 'ask', ...words())).stdout);
 const acceptances = async (project) =>
   (await project.rows('gate')).filter(({ type }) => type === 'acceptance').map(({ state, decision }) => `${state} ${decision}`);
 
@@ -62,7 +64,7 @@ test('the go withdrawn while the question shows, or after a yes: it lapses, and 
     await project.go();
     refused(await project.integrate(), 'not-accepted');
 
-    await project.gate(S, YES, ...words(project));
+    await project.gate(S, YES, ...words());
     ok(await H('gate', 'withdraw', 'hello'));
     // Told to integrate nothing more, it is no longer told to integrate.
     const { stderr } = await S.jorch('status');
@@ -72,7 +74,7 @@ test('the go withdrawn while the question shows, or after a yes: it lapses, and 
     await project.go();
     refused(await project.integrate(), 'not-accepted', /since its last go/);
     assert.equal(git('rev-parse', 'dev'), base);
-    await project.gate(S, YES, ...words(project));
+    await project.gate(S, YES, ...words());
     ok(await project.integrate());
     assert.equal(project.merges(), 1);
   });
@@ -80,7 +82,7 @@ test('the go withdrawn while the question shows, or after a yes: it lapses, and 
 test('a yes outlives a resume of its run: merged without a new question', async (t) => {
   const project = await tried(t);
   const { O, S } = project;
-  await project.gate(S, YES, ...words(project));
+  await project.gate(S, YES, ...words());
   await S.die();
   ok(await O.jorch('resume', 'S2'));
   ok(await project.integrate());
@@ -91,7 +93,7 @@ test('a yes outlives a resume of its run: merged without a new question', async 
 test('a yes does not pass to a new run on the same commit, launched after an abandon', async (t) => {
   const project = await tried(t);
   const { H, S, head } = project;
-  await project.gate(S, YES, ...words(project));
+  await project.gate(S, YES, ...words());
   ok(await H('abandon', 'S2'));
   await project.launch();
   const next = project.harness('S3');
@@ -99,9 +101,10 @@ test('a yes does not pass to a new run on the same commit, launched after an aba
   project.inTree('S3', 'reset', '-q', '--hard', head);
   ok(await next.jorch('task', 'check'));
   project.review(head, 'S3');
+  await project.tried('S3');
   refused(await project.integrate('S3'), 'not-accepted');
   assert.equal(project.merges(), 0);
-  await project.gate(next, YES, ...words(project));
+  await project.gate(next, YES, ...words());
   ok(await project.integrate('S3'));
   assert.equal(project.merges(), 1);
 });
@@ -134,7 +137,7 @@ test('a question left unanswered lapses at the handover: the new session asks it
   ok(await S.jorch('handover', '--note', project.text('The human has not answered.')));
   await S.endTurn();
   const { stdout } = ok(await next.jorch('takeover'));
-  assert.match(stdout, /^lapsed at the transfer, to be asked again at once[^\n]*:\nG2 [^]*option: "Accept it \(Recommended\)"/m);
+  assert.match(stdout, /^lapsed at the transfer, to be asked again at once[^\n]*:\nG2 [^]*option: "Accept it"/m);
   assert.deepEqual(await acceptances(project), ['lapsed null']);
   const merge = () => next.jorch('integrate', '--review', project.out('review.md'));
   refused(await merge(), 'not-accepted', /last question: G2, lapsed/);

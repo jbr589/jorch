@@ -89,7 +89,9 @@ export function ask(registry, actor, type, file, { announce, limit, review: give
   if (!actor.session) refuse('no-session', 'a gate is asked by a session, where the human answers it');
   const own = type === 'arbitration' && file ? choice(file, actor.session, given !== undefined) : null;
   const [delivered, review] = type === 'acceptance' ? [undefined, given] : [given, undefined]; // a talk gives its review to its question
-  const trial = type === 'acceptance' ? textIn(file) : '';
+  // The text of a talk, read before the transaction; a run gives none.
+  const inRun = registry.get('SELECT 1 FROM run WHERE session = ? AND live = 1', actor.session);
+  const trial = type === 'acceptance' && !inRun && file !== undefined ? textIn(file) : '';
   return registry.write(actor, 'gate-ask', (tx, event) => {
     const asked = delivered === undefined ? own : delivery(tx, actor, own, delivered);
     const row = record(tx, actor, type, file, { own: asked, trial, announce, review, limit, ...more });
@@ -139,7 +141,7 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
   const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, chrome, rival }) : '';
-  const text = question({ ...gate, label: labelOf(tx, repo), level }, plan, trial);
+  const text = question({ ...gate, label: labelOf(tx, repo), level }, plan);
   const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, writer, chrome, asks)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
     question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort,

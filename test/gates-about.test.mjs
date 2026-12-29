@@ -8,7 +8,7 @@ import {
 } from './helpers/gates.mjs';
 import { gitBehind, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { VERSION, git as gitIn } from '../src/config.mjs';
@@ -120,24 +120,29 @@ test('the closure of another session is asked by the holder, of a relieved orche
   assert.throws(() => answer(registry, as('S3'), reply(last, 0, 'toolu_3')), refused('gate-over'));
 });
 
-test('the acceptance is asked by the run about its checked commit: nothing is merged yet, then what to try', async (t) => {
-  const { jorch, trial, head, gate, revision } = accepting(t);
+test('the acceptance is asked by the run about its checked commit: nothing is merged yet, how it was tried, three answers', async (t) => {
+  const { jorch, head, gate, revision } = accepting(t);
   const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' };
-  const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance', '--file', trial], { env });
+  const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance'], { env });
   assert.equal(code, 0, stderr);
-  assert.deepEqual(JSON.parse(stdout), {
+  const asked = JSON.parse(stdout);
+  const [first, second] = asked.questions[0].question.split('\n');
+  assert.equal(first, `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.`);
+  assert.match(second, /^Tried: jorch try S2, over since \d\d:\d\d, exit code 0\.$/);
+  assert.equal(asked.questions[0].question, `${first}\n${second}`);
+  asked.questions[0].question = '';
+  assert.deepEqual(asked, {
     questions: [
       {
-        question: `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.
-
-Open http://localhost:4000, then add a line.
-New: the total.`,
+        question: '',
         header: 'G2',
         options: [
-          { label: 'Accept it (Recommended)',
+          { label: 'Accept it',
             description: 'This commit, and no other, may be merged into the trunk once green there.' },
           { label: 'Not as it is',
             description: 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.' },
+          { label: 'Not tried yet',
+            description: 'Nothing is merged. The trial stays in the list, and you are asked again once you have tried.' },
         ],
         multiSelect: false,
       },
@@ -175,11 +180,6 @@ test('no acceptance for another run, without the order of the plan or a go, for 
   no('not-checked', RUN);
   check(next);
 
-  writeFileSync(trial, ' \n');
-  no('no-text', RUN);
-  writeFileSync(trial, `Log in with https://me:${'s3cret'}@localhost\n`);
-  no('secret', RUN);
-  writeFileSync(trial, 'Look.\n');
   withdraw(registry, HUMAN, 'hello');
   no('no-go', RUN);
   fixture("UPDATE plan SET state = 'running'");
@@ -398,24 +398,25 @@ test('the question about a secret is worded by jorch, names each finding, and is
 });
 
 test('the question of an acceptance names what changes what the scanner excuses, or says that git cannot tell the files', async (t) => {
-  const { path, jorch, check, trial, root, registry } = accepting(t);
+  const { path, jorch, check } = accepting(t);
   writeFileSync(join(path, '.gitleaksignore'), '# none\n');
   gitIn(path, ['add', '-A']);
   gitIn(path, ['commit', '-q', '-m', 'excuse']);
   const head = check(commitOf(path, 'HEAD'));
   const env = { JORCH_SESSION: 'S2', JORCH_ATTEMPT: '1' };
   const question = async (more = {}) => {
-    const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance', '--file', trial], { env: { ...env, ...more } });
+    const { code, stdout, stderr } = await jorch(['gate', 'ask', 'acceptance'], { env: { ...env, ...more } });
     assert.equal(code, 0, stderr);
     return JSON.parse(stdout).questions[0].question;
   };
-  const expected = (lines) => `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.${lines}
-
-${readFileSync(trial, 'utf8').trimEnd()}`;
-  assert.equal(await question(), expected(`
+  const tried = /\nTried: jorch try S2, over since \d\d:\d\d, exit code 0\./;
+  const expected = (lines) => `Accept the work of plan hello, commit ${head.slice(0, 12)} of S2? Nothing is merged yet.
+Tried${lines}`;
+  const asked = async (...more) => (await question(...more)).replace(tried, '\nTried');
+  assert.equal(await asked(), expected(`
 Outside the scope of the plan, in the commits of the branch: .gitleaksignore.
 Changes what the scanner excuses, in the commits of the branch: .gitleaksignore.`));
   // Only the reading of the files of each commit fails.
-  assert.equal(await question(gitBehind(t, 'case "$*" in *--no-show-signature*) exit 1;; esac')),
+  assert.equal(await asked(gitBehind(t, 'case "$*" in *--no-show-signature*) exit 1;; esac')),
     expected('\nFiles changed in the commits of the branch: unknown.'));
 });

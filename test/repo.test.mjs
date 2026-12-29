@@ -738,6 +738,7 @@ test('after a move, the former path is in no column but the log and the texts al
       VALUES ('S1', 1, 'S9', 'x', 0, 'given-up')`);
     tx.run("INSERT INTO report (session, version, verdict, fields, detail, precheck) VALUES ('S9', 1, 'done', '{}', '', 'OK')");
     tx.run("INSERT INTO integration (session, state, head) VALUES ('S9', 'refused', 'c')");
+    tx.run("INSERT INTO trial (session, plan, head, what) SELECT session, plan, 'c', '{}' FROM run WHERE session = 'S2'");
   });
   const tables = registry.all("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => name);
   const places = (path) => {

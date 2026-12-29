@@ -4,6 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
+import { loadAdapters } from '../config.mjs';
 import { MINE } from '../hold.mjs';
 import { caller, isNewer, notify, openRegistry } from '../registry.mjs';
 import { forget } from '../reserve.mjs';
@@ -92,6 +93,7 @@ export async function run() {
     if (!actor.session) return;
     // Before the input, which an update may follow: loaded after it, they would be those of another version, beside this one.
     const [{ prove }, { answer }] = [await import('../pending.mjs'), await import('../gates-answer.mjs')];
+    const [{ heard }, { typedByHuman }] = [await import('../decide.mjs'), await loadAdapters()];
     input = readFileSync(0, 'utf8');
     const payload = JSON.parse(input);
     const registry = await open();
@@ -106,6 +108,8 @@ export async function run() {
       // start to do so, and be lost, nobody would see what the human writes there.
       tx.run('UPDATE session SET harness_id = ? WHERE address = ?', id, actor.session);
       tx.run('INSERT INTO transcript VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET path = excluded.path', actor.session, id, path);
+      // `jorch eta` ends the wait for a trial at the words of the human that have led to another work.
+      if (event === 'UserPromptSubmit' && typedByHuman(payload.prompt, heard(tx, actor.session)[1])) trace.detail = { typed: true };
       EVENTS[event]?.(tx, actor.session, payload);
     });
     if (event === 'PostToolUse') answer(registry, actor, payload);

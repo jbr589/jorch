@@ -182,7 +182,7 @@ test('the gate commands and their shapes', async (t) => {
     ['ask', 'go', '--type', 'run', '--name', 'READ-CI', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', 'READ-CI'], ['ask', 'go', 'p.md', '--need', 'x'],
     ['ask', 'arbitration', '--again', 'x'], ['ask', 'closure', '--file', 'x'], ['list', 'G1'], ['withdraw', 'G1', '--about', 'x'],
     ['ask', 'closure', '--tier', 'deep'], ['ask', 'go', '--tier', 'deep'], ['ask', 'go', 'p.md', '--tier', 'deep', '--repo', 'repo'],
-    ['ask', 'acceptance'], ['ask', 'acceptance', 'hello', '--file', 'x'], ['ask', 'acceptance', '--file', 'x', '--session', 'S2'],
+    ['ask', 'go', 'p.md', '--words', 'x'], ['ask', 'acceptance', 'hello', '--file', 'x'], ['ask', 'acceptance', '--file', 'x', '--session', 'S2'],
     // The name of a need follows the rule of that of `jorch frame`; the go of a plan takes none.
     ['ask', 'go', '--type', 'talk', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', 'read-ci', '--need', 'x'],
     ['ask', 'go', '--type', 'talk', '--name', 'READ CI', '--need', 'x'], ['ask', 'go', '--type', 'talk', '--name', '', '--need', 'x'],

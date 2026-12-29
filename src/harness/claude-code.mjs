@@ -366,6 +366,11 @@ export function contextSize(path) {
 // The id that the harness gives to the commands it starts: its conversation.
 export const callerConversation = () => process.env.CLAUDE_CODE_SESSION_ID ?? null;
 
+// Whether the prompt that the harness gives to its hook was typed by the human: neither a text of the harness nor one that jorch
+// has sent.
+export const typedByHuman = (prompt, sentPrompts) =>
+  typeof prompt === 'string' && !MACHINE_TEXT.test(prompt) && !sentPrompts.includes(fingerprint(prompt));
+
 // The words that a row holds as typed or chosen by the human; `sent` as for `whoWroteRow`.
 function humanTexts(row, sent) {
   const queued = row.type === 'attachment' && row.attachment.type === 'queued_command';

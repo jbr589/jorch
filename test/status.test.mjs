@@ -531,7 +531,8 @@ test('a run that waits for its acceptance: the status says it first, with its sl
   await project.launch();
   await project.go('q.md');
   await project.ready();
-  ok(await project.S.jorch('gate', 'ask', 'acceptance', '--file', project.text('Open the page.')));
+  await project.tried();
+  ok(await project.S.jorch('gate', 'ask', 'acceptance'));
   const { stdout } = ok(await project.H('status'));
   assert.match(stdout, /^waits for you, S2: G3 \(acceptance\) waits for your answer since \S+\n/);
   assert.match(stdout, /\nS2 run HELLO: active, waiting since /);

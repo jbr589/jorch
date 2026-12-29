@@ -57,12 +57,13 @@ file.
 
 A plan is launched once every plan of its `requires` is done; until then, the launch is refused with `prerequisite`.
 
-With `acceptance: yes`, the run asks the human to try its work, in its worktree, once checked green and reviewed. It is merged only
-after a yes to that very commit: until then, the merge is refused with `not-accepted`. The question is refused, with `no-tests` or
-`merge-conflict`, as long as the merge would refuse the commit so. It is also refused to a plan that does not ask for it
-(`no-acceptance`), for a head not checked or with files not committed (`not-checked`), and for a commit already merged
-(`already-merged`). Another commit, a new `go` or a later no ends the yes, and the
-question is asked again. The plans that require this one wait.
+With `acceptance: yes`, the run has the human try its work, in its worktree, once checked green and reviewed: `jorch trial`, then
+`jorch try` of the human, then the question. It is merged only after a yes to that very commit: until then, the merge is refused with
+`not-accepted`. The trial and the question are refused, with `no-tests` or `merge-conflict`, as long as the merge would refuse the
+commit so. They are also refused to a plan that does not ask for it (`no-acceptance`), for a head not checked or with files not
+committed (`not-checked`), and for a commit already merged (`already-merged`). The question is refused with `not-tried` until the
+commit has been tried. Another commit, a new `go` or a later no ends the yes, and the question is asked again. The plans that require
+this one wait.
 
 ## Body
 

@@ -294,6 +294,21 @@ END;
   // Schema 9. OpenCode writes the work of a plan. Of the gate of a go, the model that writes, null for Claude. Of a task, the JSON of
   // src/writer.mjs: the conversation of OpenCode, how its last call ended, and the go whose writer has given way to Claude.
   'ALTER TABLE gate ADD writer TEXT; ALTER TABLE task ADD writer TEXT;',
+  // Schema 10. The trial of the work of a run, outside the question: `head`, the commit shown; `what`, the JSON of its file; `at`,
+  // when it was shown, or opened again; `tried_at` and `tried`, a JSON that says how. `later_at`, `later`, `merge`, `words` and
+  // `gate.trial` are for putting a trial off (docs/plans/trial-later.md), which has no step of its own, so that who reads the
+  // schema follows one instead of two: nothing reads them yet.
+  `
+CREATE TABLE trial (
+  id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES session, plan INTEGER NOT NULL REFERENCES plan, head TEXT NOT NULL,
+  what TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'good', 'bad', 'dropped')), at INTEGER,
+  tried_at INTEGER, tried TEXT, later_at INTEGER, later TEXT, merge TEXT, words TEXT, ended_at INTEGER
+) STRICT;
+CREATE UNIQUE INDEX one_open_trial ON trial (session) WHERE state = 'open' AND merge IS NULL;
+ALTER TABLE gate ADD trial TEXT CHECK (trial IN ('before', 'after', 'none'));
+${stamp('trial_at', 'trial', 'INSERT', 'at')}
+${stamp('trial_ended', 'trial', 'UPDATE OF state', 'ended_at', "NEW.state <> 'open'")}
+`,
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 

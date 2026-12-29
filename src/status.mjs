@@ -18,6 +18,7 @@ import { LINE, openRegistry } from './registry.mjs';
 import { isOpen, labelOf, lacks, liveRuns, refOf } from './repo.mjs';
 import { openRequests } from './request.mjs';
 import { holders, queued, shares, slotsOf, waits } from './slots.mjs';
+import { openTrials, tryCommand, waitingTrial } from './trials.mjs';
 
 const { contextSize, dialogWaits } = await loadAdapters();
 
@@ -47,7 +48,7 @@ async function facts(registry, row, human) {
   if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since, closes: null });
   const oldest = "SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked' AND asks > 0";
   const gated = () => registry.get(oldest, address).at;
-  const since = dialog.since ?? (observed === 'waiting' ? gated() : null);
+  const since = dialog.since ?? (observed === 'waiting' ? gated() ?? waitingTrial(registry, address).at : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
   const payer = row.key_file ? 'key' : 'claude'; // never the path here
   const context = contextSize(transcriptOf(registry, row)); // read here each time, and kept nowhere
@@ -153,6 +154,12 @@ export async function status(words, { json, orders = true } = {}) {
     if (text) human.push({ kind: 'repository', about: row.label, text, since: null, closes: null });
     return { name: row.label, path: row.path, trunk: row.trunk, lacks: lacks(row) };
   });
+  const trials = openTrials(registry).map((row) => ({
+    session: row.session, plan: refOf(registry, row), repository: repos.find(({ path }) => path === row.repo).name, commit: row.head,
+    command: tryCommand(row.session), since: row.at, tried: row.tried_at !== null,
+  }));
+  human.push(...trials.filter(({ tried }) => !tried).map(({ session, plan, command, since }) =>
+    ({ kind: 'trial', about: session, text: `to try (${plan}): ${command}`, since, closes: null })));
   const pushes = standing(registry); // read in git and in the state folder: no call to the network
   human.push(...pushes.human);
   human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
@@ -183,7 +190,7 @@ export async function status(words, { json, orders = true } = {}) {
       closes: type === 'closure' ? target.split(' ').filter((it) => rows.some((row) => row.address === it)) : null }));
   const ready = registry.all('SELECT * FROM repo ORDER BY label').flatMap((row) =>
     readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
-  if (json) return shownJson({ human, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
+  if (json) return shownJson({ human, trials, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
   const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
   // Cleaned as a whole, whatever part a text comes from.

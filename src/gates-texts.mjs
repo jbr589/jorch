@@ -19,10 +19,12 @@ export const TYPES = {
     ['Abandon the plan', 'abandon', 'The plan is given up for good and the session closed; its branch is kept.'],
   ],
   acceptance: [
-    ({ session, subject, stray }, plan, trial) => `Accept the work of plan ${plan.ref}, commit ${subject.slice(0, 12)} of ${session}? \
-Nothing is merged yet.${stray}\n\n${trial}`,
-    ['Accept it (Recommended)', 'accept', 'This commit, and no other, may be merged into the trunk once green there.'],
+    ({ session, subject, stray, tried }, plan) => `Accept the work of plan ${plan.ref}, commit ${subject.slice(0, 12)} of ${session}? \
+Nothing is merged yet.\n${tried}${stray}`,
+    // None is recommended: the human alone knows what they have seen.
+    ['Accept it', 'accept', 'This commit, and no other, may be merged into the trunk once green there.'],
     ['Not as it is', null, 'Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again.'],
+    ['Not tried yet', 'not-yet', 'Nothing is merged. The trial stays in the list, and you are asked again once you have tried.'],
   ],
   closure: [
     ({ session }, plan) => `Close session ${session} (plan ${plan.ref})?`,

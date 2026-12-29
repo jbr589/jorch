@@ -42,14 +42,14 @@ test('beside a live run, the command upgrades each former registry without losin
     assert.ok(file.equals(fileOf(state)));
     const { stdout } = ok(await jorch('update', 'HEAD', { JORCH_STATE_DIR: state }));
     const [copy, ...more] = copiesIn(state);
-    assert.deepEqual([more, stdout.split('\n')[1]], [[], `The registry goes from schema ${version} to 9. Its copy of before: ${join(state, copy)}`]);
+    assert.deepEqual([more, stdout.split('\n')[1]], [[], `The registry goes from schema ${version} to 10. Its copy of before: ${join(state, copy)}`]);
     assert.ok(copy.startsWith(`registry-${version}-`));
     assert.ok(file.equals(readFileSync(join(state, copy))));
     const after = everyRow(state);
-    assert.deepEqual(JSON.parse(after.event.pop().detail), { from: base, to: base, schemas: [version, 9] });
+    assert.deepEqual(JSON.parse(after.event.pop().detail), { from: base, to: base, schemas: [version, 10] });
     for (const [table, rows] of Object.entries(before)) {
       const kept = after[table].map((row, index) => Object.fromEntries(Object.keys(rows[index]).map((key) => [key, row[key]])));
-      assert.deepEqual(kept, rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 9, tool: VERSION }) })), `${version} ${table}`);
+      assert.deepEqual(kept, rows.map((row) => ({ ...row, ...(table === 'meta' && { schema: 10, tool: VERSION }) })), `${version} ${table}`);
     }
     assert.equal(after.run.some(({ live }) => live), true);
     assert.deepEqual(rowsIn(state, 'PRAGMA foreign_key_check'), []);
@@ -92,7 +92,7 @@ syncBuiltinESMExports();`, { PATH: `${join(root, 'bin')}:${process.env.PATH}`, J
 
 test('jorch that has never run is updated too, by a branch, and the leftovers of a killed update go', async (t) => {
   const { folder, state, base, target, git, inSource, jorch, place } = setUp(t);
-  const commit = target('schema 10', [EDITS.step]);
+  const commit = target('schema 11', [EDITS.step]);
   inSource('branch', 'fix', commit);
   git('fetch', '-q', 'origin', 'fix:fix');
   mkdirSync(state, { mode: 0o700 });
@@ -102,13 +102,13 @@ test('jorch that has never run is updated too, by a branch, and the leftovers of
   writeFileSync(join(folder, 'mine.txt'), 'untracked, and in the way of nothing');
   const { stdout } = ok(await jorch('update', 'fix'));
   assert.equal(stdout, `jorch ${VERSION} is updated to ${VERSION}, commit ${commit.slice(0, 12)}: the next command of each session runs it.
-The registry is at schema 10.\n`);
+The registry is at schema 11.\n`);
   assert.deepEqual([place(), copiesIn(state), leftIn(state)], [['', commit, ''], [], ['update-notes', `update-${process.pid}`].sort()]);
-  assert.deepEqual(rowsIn(state, 'SELECT schema FROM meta'), [{ schema: 10 }]);
+  assert.deepEqual(rowsIn(state, 'SELECT schema FROM meta'), [{ schema: 11 }]);
   assert.ok(existsSync(join(folder, 'mine.txt')));
   // The way back is not this command: the registry is newer than the former code.
   refused(await jorch('update', base), 'newer-registry', /: if jorch was updated meanwhile, run the same command again\. To go back to an older version, see "Update jorch" in docs\/getting-started\.md$/m);
-  assert.deepEqual([place()[1], rowsIn(state, 'SELECT schema FROM meta')], [commit, [{ schema: 10 }]]);
+  assert.deepEqual([place()[1], rowsIn(state, 'SELECT schema FROM meta')], [commit, [{ schema: 11 }]]);
 });
 
 test('beside a live run of the version installed, an older one with the same schema is refused, and goes in once that run has ended', async (t) => {
@@ -130,7 +130,7 @@ command again. To go back to an older version, the live runs that the newer one 
 
 test('what cannot be installed is refused before anything of it runs, with the way out, and no registry is made', async (t) => {
   const { folder, state, cli, target, git, jorch, place } = setUp(t);
-  const commit = target('schema 10', [EDITS.step]);
+  const commit = target('schema 11', [EDITS.step]);
   const without = target('old', [{ 'src/commands/update.mjs': () => null }]);
   const no = async (words, ...rest) => {
     const before = place();
@@ -182,7 +182,7 @@ const FAILED = 'refused: update-failed: ';
 
 test('a move that ends well and leaves the commit, the index or a file wrong is undone, with the files that it had made', async (t) => {
   const { folder, base, target, git, jorch, all } = await atWork(t);
-  const [empty, commit] = [target('empty', []), target('schema 10', [EDITS.step, { 'new/deep/one.txt': () => 'one\n' }])];
+  const [empty, commit] = [target('empty', []), target('schema 11', [EDITS.step, { 'new/deep/one.txt': () => 'one\n' }])];
   mkdirSync(join(folder, 'mine'));
   writeFileSync(join(folder, 'mine/new.txt'), 'of somebody');
   const before = all();
@@ -226,7 +226,7 @@ test('a folder that git puts back in part, or not at all: the message says so, a
   const added = { "new/it's one.txt": () => 'one\n' };
   const base = target('big', [{ 'big.txt': () => 'x'.repeat(300_000) }]);
   git('merge', '-q', '--ff-only', base);
-  const commit = target('schema 10', [EDITS.step, added], base);
+  const commit = target('schema 11', [EDITS.step, added], base);
   const broken = target('broken', [EDITS.broken, added, { 'big.txt': () => 'short\n' }], base);
   const before = all();
   const [main, clean] = [`git -C '${folder}' switch --discard-changes 'main'`, `git --literal-pathspecs -C '${folder}' clean -fdx -- 'new'`];
@@ -266,7 +266,7 @@ test('a folder that git puts back in part, or not at all: the message says so, a
 
 test('a healthy folder is taken as it is: other dates, ends of lines that git changes, files that it ignores', async (t) => {
   const { folder, target, git, jorch, place } = await atWork(t);
-  const commit = target('schema 10', [EDITS.step, { 'new/one.txt': () => 'one\n' }]);
+  const commit = target('schema 11', [EDITS.step, { 'new/one.txt': () => 'one\n' }]);
   git('config', 'core.autocrlf', 'true');
   writeFileSync(join(folder, '.git/info/exclude'), 'mine.log\n');
   writeFileSync(join(folder, 'mine.log'), 'of somebody');
@@ -279,7 +279,7 @@ test('a healthy folder is taken as it is: other dates, ends of lines that git ch
 
 test('a change that git does not see is refused before the folder moves, with what shows it', async (t) => {
   const { folder, target, git, jorch, place, all } = await atWork(t);
-  const commit = target('schema 10', [EDITS.step]);
+  const commit = target('schema 11', [EDITS.step]);
   const [file, marked] = [join(folder, 'package.json'), join(folder, 'src/slots.mjs')];
   // The same length and the same date, on a folder where git looks at nothing else.
   git('config', 'core.trustctime', 'false');
@@ -305,7 +305,7 @@ test('a change that git does not see is refused before the folder moves, with wh
 
 test('the commands given for what git does not know bring it, and cut the history of no clone that is whole', async (t) => {
   const { folder, source, base, target, git, inSource } = makeFolder(t);
-  const installed = target('schema 10', [EDITS.step]);
+  const installed = target('schema 11', [EDITS.step]);
   git('switch', '-q', '--detach', installed);
   inSource('tag', 'v1', installed);
   const shallow = join(dirname(folder), 'shallow');
@@ -380,7 +380,7 @@ test('the question says what the commit brings, what it takes away and what is n
   const broken = target('broken', [{ 'src/commands/version.mjs': () => "throw new Error('not today');" }]);
   refused(await O.jorch('gate', 'ask', 'update', broken), 'bad-version', /not today/);
   const lower = target('lower', [{ 'src/commands/version.mjs': (text) => text.replace('${SCHEMA}', '6') }]);
-  refused(await O.jorch('gate', 'ask', 'update', lower), 'older-version', /knows schema 6, and the registry is at 9: it cannot read it/);
+  refused(await O.jorch('gate', 'ask', 'update', lower), 'older-version', /knows schema 6, and the registry is at 10: it cannot read it/);
   const none = target('none', [{ 'src/commands/update.mjs': () => null }]);
   refused(await O.jorch('gate', 'ask', 'update', none), 'older-version', /has no jorch update/);
   refused(await H('gate', 'ask', 'update', 'HEAD'), 'no-session');

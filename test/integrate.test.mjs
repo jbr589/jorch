@@ -61,7 +61,12 @@ function setUp(t, files = {}, criterion) {
     gitIn(path, ['commit', '-q', '--allow-empty', '-m', 'work']);
     return commitOf(path, 'HEAD');
   };
-  const check = (commit) => fixture("UPDATE task SET state = 'done', checked_commit = ?", commit);
+  // Checked green, and tried by the human, as a plan that asks the acceptance wants it.
+  const check = (commit) => {
+    fixture("UPDATE task SET state = 'done', checked_commit = ?", commit);
+    fixture("UPDATE trial SET state = 'dropped' WHERE state = 'open'");
+    fixture(`INSERT INTO trial (session, plan, head, what, tried_at, tried) VALUES ('S1', 1, ?, '{}', 1, '{"code":0}')`, commit);
+  };
   const judge = (commit, lines = ['minor code.js:1 - a name'], said = `${lines.length} findings`) =>
     writeFileSync(review, `${lines.join('\n')}\n\nVerdict: ${said}, commit ${commit}\n`);
   const count = (range) => Number(git('rev-list', '--merges', '--count', range ?? 'dev'));
@@ -1397,10 +1402,8 @@ const reply = (asked, rank) => {
   const answers = { [question]: options[rank].label };
   return { tool_use_id: 'toolu_1', tool_input: asked, tool_response: { answers, annotations: {} } };
 };
-function question({ registry, root }) {
-  const trial = join(root, 'trial.md');
-  writeFileSync(trial, 'Open the page.\n');
-  return ask(registry, RUN, 'acceptance', trial);
+function question({ registry }) {
+  return ask(registry, RUN, 'acceptance');
 }
 // The human is asked about the head of the run, and says yes (0) or no (1).
 const say = (made, rank) => void answer(made.registry, RUN, reply(question(made), rank));
@@ -1413,7 +1416,7 @@ function giveAgain({ registry, fixture, repo }) {
   const main = { session: 'S2', attempt: 1 };
   answer(registry, main, reply(ask(registry, main, 'go', 'p.md'), 0));
 }
-async function notAccepted(made, words = /: jorch gate ask acceptance --file <what to try>\n/) {
+async function notAccepted(made, words = /: jorch trial --file <json>, and once tried jorch gate ask acceptance\n/) {
   const trunk = made.dev();
   const result = await made.integrate();
   refused(result, 'not-accepted');
@@ -1424,7 +1427,7 @@ async function notAccepted(made, words = /: jorch gate ask acceptance --file <wh
 test('a plan that asks for it is merged after the yes of the human to its commit; the evidence names the gate', async (t) => {
   const made = accepting(t);
   const head = made.ready(WORK);
-  await notAccepted(made, new RegExp(`plan hello needs .* ${head.slice(0, 12)}, since its last go: jorch gate ask acceptance --file`));
+  await notAccepted(made, new RegExp(`plan hello needs .* ${head.slice(0, 12)}, since its last go: jorch trial --file <json>`));
   assert.deepEqual([last(made).state, last(made).holder, last(made).evidence.code], ['refused', null, 'not-accepted']);
   say(made, 0);
   // What was refused before is refused first, and the yes is still there after it.
@@ -1449,10 +1452,10 @@ test('the last question about a commit counts: a no, or a question still open, t
   made.ready(WORK);
   say(made, 0);
   say(made, 1);
-  await notAccepted(made, /\(last question: G2, Not as it is\): jorch gate ask acceptance/);
+  await notAccepted(made, /\(last question: G2, Not as it is\): jorch trial --file/);
   say(made, 0);
   const open = question(made);
-  await notAccepted(made, /\(last question: G4, asked\): jorch gate ask acceptance/);
+  await notAccepted(made, /\(last question: G4, asked\): jorch trial --file/);
   answer(made.registry, RUN, reply(open, 0));
   ok(await made.integrate());
   assert.equal(last(made).evidence.accepted, 'G4');
@@ -1497,7 +1500,7 @@ test('a yes ends with the go: given again, withdrawn before or not, the human is
   made.ready(WORK);
   say(made, 0);
   giveAgain(made);
-  await notAccepted(made, /since its last go \(last question: G1, Accept it \(Recommended\)\): jorch gate ask acceptance/);
+  await notAccepted(made, /since its last go \(last question: G1, Accept it\): jorch trial --file/);
   say(made, 0);
   ok(await made.jorch(['gate', 'withdraw', 'hello']));
   refused(await made.integrate(), 'no-go');
@@ -1617,7 +1620,7 @@ test('a yes about another plan, or another text of this one, is not the yes of t
   for (const [column, value] of Object.entries(others)) {
     const own = made.registry.get(`SELECT ${column} AS it FROM gate`).it;
     made.fixture(`UPDATE gate SET ${column} = ?`, value);
-    await notAccepted(made, /since its last go: jorch gate ask acceptance/);
+    await notAccepted(made, /since its last go: jorch trial --file/);
     made.fixture(`UPDATE gate SET ${column} = ?`, own);
   }
   ok(await made.integrate());
@@ -2483,7 +2486,7 @@ test('D1: a finding delivered is said with its gate; --review and --test are for
   assert.equal(head, commitOf(made.path, 'HEAD'));
 });
 
-test('D1: a run gives --file alone: --review and --test are refused, though its question could be asked', async (t) => {
+test('D1: a run gives no file: --file, --review and --test are refused, though its question could be asked', async (t) => {
   const made = talking(t, { 'p.md': planText().replace('acceptance: no', 'acceptance: yes') });
   const path = join(made.path, '..', 'S1');
   writeFileSync(join(path, 'code.js'), '2\n');
@@ -2492,8 +2495,8 @@ test('D1: a run gives --file alone: --review and --test are refused, though its 
   gitIn(path, ['commit', '-q', '-m', 'run']);
   made.check(commitOf(path, 'HEAD'));
   const run = { JORCH_SESSION: 'S1', JORCH_ATTEMPT: '1' };
-  const asking = (...args) => made.jorch(['gate', 'ask', 'acceptance', '--file', made.trial, ...args], { env: run });
-  for (const more of [['--review', made.review], ['--test', 'test/old.test.mjs']]) refused(await asking(...more), 'not-a-talk');
+  const asking = (...args) => made.jorch(['gate', 'ask', 'acceptance', ...args], { env: run });
+  for (const more of [['--file', made.trial], ['--review', made.review], ['--test', 'test/old.test.mjs']]) refused(await asking(...more), 'not-a-talk');
   assert.deepEqual(made.accepts(), []);
   ok(await asking());
 });
@@ -2509,6 +2512,8 @@ test('D2: all that can be seen before the question refuses it, and no gate is ma
     refused(await made.asking(...args), code, words);
     assert.deepEqual(made.accepts(), [], code);
   };
+  await no('not-a-run', /--words is for a run/, '--words', 'go');
+  refused(await made.jorch(['gate', 'ask', 'acceptance'], { env: TALK }), 'no-text', /a talk asks with --file/);
   const judged = (changes) => {
     reset();
     made.ready(changes);

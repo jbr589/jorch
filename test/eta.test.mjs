@@ -412,6 +412,111 @@ test('a gate that was asked counts from the question to the answer, what overlap
   assert.equal(made.worked(), 45);
 });
 
+// An event of the trial, written as the code writes them: `trial` and `try` are about the session.
+const trialAt = (made, minutes, act, address = 'S2') => made.event(ago(minutes), act === 'try' ? 'H' : address, act, address);
+const prompted = (made, minutes, detail = '{"typed":true}') =>
+  made.sql("INSERT INTO event (at, actor, act, object, detail) VALUES (?, 'S2', 'UserPromptSubmit', 'S2', ?)", ago(minutes), detail);
+
+test('the waits for a trial are no work, of this run nor of the past ones: two in one run, one of several hours', (t) => {
+  const made = setUp(t);
+  // 400 minutes to their check, 200 of them waiting for two trials.
+  for (const address of made.many(5, { check: 400, end: 400 })) {
+    const start = made.registry.get("SELECT at FROM event WHERE act = 'launch' AND object = ?", address).at;
+    for (const [from, to] of [[10, 190], [200, 220]]) {
+      made.event(start + from * MIN, address, 'trial', address);
+      made.event(start + to * MIN, 'H', 'try', address);
+    }
+  }
+  made.started('S2', 'run', 'A', ago(300));
+  for (const [act, minutes] of [['trial', 290], ['try', 120], ['trial', 80], ['try', 70]]) trialAt(made, minutes, act);
+  // 120 of 200 minutes of work are done.
+  assert.equal(made.row('S2').ends, '15:45-15:45');
+});
+
+test('the wait for a trial ends at the question, begins again at "Not tried yet", and ends with the report or the run', (t) => {
+  const made = waiting(t);
+  trialAt(made, 50, 'trial');
+  made.gate('S2', ago(45), { type: 'acceptance', decision: 'not-yet', ...decided(ago(35)) });
+  assert.equal(made.worked(), 10, 'from the answer it waits again, to now');
+  trialAt(made, 25, 'try');
+  assert.equal(made.worked(), 35);
+  trialAt(made, 20, 'trial');
+  trialAt(made, 15, 'report');
+  assert.equal(made.worked(), 30);
+  trialAt(made, 10, 'trial');
+  trialAt(made, 5, 'abandoned');
+  assert.equal(made.worked(), 25);
+});
+
+// A run checked 55 minutes ago, whose past runs take 200 minutes from their first check to their merge: what counts since its
+// check is what is not waited. A check that ends a wait moves no step.
+function corrected(t) {
+  const made = setUp(t);
+  made.many(5, { check: 10, merge: 210, end: 210 });
+  made.started('S2', 'run', 'A', ago(60));
+  made.check('S2', ago(55));
+  return { ...made, worked: () => 200 - (Date.parse(`2026-12-27T${made.row('S2').ends.slice(0, 5)}:00+01:00`) - NOW) / MIN };
+}
+
+test('the question asked about the work ends the wait for its trial, whatever it is answered', (t) => {
+  const made = waiting(t);
+  trialAt(made, 50, 'trial');
+  made.gate('S2', ago(45), { type: 'acceptance', ...decided(ago(35)) });
+  assert.equal(made.worked(), 45);
+});
+
+test('words of the human end the wait for a trial when they have the run work: at the last ones before its check', (t) => {
+  const made = corrected(t);
+  trialAt(made, 50, 'trial');
+  assert.equal(made.worked(), 5, 'waiting still');
+  prompted(made, 53); // before the trial
+  assert.equal(made.worked(), 5);
+  prompted(made, 40);
+  prompted(made, 20);
+  prompted(made, 15, null); // not typed: a task has ended
+  assert.equal(made.worked(), 25, 'no trial counts any more, the branch having moved: they end it at their last words');
+  made.check('S2', ago(5));
+  assert.equal(made.worked(), 25);
+  made.check('S2', ago(30));
+  assert.equal(made.worked(), 45, 'the words before that check, not the later ones');
+});
+
+test('a check or a call of the writer with nothing typed ends the wait for a trial itself', (t) => {
+  for (const act of ['task-check', 'task-write']) {
+    const made = corrected(t);
+    trialAt(made, 50, 'trial');
+    made.event(ago(10), 'S2', act, 'x');
+    assert.equal(made.worked(), 15, act);
+  }
+});
+
+test('a trial shown again opens a new wait after what has ended the former one, and a wait that runs is counted once', (t) => {
+  const made = corrected(t);
+  trialAt(made, 50, 'trial');
+  trialAt(made, 45, 'trial'); // no try between: from the first one
+  assert.equal(made.worked(), 5);
+  trialAt(made, 40, 'try'); // the command could not start
+  trialAt(made, 35, 'trial');
+  assert.equal(made.worked(), 10);
+  prompted(made, 30);
+  made.check('S2', ago(20)); // it works on these words
+  trialAt(made, 15, 'trial');
+  assert.equal(made.worked(), 25, 'from 55 to 50, 40 to 35, 30 to 15');
+});
+
+test('the past runs leave out both waits of a trial that was shown again', (t) => {
+  const made = setUp(t);
+  // 400 minutes to their check, 200 of them waiting: before and after a command that could not start.
+  for (const address of made.many(5, { check: 400, end: 400 })) {
+    const start = made.registry.get("SELECT at FROM event WHERE act = 'launch' AND object = ?", address).at;
+    for (const [from, act] of [[10, 'trial'], [50, 'try'], [60, 'trial'], [220, 'try']]) {
+      made.event(start + from * MIN, act === 'try' ? 'H' : address, act, address);
+    }
+  }
+  made.started('S2', 'run', 'A', ago(120));
+  assert.equal(made.row('S2').ends, '15:45-15:45');
+});
+
 test('a gate still open counts to now, and the past sessions count their waits out as well', (t) => {
   const made = setUp(t);
   const all = made.many(5, { check: 200, end: 200 });
