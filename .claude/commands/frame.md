@@ -15,6 +15,7 @@ trunk, then report.
 - Your notes, choice files, the review and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
   `$JORCH_OUT`, which stays.
+- Publish a page from the scratchpad of the session, and keep a copy in `$JORCH_OUT`.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
   several times, whatever should last more than a minute. Run it with `jorch-heavy <command>`, in the background, since it may wait
   longer than the 10 minutes of a command in the foreground; several in one turn: `jorch-heavy sh -c '<commands>'`. Let it wait, never
@@ -77,7 +78,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 - Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
   Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
-  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it.
+  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it. That question holds
+  1,990 characters at most, brief included: `brief-too-long` says how many to take off the brief.
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the

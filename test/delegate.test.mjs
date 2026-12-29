@@ -24,6 +24,7 @@ import { available } from '../src/runner/tmux.mjs';
 import { MODEL, answered, falseScope, living, ok, refusal, setUp as bare, until } from './fixtures/opencode/set-up.mjs';
 import { answer, writeRow } from './helpers/answer.mjs';
 import { stopAtEnd } from './helpers/cleanup.mjs';
+import { QUESTION_LIMIT } from './helpers/fake-harness.mjs';
 import { RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
 
 // As `setUp` of the fixtures, with the false scanner: `scanBin` holds it.
@@ -808,6 +809,75 @@ test('a name is part of what the human says yes to, and the question says what t
   assert.equal(registry.get('SELECT count(*) AS n FROM session').n, 1);
   answered(await delegate(['--file', file, '--name', 'TRY', '--send'], env));
   assert.equal(conversation(state).gate, 1);
+});
+
+// As `jorch delegate` writes the choice file: its question, the newest one of the folder.
+const asked = (shown) => {
+  const [, path] = /^Ask the human: jorch gate ask arbitration --file '(.*)'$/m.exec(shown);
+  return { path, question: JSON.parse(readFileSync(path, 'utf8')).question };
+};
+const tooLong = (done) => refusal(done, 'brief-too-long').trim().replace(/^refused: brief-too-long: /, '');
+
+test('in a session, a brief is accepted up to the limit of the whole question, as gate ask shows it, and refused one over', async (t) => {
+  for (const name of [[], ['--name', 'TRY']]) {
+    const { delegate, jorch, env, brief, out, registry, choose, send } = talk(t);
+    const run = (text, ...more) => delegate(['--file', brief(text), ...name, ...more], IN_S2(out));
+    const gateAsk = (path) => jorch(['gate', 'ask', 'arbitration', '--file', path], { env: { ...env, ...IN_S2(out) } });
+    const around = asked(ok(await run('x'))).question.length - 1;
+    const room = QUESTION_LIMIT - around;
+    const over = (text, length, count) => `the question about ${text} holds ${length} characters, brief included, ${QUESTION_LIMIT} at most: \
+take ${count} off the brief`;
+    const written = readdirSync(out);
+    const file = brief('x');
+    for (const [text, extra, count] of [['y'.repeat(room + 1), 1, '1 character'], ['y'.repeat(room + 2), 2, '2 characters'],
+      [`${'y'.repeat(room - 1)}\u{1F600}`, 1, '1 character'], ['y'.repeat(3001), 3001 - room, `${3001 - room} characters`]]) {
+      for (const send of [[], ['--send']]) {
+        assert.equal(tooLong(await run(text, ...send)), over(file, QUESTION_LIMIT + extra, count));
+      }
+    }
+    assert.deepEqual(readdirSync(out), written, 'no choice file is written');
+    assert.equal(registry.get('SELECT count(*) AS n FROM gate').n, 0);
+
+    // A character outside the plane of 16 bits counts twice, as the harness counts it.
+    ok(await run(`${'y'.repeat(room - 2)}\u{1F600}`));
+    const { path, question } = asked(ok(await run('y'.repeat(room))));
+    assert.equal(question.length, QUESTION_LIMIT);
+    assert.equal(JSON.parse(ok(await gateAsk(path))).questions[0].question, question);
+    choose(path, 0);
+    assert.equal(await send(name.length ? { name: name[1] } : {}), YES);
+    const choice = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...choice, subject: 'other', question: `${question}y` }));
+    assert.match(refusal(await gateAsk(path), 'question-too-long'), /take 1 character off the question\./);
+  }
+});
+
+test('what the question adds of the words of the human counts in the limit', async (t) => {
+  const { delegate, jorch, env, brief, out, registry, state } = talk(t);
+  const run = (text) => delegate(['--file', brief(text)], IN_S2(out));
+  const room = QUESTION_LIMIT - (asked(ok(await run('x'))).question.length - 1);
+  const text = 'y'.repeat(room);
+  const { path } = asked(ok(await run(text)));
+  const { subject } = JSON.parse(readFileSync(path, 'utf8'));
+  const talked = join(state, 'talked.jsonl');
+  writeFileSync(talked, `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' },
+    message: { content: 'send it later' } })}\n`);
+  seed(registry, (tx) => void tx.run("INSERT INTO transcript VALUES ('S2', 'talked', ?)", talked));
+  await decide(registry, TALK, { about: 'S2', subject, words: 'send it later' });
+  // What `jorch gate ask` finds too many, with the words that it adds itself.
+  const gate = await jorch(['gate', 'ask', 'arbitration', '--file', path], { env: { ...env, ...IN_S2(out) } });
+  const [, count] = /take (\d+) characters off the question\./.exec(refusal(gate, 'question-too-long'));
+  assert.ok(tooLong(await run(text)).endsWith(`holds ${QUESTION_LIMIT + Number(count)} characters, brief included, ${QUESTION_LIMIT} at most: \
+take ${count} characters off the brief`));
+});
+
+test('a follow-up, which asks nothing, keeps 3,000 characters, in a session as in a terminal', async (t) => {
+  const { delegate, brief, out } = setUp(t);
+  answered(await delegate(['--file', brief('say one'), '--name', 'TRY', '--send']));
+  for (const env of [IN_S2(out), {}]) {
+    ok(await delegate(['--to', 'TRY', '--file', brief('y'.repeat(3000))], env));
+    const said = tooLong(await delegate(['--to', 'TRY', '--file', brief('y'.repeat(3001))], env));
+    assert.ok(said.endsWith('holds 3001 characters, 3000 at most'), said);
+  }
 });
 
 test('a command line with a name that is wrong is a usage error', async (t) => {

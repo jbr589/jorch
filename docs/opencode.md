@@ -33,7 +33,7 @@ keep its other keys:
 
 ## Use it
 
-Write the brief in a file, 3,000 characters at most, then look at what would leave:
+Write the brief in a file, then look at what would leave:
 
 ```sh
 jorch delegate --file brief.md
@@ -48,6 +48,11 @@ Nothing is sent yet: it shows the repository, the full id of the commit, the num
 [secrets](#the-look-for-secrets) and the whole brief. It also
 prints the same command with `--send` and full ids, since the trunk moves. In your terminal, this one sends at once. The answer comes on the standard
 output, after one line that names the model and the commit. OpenCode has 30 minutes.
+
+In your terminal, and in a follow-up with `--to`, which ask nothing, a brief holds 3,000 characters at most. In a session, the first brief is
+in a question, and Claude Code shows 1,990 characters at most: the limit is for the whole question, brief included, with its lines on the
+repository, the commit, the model and the secrets. So the brief has room for less. `jorch delegate` refuses a longer one at once, with or
+without `--send`, and says how many characters to take off.
 
 **From a session**, the first command also prints the question to ask you. `--send` is refused (`no-yes`) until you have chosen `Send it`, and only for what
 you have read: another commit, range, model, brief or repository is another question, and another result of the look for secrets needs a new
@@ -274,7 +279,7 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 | --- | --- |
 | `not-listed` | list the repository in the setting, if it may leave |
 | `bad-config` | correct the key `opencode` of `config.json` |
-| `brief-too-long` | shorten the brief: you read it whole in a question |
+| `brief-too-long` | shorten the brief; in a session, the limit of a first turn is for the whole question, brief included |
 | `secret` | a brief: take the secret out; a follow-up: open another conversation, whose question shows what was found |
 | `not-scanned` | open another conversation, or see that `gitleaks` works and send it again |
 | `unknown-commit`, `no-merge-base` | name a commit of that repository, and one that shares its history with it for `--since` |

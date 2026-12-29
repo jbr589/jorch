@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A brief for OpenCode that is too long for its question is refused at once.** In a session, `jorch delegate` accepted 3,000 characters,
+  then `jorch gate ask` refused the question, which holds 1,990 at most, brief included. `jorch delegate` now refuses such a brief with
+  `brief-too-long`, and says how many characters to take off. A terminal and a follow-up keep 3,000. The sheets also say to publish a page
+  from the scratchpad of the session, and to keep a copy in `$JORCH_OUT`. See "Ask another model".
 - **A talk lands the work that you accept in it.** Once you say that a work made there is to be kept, the talk commits it, has its code
   reviewed and tested, and asks you one question about one commit: the files, the review, the tests, and whether the trunk leaves. On
   your yes, `jorch integrate` merges that very commit. Pictures, models and texts, by the `notCode` of `jorch.json`, land on your yes

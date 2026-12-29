@@ -23,7 +23,8 @@ import { scanLeaving } from './scan.mjs';
 import { hider, textIn } from './secrets.mjs';
 import { outsideTmp } from './temporary.mjs';
 
-const LONGEST = 3000; // of a brief, in characters: the human reads it whole in a question
+// Of a brief that no question shows, in characters. One that is asked has the limit of the harness, on the whole question.
+const LONGEST = 3000;
 export const FOLLOW_UPS = 5; // in one conversation, for one yes
 const CLAIM = 30_000; // for the process of a tab to say that it has started
 // As `jorch gate ask` records them, with the mark that it gives to the first one.
@@ -90,7 +91,9 @@ async function leaving(registry, actor, { commit: name, file, since, model: aske
   checkTrunk(row);
   const brief = textIn(file);
   const { length } = [...brief];
-  if (length > LONGEST) refuse('brief-too-long', `${file} holds ${length} characters, ${LONGEST} at most`);
+  // A session asks the human about a first turn, never about a follow-up.
+  const isAsked = Boolean(actor.session) && to === undefined;
+  if (!isAsked && length > LONGEST) refuse('brief-too-long', `${file} holds ${length} characters, ${LONGEST} at most`);
   // One full id and nothing else: for a range or `^a`, git gives several, or one to leave out.
   const known = (one) => commitOf(repo, one)?.match(/^[0-9a-f]{40,64}$/)?.[0] ?? refuse('unknown-commit', `${one} is no commit of ${label}`);
   const commit = known(name ?? held?.commit ?? `refs/heads/${trunk}`);
@@ -109,16 +112,32 @@ brief and commit, in the same repository, with the same model, without another q
     secrets.line,
     `The brief, which follows a preface of jorch on the copy and its limits:\n${quoted(brief)}`].filter(Boolean).join('\n');
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
-  return { ...what, repo, trunk, files, secrets, text, subject: `delegate-${digest.slice(0, 12)}`, question: `Send this to OpenCode?\n${text}` };
+  const subject = `delegate-${digest.slice(0, 12)}`;
+  const question = `Send this to OpenCode?\n${text}`;
+  if (isAsked) await checkAsked(registry, actor, file, subject, question);
+  return { ...what, repo, trunk, files, secrets, text, subject, question };
 }
+
+// Refused here, not by `jorch gate ask` once the brief is accepted: the question as it would show it, measured as it measures it.
+async function checkAsked(registry, { session }, file, subject, question) {
+  const { QUESTION_LIMIT: limit } = await loadAdapters();
+  const { length } = question + recorded(registry, session, subject);
+  const over = length - limit;
+  if (over > 0) {
+    refuse('brief-too-long', `the question about ${file} holds ${length} characters, brief included, ${limit} at most: take \
+${over} character${over > 1 ? 's' : ''} off the brief`);
+  }
+}
+
+// What the question about this very thing ends with: what the human has written about it.
+const recorded = (tx, session, subject) => consult(tx, { target: session, subject, plan: null, revision: null }, null, true);
 
 // The latest gate about this very thing counts, whatever came of it. Its question is made again, with what `consult` would add now.
 function checkYes(tx, { session }, { subject, question }, way) {
   const sql = "SELECT * FROM gate WHERE session = ? AND type = 'arbitration' AND subject = ? ORDER BY id DESC";
   const gate = tx.get(sql, session, subject);
-  const added = () => consult(tx, { target: session, subject, plan: null, revision: null }, null, true);
   const isYes = gate?.state === 'decided' && gate.source === 'question' && gate.answer === OPTIONS[0][0] && gate.target === session
-    && gate.options === JSON.stringify(OPTIONS) && gate.question === question + added()
+    && gate.options === JSON.stringify(OPTIONS) && gate.question === question + recorded(tx, session, subject)
     && !tx.get("SELECT 1 FROM notice WHERE kind = 'gate-unproven' AND object = ?", `G${gate.id}`);
   if (!isYes) refuse('no-yes', `the last word of the human in ${session} is no yes to this very question${gate ? ` (G${gate.id})` : ''}: ${way}`);
   return gate.id;

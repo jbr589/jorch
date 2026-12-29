@@ -12,6 +12,7 @@ beside the ideas that you capture.
 - Your notes, choice files and the report go in the folder `$JORCH_OUT`, never in the worktree.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder is removed when you are closed. A file for the human goes in
   `$JORCH_OUT`, which stays.
+- Publish a page from the scratchpad of the session, and keep a copy in `$JORCH_OUT`.
 - What is not made here goes elsewhere. A need goes through a framing: tell the human to type `jorch frame <NAME> "<need>"` in a
   terminal, with `--repo <name>` when there are several repositories. When it is small, one result with no choice of design left, they
   can say it to the orchestrator instead, which makes a small task of it. `jorch.json` and the rules that the sessions read go through
@@ -81,7 +82,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 - Write the brief in a file of `$JORCH_OUT`, and run `jorch delegate [<commit>] --file <brief>`, without a commit for the tip of the trunk.
   Add `--name <NAME>` to go on with it later. Nothing is sent: it shows what would leave, and prints the `jorch gate ask` that gives the
-  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it.
+  question. Ask it: that is how the human sees what leaves. It needs one of its options: free words do not end it. That question holds
+  1,990 characters at most, brief included: `brief-too-long` says how many to take off the brief.
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
