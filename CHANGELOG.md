@@ -19,6 +19,12 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   value, or a program that the box does not start with or does not find, is `bad-config`, a program or a card that is not on this machine
   `no-program`. Without the key, nothing changes. See "Ask another model", and
   `docs/opencode.md`.
+- **See how much of your OpenAI quota is used.** When OpenCode asks a model of `openai/`, `jorch eta`, and so `/jorch:status`, shows it
+  under the Claude one, and the question of `jorch delegate` has it as its second line, as what it shows without `--send`: the share of
+  the week and of the 5 hours, and when each is reset. To read it, jorch reads the login that OpenCode keeps, never changes it, and calls
+  `https://chatgpt.com/backend-api/wham/usage`, which OpenAI does not document, at most once every 5 minutes; `jorch eta` so writes
+  `openai-usage.json` in the state folder. Nothing is held back for it. For such a model, a first brief from a session has 200
+  characters less room. See "The OpenAI quota".
 - **You try a work before you are asked about it.** A run that asks for your acceptance now gives you one command, `jorch try <session>`,
   with what to look at, and runs it on your terminal. The question comes once you have tried, says how and when, and has no
   recommended answer; a new one, "Not tried yet", merges nothing. `jorch status` and `jorch eta` show a trial that waits. The schema of the

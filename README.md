@@ -78,7 +78,9 @@ small task is given in its question only, which shows you the whole text.
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
 by Claude Code itself, and, for a repository that you set up for it, by [the push of its
 trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge, and to [OpenCode](docs/opencode.md), another agent: by
-`jorch delegate`, which hands it a brief for a second opinion, and for a plan whose go has it write the code.
+`jorch delegate`, which hands it a brief for a second opinion, and for a plan whose go has it write the code. When the model that you set
+for OpenCode, or name in `--model`, is one of OpenAI, jorch itself sends the login that OpenCode keeps to one address of OpenAI, to show
+[how much of your quota is used](docs/getting-started.md#the-openai-quota).
 
 ## What it refuses
 

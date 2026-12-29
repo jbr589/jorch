@@ -23,11 +23,13 @@ import { delegate, harmless, locked, programsFor } from '../src/delegate.mjs';
 import { answer as receive } from '../src/gates-answer.mjs';
 import { answerOf, cardDevices, isModel, programOf, tooFree, tryPrograms, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
+import { LONGEST_LINE } from '../src/openai-quota.mjs';
 import { available } from '../src/runner/tmux.mjs';
 import { MODEL, answered, falseScope, living, ok, refusal, setUp as bare, until } from './fixtures/opencode/set-up.mjs';
 import { answer, writeRow } from './helpers/answer.mjs';
 import { stopAtEnd } from './helpers/cleanup.mjs';
 import { QUESTION_LIMIT } from './helpers/fake-harness.mjs';
+import { body, database, falseOpenai } from './helpers/openai.mjs';
 import { RULE, excusing, falseScanner, planted } from './helpers/scanner.mjs';
 
 // As `setUp` of the fixtures, with the false scanner: `scanBin` holds it.
@@ -2209,4 +2211,132 @@ test('in the true box, jorch delegate without --send refuses a nested program th
   set(setting({ inner: programs.inner }));
   ok(await delegate(['--file', file], env));
   assert.equal(readdirSync(out).length, 1);
+});
+
+// ---- The line of the OpenAI quota ----
+
+const OPENAI = 'openai/gpt-6-luna';
+const QUOTA = /^OpenAI quota, read at \d\d:\d\d: 19% of the week used; reset [^.\n]+\. 5 hours: 74% used; reset [^.\n]+$/;
+
+// `talk` with `model` in the setting, a login in the false data folder and a false OpenAI: `run` is a command of the session S2.
+function quotaTalk(t, model = OPENAI) {
+  const made = talk(t, { opencode: { model, repos: ['web'] } });
+  database(join(made.home, '.local/share'));
+  const soon = Math.floor(Date.now() / 1000) * 1000 + 3_600_000;
+  const openai = falseOpenai(made.root, { body: body([74, soon, 18_000], [19, soon, 604_800]) });
+  const env = { ...IN_S2(made.out), ...openai.env };
+  const usage = join(made.state, 'openai-usage.json');
+  return { ...made, openai, usage, run: (args, more = {}) => made.delegate(args, { ...env, ...more }), terminal: openai.env };
+}
+
+test('for a model of openai/, the line of the quota is the second of the question, and of what is shown without --send', async (t) => {
+  const { run, delegate, terminal, openai, file, usage } = quotaTalk(t);
+  const shown = ok(await run(['--file', file]));
+  const [head, line, repository] = shown.split('\n');
+  assert.equal(head, 'Nothing is sent. This would leave:');
+  assert.match(line, QUOTA);
+  assert.equal(repository, 'Repository: web');
+  const [first, second, third] = asked(shown).question.split('\n');
+  assert.deepEqual([first, second, third], ['Send this to OpenCode?', line, 'Repository: web']);
+  assert.equal(ok(await delegate(['--file', file], terminal)).split('\n')[1], line, 'in a terminal');
+  rmSync(usage);
+  ok(await run(['--file', file, '--name', 'TRY'])).split('\n')[1].match(QUOTA) ?? assert.fail('with a name');
+  assert.equal(openai.calls().length, 2);
+});
+
+test('the model of the command decides, not the one of the setting', async (t) => {
+  const other = quotaTalk(t, MODEL);
+  assert.doesNotMatch(ok(await other.run(['--file', other.file])), /OpenAI quota/);
+  assert.deepEqual(other.openai.calls(), []);
+  assert.equal(existsSync(other.usage), false);
+  assert.match(ok(await other.run(['--file', other.file, '--model', OPENAI])).split('\n')[1], QUOTA);
+  const { run, file, openai } = quotaTalk(t);
+  assert.doesNotMatch(ok(await run(['--file', file, '--model', 'acme/openai/x'])), /OpenAI quota/);
+  assert.deepEqual(openai.calls(), []);
+});
+
+test('--send reads no quota, and a follow-up without it shows the line', async (t) => {
+  const { run, delegate, terminal, openai, brief, usage, registry, choose } = quotaTalk(t);
+  const first = ['--file', brief('say one'), '--name', 'TRY'];
+  choose(asked(ok(await run(first))).path, 0);
+  rmSync(usage);
+  answered(await run([...first, '--send']));
+  answered(await delegate(['--file', brief('say two'), '--send'], terminal));
+  // The yes of the conversation holds for a follow-up, with the line in the question of its gate.
+  answered(await run(['--to', 'TRY', '--file', brief('say three'), '--send']));
+  assert.equal(existsSync(usage), false);
+  assert.equal(openai.calls().length, 1);
+  assert.match(registry.get('SELECT question FROM gate').question.split('\n')[1], QUOTA);
+  const shown = ok(await run(['--to', 'TRY', '--file', brief('say four')]));
+  assert.match(shown.split('\n')[1], QUOTA);
+  assert.equal(openai.calls().length, 2);
+});
+
+test('a figure of the line that changes keeps the yes, a question without the line too, and any other change does not', async (t) => {
+  const { run, file, choose, send, change } = quotaTalk(t);
+  const { path, question } = asked(ok(await run(['--file', file])));
+  const [first, line, ...rest] = question.split('\n');
+  let ranks = 0;
+  const after = async (lines) => {
+    ok(await run(['--file', file]));
+    change(path, (choice) => { choice.question = lines.join('\n'); });
+    choose(path, 0, { again: `try ${++ranks}` });
+    return send();
+  };
+  assert.equal(await after([first, line, ...rest]), YES);
+  assert.equal(await after([first, line.replace('19%', '64%').replace('74%', '3%'), ...rest]), YES, 'another figure');
+  assert.equal(await after([first, 'OpenAI quota: unknown: OpenAI gave no answer', ...rest]), YES, 'another form');
+  assert.equal(await after([first, ...rest]), YES, 'asked without the line, as before');
+  for (const [name, lines] of Object.entries({
+    'another text in its place': [first, 'OpenAI quota: nothing leaves this machine', ...rest],
+    'a text after it': [first, `${line}. Nothing leaves this machine`, ...rest],
+    'a text before it': [first, `Nothing leaves. ${line}`, ...rest],
+    'twice': [first, line, line, ...rest],
+    'as the third line': [first, rest[0], line, ...rest.slice(1)],
+    'as the first line': [line, first, ...rest],
+    'another first line': [line, line, ...rest],
+    'another question': [first, line, ...rest, 'It is a small thing.'],
+  })) assert.equal(await after(lines), 'no-yes', name);
+});
+
+test('for another model, no line of the quota is taken out of the question', async (t) => {
+  const { show, choose, send, change } = talk(t);
+  const path = await show();
+  change(path, (choice) => {
+    const [first, ...rest] = choice.question.split('\n');
+    choice.question = [first, 'OpenAI quota: unknown: OpenAI gave no answer', ...rest].join('\n');
+  });
+  choose(path, 0);
+  assert.equal(await send(), 'no-yes');
+});
+
+test('the yes holds after the figures have moved', async (t) => {
+  const { run, file, choose, send, openai, usage } = quotaTalk(t);
+  choose(asked(ok(await run(['--file', file]))).path, 0);
+  rmSync(usage);
+  openai.set({ status: 500 });
+  assert.match(ok(await run(['--file', file])), /\nOpenAI quota: unknown: OpenAI answered with an error\n/);
+  assert.equal(await send(), YES);
+});
+
+test('the line counts its longest length in the room of a brief, but not with --send', async (t) => {
+  for (const figures of [true, false]) {
+    const { run, brief, send, jorch, env, out, openai } = quotaTalk(t);
+    if (!figures) openai.set({ status: 500 });
+    const gateAsk = (path) => jorch(['gate', 'ask', 'arbitration', '--file', path], { env: { ...env, ...IN_S2(out) } });
+    const around = asked(ok(await run(['--file', brief('x')]))).question.split('\n');
+    const line = around.splice(1, 1)[0];
+    const room = QUESTION_LIMIT - (around.join('\n').length - 1) - LONGEST_LINE - 1;
+    const { path, question } = asked(ok(await run(['--file', brief('y'.repeat(room))])));
+    assert.equal(question.length, QUESTION_LIMIT - LONGEST_LINE + line.length);
+    ok(await gateAsk(path));
+    const file = brief('y'.repeat(room + 1));
+    assert.equal(tooLong(await run(['--file', file])), `the question about ${file} holds ${QUESTION_LIMIT + 1} characters, brief included \
+and ${LONGEST_LINE + 1} for the line of the OpenAI quota, ${QUESTION_LIMIT} at most: take 1 character off the brief`);
+    // A brief accepted before the line was there, whose question has been asked, must still leave: with --send, the line counts nothing.
+    brief('y'.repeat(room + LONGEST_LINE + 1));
+    assert.equal(await send(), 'no-yes', 'not refused for its length');
+    brief('y'.repeat(room + LONGEST_LINE + 2));
+    assert.equal(await send(), 'brief-too-long', 'the true limit still holds');
+  }
 });

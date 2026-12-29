@@ -99,6 +99,8 @@ None of these merges work twice. Four of them can lose work: they say so.
   registry.
 - If the hook that tells of a turn ended by an error is lost, the orchestrator is only told after two hours that the session
   stays silent.
+- The OpenAI quota is read with a false login and a false `fetch`. The true address was called once by hand: OpenAI does not document
+  it, and no test would see it change or close. The login of another version of OpenCode than the tested one is not read either.
 - What an outage of the server, or a quota that is used up, does to the orchestrator is played with a false harness only. Its notices
   come back every two hours once the human has been told, those of any other session only when its wait ends, once a day; that a real
   Claude Code whose quota has come back takes them, in the terminal or by Remote Control, has not been tried. A signal (`silent`,

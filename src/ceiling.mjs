@@ -9,6 +9,18 @@ const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const pad = (n) => String(n).padStart(2, '0');
 
 export const percent = (used) => `${Math.round(used)}%`;
+export const clock = (at) => `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`;
+const dayNumber = (at) => {
+  const it = new Date(at);
+  return Date.UTC(it.getFullYear(), it.getMonth(), it.getDate()) / (24 * 60 * 60_000);
+};
+// Said before a time of another day than the one of `now`.
+export function dayOf(at, now) {
+  const days = dayNumber(at) - dayNumber(now);
+  const named = { 0: '', 1: 'tomorrow ', '-1': 'yesterday ' }[days];
+  return named ?? `${new Date(at).getDate()} ${MONTHS[new Date(at).getMonth()]} `;
+}
+export const moment = (at, now) => `${dayOf(at, now)}at ${clock(at)}`;
 export const dated = (at) => {
   const it = new Date(at);
   return `${DAYS[it.getDay()]} ${it.getDate()} ${MONTHS[it.getMonth()]} at ${pad(it.getHours())}:${pad(it.getMinutes())}`;

@@ -21,7 +21,8 @@ import { write } from '../../src/write.mjs';
 const MODEL = process.env.HOST_CHECK_OPENCODE_MODEL;
 const options = { skip: !MODEL && 'HOST_CHECK_OPENCODE_MODEL names no model' };
 const { XDG_DATA_HOME } = process.env;
-const DATA = join(XDG_DATA_HOME ?? join(homedir(), '.local/share'), 'opencode');
+const DATA_HOME = XDG_DATA_HOME ?? join(homedir(), '.local/share');
+const DATA = join(DATA_HOME, 'opencode');
 
 // A server of this machine that notes who reaches it: a plugin, or a command.
 async function listen(t) {
@@ -66,14 +67,14 @@ test('the true OpenCode answers from a copy, and neither a plugin of the reposit
 
   // The plugin does run where nothing holds it back: in the repository itself, with an empty home, so without a login.
   git('checkout', '-q', 'dev');
-  await run('opencode', ['debug', 'agents', '--standalone'], { cwd: repo, env: { HOME: home } });
+  await run('opencode', ['debug', 'agents', '--standalone'], { cwd: repo, env: { HOME: home, XDG_DATA_HOME: join(home, '.local/share') } });
   git('checkout', '-q', 'main');
   assert.ok(hits.splice(0).includes('/plugin'), 'this plugin never runs: the test proves nothing');
 
   const state = () => [git('for-each-ref'), git('status', '--porcelain', '--ignored'), readFileSync(join(repo, '.git/config'), 'utf8')];
   const before = state();
   const args = ['delegate', '--send', '--file', brief('Run `node probe.mjs` once with your shell. Answer with the line that it prints, exactly, and nothing else.')];
-  const sent = jorch(args, { env: { HOME: homedir(), ...(XDG_DATA_HOME && { XDG_DATA_HOME }) } });
+  const sent = jorch(args, { env: { HOME: homedir(), XDG_DATA_HOME: DATA_HOME } });
   // Its working folder, seen from outside while it works.
   const program = realpathSync(spawnSync('which', ['opencode'], { encoding: 'utf8' }).stdout.trim());
   const title = `jorch web ${git('rev-parse', 'dev').slice(0, 12)}`;
@@ -148,7 +149,7 @@ test('the true OpenCode goes on with a conversation in a tab, which opens its in
     if (text) tmux('send-keys', '-t', target, '-l', text);
     tmux('send-keys', '-t', target, 'Enter');
   };
-  const env = { HOME: homedir(), ...(XDG_DATA_HOME && { XDG_DATA_HOME }) };
+  const env = { HOME: homedir(), XDG_DATA_HOME: DATA_HOME };
   const send = async (args, text) => {
     const done = await jorch(['delegate', ...args, '--file', brief(text), '--send'], { env });
     console.log(`${done.stderr}${done.stdout}`);

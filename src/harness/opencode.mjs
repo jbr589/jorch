@@ -15,6 +15,11 @@ export const TESTED = '2.5.1';
 const LIMIT = 30 * 60_000;
 const LONGEST = 2 ** 20; // of what comes by the socket, in characters
 export const isModel = (text) => typeof text === 'string' && /^\w[\w.-]*\/[^\s#]+(#[\w.-]+)?$/.test(text);
+// Whether the key `opencode` of config.json has the form of what it must say.
+export function isSetting(opencode) {
+  const { model, repos } = Object(opencode);
+  return isModel(model) && Array.isArray(repos) && repos.every((name) => typeof name === 'string');
+}
 
 // The last rule that matches wins, and these come after those of OpenCode. The shell is the only tool: another one would act in the first
 // box. `external_directory` would only refuse a command that names a folder such as /tmp.
@@ -41,7 +46,7 @@ const find = (name) => (process.env.PATH ?? '').split(':').filter(isAbsolute).ma
   .find((file) => tryOr(() => (accessSync(file, constants.X_OK), statSync(file).isFile()), false));
 const needed = (name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`);
 
-const dataHome = () => (isAbsolute(process.env.XDG_DATA_HOME ?? '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local/share'));
+export const dataHome = () => (isAbsolute(process.env.XDG_DATA_HOME ?? '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local/share'));
 const isIn = (path, folder) => !relative(folder, path).startsWith('..');
 
 // The installation of Node, the parent of its `bin`: `npm` is a link to a folder beside. It is there already under /usr. Node alone where

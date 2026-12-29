@@ -37,7 +37,7 @@ export function setUp(t, { files = {}, opencode = { model: MODEL, repos: ['web']
     writeFileSync(file, text);
     return file;
   };
-  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home };
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_DATA_HOME: join(home, '.local/share') };
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
   return {
     ...made, registry, out, home, bin, set, brief, env, calls, bwrap: falseBwrap,

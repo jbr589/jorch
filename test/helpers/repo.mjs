@@ -53,9 +53,9 @@ export function seed(registry, fn) {
 
 // Runs a command in a clean environment. Resolves to { code, signal, stdout, stderr }; `.child` is there at once, to pause or
 // kill it. It never rejects on a failure of the command. Without JORCH_STATE_DIR in `env`, jorch fails there: the registry of
-// the user stays out of reach.
+// the user stays out of reach. Without XDG_DATA_HOME in `env`, so does the login that OpenCode keeps for them.
 export function run(command, args, { env = {}, cwd, input = '' } = {}) {
-  const child = spawn(command, args, { cwd, env: cleanEnv({ JORCH_STATE_DIR: '/dev/null', ...env }) });
+  const child = spawn(command, args, { cwd, env: cleanEnv({ JORCH_STATE_DIR: '/dev/null', XDG_DATA_HOME: '/dev/null', ...env }) });
   const done = new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (out[name] += text));

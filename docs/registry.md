@@ -372,7 +372,7 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | `quota` | `"none"` takes out [the ceiling of the day](getting-started.md#the-ceiling-of-the-day); absent, it holds. Any other value holds nothing back: a launch then prints a `warning:` line |
 | `heavy` | the [heavy works](getting-started.md#heavy-commands-take-turns): `{ "places", "busy" }`. `places` is how many may be at work at once, a whole number above 0, 1 without it. `busy` is a command, a list of words, that prints something and ends with 0 when another program works on the machine. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
 | `memory` | the [limits of memory](getting-started.md#the-memory-of-the-sessions): `{ "session", "total" }`, each a percentage of the machine from `1%` to `100%`, a size in `G` or `M`, or `none`; 40% and 60% without it. Read at each start and resume. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
-| `opencode` | what may be sent to [OpenCode](opencode.md#the-setting), by `jorch delegate` and by [`jorch task write`](opencode.md#let-opencode-write-the-code-of-a-plan): `{ "model", "repos", "programs" }`. `model` is the one that `jorch delegate` asks unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. `programs`, optional, gives by name the [programs](opencode.md#the-programs-of-a-repository) that the box of its commands has, `{ "run", "folder", "graphics", "repos" }`, `folder` and `graphics` optional. Without the key nothing leaves |
+| `opencode` | what may be sent to [OpenCode](opencode.md#the-setting), by `jorch delegate` and by [`jorch task write`](opencode.md#let-opencode-write-the-code-of-a-plan): `{ "model", "repos", "programs" }`. `model` is the one that `jorch delegate` asks unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. `programs`, optional, gives by name the [programs](opencode.md#the-programs-of-a-repository) that the box of its commands has, `{ "run", "folder", "graphics", "repos" }`, `folder` and `graphics` optional. Without the key nothing leaves. When the model is one of `openai/`, jorch reads the login of OpenCode to ask [the OpenAI quota](getting-started.md#the-openai-quota) |
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
 `push` is here and not in `jorch.json`: a plan could then change where the code goes.
@@ -398,6 +398,22 @@ read is missing. Of the week alone, `start` is what was used when the day began,
 when the week is known to have gone back to 0, missing when none is known. It is written by `jorch usage --take <json>`, which the hook
 of each session that jorch starts runs after a turn, never by hand. Two that write at once go one after the other, under the lock
 `usage.lock`, and the file is written apart then renamed.
+
+`openai-usage.json`, beside it, holds the last figures of [the OpenAI quota](getting-started.md#the-openai-quota) and the last try to
+read them, mode 600. It is no part of the registry, and holds nothing of the login.
+
+```json
+{ "tried": 1798573038431, "why": "expired",
+  "five_hour": { "at": 1798571264826, "used": 59, "resets": 1798587565000 },
+  "seven_day": { "at": 1798571264826, "used": 17, "resets": 1799106977000 } }
+```
+
+`tried` is the time of the last try: within 5 minutes of it, nothing is asked again. `why` is there after a failed try only, one of
+`no-login`, `database`, `login`, `expired`, `refused`, `silent`, `error` and `answer`; the figures of the last good one stay. A good
+answer replaces both windows: one that it lacks goes. `jorch eta` and `jorch delegate` without `--send` write it, under the lock
+`openai-usage.lock`, waited for 1 second at most, and apart then renamed. A file that is wrong counts as none. The address that is
+called is `https://chatgpt.com/backend-api/wham/usage`, and the login that is read is the one of `opencode/opencode.db` in the data
+folder of OpenCode.
 
 `push/<name>.json`, beside it too, holds what the remote of a repository was last seen to hold: `commit`, with the `folder`, the `trunk`
 and the `address` that it is about. The rest is about the tries and about the CI, below. One that cannot be read counts as missing.

@@ -38,8 +38,8 @@ export function dayStart(former, reading, now) {
   return { start: lost ? from(reading) : { at: midnight(now), used: former.used }, reset };
 }
 
-const isTime = (value) => Number.isInteger(value) && !Number.isNaN(new Date(value).getTime());
-const isShare = (value) => Number.isFinite(value) && value >= 0 && value <= 100;
+export const isTime = (value) => Number.isInteger(value) && !Number.isNaN(new Date(value).getTime());
+export const isShare = (value) => Number.isFinite(value) && value >= 0 && value <= 100;
 const isWindow = (kind, window) => isTime(window?.at) && isShare(window.used) && isTime(window.resets) && (kind === 'five_hour'
   || isTime(window.start?.at) && isShare(window.start.used) && (window.reset === undefined || isTime(window.reset)));
 

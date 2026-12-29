@@ -114,7 +114,7 @@ the prompt names. A commit is a full id or the name of a branch; `HEAD` is the o
 repository, when jorch cannot tell.
 
 Nothing is sent yet: it shows the repository, the full id of the commit, the number of its files, the range, the model, the line of the
-[programs](#the-programs-of-a-repository) if it has some, one line on the
+[programs](#the-programs-of-a-repository) if it has some, for a model of `openai/` one line on [your quota](#the-openai-quota), one line on the
 [secrets](#the-look-for-secrets) and the whole brief. It also
 prints the same command with `--send` and full ids, since the trunk moves. In your terminal, this one sends at once. The answer comes on the standard
 output, after one line that names the model and the commit. OpenCode has 30 minutes.
@@ -122,16 +122,32 @@ output, after one line that names the model and the commit. OpenCode has 30 minu
 In your terminal, and in a follow-up with `--to`, which ask nothing, a brief holds 3,000 characters at most. In a session, the first brief is
 in a question, and Claude Code shows 1,990 characters at most: the limit is for the whole question, brief included, with its lines on the
 repository, the commit, the model and the secrets. So the brief has room for less. `jorch delegate` refuses a longer one at once, with or
-without `--send`, and says how many characters to take off.
+without `--send`, and says how many characters to take off. For a model of `openai/`, the line of the quota counts 200 characters of
+these, whatever it says, so that the room does not change from one minute to the next; with `--send`, it counts nothing, since the
+question has been asked already.
 
 **From a session**, the first command also prints the question to ask you. `--send` is refused (`no-yes`) until you have chosen `Send it`, and only for what
 you have read: another commit, range, model, brief or repository is another question, and another result of the look for secrets needs a new
 yes. The same yes serves again for the very same thing, after a failure
-for example, until you answer otherwise; the yes of a [named conversation](#go-on-with-a-conversation) opens it once. A Claude Code session that
+for example, until you answer otherwise; the yes of a [named conversation](#go-on-with-a-conversation) opens it once. The figures of the
+line of the quota may move in between: a yes holds with any line of the quota that jorch writes, and with no other text in its place. A Claude Code session that
 jorch did not start sends nothing (`no-session`).
 
 jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, the commands of its
 [programs](#the-programs-of-a-repository), and to say what was not checked.
+
+## The OpenAI quota
+
+For a model of `openai/`, what `jorch delegate` shows without `--send`, and the question of a session, have one line more, the second one:
+
+```
+OpenAI quota, read at 21:07: 19% of the week used; reset Mon 4 Jan at 22:22. 5 hours: 74% used; reset tomorrow at 00:39
+```
+
+To read it, jorch takes the login that OpenCode keeps, never changes it, and sends it to
+`https://chatgpt.com/backend-api/wham/usage`, an address of OpenAI that nothing documents. `--send` reads nothing. See
+[the OpenAI quota](getting-started.md#the-openai-quota) in the guide, which `jorch eta` shows too. `jorch gate ask go --writer` and
+`jorch task write` spend this quota without showing it.
 
 ## The look for secrets
 
@@ -311,7 +327,7 @@ say a tendency, not a proof.
 | runs with a failed try | the registry, `task` |
 | runs with a critical or major finding | the reviews that each session keeps |
 | calls cut, or finished by Claude | `task-written`, and the gates `writer-stops-<n>` |
-| OpenCode | `task-written`: minutes, tokens, dollars; the share of the quota of OpenAI, which you read yourself |
+| OpenCode | `task-written`: minutes, tokens, dollars; the share of the quota of OpenAI is not there: [`jorch eta`](getting-started.md#the-openai-quota) shows what is used now |
 
 How to read it:
 

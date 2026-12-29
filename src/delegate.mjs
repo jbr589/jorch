@@ -14,8 +14,9 @@ import {
 } from './config.mjs';
 import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
-import { commandsOf, isModel, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
+import { commandsOf, isSetting, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
 import { identity, isAlive } from './hold.mjs';
+import { LONGEST_LINE, isOpenai, isOpenaiLine, openaiLine, openaiUsage } from './openai-quota.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
 import { wrap } from './runner/scope.mjs';
 import { openWindow, paneOf } from './runner/tmux.mjs';
@@ -23,6 +24,7 @@ import { scanLeaving } from './scan.mjs';
 import { hider, textIn } from './secrets.mjs';
 import { outsideTmp } from './temporary.mjs';
 
+const ASKS = 'Send this to OpenCode?';
 // Of a brief that no question shows, in characters. One that is asked has the limit of the harness, on the whole question.
 const LONGEST = 3000;
 export const FOLLOW_UPS = 5; // in one conversation, for one yes
@@ -37,9 +39,8 @@ const OPTIONS = [
 export function modelFor(dir, label) {
   const { opencode } = settingsOf(dir);
   const { model, repos } = Object(opencode);
-  const isRight = isModel(model) && Array.isArray(repos) && repos.every((name) => typeof name === 'string');
   const form = '{ "model": "<provider/model#variant>", "repos": ["<name>"] }';
-  if (opencode !== undefined && !isRight) refuse('bad-config', `opencode in ${join(dir, 'config.json')} must be ${form}`);
+  if (opencode !== undefined && !isSetting(opencode)) refuse('bad-config', `opencode in ${join(dir, 'config.json')} must be ${form}`);
   return repos?.includes(label) ? model : refuse('not-listed', `config.json does not list ${label} under "opencode": nothing of it leaves`);
 }
 
@@ -122,7 +123,7 @@ function refuseNew(name, first, { found, why, record }) {
 
 // All that would leave, read once, with the question about it. `base`: where the diff starts, if one is asked. `held`: the conversation
 // that this follows up, which gives the repository, the model and the commit by default.
-async function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named, name: called, to }, held) {
+async function leaving(registry, actor, { commit: name, file, since, model: asked, repo: named, name: called, to, send }, held) {
   const row = repoFor(registry, actor, held?.label ?? named);
   const { path: repo, trunk, label } = row;
   const model = modelFor(registry.dir, label);
@@ -152,18 +153,22 @@ brief and commit, in the same repository, with the same model, without another q
     `The brief, which follows a preface of jorch on the copy and its limits:\n${quoted(brief)}`].filter(Boolean).join('\n');
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
   const subject = `delegate-${digest.slice(0, 12)}`;
-  const question = `Send this to OpenCode?\n${text}`;
-  if (isAsked) await checkAsked(registry, actor, file, subject, question);
+  const question = `${ASKS}\n${text}`;
+  // With `--send`, the question has been asked already: a brief that was accepted before must still leave.
+  if (isAsked) await checkAsked(registry, actor, file, subject, question, !send && isOpenai(what.model));
   return { ...what, programs, repo, trunk, files, secrets, text, subject, question };
 }
 
 // Refused here, not by `jorch gate ask` once the brief is accepted: the question as it would show it, measured as it measures it.
-async function checkAsked(registry, { session }, file, subject, question) {
+async function checkAsked(registry, { session }, file, subject, question, hasQuota) {
   const { QUESTION_LIMIT: limit } = await loadAdapters();
-  const { length } = question + recorded(registry, session, subject);
+  // The line of the OpenAI quota counts its longest length whatever it says: the room left does not change from one minute to the next.
+  const line = hasQuota ? LONGEST_LINE + 1 : 0;
+  const length = (question + recorded(registry, session, subject)).length + line;
   const over = length - limit;
   if (over > 0) {
-    refuse('brief-too-long', `the question about ${file} holds ${length} characters, brief included, ${limit} at most: take \
+    refuse('brief-too-long', `the question about ${file} holds ${length} characters, brief included\
+${line ? ` and ${line} for the line of the OpenAI quota` : ''}, ${limit} at most: take \
 ${over} character${over > 1 ? 's' : ''} off the brief`);
   }
 }
@@ -171,12 +176,19 @@ ${over} character${over > 1 ? 's' : ''} off the brief`);
 // What the question about this very thing ends with: what the human has written about it.
 const recorded = (tx, session, subject) => consult(tx, { target: session, subject, plan: null, revision: null }, null, true);
 
+// The question of a gate without the line of the OpenAI quota, whose figures move in a few minutes: only of a model of `openai/`, only
+// the second line, and only when the whole of it is a line that jorch writes. Anything else is left, and then the yes does not hold.
+function withoutQuota(asked, model) {
+  const [first, second, ...rest] = asked.split('\n');
+  return isOpenai(model) && second !== undefined && isOpenaiLine(second) ? [first, ...rest].join('\n') : asked;
+}
+
 // The latest gate about this very thing counts, whatever came of it. Its question is made again, with what `consult` would add now.
-function checkYes(tx, { session }, { subject, question }, way) {
+function checkYes(tx, { session }, { subject, question, model }, way) {
   const sql = "SELECT * FROM gate WHERE session = ? AND type = 'arbitration' AND subject = ? ORDER BY id DESC";
   const gate = tx.get(sql, session, subject);
   const isYes = gate?.state === 'decided' && gate.source === 'question' && gate.answer === OPTIONS[0][0] && gate.target === session
-    && gate.options === JSON.stringify(OPTIONS) && gate.question === question + recorded(tx, session, subject)
+    && gate.options === JSON.stringify(OPTIONS) && withoutQuota(gate.question, model) === question + recorded(tx, session, subject)
     && !tx.get("SELECT 1 FROM notice WHERE kind = 'gate-unproven' AND object = ?", `G${gate.id}`);
   if (!isYes) refuse('no-yes', `the last word of the human in ${session} is no yes to this very question${gate ? ` (G${gate.id})` : ''}: ${way}`);
   return gate.id;
@@ -422,11 +434,12 @@ export async function delegate(registry, actor, asked) {
     ...(base ? ['--since', base] : []), ...(to === undefined ? ['--model', shellQuote(model), '--repo', label] : []),
     ...(called === undefined ? [] : ['--name', called])];
   if (!asked.send) {
-    const shown = `Nothing is sent. This would leave:\n${text}\n\n`;
+    const quota = isOpenai(model) ? `${openaiLine(await openaiUsage(dir), Date.now())}\n` : '';
+    const shown = `Nothing is sent. This would leave:\n${quota}${text}\n\n`;
     if (!actor.session || to !== undefined) return `${shown}To send it: ${words.join(' ')} --send`;
     const file = join(process.env.JORCH_OUT ?? refuse('no-folder', 'JORCH_OUT is not set: the question has no place'), `${subject}.json`);
     const options = OPTIONS.map(([marked, , description]) => ({ label: marked.replace(' (Recommended)', ''), description }));
-    const choice = JSON.stringify({ about: actor.session, subject, question, options }, null, 2);
+    const choice = JSON.stringify({ about: actor.session, subject, question: `${ASKS}\n${quota}${text}`, options }, null, 2);
     orRefuse('no-folder', `cannot write ${file}`, () => writeFileSync(file, choice, { mode: 0o600 }));
     return `${shown}Ask the human: jorch gate ask arbitration --file ${shellQuote(file)}
 Once they have chosen to send it: ${words.join(' ')} --send`;

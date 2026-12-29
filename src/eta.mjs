@@ -1,15 +1,18 @@
-// The sessions at work, when each should end, the Claude quota and the queue of the plans: `jorch eta`. All of it is computed from what
-// is there, at each call: it is only shown. Nothing is written, started or stopped, and nothing of jorch decides on this text.
-import { ceilingOf, ceilingShare, dated, percent } from './ceiling.mjs';
-import { loadAdapters, oneLine, refuse, tryOr } from './config.mjs';
+// The sessions at work, when each should end, the quotas and the queue of the plans: `jorch eta`. All of it is computed from what is
+// there, at each call: it is only shown. Nothing is started or stopped, nothing of the registry is written, and nothing of jorch decides
+// on this text. The OpenAI quota alone is asked first, by openai-quota.mjs, which writes its own file.
+import { ceilingOf, ceilingShare, clock, dated, dayOf, moment, percent } from './ceiling.mjs';
+import { loadAdapters, oneLine, refuse, settingsOf, tryOr } from './config.mjs';
 import { LAST } from './cost.mjs';
 import { wrote } from './finished.mjs';
 import { checkAccepted } from './gates-about.mjs';
 import { headOf } from './git.mjs';
 import { holding } from './guard.mjs';
+import { isSetting } from './harness/opencode.mjs';
 import { heavyState } from './heavy.mjs';
 import { asks } from './hold.mjs';
 import { looked, observedState } from './observed.mjs';
+import { isOpenai, openaiLine, openaiUsage } from './openai-quota.mjs';
 import { planAt, readyPlans } from './plan.mjs';
 import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
@@ -25,7 +28,6 @@ const [LOW, HIGH] = [0.15, 0.85];
 const ENOUGH = 5; // past sessions, under which no range is given
 const MINUTE = 60_000;
 const STEP = 5 * MINUTE; // to which the ends of a range are rounded
-const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 // `?1`, and the sessions that it has relieved or is there to relieve. Not the `LINE` of the registry: here, one whose handover was
 // given up has nothing of the job.
 const LINE = `WITH RECURSIVE line (it) AS (SELECT ?1 UNION SELECT outgoing FROM handover JOIN line ON incoming = it
@@ -156,18 +158,6 @@ function rangeOf(past, step, elapsed, type) {
 
 // ---- The words ----
 
-const pad = (n) => String(n).padStart(2, '0');
-const clock = (at) => `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`;
-const dayNumber = (at) => {
-  const it = new Date(at);
-  return Date.UTC(it.getFullYear(), it.getMonth(), it.getDate()) / (24 * 60 * MINUTE);
-};
-// Said before a time of another day than the one of `now`.
-function dayOf(at, now) {
-  const days = dayNumber(at) - dayNumber(now);
-  const named = { 0: '', 1: 'tomorrow ', '-1': 'yesterday ' }[days];
-  return named ?? `${new Date(at).getDate()} ${MONTHS[new Date(at).getMonth()]} `;
-}
 const timeAt = (at, now) => `${dayOf(at, now)}${clock(at)}`;
 
 // The `Ends` of a range of times left: clock times, or what is left once the human has answered.
@@ -373,9 +363,8 @@ function quotaText(ceiling, now) {
   if (error) return `Claude quota: unknown: ${error}${said}`;
   if (!found) return `${NOT_READ}${said}`;
   const { five_hour: five, seven_day: week } = found;
-  const moment = (at) => `${dayOf(at, now)}at ${clock(at)}`;
-  const hours = five?.resets > now ? `5 hours: ${percent(five.used)} used; reset ${moment(five.resets)}` : '';
-  const line = (at, text) => `Claude quota, read ${moment(at)}: ${text}${said}${hours && `. ${hours}`}`;
+  const hours = five?.resets > now ? `5 hours: ${percent(five.used)} used; reset ${moment(five.resets, now)}` : '';
+  const line = (at, text) => `Claude quota, read ${moment(at, now)}: ${text}${said}${hours && `. ${hours}`}`;
   if (!week) return line(five.at, 'the week not read yet');
   const { start } = dayStart(week, undefined, now);
   if (!start) return line(week.at, `the week was reset ${dated(week.resets)}, and nothing of it was read since`);
@@ -386,19 +375,26 @@ function quotaText(ceiling, now) {
   return line(week.at, `${percent(week.used)} of the week used${today}; reset ${dated(week.resets)}${since}`);
 }
 
-// The whole text, as of `now`.
-export function etaText(tx, now) {
+// The whole text, as of `now`. `openai`: the reading of the OpenAI quota, when there is one to show.
+export function etaText(tx, now, openai) {
   const several = tx.get('SELECT count(*) AS n FROM repo').n > 1;
   const ceiling = ceilingOf(tx, tx.dir, now); // the file is read once, for the line and for the queue
   const queue = queueText(tx, now, several, new Map([['quota', ceiling]]));
-  const parts = [...sessionsText(tx, now, several), quotaText(ceiling, now), ...queue];
-  return [`sessions at work, at ${clock(now)}`, ...parts].join('\n\n');
+  const quotas = [quotaText(ceiling, now), ...(openai ? [openaiLine(openai, now)] : [])].join('\n');
+  return [`sessions at work, at ${clock(now)}`, ...sessionsText(tx, now, several), quotas, ...queue].join('\n\n');
+}
+
+// A wrong setting leaves the OpenAI quota out, and the rest of the text stays.
+function openaiFor(dir) {
+  const opencode = tryOr(() => settingsOf(dir).opencode, undefined);
+  return isSetting(opencode) && isOpenai(opencode.model) ? openaiUsage(dir) : undefined;
 }
 
 // A registry is read only: not even upgraded, which any other command does.
-export function eta() {
+export async function eta() {
   const registry = openRegistry({ readOnly: true });
   const found = tryOr(() => registry.get('SELECT schema FROM meta').schema, 0);
   if (found < SCHEMA) refuse('old-registry', 'the registry is older than jorch, and eta does not upgrade it: run jorch status');
-  return etaText(registry, Date.now());
+  const openai = await openaiFor(registry.dir);
+  return etaText(registry, Date.now(), openai);
 }
