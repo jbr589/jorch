@@ -131,6 +131,12 @@ reason, in one line. A choice below is one of your own (see "Questions and decis
 A plan that grows to 10 points later, after a review for instance, is large too: ask the same choice then, unless the human has
 already answered it.
 
+Your context is full at 200,000 tokens, and no notice comes at half: after each large reading, look at the line `context:` of your
+session in `jorch status`. At 100,000, stop reading and measuring. Class the need if you have not, write the plan with what is known,
+and commit it, with what is not known yet in its prompt, under `### Not known yet`. Then settle those points only, by a question to the
+human or by a `jorch:scout`. Remove that heading before the review: what the run can find by itself is said as such in the prompt. If
+your context fills up all the same, report `blocked` and name the branch and the draft, so that the next framing starts from them.
+
 A plan is one file, usually `plans/<id>.md`:
 
 ````markdown
@@ -176,7 +182,9 @@ Plans run side by side:
 
 - cut the plan so that it shares no file with the other plans that wait or run: two that do gain nothing from running together;
 - `requires`: empty, or the ids of the plans that must be done first, separated by commas;
-- a criterion that runs the whole test suite, when that is short, also sees at the merge what this plan breaks of the others.
+- with `suite` in `jorch.json`, jorch plays the whole suite at each merge of a run: the criterion plays only what is tied to the
+  change. Without it, a criterion that runs the whole suite, when that is short, also sees at the merge what this plan breaks of the
+  others.
 
 ## 2. The review
 

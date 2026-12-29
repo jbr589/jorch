@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A framing writes a first draft at half of its context.** At 100,000 tokens, it stops reading and writes the plan with what is known,
+  and what is not known yet as open points. It also no longer advises a criterion that runs the whole suite to a project with `suite`.
+  See `.claude/commands/frame.md`.
+- **A run knows what to do when the suite is red once merged and no failed test is named.** When the output shows no cause in its work,
+  it reports `blocked`. When the output says what is wrong in the work, it has it corrected. See `.claude/commands/run.md`.
 - **OpenCode can have the programs that a repository needs.** The key `opencode` of `config.json` takes `programs`: a program installed
   outside the system, such as a snap, is then in the box of its commands, read only, with the NVIDIA card when you ask for it. What
   `jorch delegate` shows and asks, and the question of a go with a writer, say so in one line. jorch first tries the box with them: a wrong
@@ -57,11 +62,13 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   (`\u001b`, `\t`). Any left raw, or a mark that reverses a line, is shown as `U+FFFD`. `jorch status --json` writes them
   escaped. See "See what waits: `jorch status`".
 - **In the repository of jorch, `npm run check` now plays only the tests tied to your change**, and `npm run check:all` plays every test,
-  as `check` did. When you take one fix without the rest, check it with `check:all`. See "One fix without the rest".
+  as `check` did. When you take one fix without the rest, check it with `check:all`. Where npm knows no `check:all`, run `npm ci`, then
+  `npm run check`. See "One fix without the rest".
 - **A conversation that jorch has not started no longer acts for you.** A conversation of Claude Code that you opened by yourself could set
   an idea aside, withdraw a go, abandon a session, start an orchestrator, update jorch or make a first push. It may now only read, record
-  an idea and bring the orchestrator back with `jorch resume`, without an address. Everything else is refused with `human-only`, a command
-  typed there with `!` included: type it in a terminal. See "From a conversation of Claude Code".
+  an idea and bring the orchestrator back with `jorch resume`, without an address. Everything else is refused with `human-only`, or with
+  `no-session` for `jorch delegate --send` and `--forget`, a command typed there with `!` included: type it in a terminal. See "From a
+  conversation of Claude Code".
 - **A written yes is read in what you type, and never beside a no.** A text that you paste or quote no longer counts as your words, for a
   go, a closure, a decision or an instruction. A written go or closure is now refused (`maybe-no`) when your message holds a word of
   refusal, such as `no`, `not`, `wait` or `pas`: the question shows instead. `yes, but not S3` still closes the others. See "Give the go".

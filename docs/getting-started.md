@@ -2020,14 +2020,16 @@ You may open Claude Code by yourself, in any folder, and ask it about your work,
 conversation, and lets it do three things only:
 
 - **read**: `jorch status`, `read`, `show`, `export`, `version`, `eta`, `cost`, `lessons`, `leftovers`, `gate list`, `repo list`,
-  `request --list`, `brief --check`, and `jorch delegate` [without `--send`](#ask-another-model);
-- **record an idea**: `jorch idea "<title>"`. The list says `by the human`, since jorch cannot tell who has typed;
+  `request --list`, `brief --check`, and `jorch delegate` [without `--send`](#ask-another-model) or `--forget`;
+- **record an idea**: `jorch idea "<title>"`. The list says `by the human`, since jorch cannot tell who has typed.
+  `jorch idea --list` and `jorch idea --show` are open there too;
 - **bring the orchestrator back**: `jorch resume`, without an address. When it is gone, `jorch status` prints `jorch resume S1`, or the
   number that it has: leave that address out there. The second command that it prints, `jorch start`, is for a terminal.
 
-Every other command is refused with `human-only`: type it in a terminal. A command that you type there with `!` is refused too: it runs in
-the same environment, and nothing can tell the two apart. A conversation of a session that you resume by hand is another matter: jorch
-refuses it every command but `jorch version`, with `resumed-by-hand`.
+Every other command is refused with `human-only`, and `jorch delegate --send` and `--forget` with `no-session`: type them in a terminal.
+A command that you type there with `!` is refused too: it runs in the same environment, and nothing can tell the two apart. A
+conversation of a session that you resume by hand is another matter: jorch refuses it every command but `jorch version`, with
+`resumed-by-hand`.
 
 jorch knows such a conversation by the variable `CLAUDE_CODE_SESSION_ID`. A tmux server that was started from a conversation gives it to
 all its windows, and a terminal there is refused like the conversation. `echo $CLAUDE_CODE_SESSION_ID` then prints something: open another
@@ -2199,6 +2201,12 @@ git -C <folder of jorch> worktree add -b one-fix ../jorch-one-fix "$(git -C <fol
 cd <folder of jorch>/../jorch-one-fix
 git cherry-pick <commit of the fix>
 npm run check:all
+```
+
+When npm answers `Missing script: "check:all"`, the commit is older than that script: run `npm ci`, then `npm run check`, which played
+every test then. Once the check is green, install the fix:
+
+```sh
 jorch update one-fix
 ```
 
