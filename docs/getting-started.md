@@ -1486,6 +1486,12 @@ then 124: do not start a server this way. Several commands in one turn: `jorch-h
 leaves in the background is killed at its end. Only a process that has left both its process group and the environment that it was given
 goes on.
 
+**It gives way.** Once its turn has come, a heavy work runs at the lowest CPU priority, nice 19: the command of `jorch-heavy`, and all
+that a check or a merge runs, its criterion and its tests. When they want the same processor, the agents and their quick commands go
+first; an idle processor the heavy work takes whole. While it waits, it has the usual priority. Nothing is set, and a priority that
+cannot be set only gives a `warning:` line. What such a command starts has this priority too, and never loses it: do not put behind
+`jorch-heavy` what should outlive it, such as `jorch launch`.
+
 **To allow more**, set `places` in the `config.json` of the state folder, beside `slots`. **To wait for another program** too, name a
 command in `busy`: when it prints something and ends with 0, that program is at work and takes one place. This one sees the jobs of a GitLab
 runner that runs them in Docker on the same machine:
@@ -1533,6 +1539,13 @@ of memory, and resumes it. The orchestrator itself is brought back by `jorch res
 - Files in a `/tmp` that is in memory count until they are removed, whatever is killed. A session that has filled its memory so may end:
   remove them from another terminal, in its [temporary folder](#temporary-files), then it is resumed.
 - `systemd-oomd`, where it runs, may still end a whole session under a long pressure.
+
+**The processor.** The groups of all sessions are under one, `app-jorch.slice`, which jorch gives a CPU weight of 20, where another
+application has 100. When jorch and applications of `app.slice`, such as a browser or a terminal, want the same processors, these get
+most of them; what they leave, jorch takes whole. Against the shell of your desktop and the sound server, which are in `session.slice`,
+this weight changes nothing. It is set with the limits of memory, at each start, resume, push or tab, and lasts until the machine
+restarts. When it cannot be set, a `warning:` line says so, and all starts the same. It is not a setting of `config.json`, and it is
+not set where no limit of memory can be.
 
 ### What you see
 

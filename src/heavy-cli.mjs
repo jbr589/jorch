@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { HEAVY_DELAY, Refusal, oneLine, shellQuote, stateDir } from './config.mjs';
 import { groupOf } from './git.mjs';
-import { takePlace, warn } from './heavy.mjs';
+import { takePlace, warn, yieldSelf } from './heavy.mjs';
 import { TOOL, openRegistry } from './registry.mjs';
 import { screened } from './secrets.mjs';
 
@@ -41,6 +41,7 @@ const play = (place, halted) => new Promise((resolve) => {
   const missing = (error) => resolve({ code: 127, why: `cannot start: ${oneLine(error.message)}` });
   setTimeout(late, HEAVY_DELAY).unref();
   try {
+    yieldSelf();
     const env = { ...process.env, ...place.mark };
     const child = spawn(words[0], words.slice(1), { env, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
     child.on('error', missing);

@@ -296,7 +296,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   All take from one bounded stock for the whole machine, 1 unless **H** sets more, and T gives a place back only after the associated
   processes have stopped, also when the command or the call of T dies: the next one stops what is left before it goes on. Of those
   that wait, a merge goes first, then the others in the order in which they came. A work inside a heavy command takes no place of its
-  own. When H names a command that says whether another program works on the machine, such as the CI, that program counts for one
+  own. Once it has its turn, what it runs has the lowest CPU priority of the system; while it waits, it has the usual one. A priority
+  that cannot be set refuses nothing. When H names a command that says whether another program works on the machine, such as the CI, that program counts for one
   place, 30 minutes at most for each work that waits. It never waits itself.
 - **Launch rule.** **O** launches the first plan that can start, by priority; **T** checks. Priority: **H** (by default, the
   order of the gos). When a plan that waited can start, whatever the cause, or when it needs an act of H first, T tells O. What
@@ -414,6 +415,10 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   configuration and read at each start. A process over a limit is killed alone: the group goes on. The commands of an agent of
   Claude Code are taken before it, unless it is far larger than each of their processes. Where the operating system cannot limit a
   group, T starts it without a limit and says so: unlike the stop, this is no reason to refuse a launch.
+- **Processor.** The groups of all registries are under one, whose CPU weight is a fifth of that of another application, set where the
+  memory is; no group below it has a CPU setting, so that the priority of the heavy works counts among all sessions. It counts only
+  against the groups beside it: against the shell of the desktop and the sound server, it changes nothing. It is no limit: an idle
+  processor is taken whole. One that cannot be set is said, and refuses nothing.
 - **Who wrote.** `interactive` is established from the **origin** that the harness records for each input, wherever it records
   it (a message typed during a turn and an answer to a question that decided no gate included), never from the mere submission
   of a prompt: the return of a background agent and a message of another session submit prompts too. Origins: the human; the

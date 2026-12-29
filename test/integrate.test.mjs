@@ -1943,7 +1943,7 @@ test('no scanner, a scan that fails, or one that has no end: one line of warning
     mkdirSync(bin);
     writeFileSync(join(bin, 'true'), '#!/bin/sh\n', { mode: 0o700 });
     symlinkSync(process.execPath, join(bin, 'node'));
-    for (const name of ['git', 'sh', 'find', 'chmod']) {
+    for (const name of ['git', 'sh', 'find', 'chmod', 'renice']) {
       symlinkSync(execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim(), join(bin, name));
     }
     await lands(pushing(t, made), /gitleaks is not on this machine: install it/, { PATH: bin });

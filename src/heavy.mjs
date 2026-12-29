@@ -1,7 +1,9 @@
 // The turn of heavy works, one stock for the whole machine: the checks, the merges of runs, and the commands of `jorch-heavy`. The file
 // `heavy.db` holds one row for each that waits or works now, and nothing else: it alone says who has a place.
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { constants, getPriority, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -31,6 +33,35 @@ const TABLE = `CREATE TABLE IF NOT EXISTS work (
 const said = new Set();
 const say = (text) => process.stderr.write(`${text}\n`);
 export const warn = (text) => said.has(text) || (said.add(text), say(`warning: ${text}`)); // once in each process
+
+// A heavy work yields the processor to all else, once it has its turn. None comes back from that priority, so a check or a merge gives it
+// to what it runs and keeps its own: a merge played again waits as before. `jorch-heavy` runs one command and ends: it takes the priority
+// itself, and its command is born with it. A priority that cannot be set refuses no work.
+const NICE = constants.priority.PRIORITY_LOW; // 19
+const keeps = (what, error) => warn(`${what} keeps its priority: ${oneLine(error.message)}`);
+export function yieldSelf() {
+  try {
+    setPriority(NICE);
+  } catch (error) {
+    keeps('this command', error);
+  }
+}
+// `pid`: the leader of the group of a command. `renice` alone reaches all that this group has already started, threads included.
+function yieldGroup(pid) {
+  if (getPriority() >= NICE) return; // born with it
+  const options = { env: cleanEnv(), stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL' };
+  const { status, signal, error } = spawnSync('renice', ['-n', String(NICE), '-g', String(pid)], options);
+  if (status === 0) return;
+  try {
+    setPriority(pid, NICE);
+  } catch (failed) {
+    if (failed.info?.code !== 'ESRCH') keeps('a command', failed); // else it is over
+    return;
+  }
+  const why = error?.code ?? signal ?? `exit code ${status}`;
+  warn(`renice has not worked (${why}): what a command has started at once may keep its priority`);
+}
+
 const settings = (dir) => {
   const found = heavyOf(dir);
   if (found.wrong) warn(found.wrong);
@@ -274,6 +305,7 @@ function placeOf(dir, db, own, past, container = null) {
     started(group) {
       groups.add(group);
       change("UPDATE work SET groups = json_insert(groups, '$[#]', ?) WHERE place = ?", group);
+      yieldGroup(JSON.parse(group).pid);
       if (isLost()) tryOr(() => process.kill(-JSON.parse(group).pid, 'SIGKILL'), null);
     },
     ended(group) {

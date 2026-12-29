@@ -3,13 +3,14 @@
 import { CLI, PROJECT, gitBehind, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { getPriority } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CHECK_DELAY, INTEGRATION_DELAY } from '../src/config.mjs';
 import { identity } from '../src/hold.mjs';
 import { openRegistry } from '../src/registry.mjs';
 import { ends, ok, planText, refused, startProject, testFile, until } from './helpers/e2e.mjs';
-import { HEAVY, commands, delays, freeze, groupLives, isLiving } from './helpers/heavy.mjs';
+import { HEAVY, commands, delays, freeze, groupLives, isLiving, niceOf } from './helpers/heavy.mjs';
 
 // Every command of the project writes when it begins and ends, in the state folder, three folders above the one it is given.
 // It waits there while the file `hold-<its kind>` exists, though not for ever. The path is resolved first: it must stay true of
@@ -88,6 +89,29 @@ test('three runs that check and merge at once: never two commands at work, each 
   assert.deepEqual(rows.map((row) => row.state), ['integrated', 'integrated', 'integrated']);
   assert.deepEqual(rows.slice(1).map((row) => row.expected), rows.slice(0, 2).map((row) => row.merge));
   assert.equal(made.merges(), 3);
+});
+
+test('the criterion of a check and the tests of a merge play at nice 19, and jorch keeps its own priority, as while it waits', async (t) => {
+  const made = await runs(t, ['a']);
+  const mine = getPriority(); // 19 already where these tests play as a heavy work
+  ok(await made.heavy('true')); // makes the file
+  const played = async (name, start) => {
+    made.holds('S9');
+    const running = start();
+    await made.waits(running);
+    assert.equal(niceOf(running.child.pid), mine);
+    made.hold(name);
+    made.gives('S9');
+    const pid = await made.began(name);
+    await until(`the ${name} at nice 19`, () => niceOf(pid) === 19);
+    assert.equal(niceOf(running.child.pid), mine);
+    made.free(name);
+    ok(await running);
+  };
+  const head = made.commit(work('S2'), 'S2');
+  await played('criterion', () => made.check('S2'));
+  made.review(head, 'S2');
+  await played('tests', () => made.merge('S2'));
 });
 
 test('one session that merges and checks at once does one after the other', async (t) => {

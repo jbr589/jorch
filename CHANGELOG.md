@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **Heavy works give way.** Once its turn has come, a command of `jorch-heavy`, and all that a check or a merge runs, has the lowest
+  CPU priority, nice 19. All the sessions together also have a CPU weight of 20 against 100 for an application beside them, such as a
+  browser or a terminal, which gets most of a full processor. Against the shell of the desktop and the sound server, this weight changes
+  nothing. Idle processors are used as before. See "Heavy commands take turns" and "The memory of the sessions".
 - **A conversation that begins with a notice of Claude Code is archived, and its cost is read.** A session that jorch closed could
   stay in the lists, with `amount unknown`. `jorch close <address>` on a session already closed now repairs both: it archives the
   conversation, and reads again a cost that could not be read. See "Closed conversations leave the lists" and

@@ -1,5 +1,5 @@
 // The process group of a session: one systemd user scope per attempt. It holds every descendant, even detached. Its memory is
-// limited, and so is that of all the groups of a registry together, in their slice.
+// limited, and so is that of all the groups of a registry together, in their slice. The slice above those has a low CPU weight.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,6 +28,16 @@ function unable() {
   return controllers?.split(/\s+/).includes('memory') ? null : 'the user manager of systemd has no memory controller';
 }
 
+const saidBy = ({ error, stderr }) => oneLine(error?.message ?? stderr ?? '');
+
+// The slices of all registries are in this one, which weighs against the other applications: jorch leaves them most of a full
+// processor, and still takes all of an idle one. No CPU property goes on a slice or a group below it: its sessions would no longer be
+// one CPU group, where the nice of the heavy works counts.
+function weigh() {
+  const set = systemctl('set-property', '--runtime', 'app-jorch.slice', 'CPUWeight=20');
+  if (set.status !== 0) console.error(`warning: the CPU weight of jorch cannot be set: ${saidBy(set)}`);
+}
+
 // The options of `systemd-run` that limit a group of the registry, after the limit of its slice has been set. Nothing is refused: what
 // cannot be done is said, and the group starts all the same.
 function limits({ id, dir }) {
@@ -39,14 +49,14 @@ function limits({ id, dir }) {
     if (!none) console.error(`warning: no limit of memory is set: ${why}`);
     return [];
   }
+  weigh();
   // systemd reads each hyphen as a level: the slice is under app-jorch.slice. Its setting lives until the machine restarts, hence
   // `infinity` for none. The swap stays closed as long as one of the two limits is there.
   const slice = `app-jorch-${id}.slice`;
   const properties = [`MemoryMax=${total ?? 'infinity'}`, `MemorySwapMax=${none ? 'infinity' : 0}`];
   const set = systemctl('set-property', '--runtime', slice, ...properties);
   if (set.status !== 0) {
-    const said = oneLine(set.error?.message ?? set.stderr ?? '');
-    console.error(`warning: the limit of memory of all sessions together cannot be set: ${said}`);
+    console.error(`warning: the limit of memory of all sessions together cannot be set: ${saidBy(set)}`);
   }
   if (none) return [`--slice=${slice}`];
   const own = [...(session === null ? [] : [`MemoryMax=${session}`]), 'MemorySwapMax=0', 'OOMPolicy=continue'];

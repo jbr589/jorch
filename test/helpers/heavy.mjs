@@ -17,12 +17,22 @@ const statOf = (pid) => {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     const [state, , group] = fields;
-    return { state: state === 'Z' && Number(fields[17]) > 1 ? 'Z, not alone' : state, group: Number(group) };
+    return { state: state === 'Z' && Number(fields[17]) > 1 ? 'Z, not alone' : state, group: Number(group), nice: Number(fields[16]) };
   } catch {
     return null;
   }
 };
 export const isLiving = (pid) => !['Z', 'X', undefined].includes(statOf(pid)?.state);
+export const niceOf = (pid) => statOf(pid)?.nice;
+// The nice of each thread of each process of a group.
+export const groupNices = (group) =>
+  readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && statOf(pid)?.group === Number(group)).flatMap((pid) => {
+    try {
+      return readdirSync(`/proc/${pid}/task`).map((thread) => statOf(`${pid}/task/${thread}`)?.nice).filter((nice) => nice !== undefined);
+    } catch {
+      return []; // gone meanwhile
+    }
+  });
 export const groupLives = (group) =>
   readdirSync('/proc').some((pid) => /^\d+$/.test(pid) && statOf(pid)?.group === Number(group) && isLiving(pid));
 

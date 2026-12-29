@@ -891,7 +891,8 @@ function memoryHost(t) {
 echo "$*" >> '${log}'
 case "$2" in
   show) ${down ? 'exit 1;; unused) ' : ''}printf 'Version=%s\\nControlGroup=%s\\n' '${version}' '${group}';;
-  set-property) if [ -e '${refuse}' ]; then echo 'Failed to set unit properties:' >&2; echo 'no such thing' >&2; exit 1; fi;;
+  set-property) if [ -e '${refuse}' ]; then read -r what < '${refuse}'; case "$*" in
+    *"$what"*) echo 'Failed to set unit properties:' >&2; echo 'no such thing' >&2; exit 1;; esac; fi;;
 esac
 `, { mode: 0o700 });
     writeFileSync(join(state, 'config.json'), setting === undefined ? '{}' : JSON.stringify({ memory: setting }));
@@ -919,7 +920,8 @@ const limited = (session, swap = true) => [
   ...BEFORE, '--slice=app-jorch-ab.slice', ...(session ? [`--property=MemoryMax=${session}`] : []),
   ...(swap ? ['--property=MemorySwapMax=0', '--property=OOMPolicy=continue'] : []), '--', 'true',
 ];
-const sliceSet = (total, swap = 0) => [`--user set-property --runtime app-jorch-ab.slice MemoryMax=${total} MemorySwapMax=${swap}`];
+const WEIGHED = '--user set-property --runtime app-jorch.slice CPUWeight=20';
+const sliceSet = (total, swap = 0) => [WEIGHED, `--user set-property --runtime app-jorch-ab.slice MemoryMax=${total} MemorySwapMax=${swap}`];
 
 test('each group has the limit of a session and no swap, and the slice of its registry the total, set before it starts', (t) => {
   const { start } = memoryHost(t);
@@ -972,10 +974,18 @@ test('a machine that cannot limit a group starts it all the same, and says why i
 
 test('a total that cannot be set is said, and the group starts with the limit of a session', (t) => {
   const { refuse, start } = memoryHost(t);
-  writeFileSync(refuse, '');
-  const { command, said } = start();
-  assert.deepEqual(command, limited(percent(40)));
+  writeFileSync(refuse, 'MemoryMax');
+  const { command, set, said } = start();
+  assert.deepEqual([command, set], [limited(percent(40)), sliceSet(percent(60))]);
   assert.deepEqual(said, ['warning: the limit of memory of all sessions together cannot be set: Failed to set unit properties: no such thing']);
+});
+
+test('a CPU weight of jorch that cannot be set is said, and the limits of memory are set all the same', (t) => {
+  const { refuse, start } = memoryHost(t);
+  writeFileSync(refuse, 'CPUWeight');
+  const { command, set, said } = start();
+  assert.deepEqual([command, set], [limited(percent(40)), sliceSet(percent(60))]);
+  assert.deepEqual(said, ['warning: the CPU weight of jorch cannot be set: Failed to set unit properties: no such thing']);
 });
 
 test('the file that runs before each Bash command raises what the shell starts, says nothing, and is a copy of the session', (t) => {

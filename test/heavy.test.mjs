@@ -5,17 +5,19 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { execute, stopGroup } from '../src/git.mjs';
+import { execute, groupOf, stopGroup } from '../src/git.mjs';
 import { heavyState, inTurn, takePlace } from '../src/heavy.mjs';
 import { identity } from '../src/hold.mjs';
 import { openRegistry } from '../src/registry.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
 import { ends, until } from './helpers/e2e.mjs';
-import { HEAVY, delays, freeze, groupLives, isLiving, machine, slowToDie } from './helpers/heavy.mjs';
+import { HEAVY, delays, freeze, groupLives, groupNices, isLiving, machine, niceOf, slowToDie } from './helpers/heavy.mjs';
 
 const MINUTE = 60_000;
 const FAKE = fileURLToPath(new URL('./helpers/fake-harness.mjs', import.meta.url));
@@ -959,4 +961,176 @@ test('the status shows a command whole up to 60 characters, and a merge inside a
   assert.equal(heavyState(made.state).works[2].state, 'waits');
   made.change('DELETE FROM work WHERE at IS NOT NULL');
   assert.equal(heavyState(made.state).works[0].state, 'program');
+});
+
+// ---- Heavy works give way: nice 19 ----
+// A process cannot come back from nice 19, and these tests may be played at it: what keeps its priority is compared with this process.
+
+const MINE = os.getPriority();
+const nicesOf = (group) => [...new Set(groupNices(group))];
+const allYield = (group) => until(`all of group ${group} at nice 19`, () => `${nicesOf(group)}` === '19');
+
+// A folder with a false `renice`, a shell script.
+function renice(made, script) {
+  const bin = made.at('bin');
+  mkdirSync(bin, { recursive: true });
+  rmSync(join(bin, 'renice'), { force: true });
+  if (script !== null) writeFileSync(join(bin, 'renice'), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  return bin;
+}
+
+test('a command plays at nice 19 from its start, its jorch-heavy waits at its own priority', async (t) => {
+  const made = machine(t);
+  // This one does nothing: the command must be born at 19, not moved there once it runs.
+  const env = { PATH: `${renice(made, `echo "$*" >> '${made.at('reniced')}'`)}:${process.env.PATH}` };
+  made.hold('a');
+  made.hold('b');
+  const a = made.heavy(...made.work('a'), env);
+  const first = await made.began('a');
+  assert.deepEqual(nicesOf(first), [19]);
+  const b = made.heavy(...made.work('b'), env);
+  await made.waiting(1);
+  assert.equal(niceOf(b.child.pid), MINE);
+  made.free('a');
+  assert.deepEqual(nicesOf(await made.began('b')), [19]);
+  made.free('b');
+  ok(await a);
+  ok(await b);
+  assert.equal(existsSync(made.at('reniced')), false);
+});
+
+for (const [table, kind] of [['task', 'check'], ['integration', 'merge']]) {
+  test(`what a ${kind} runs plays at nice 19, and its own process keeps its priority, while it waits and after`, async (t) => {
+    const made = machine(t);
+    const registry = openRegistry({ dir: made.state });
+    t.after(() => registry.close());
+    made.hold('a');
+    made.hold(kind);
+    const a = made.heavy(...made.work('a'));
+    await made.began('a');
+    const [command, ...args] = made.work(kind);
+    const played = inTurn(registry, table, 'S2', () => false, () => null,
+      () => execute([command, ...args], made.root, process.env, MINUTE, () => {}));
+    await made.waiting(1);
+    assert.equal(os.getPriority(), MINE);
+    made.free('a');
+    await allYield(await made.began(kind));
+    assert.equal(os.getPriority(), MINE);
+    made.free(kind);
+    assert.equal((await played).code, 0);
+    assert.equal(os.getPriority(), MINE);
+    ok(await a);
+  });
+}
+
+test('a work that goes without a turn gives way all the same', async (t) => {
+  const made = machine(t);
+  mkdirSync(join(made.state, 'heavy.db'));
+  made.hold('a');
+  made.hold('b');
+  const a = made.heavy(...made.work('a'));
+  assert.deepEqual(nicesOf(await made.began('a')), [19]);
+  t.mock.method(process.stderr, 'write', () => true);
+  const place = await takePlace(made.state, { kind: 'check', session: 'S2' });
+  const [command, ...args] = made.work('b');
+  const played = execute([command, ...args], made.root, process.env, MINUTE, () => {});
+  await allYield(await made.began('b'));
+  made.free('a');
+  made.free('b');
+  await played;
+  await place.leave();
+  ok(await a);
+});
+
+// A group of its own with a child and a thread, all started before it is given to a place. `getPriority` says 0, so that the group is
+// moved even where these tests play at nice 19. Returns { place, group, said }.
+async function moved(t, made, { PATH = process.env.PATH, over = false } = {}) {
+  const script = `const { spawn } = require('node:child_process'); const { Worker } = require('node:worker_threads');
+new Worker('setInterval(() => {}, 1000)', { eval: true }).once('online', () => {
+  spawn('sleep', ['60'], { stdio: 'ignore' }).once('spawn', () => process.stdout.write('ready'));
+});`;
+  const child = spawn(process.execPath, over ? ['-e', ''] : ['-e', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  stopAtEnd(t, () => stopGroup(groupOf(child.pid)));
+  const group = groupOf(child.pid);
+  await new Promise((resolve) => (over ? child.once('exit', resolve) : child.stdout.once('data', resolve)));
+  const former = { PATH: process.env.PATH, getPriority: os.getPriority };
+  const said = [];
+  const write = t.mock.method(process.stderr, 'write', (text) => (said.push(text), true));
+  const place = await takePlace(made.state, { kind: 'check', session: 'S2' });
+  Object.assign(process.env, { PATH });
+  os.getPriority = () => 0;
+  syncBuiltinESMExports();
+  try {
+    place.started(group);
+  } finally {
+    Object.assign(process.env, { PATH: former.PATH });
+    os.getPriority = former.getPriority;
+    syncBuiltinESMExports();
+    write.mock.restore();
+  }
+  return { place, pid: child.pid, said };
+}
+
+test('all that a command has already started gives way with it, its threads too', async (t) => {
+  const made = machine(t);
+  const { place, pid, said } = await moved(t, made);
+  assert.ok(groupNices(pid).length > 3, `${groupNices(pid)}`);
+  assert.deepEqual([nicesOf(pid), said], [[19], []]);
+  await place.leave();
+});
+
+const LEFT = (why) => `warning: renice has not worked (${why}): what a command has started at once may keep its priority\n`;
+for (const [what, script, why] of [
+  ['missing', null, 'ENOENT'],
+  ['failing', 'exit 1', 'exit code 1'],
+  ['ended by a signal', 'kill -9 $$', 'SIGKILL'],
+  ['hung, deaf to a polite signal', "trap '' TERM; exec /bin/sleep 60", 'ETIMEDOUT'],
+]) {
+  test(`a renice that is ${what}: the command itself gives way, and one line says what may not`, async (t) => {
+    const made = machine(t);
+    const began = Date.now();
+    const { place, pid, said } = await moved(t, made, { PATH: renice(made, script) });
+    assert.ok(Date.now() - began < 20_000);
+    assert.equal(niceOf(pid), 19);
+    assert.deepEqual(said, [LEFT(why)]);
+    await place.leave();
+  });
+}
+
+test('the whole group is given to renice by its leader, and what it says it has done is not done again', async (t) => {
+  const made = machine(t);
+  const PATH = renice(made, `echo "$*" > '${made.at('reniced')}'`); // it moves nothing
+  const { place, pid, said } = await moved(t, made, { PATH });
+  assert.deepEqual([readFileSync(made.at('reniced'), 'utf8'), niceOf(pid), said], [`-n 19 -g ${pid}\n`, MINE, []]);
+  await place.leave();
+});
+
+test('a command that is over before it could give way is no warning', async (t) => {
+  const made = machine(t);
+  const { place, said } = await moved(t, made, { PATH: renice(made, 'exit 2'), over: true });
+  assert.deepEqual(said, []);
+  await place.leave();
+});
+
+test('a priority that the system refuses to set is said, and the work goes on', async (t) => {
+  const made = machine(t);
+  const { setPriority } = os;
+  stopAtEnd(t, () => {
+    os.setPriority = setPriority;
+    syncBuiltinESMExports();
+  });
+  os.setPriority = () => {
+    throw new Error('not permitted');
+  };
+  syncBuiltinESMExports();
+  const { place, said } = await moved(t, made, { PATH: renice(made, 'exit 1') });
+  assert.deepEqual(said, ['warning: a command keeps its priority: not permitted\n']);
+  await place.leave();
+  // And in jorch-heavy, which sets its own.
+  const refused = `data:text/javascript,import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module';
+os.setPriority = () => { throw new Error('not permitted'); }; syncBuiltinESMExports();`;
+  const env = { NODE_OPTIONS: `--import=${encodeURI(refused.replaceAll('\n', ' ')).replaceAll(' ', '%20')}` };
+  const { code, stdout, stderr } = await made.heavy('sh', '-c', 'echo ran; exit 4', env);
+  assert.deepEqual([code, stdout], [4, 'ran\n']);
+  assert.match(stderr, /^warning: this command keeps its priority: not permitted$/m);
 });

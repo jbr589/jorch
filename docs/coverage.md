@@ -53,6 +53,13 @@ Eight of the adversarial [scenarios](spec/scenarios.md), of interrupted or concu
 - **Nothing forces an agent to take its turn.** The checks and merges of jorch and the commands of `jorch-heavy` share one stock for the
   whole machine. The session sheets and the typed agents say what to run with that command. What they run without it starts at once,
   beside the rest, and counts for nothing.
+- **Giving way is a priority, not a limit.** Nice 19 counts within one CPU group, and the sessions of jorch are one. A `jorch-heavy`
+  that you type in a terminal of yours is in the group of that terminal, gives way there only, and has no part of the weight of jorch.
+  This weight counts only against the other groups of `app.slice`, such as a browser or a terminal: the shell of the desktop and the
+  sound server are in `session.slice`, which weighs as much as the whole of `app.slice`, so against them it changes nothing.
+  Without systemd, Linux may group processes by terminal session (autogroup), and nice then counts little between them. The git that a
+  check or a merge runs itself, to make its checkout for instance, keeps the usual priority. The tests see the priorities and the call
+  to systemd; what these leave to others was measured by hand on one workstation, and depends on what else jorch does meanwhile.
 - **The CI never waits.** With `heavy.busy`, a heavy work waits for a job that runs here, 30 minutes at most. A job that begins during a
   heavy work plays beside it.
 - **What has left both its process group and its mark.** A heavy work ends all that is in the process groups of its commands, and each
