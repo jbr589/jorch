@@ -88,7 +88,27 @@ function factsOf(tx, { address, name, type, repo, closed_at: closedAt }) {
     .map(({ session }) => lineOf(session)).filter((one) => one.some(({ talked }) => talked));
   const total = others.length ? { runs: others.length + 1, cost: sum([line, ...others].flat()) } : null;
   // The estimate of the text that ran, whatever the trunk says since; undefined when that text is lost.
-  return { ...found, plan: planOf(tx, run.plan).ref, estimate: tryOr(() => planAt(repo, run.revision).estimate), total };
+  return { ...found, plan: planOf(tx, run.plan).ref, estimate: tryOr(() => planAt(repo, run.revision).estimate), total,
+    writer: writerFacts(tx, among) };
+}
+
+// Who wrote with OpenCode, from the calls of these sessions: undefined when it was never called. It is shown and decides nothing, so it
+// is read in the events. The totals of a conversation grow with each call: its last ones count. `whole`: each conversation has its own.
+function writerFacts(tx, among) {
+  const details = tx.all(`SELECT detail FROM event WHERE act = 'task-written' AND actor ${among} ORDER BY id`)
+    .map(({ detail }) => JSON.parse(detail));
+  const calls = details.filter(({ outcome }) => ['written', 'cut', 'nothing'].includes(outcome));
+  if (!calls.length) return undefined;
+  const last = new Map(calls.map(({ conversation }) => [conversation, null]));
+  for (const call of calls) if (call.read !== null) last.set(call.conversation, call);
+  const known = [...last.values()].filter(Boolean);
+  const add = (key) => (known.length ? known.reduce((all, one) => all + (one[key] ?? 0), 0) : null);
+  return {
+    models: [...new Set(calls.map(({ writer }) => writer))], calls: calls.length,
+    minutes: Math.round(calls.reduce((all, { minutes }) => all + minutes, 0) * 10) / 10,
+    read: add('read'), written: add('written'), cached: add('cached'), usd: add('usd'), whole: known.length === last.size,
+    over: details.some(({ outcome }) => outcome === 'over'),
+  };
 }
 
 const short = (n) => (n < 1000 ? `${n}` : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
@@ -100,13 +120,21 @@ function amount(cost) {
   return `${whole ? '' : 'at least '}${usd.toFixed(2)} $${tokens && ` (${tokens})`}`;
 }
 
-function textOf({ minutes, resumed, reopened, cost, plan, estimate, total }) {
+function writerText({ models, calls, minutes, read, written, cached, usd, whole, over }) {
+  const tokens = read === null ? 'tokens unknown'
+    : `${whole ? '' : 'at least '}${short(read)} tokens read, ${short(written)} written, ${short(cached)} from the cache`;
+  const paid = usd > 0 ? `, ${usd.toFixed(2)} $` : '';
+  return `written by OpenCode with ${models.join(' and ')}: ${calls} call${calls > 1 ? 's' : ''}, ${minutes} min, ${tokens}${paid}\
+${over ? ', then by Claude' : ''}`;
+}
+
+function textOf({ minutes, resumed, reopened, cost, plan, estimate, total, writer }) {
   const times = resumed > 1 ? `resumed ${resumed} times` : resumed && 'resumed once';
   const used = [minutes !== null && `${minutes} min`, amount(cost), times].filter(Boolean).join(', ');
   const read = () => `${typeof estimate === 'string' ? 'estimate' : 'estimated'} ${estimateText(estimate)}`;
   const said = estimate === undefined ? 'estimate unknown' : estimate === null ? 'no estimate' : read();
   const all = total && `${amount(total.cost)} with the ${total.runs - 1} other run${total.runs > 2 ? 's' : ''} of this plan`;
-  return [`used: ${used}`, reopened ? 'reopened' : plan && said, all].filter(Boolean).join('; ');
+  return [`used: ${used}`, reopened ? 'reopened' : plan && said, all, writer && writerText(writer)].filter(Boolean).join('; ');
 }
 
 // The line that ends a closure, in a list: none for a session whose run goes on in another one, or that was reopened meanwhile.

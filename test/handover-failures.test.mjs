@@ -453,8 +453,8 @@ const RIGHTS = [
   ['claim sign listen', '11 01'],
   ['stopping takeover', '11 01'], // of the outgoing one, refused by the command: it relieves nobody
   ['start talk frame withdraw abandon reopen repo idea-drop update', '00 00'], // the human's
-  [`launch resume handover integrate integrated idea brief task-start opening release released close removing removed abandoned ceiling
-    gate-ask gate-answer task-check task-checked task-failed prepared merge-found integration-refused report ack decide handled
+  [`launch resume handover integrate integrated idea brief task-start task-write opening release released close removing removed abandoned ceiling
+    gate-ask gate-answer task-check task-checked task-failed task-written prepared merge-found integration-refused report ack decide handled
     observed interactive closure-needed deliver request answer request-withdraw request-lapse note give-up given-up push pushed
     push-failed cost heavy heavy-ended refused`, '10 01'],
 ];

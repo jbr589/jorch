@@ -4,12 +4,15 @@ import { list } from '../decide.mjs';
 import { keep as keepOpen, yes } from '../gates-answer.mjs';
 import { ask } from '../gates-ask.mjs';
 import { withdraw } from '../gates-withdraw.mjs';
+import { isModel } from '../harness/opencode.mjs';
 import { checkChrome, lastHolder } from '../launch.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { proposal } from '../update.mjs';
+import { checkWriter } from '../writer.mjs';
 import { named } from './talk.mjs';
 
 export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <effort>] [--announce]
+  | gate ask go <plan file> --writer <provider/model[#variant]> [--announce]
   | gate ask go --type <talk|framing> --name <NAME> --need <text> [--repo <name>] [--tier <tier>] [--effort <effort>]
       [--chrome] [--announce]
   | gate yes <G<n> [--keep <addresses>]|plan id|address> --words <their exact words>
@@ -22,7 +25,7 @@ export const usage = `jorch gate ask go <plan file> [--tier <tier>] [--effort <e
   | gate ask closure [--all [--keep <addresses>] [--announce] | --session <addresses> [--announce] | --ahead [--until <date>]]
   | gate ask arbitration [--file <json> [--review <file>] [--again <reason>]]
   | gate withdraw <plan|G<n>> | gate withdraw G<n> <--plan|--gate> | gate list [--about <target>]`;
-const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'review', 'about', 'session', 'until', 'tier', 'effort', 'words', 'keep', 'day', 'to'];
+const TEXTS = ['type', 'name', 'need', 'repo', 'file', 'again', 'review', 'about', 'session', 'until', 'tier', 'effort', 'writer', 'words', 'keep', 'day', 'to'];
 export const options = Object.fromEntries([...TEXTS.map((name) => [name, { type: 'string' }]),
   ...['ahead', 'all', 'announce', 'chrome', 'gate', 'plan'].map((name) => [name, { type: 'boolean' }])]);
 export function valid([act, what, ...rest], values) {
@@ -52,11 +55,12 @@ export function valid([act, what, ...rest], values) {
   const reasoned = again === undefined || Boolean(file && again.trim());
   const reviewed = review === undefined || Boolean(file);
   if (what === 'arbitration') return !rest.length && only('file', 'again', 'review') && reasoned && reviewed;
+  if (what === 'go' && values.writer !== undefined) return only('writer', 'announce') && rest.length === 1 && isModel(values.writer);
   if (what === 'go') return only('tier', 'effort', 'announce') && rest.length === 1;
   return !given.length && !rest.length;
 }
 export async function run([act, what, ...rest], values) {
-  const { type, name, need, repo, file, again, review, about, session, ahead, until, tier, effort, chrome, announce, words, all, keep, day, to, ...either } = values;
+  const { type, name, need, repo, file, again, review, about, session, ahead, until, tier, effort, writer, chrome, announce, words, all, keep, day, to, ...either } = values;
   if (act === 'list') return list(openRegistry(), about);
   if (act === 'withdraw') return withdraw(openRegistry(), caller(), what, Object.keys(either)[0]);
   const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
@@ -64,13 +68,15 @@ export async function run([act, what, ...rest], values) {
   const end = ahead ? until?.trim() ?? '' : undefined;
   if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
-  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tier, effort, chrome, rival, announce };
+  const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tier, effort, writer, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
   const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], day, to };
   // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.
   const registry = openRegistry();
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [['update', 'usage'].includes(what) ? 'arbitration' : what];
   const update = what === 'update' ? await proposal(registry, caller(), rest[0]) : undefined;
+  // Before the transaction too: OpenCode is asked for its models.
+  if (writer !== undefined) await checkWriter(registry, caller(), rest[0], writer);
   const gate = ask(registry, caller(), kind, findings || update ? undefined : rest[0] ?? file, { ...given, findings, update, usage: what === 'usage' });
   if (given.left.length) console.error(given.left.join('\n'));
   return announce ? gate : JSON.stringify(gate, null, 2);

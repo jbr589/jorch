@@ -6,7 +6,7 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { git, refuse, runGit } from './config.mjs';
+import { git, refuse, runGit, tryOr } from './config.mjs';
 import { harmless, makeCopy } from './delegate.mjs';
 import { atCommit, blobs, changedFiles, commonOf, headOf, inFlight, list, ownFolders } from './git.mjs';
 import { withOpencode } from './harness/opencode.mjs';
@@ -168,6 +168,17 @@ const entriesOf = (stdout, pattern) => new Map(stdout.split('\0').filter(Boolean
   return [path, { mode, id }];
 }));
 
+// The totals of the conversation `id`, from what OpenCode exports of it, of which nothing else is kept: it holds the whole
+// conversation. What cannot be read is null.
+async function usedBy(say, id) {
+  const { code, stdout } = await say('session', 'export', '--standalone', '--sanitize', id);
+  const info = Object(code === 0 ? tryOr(() => JSON.parse(stdout).info, null) : null);
+  const { input, output, reasoning = 0, cache } = Object(info.tokens);
+  const { read, write: stored = 0 } = Object(cache);
+  const sum = (...counts) => (counts.every(Number.isFinite) ? counts.reduce((all, one) => all + one) : null);
+  return { read: sum(input, stored), written: sum(output, reasoning), cached: sum(read), usd: sum(info.cost) };
+}
+
 // The tree of the index of `env`, which starts as the head, with what comes back. A name that git refuses goes to `left`.
 function treeOf({ repo, head, tree, env }, { added, deleted, left }) {
   const zero = '0'.repeat(head.length);
@@ -244,7 +255,12 @@ function land(repo, worktree, head, commit) {
     refuse('head-moved', `${error.message}: ${kept}`);
   }
   if (now !== head) refuse('head-moved', `${worktree.branch} is now at ${now}, not at ${head}: ${kept}`);
-  const { files } = inFlight(repo, worktree, worktree.branch, false);
+  let files;
+  try {
+    ({ files } = inFlight(repo, worktree, worktree.branch, false));
+  } catch (error) {
+    refuse('merge-failed', `${worktree.path} cannot be read: ${error.message}: ${kept}`);
+  }
   if (files.length) refuse('dirty-worktree', `files not committed in ${worktree.path}: ${files.join(', ')}: ${kept}`);
   const rules = `--attr-source=${head}`;
   try {
@@ -261,10 +277,12 @@ function land(repo, worktree, head, commit) {
 }
 
 // Has OpenCode work in a copy of the head of the run, and commits what it has changed on the branch of the run, in its worktree. `what`:
-// { repo, worktree: { path, branch, state }, prepare, model, id, title, prompt, message }. `dir` is the state folder.
-// Returns { outcome, commit, files, left, answer, why }: `outcome` is `written`, `cut` or `nothing`, `commit` the head that the run has
-// then, `files` those of the new commit, `left` the entries that did not come back, `why` the reason of a cut.
-export async function write(dir, { repo, worktree, prepare, model, id, title, prompt, message }) {
+// { repo, worktree: { path, branch, state }, prepare, model, id, title, prompt, message, asking }. `dir` is the state folder, `asking`
+// is called just before OpenCode is: nothing has left until then.
+// Returns { outcome, commit, files, left, answer, why, used }: `outcome` is `written`, `cut` or `nothing`, `commit` the head that the
+// run has then, `files` those of the new commit, `left` the entries that did not come back, `why` the reason of a cut, `used` the
+// totals of the conversation `id`. A refusal once the commit is made has its `commit`, `files` and `used`.
+export async function write(dir, { repo, worktree, prepare, model, id, title, prompt, message, asking }) {
   const head = headOf(worktree);
   const dirty = inFlight(repo, worktree, worktree.branch, false).files;
   if (dirty.length) refuse('dirty-worktree', `files not committed in ${worktree.path}: ${dirty.join(', ')}`);
@@ -284,11 +302,12 @@ export async function write(dir, { repo, worktree, prepare, model, id, title, pr
   try {
     const env = { GIT_INDEX_FILE: join(temporary, 'index') };
     runGit(repo, ['read-tree', head], [0], '', env);
-    const done = await withOpencode((ask) => atCommit({ repo, dir, commit: head, prepare }, async (checkout) => {
+    const done = await withOpencode(async (ask, open, say) => ({ ...await atCommit({ repo, dir, commit: head, prepare }, async (checkout) => {
       const root = checkout.path;
       makeCopy(root, what);
       const before = walk(root, links);
       let [answer, why] = ['', undefined];
+      asking?.();
       try {
         answer = await ask(checkout, model, title, prompt, id, undefined, LIMIT);
       } catch (error) {
@@ -298,16 +317,20 @@ export async function write(dir, { repo, worktree, prepare, model, id, title, pr
       ownFolders(root);
       const back = takeBack({ repo, temporary, root, before, after: walk(root, links), tree, links, worktree, head, atInput });
       return { ...back, answer: harmless(answer), why: why && harmless(why) };
-    }));
+    }), used: await usedBy(say, id) }));
 
     const written = treeOf({ repo, head, tree: all, env }, done);
     const isSame = written === git(repo, ['rev-parse', `${head}^{tree}`]);
     const commit = isSame ? head : git(repo, ['commit-tree', written, '-p', head, '-F', '-'], message);
-    if (!isSame) land(repo, worktree, head, commit);
-    const { answer, why } = done;
-    const outcome = why !== undefined ? 'cut' : isSame ? 'nothing' : 'written';
     const files = isSame ? [] : changedFiles(repo, head, commit);
-    return { outcome, commit, files, left: done.left.sort().map(said), answer, why };
+    const { answer, why, used } = done;
+    try {
+      if (!isSame) land(repo, worktree, head, commit);
+    } catch (error) {
+      throw Object.assign(error, { commit, files, used });
+    }
+    const outcome = why !== undefined ? 'cut' : isSame ? 'nothing' : 'written';
+    return { outcome, commit, files, left: done.left.sort().map(said), answer, why, used };
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

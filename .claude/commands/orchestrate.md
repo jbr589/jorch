@@ -100,6 +100,9 @@ and decisions". Show it at once, since they have just written, in these cases on
 - words that you must interpret, or a "yes, but" on the content of the plan;
 - another level than the one said: add `--tier <tier>` or `--effort <effort>`, only on their words. Both when both were
   changed: one left out is the one of the plan;
+- they name OpenCode, or one of its models, to write a plan: add `--writer <provider/model[#variant]>`, in the place of those two, only
+  on their words. Before the question, say in one line when the plan needs what its copy lacks: a new dependency, the network, tmux,
+  systemd. Each later go without `--writer` gives the work back to Claude;
 - `gate yes` refused, unless it says that the go is already decided. Refused `ambiguous-plan`: ask about the file that they most
   likely mean, whose question names its repository.
 

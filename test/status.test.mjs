@@ -280,7 +280,7 @@ test('status: what waits for the human first, then the sessions and the plans th
     { address: 'S2', run: { plan: 'p', attempts: 0 }, noWait: false, background: null },
     { address: 'S3', observed: 'waiting', noWait: true, run: null },
   ]);
-  assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, estimate: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
+  assert.deepEqual([plans, problems], [[{ name: 'q', tier: null, effort: null, writer: null, estimate: null, next: 'jorch launch q', waits: null, shares: [] }], []]);
 });
 
 test('status says the type of each session between address and name, none for an orchestrator, and the JSON keeps the name', async (t) => {
@@ -552,7 +552,7 @@ test('status: the slots, each plan with its command or why it waits and what it 
   writeFileSync(join(project.state, 'config.json'), '{"slots": 1}');
   const full = JSON.parse(await status('--json'));
   assert.deepEqual(full.slots, { used: 1, total: 1 });
-  assert.deepEqual(full.plans, [{ name: 'other', tier: null, effort: null, estimate: null, next: null,
+  assert.deepEqual(full.plans, [{ name: 'other', tier: null, effort: null, writer: null, estimate: null, next: null,
     waits: { code: 'no-slot', reason: 'no slot is free, 1 taken of 1, by S2 (hello)' },
     shares: [{ session: 'S2', plan: 'hello', files: ['src/**', 'test/**'], more: 0 }] }]);
   writeFileSync(join(project.state, 'config.json'), 'null');
@@ -658,7 +658,7 @@ test('status: the level asked for a plan, of its last go else of its text, while
   ok(await project.O.jorch('launch', 'hello'));
   const [{ at: since }] = (await project.rows('event')).filter(({ act }) => act === 'launch');
   assert.deepEqual((await status()).sessions[1].run,
-    { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, since, tier: 'deep', effort: 'high', estimate: null });
+    { plan: 'hello', state: 'running', attempts: 1, ceiling: 5, since, tier: 'deep', effort: 'high', writer: null, estimate: null });
 });
 
 test('status: the estimate of a plan that waits, and of a run with the time since its launch', async (t) => {

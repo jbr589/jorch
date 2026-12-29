@@ -31,9 +31,9 @@ const orchestratorGone = (row, command) =>
 // What is asked for the work of a plan, which its next start gives, and its estimate; null as well when its text cannot be read.
 const askedOf = (tx, plan) => tryOr(() => {
   const text = planAt(plan.repo, plan.revision);
-  const { tier, effort } = levelOf(tx, plan, text);
-  return { tier, effort, estimate: text.estimate };
-}, { tier: null, effort: null, estimate: null });
+  const { tier, effort, writer } = levelOf(tx, plan, text);
+  return { tier, effort, writer, estimate: text.estimate };
+}, { tier: null, effort: null, writer: null, estimate: null });
 // When the run of a session was launched, by the log since it is only shown: the first of its sessions, when it was handed over.
 const launchedAt = (tx, address) =>
   tx.get(`SELECT min(at) AS at FROM event WHERE act = 'launch' AND object IN (${LINE})`, address).at;

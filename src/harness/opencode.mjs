@@ -136,7 +136,7 @@ export function answerOf({ code, signal, stdout, stderr }, limit = LIMIT) {
 // `ask({ run, path }, model, title, prompt, id, answered, limit)` gives its answer, `run` and `path` being those of `atCommit`; `id` names
 // the conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something
 // has come out of OpenCode. `limit`: how long it may take, in ms, 30 minutes by default. When either returns, nothing works in the copy
-// any more.
+// any more. `say(...args)` runs `opencode <args>` in the first box, in a minute at most, and gives what `execute` gives.
 export async function withOpencode(fn) {
   const [bwrap, found] = ['bwrap', 'opencode'].map((name) => find(name) ?? refuse('no-opencode', `${name} is not in PATH: install it`));
   const folder = mkdtempSync('/tmp/jorch-'); // short: the path of a socket holds 107 bytes
@@ -188,7 +188,7 @@ export async function withOpencode(fn) {
       child.on('error', reject).on('close', (code, signal) => (code === 0 ? resolve()
         : reject(new Error(`the interface of OpenCode ended with ${signal ?? code}`))));
     }));
-    return await fn(ask, open);
+    return await fn(ask, open, say);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

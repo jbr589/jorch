@@ -2,7 +2,7 @@
 // the transfer: at each instant, one of the two holds it. The note that it leaves is shown, and never read to decide.
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr } from './config.mjs';
+import { HANDOVER_DELAY, STATES, git, loadAdapters, quoted, refuse, tryOr, shellQuote } from './config.mjs';
 import { described, isChoice } from './decide.mjs';
 import { correctionIn, isCorrection, isUsage } from './ceiling.mjs';
 import { archiveClosed, endSession, kept, lost, sessionOf, settle } from './ending.mjs';
@@ -19,6 +19,7 @@ import { checkFolder, refOf } from './repo.mjs';
 import { forget } from './reserve.mjs';
 import { textIn } from './secrets.mjs';
 import { removeTmps } from './temporary.mjs';
+import { whoWrites } from './writer-of.mjs';
 
 const { dialogWaits, preflight, stop, takeFailure } = await loadAdapters();
 const TAKEOVER_WAIT = 90_000; // the harness gives two minutes to a command
@@ -210,7 +211,7 @@ function question(tx, gate) {
   const words = '  the human writes these words again in this window, before jorch instruct: it looks for them here';
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
   const plan = gate.type === 'go' && gate.plan && planOf(tx, gate.plan);
-  const level = ['tier', 'effort'].map((key) => (gate[key] ? ` --${key} ${gate[key]}` : '')).join('');
+  const level = ['tier', 'effort', 'writer'].map((key) => (gate[key] ? ` --${key} ${key === 'writer' ? shellQuote(gate[key]) : gate[key]}` : '')).join('');
   let usage = isUsage(gate) && '  ask it again only if a plan is still held: jorch gate ask usage';
   if (isCorrection(gate)) {
     const { day, to } = correctionIn(gate.target);
@@ -222,14 +223,15 @@ the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && '  announce it 
 }
 
 // Where the task of a run stands, and what its worktree holds.
-function work(tx, { id, repo, trunk, worktree }) {
+function work(tx, run) {
+  const { id, repo, trunk, worktree } = run;
   const { state, failures, results } = tx.get('SELECT * FROM task WHERE run = ?', id);
   const red = Object.entries(JSON.parse(results)).filter(([, { green }]) => !green);
   const { files } = tryOr(() => inFlight(repo, worktree, trunk, false), {}); // git may not know
   const log = ['log', '--first-parent', '--format=%h %s', `${worktree.base}..HEAD`];
   const commits = tryOr(() => git(worktree.path, log), 'unknown');
   return [
-    `task: ${state}, ${failures} of 2 tries failed`, ...red.map(([commit, { why }]) => `red at ${commit}:\n${quoted(why)}`),
+    `task: ${state}, ${failures} of 2 tries failed`, whoWrites(tx, run), ...red.map(([commit, { why }]) => `red at ${commit}:\n${quoted(why)}`),
     `files not committed: ${files ? files.join(', ') || 'none' : 'unknown'}`,
     `commits since the base ${worktree.base.slice(0, 12)}:${commits ? `\n${quoted(commits)}` : ' none'}`,
   ].join('\n');

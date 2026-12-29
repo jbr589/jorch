@@ -90,6 +90,10 @@ The question of the `go` says at which level the work will be written. The human
 file> --tier <tier> --effort <effort>` asks the same `go` again, and the text of the plan does not change. An option left out is what
 the plan says, never what a former `go` said. That level ends with that `go`. A run at work has it from its next resume.
 
+`--writer <provider/model[#variant]>` in the place of these two options has [OpenCode write the work](opencode.md#let-opencode-write-the-code-of-a-plan),
+with that model. A plan never says it: only a `go` does, and one without `--writer` gives the work back to Claude. A run at work has it from
+its next call.
+
 The line under the level gives the estimate: `Estimate: 40 min, 3 $.`, or `Estimate: none given.`
 
 With 10 points or more in the definition of done, the next line says that the plan is large, and nothing is refused: `Large plan: 12

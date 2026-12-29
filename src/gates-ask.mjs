@@ -71,11 +71,13 @@ export const checkRead = (tx, plan) => isBrief(plan?.path)
 
 // What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level and Chrome if
 // asked.
-export function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, chrome }) {
+export function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, writer, chrome }) {
   if (type === 'closure') return [`G${id}`, ...addresses(target), ...addresses(subject)];
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
-  const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort }) : { tier, effort };
-  return [`G${id}`, ref, subject.split(' ')[1], level.tier, level.effort, chrome && 'Claude in Chrome'].filter(Boolean);
+  const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort, writer }) : { tier, effort };
+  // Who writes takes the place of the level, as in the question.
+  const who = level.writer ? ['OpenCode', level.writer] : [level.tier, level.effort];
+  return [`G${id}`, ref, subject.split(' ')[1], ...who, chrome && 'Claude in Chrome'].filter(Boolean);
 }
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
@@ -106,7 +108,7 @@ jorch gate yes ${event.object} --words "<their exact words>"`;
 // The row of a gate asked or announced. An open one is asked again unchanged, but for its level and Chrome. `rival`, of the adapter,
 // says when a setting of the harness wins over the effort. `chrome`: of the go of a need, whose session is to have Claude in Chrome;
 // `checkPayer` then refuses one that could not. It comes from the command.
-export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, chrome, checkPayer, rival, announce, ...more }) {
+export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, writer, chrome, checkPayer, rival, announce, ...more }) {
   if (chrome) checkPayer(tx);
   const what = about(tx, actor, type, { file, need, own, proposal, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
@@ -122,8 +124,8 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   // An announcement and a question never share a number, nor do two announced that differ in level or in Chrome; an answer not judged
   // yet keeps its own.
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND (revision IS NOT ? OR tool_use IS NULL
-    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ? OR chrome <> ?)))`,
-  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null, Number(Boolean(chrome)));
+    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ? OR writer IS NOT ? OR chrome <> ?)))`,
+  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null, writer ?? null, Number(Boolean(chrome)));
   // Answered about one of its sessions since, the same list is announced under a new number.
   const before = announce && type === 'closure' && tx.get(`SELECT * FROM gate WHERE ${open} AND asks = 0`, ...key);
   if (before && answeredSince(tx, before).length) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", before.id);
@@ -135,13 +137,13 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
   const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
-  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, chrome, rival }) : '';
+  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, chrome, rival }) : '';
   const text = question({ ...gate, label: labelOf(tx, repo), level }, plan, trial);
-  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, chrome, asks)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
+  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, writer, chrome, asks)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
     question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort,
-    chrome = excluded.chrome`;
-  const levels = [tier ?? null, effort ?? null, Number(Boolean(chrome))];
+    writer = excluded.writer, chrome = excluded.chrome`;
+  const levels = [tier ?? null, effort ?? null, writer ?? null, Number(Boolean(chrome))];
   tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), ...levels, announce ? 0 : 1);
   return tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
 }

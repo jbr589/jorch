@@ -76,8 +76,8 @@ agent relays. A go or a closure you may also write in the window of the orchestr
 small task is given in its question only, which shows you the whole text.
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
 by Claude Code itself, and, for a repository that you set up for it, by [the push of its
-trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge, and by `jorch delegate`, which hands a brief
-[to OpenCode](docs/opencode.md), another agent, for a second opinion.
+trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge, and to [OpenCode](docs/opencode.md), another agent: by
+`jorch delegate`, which hands it a brief for a second opinion, and for a plan whose go has it write the code.
 
 ## What it refuses
 
@@ -96,7 +96,8 @@ trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge
 - **One plan changes one repository**, and waits only for plans of that one.
 - **No handover for a talk or a framing.** When its conversation is full, you start another one.
 - **Sessions on Claude Code only.** jorch reads files of Claude Code whose format is not documented: an update of Claude Code can break it until
-  jorch follows. `jorch delegate` asks [OpenCode](docs/opencode.md) for an answer, which is a text: no code of it reaches your repository.
+  jorch follows. [OpenCode](docs/opencode.md) answers `jorch delegate`, and may write the code of a plan when its go says so: it never leads a
+  session.
 - **Not your whole test suite, unless the project names it.** Before a merge, jorch runs the tests that the change touches or that its plan
   names. With a [`suite`](docs/getting-started.md#your-own-project) in `jorch.json`, it runs the whole suite on every merge of a run.
 - **Turns that nothing enforces.** The agents are told to run what is heavy with `jorch-heavy`, which waits for its turn. One that does not
@@ -123,7 +124,7 @@ each run from its go to its closure. It only reads. It is a separate project, an
 
 - [Getting started](docs/getting-started.md): the guide.
 - [Plan format](docs/plan-format.md): each line of a plan.
-- [Hand a task to OpenCode](docs/opencode.md): `jorch delegate`, for a review or a question by another model, with follow-ups and a tab to
+- [Hand a task to OpenCode](docs/opencode.md): the writer of a plan, and `jorch delegate`, for a review or a question by another model, with follow-ups and a tab to
   watch it.
 - [Concepts](docs/concepts/README.md): the ideas, one short page each, including some that are not built yet.
 - [The registry](docs/registry.md): what is recorded, for a program or a curious reader.

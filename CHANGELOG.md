@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **OpenCode can write the code of a plan.** `jorch gate ask go <plan> --writer <provider/model[#variant]>` asks a go whose question says
+  that OpenCode writes, with which model, and what leaves for its provider. The run then has it do the task with `jorch task write`, which
+  brings its work back as one commit; Claude leads and reviews, and the controls before a merge do not change. `jorch cost` says who wrote,
+  in how many calls, how long and with how many tokens. It needs git 2.41. The schema of the registry is number 9, and no way leads back but
+  a copy: a program that reads the registry, such as the console, must know it first. See "The level of a plan".
 - **Heavy works give way.** Once its turn has come, a command of `jorch-heavy`, and all that a check or a merge runs, has the lowest
   CPU priority, nice 19. All the sessions together also have a CPU weight of 20 against 100 for an application beside them, such as a
   browser or a terminal, which gets most of a full processor. Against the shell of the desktop and the sound server, this weight changes
@@ -16,7 +21,6 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   reminder comes back. A choice that a session has worded is settled by your words, unless its yes opens an act: the session records
   them, and the question is over. The other questions are asked again once the talk is settled. Several questions that wait may come in
   one dialog. After a handover, the new session goes on with the talk. See "Give the go".
-
 - **A serious finding holds the merge, and a merge says which tests it has played.** `jorch integrate`, of a run or of a framing, is
   refused with `serious-findings` when the review of the commit holds a critical or major finding, until it is corrected or you
   say yes to "Deliver as it is", for that commit alone: the report names that yes. A review whose findings cannot be counted is

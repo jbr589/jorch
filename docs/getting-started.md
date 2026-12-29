@@ -718,6 +718,10 @@ S3 CHAT: used: 2 min, 0.40 $
 S2 TRIM-THE-NAME: used: 6 min, 0.80 $; estimated 10 min, 1 $
 ```
 
+A run whose work [OpenCode wrote](opencode.md#let-opencode-write-the-code-of-a-plan) ends with who wrote, in how many calls, how long and
+with how many tokens, such as `written by OpenCode with openai/gpt-6-luna: 2 calls, 14.5 min, 120k tokens read, 9k written, 300k from the
+cache`, then `, then by Claude` when you had Claude finish.
+
 `jorch cost --json` gives the same facts to a program: see [the registry](registry.md).
 
 ## Learn from past sessions
@@ -1051,6 +1055,11 @@ go with `jorch frame`, and with a go of a need that the orchestrator asks.
 A setting of the trunk or of yours may set the effort by the variable `CLAUDE_CODE_EFFORT_LEVEL`, which wins over the plan. The
 text of the go that jorch prints then says so.
 
+You may also have [OpenCode](opencode.md#let-opencode-write-the-code-of-a-plan), another agent, write the work of a plan, with a model of
+another provider: say so in the window of the orchestrator. It asks the go with `--writer <provider/model[#variant]>`, and the question says,
+in place of the level, that OpenCode writes, with which model, and what leaves for its provider. Without it, Claude writes. The text of a plan
+never names a writer.
+
 ## Try the work before it is merged
 
 Some results you want to see or to handle first: a screen, the output of a command. Write `acceptance: yes` in the header of such
@@ -1118,7 +1127,7 @@ S4 framing GROUPS: reported
 ```
 
 A talk, a framing or a run may also have a line `decided there: G2 cut "Ce découpage"`: the answers that you gave there and that
-start nothing, such as a choice of design or a no. The orchestrator is not told of them. `jorch gate list` shows every decision.
+start nothing, such as a choice of design or a no, and your yes to "Deliver as it is", which allows a merge. The orchestrator is not told of them. `jorch gate list` shows every decision.
 
 A go or a closure that was announced and not answered waits for nobody. It has a line of its own, further down, such as
 `announced, still open: G4 farewells:bye-by-name` or `announced, still open: G5 (to close S3, S4)`.
@@ -1194,10 +1203,11 @@ resume after the update. The `/status` of Claude Code stays what it is.
 ## Ask another model
 
 `jorch delegate` gives a brief about one of your repositories to [OpenCode](https://opencode.ai), another coding agent, and prints its answer: a
-review by another model, a question. It works in a throwaway copy, and its answer gives no right: it never stands for the review of a merge. You
+review by another model, a question. It works in a throwaway copy, and nothing but its answer comes back, which gives no right: it never stands for the review of a merge. You
 list the repositories that may leave, and a session sends nothing before your yes. Its question says in one line what `gitleaks` found in the
 files of the commit and in the diff, [not all of what would leave](opencode.md#the-look-for-secrets). With `--name`, you can send follow-ups
 to the same conversation with `--to`, and `--window` shows it in a tab. A session uses it when you ask for it, or agree to it. See [Hand a task to OpenCode](opencode.md).
+To have OpenCode write the code of a plan, see [the level of a plan](#the-level-of-a-plan).
 
 ## Requests between sessions
 
@@ -1969,6 +1979,12 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `not-moved` | the former folder still holds the repository: move it, or put it elsewhere first |
 | `other-repository` | the new folder is another repository, a copy or a clone, or it lacks commits that jorch knows: give the true folder. If a commit that the reason names was undone there, add `--without <commit>` to `jorch repo move`, once for each |
 | `plan-tier` | the policy gives no model to that tier: ask one that it names, or give it one |
+| `unknown-model` | the go names a model that OpenCode does not list: give one of those that the reason names |
+| `not-listed` | list the repository under `opencode` in `config.json`, if it may leave |
+| `no-writer`, `nothing-to-say`, `prompt-too-long` | of `jorch task write`: no go names a writer or Claude finishes; nothing to ask without `--file`; shorten the text of `--file` |
+| `git-too-old` | OpenCode writes with git 2.41 or later: update git, or give the go without `--writer` |
+| `no-identity`, `converted-files` | of `jorch task write`, before anything is sent: see [the writer](opencode.md#when-it-is-refused) |
+| `head-moved`, `merge-failed` | the work is in the commit that the reason names: see [the writer](opencode.md#when-it-is-refused) before merging it |
 | `question-too-long` | Claude Code would not show that question: take off the characters that the reason counts |
 | `texts-red` | the command `texts` of `jorch.json` is red on this text alone: correct what its output names |
 | `not-trusted` | run `claude` once in the repository itself, and accept: to trust the folder above it is not enough. If you set `CLAUDE_CONFIG_DIR`, run `env -u CLAUDE_CONFIG_DIR claude`. With a key, the reason gives [another command](#trust) |

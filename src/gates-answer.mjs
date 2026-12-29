@@ -40,7 +40,7 @@ const saidSince = (tx, repo, name, at, session, revision) => tx.get(`WITH own AS
   SELECT 1 FROM own WHERE decided_at >= ?3
     OR asks > 0 AND (asked_at >= ?3 OR session = ?4 AND revision = ?5 AND (asks > 1 OR note IS NOT NULL)
       AND id > ifnull((SELECT max(id) FROM own WHERE state = 'decided'), 0))
-    OR ifnull(tier, effort) IS NOT NULL AND (state = 'asked' OR decision = 'go' AND now IN ('queued', 'running'))
+    OR coalesce(tier, effort, writer) IS NOT NULL AND (state = 'asked' OR decision = 'go' AND now IN ('queued', 'running'))
   UNION ALL SELECT 1 FROM notice WHERE at >= ?3 AND (kind = 'go-withdrawn' AND object = ?2 || ' in ' || ?1
     OR kind = 'gate-lapsed' AND object IN (SELECT 'G' || id FROM own))`, repo, name, at, session, revision);
 

@@ -66,6 +66,7 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 export const START_DELAY = 2 * 60_000;
 export const MISSING_DELAY = 10_000; // for a harness whose command is missing, as during its update
 export const CHECK_DELAY = 55 * 60_000; // two tries, each a preparation then the criterion, at their longest
+export const WRITE_DELAY = 150 * 60_000; // a preparation, then a call of OpenCode of 2 hours at most
 export const INTEGRATION_DELAY = 60 * 60_000; // a preparation and three commands of a merge at most, at their longest
 export const HEAVY_DELAY = 60 * 60_000; // for a command of `jorch-heavy`
 export const UPDATE_DELAY = 60 * 60_000; // for an update that waits for what is under way

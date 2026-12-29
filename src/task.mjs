@@ -16,6 +16,7 @@ import { take } from './reserve.mjs';
 import { outDir } from './runner/tmux.mjs';
 import { strays } from './scan.mjs';
 import { hidden } from './secrets.mjs';
+import { writerOf } from './writer-of.mjs';
 
 const { QUESTION_LIMIT: limit } = await loadAdapters();
 
@@ -37,12 +38,16 @@ export function start(registry, actor) {
     const { state, failures } = taskOf(tx, run);
     const plan = tx.get('SELECT state FROM plan WHERE id = ?', run.plan);
     if (plan.state !== 'running') refuse('no-go', `the plan is "${plan.state}": nothing starts without a go`);
-    if (['running', 'done'].includes(state)) refuse('task-started', `it is "${state}": commit, then jorch task check`);
+    const { writer } = writerOf(tx, run);
+    const way = writer ? 'jorch task write' : 'commit';
+    if (['running', 'done'].includes(state)) refuse('task-started', `it is "${state}": ${way}, then jorch task check`);
     if (failures > 1) refuse('failed-twice', 'only the human can decide now: jorch gate ask arbitration');
     tx.run("UPDATE task SET state = 'running', start_commit = ifnull(start_commit, ?) WHERE run = ?", head, run.id);
     event.object = head;
   });
-  return 'The task is running. Next: a fresh agent does it and commits, then jorch task check.';
+  const { writer, former } = writerOf(registry, run);
+  return writer ? `The task is running. Next: jorch task write, in the background: OpenCode does it, with ${writer}. Then jorch task check.`
+    : `The task is running. Next: a fresh agent does it and commits, then jorch task check.${former}`;
 }
 
 // A line by which the usual tools say that a test has failed.
@@ -179,11 +184,29 @@ export function failed(registry, actor, reason) {
 
 function next(registry, actor, run, head, refusal) {
   const { state, failures, checked_commit: checked } = taskOf(registry, run);
-  if (state === 'running') return 'Already counted. Next: commit a change and check it, or jorch task failed <reason>.';
-  if (state === 'done' && checked !== head) return `The task stays done on ${checked}. Next: commit a fix and check it.`;
-  if (state === 'done' && refusal) return 'The task is done. Next: correct what jorch integrate would refuse, commit, then check it again.';
-  if (state === 'done') return 'The task is done. Next: a fresh review of this commit, then jorch integrate.';
-  if (failures < 2) return 'First failure. Next: jorch task start, then a last try by a fresh agent.';
+  const { writer, former } = writerOf(registry, run);
+  const say = (claude, openCode) => (writer ? openCode : `${claude}${former}`);
+  if (state === 'running') {
+    return say('Already counted. Next: commit a change and check it, or jorch task failed <reason>.',
+      'Already counted. Next: jorch task write, then jorch task check, or jorch task failed <reason>.');
+  }
+  if (state === 'done' && checked !== head) {
+    return say(`The task stays done on ${checked}. Next: commit a fix and check it.`,
+      `The task stays done on ${checked}. Next: jorch task write --file <what is red>, then check what it brings.`);
+  }
+  if (state === 'done' && refusal) {
+    return say('The task is done. Next: correct what jorch integrate would refuse, commit, then check it again.',
+      'The task is done. Next: correct what jorch integrate would refuse, by jorch task write --file <text>, or by a fresh agent \
+for a merge of the trunk or a rewrite, then check it again.');
+  }
+  if (state === 'done') {
+    return say('The task is done. Next: a fresh review of this commit, then jorch integrate.',
+      'The task is done. Next: a fresh review of this commit, then jorch integrate. Findings go to jorch task write --file <findings>.');
+  }
+  if (failures < 2) {
+    return say('First failure. Next: jorch task start, then a last try by a fresh agent.',
+      'First failure. Next: jorch task start, then jorch task write: a last try by OpenCode.');
+  }
   const decided = pendingArbitration(registry, actor.session);
   if (decided) return `Second failure, and the human has decided: ${decided.answer}. The orchestrator carries it out.`;
   const question = JSON.stringify(ask(registry, actor, 'arbitration', undefined, { limit }), null, 2);

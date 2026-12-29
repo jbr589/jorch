@@ -8,6 +8,8 @@
 //   long <count>      asks for a command of so many characters; endless <count> writes them without an end of line
 //   folder            says what its working folder holds; look tells, as JSON, what it sees of the machine
 //   say <text>, fail <code> <text>, die, noise <JSON string>, which it writes on its error stream
+//   used <text>       what it exports of the conversation from now on; without it, the export fails
+// `models` lists those of its case.
 // Called for its interface, it says so, then plays each `$ <command>` that is typed until `quit`, or ends at once with the code of its case.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -16,7 +18,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const CASE = {}; // { version, agents, broken, quit }: what it answers in the place of the usual
+const CASE = {}; // { version, agents, broken, quit, models }: what it answers in the place of the usual
 
 const { shell, permission } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
 const [verb] = process.argv.slice(2);
@@ -26,6 +28,17 @@ if (verb === '--version') console.log(CASE.version ?? 'opencode v2.5.1');
 else if (verb === 'debug' && CASE.broken) {
   console.error(CASE.broken);
   process.exitCode = 1;
+} else if (verb === 'models') {
+  if (CASE.models?.fail) process.exit((console.error(CASE.models.fail), 1));
+  console.log(CASE.models ?? 'acme/small\nacme/big\nother/x');
+} else if (verb === 'session') {
+  try {
+    const text = readFileSync(exportOf(process.argv.at(-1)), 'utf8');
+    if (text.startsWith('FAIL ')) process.exitCode = 1; // an export that fails after it has written
+    process.stdout.write(text.replace(/^FAIL /, ''));
+  } catch {
+    process.exitCode = 1;
+  }
 } else if (verb === 'debug') console.log(typeof CASE.agents === 'string' ? CASE.agents : JSON.stringify(CASE.agents ?? usual));
 else if (verb === '--standalone') await talk(process.argv.at(-1));
 else await play(process.argv.at(-1).split('\n'));
@@ -35,6 +48,10 @@ function placed(path) {
   if (!process.env.FALSE_MOUNTS) return path;
   const [from, to] = JSON.parse(process.env.FALSE_MOUNTS).find(([, at]) => path === at || path.startsWith(`${at}/`));
   return from + path.slice(to.length);
+}
+
+function exportOf(id) {
+  return placed(join(process.env.XDG_DATA_HOME, 'opencode', `${id}.json`));
 }
 
 // The shell of jorch names the place of its socket in the box: a copy names the one that the false box has.
@@ -96,6 +113,7 @@ async function play(lines) {
     if (word === 'long') console.log(await sent(`${JSON.stringify({ args: ['-c', 'x'.repeat(Number(rest))] })}\n`));
     if (word === 'endless') console.log(await sent('x'.repeat(Number(rest))));
     if (word === 'say') console.log(rest);
+    if (word === 'used') writeFileSync(exportOf(process.argv[process.argv.indexOf('-s') + 1]), rest);
     if (word === 'noise') process.stderr.write(JSON.parse(rest));
     if (word === 'fail') {
       console.error(rest.slice(rest.indexOf(' ') + 1));

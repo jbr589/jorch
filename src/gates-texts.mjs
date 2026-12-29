@@ -115,9 +115,18 @@ function levelLine(tx, { plan: id, revision, repo }, asked) {
   for (const level of [next, text]) modelOf(level); // refused before the human is asked, the text even when another one is given
   if (!revision) return next.tier ?? next.effort ? `\nThe session: ${levelText(next)}.` : '';
   const [what, was] = [next, levelOf(tx, { id, revision }, text)].map(levelText);
-  const run = what !== was && liveRun(tx, id);
-  const changed = `${what === was ? '' : `, instead of ${was}`}.${run ? ` ${run.session} has it from its next resume.` : ''}`;
-  return `\nWrites the work: ${text.role}, ${what}${changed}`;
+  const former = levelOf(tx, { id, revision }, text).writer;
+  if (next.writer) {
+    const run = next.writer !== former && liveRun(tx, id);
+    const replaced = former && next.writer !== former ? ` It replaces OpenCode with ${former}.` : '';
+    return `\nWrites the work: OpenCode, with ${next.writer}. The plan, all the files of ${tx.get('SELECT label FROM repo WHERE path = ?', repo).label} at its commit, what the run \
+asks to correct and the output of a red check leave for this provider. Claude leads and reviews.${replaced}\
+${run ? ` ${run.session} has it from its next call.` : ''}`;
+  }
+  const run = (former || what !== was) && liveRun(tx, id);
+  const instead = former ? `, instead of OpenCode, with ${former}` : what === was ? '' : `, instead of ${was}`;
+  const from = run ? ` ${run.session} has it from its next ${former ? 'call' : 'resume'}.` : '';
+  return `\nWrites the work: ${text.role}, ${what}${instead}.${from}`;
 }
 
 // What it says under the level: the estimate, that the plan is large when it is, then for a brief the whole file, which nobody else
@@ -131,9 +140,10 @@ it may be better cut into several plans.` : '';
 }
 
 // What the question of a go holds under its first line: the level, what wins over its effort, Chrome, and what the text of a plan says.
-export function goLines(tx, gate, plan, { tier, effort, chrome, rival }) {
-  const line = levelLine(tx, gate, { tier, effort });
-  const wins = line && rival?.(gate.repo, tx.get('SELECT trunk FROM repo WHERE path = ?', gate.repo).trunk);
+export function goLines(tx, gate, plan, { tier, effort, writer, chrome, rival }) {
+  const line = levelLine(tx, gate, { tier, effort, writer });
+  // The effort is the one of an agent of Claude: none writes with a writer.
+  const wins = line && !writer && rival?.(gate.repo, tx.get('SELECT trunk FROM repo WHERE path = ?', gate.repo).trunk);
   const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
   return [line, wins && `\n${wins}`, browser, plan && textLines(plan, gate.revision)].filter(Boolean).join('');
 }

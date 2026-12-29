@@ -5,6 +5,9 @@ of your repositories, and prints its answer: a review by another model, a questi
 there, such as the tests. Nothing comes back from that copy, and the answer gives no right: it blocks nothing, and never stands for the review
 that a merge needs.
 
+OpenCode can also [write the code of a plan](#let-opencode-write-the-code-of-a-plan), when you say so at its go. That is the one way by which
+code comes back from it.
+
 ## What it needs
 
 - **OpenCode**, tried with version 2.5.1, with a login: `opencode auth login` makes one. Another version only gives a `warning:`.
@@ -25,7 +28,7 @@ keep its other keys:
 }
 ```
 
-- `model`: the one that is asked, unless `--model` names another: `<provider>/<model>`, with `#<variant>` if it has some. `opencode models` lists them.
+- `model`: the one that `jorch delegate` asks, unless `--model` names another: `<provider>/<model>`, with `#<variant>` if it has some. `opencode models` lists them.
 - `repos`: the repositories that may leave, by the names that `jorch repo list` shows.
 
 ## Use it
@@ -141,6 +144,101 @@ The first box of the interface has no file of the repository either: nothing tha
 second box, on the copy. It alone goes without the option `--new-session` of `bwrap`, so that it is drawn again when the window changes size, but only
 where `/proc/sys/dev/tty/legacy_tiocsti` holds 0: the system then keeps a program from pushing keys into your terminal by itself. Elsewhere it
 keeps the option, and keeps the size that it had when it was opened.
+
+## Let OpenCode write the code of a plan
+
+Claude leads the run as ever, and reviews the work. OpenCode writes it, with the model that you choose. The controls before a merge do not
+change: a green check, a test that ran and a review of that very commit.
+
+It needs what [`jorch delegate` needs](#what-it-needs), but for `gitleaks`; git 2.41 or later, where the rest of jorch takes 2.38; an
+identity of git for the commit; and the repository in [the setting](#the-setting). The `model` of the setting is not used here: each go
+names its own.
+
+### The go
+
+Say to the orchestrator that OpenCode writes a plan, or name the model. Or ask it yourself from the orchestrator:
+
+```sh
+jorch gate ask go docs/plans/my-plan.md --writer openai/gpt-6-luna
+```
+
+`--writer <provider/model[#variant]>` is for a plan or a brief, never for a talk or a framing, and goes without `--tier` and `--effort`: the
+variant says the effort. The text of a plan never names a writer. The question says, in place of the level:
+
+```
+Writes the work: OpenCode, with openai/gpt-6-luna. The plan, all the files of greetings at its commit, what the run asks to correct and the output of a red check leave for this provider. Claude leads and reviews.
+```
+
+It is refused before you see it for a repository that is not listed (`not-listed`), and for a model that `opencode models` does not list
+(`unknown-model`). A variant is listed nowhere: a wrong one shows at the first call, as a cut.
+
+The last go given on the text of the plan counts whole: one without `--writer` gives the work back to Claude, also during a run.
+
+### What leaves
+
+Your yes to the go is the yes to send: no other question is asked. Each call sends to the provider of the model the authorized text of the
+plan, what the run asks to correct, the output of a red check for a second try, and, through the commands of OpenCode, any file of the
+repository at the commit of the run, prepared as `jorch.json` says. No look for secrets is made on that copy. jorch looks for a few known
+forms in the text of the run, and hides them in the output of a red.
+
+### What a call does
+
+The run types `jorch task write`, with `--file <text>` to say what to correct. OpenCode works in a copy of the head of the run, in the two
+boxes [described below](#what-opencode-can-do), for 2 hours at most. What it has changed there comes back as one commit on the branch of the
+run, named after the title of the plan: `Written by <model> with OpenCode, for <session>.` The first word of the answer is `written`, `cut` or
+`nothing`, and the last line says what is next.
+
+What git ignores, a `.gitattributes`, a `.git`, a file over 20 MiB and a file that a filter or a line end of git would convert stay out: the
+answer names them. It does not see your files that are not committed. A try has one conversation, which corrections go on in; a second try
+begins another one, which is given what was red.
+
+### What the box lacks
+
+No network, no login, no history of git, no tmux and no systemd. A new dependency cannot be installed: the preparation of the commit of the
+run is what there is. A test that needs one of these fails there. It takes no turn among the heavy commands, so it is told to play only the
+tests close to its change. The check then plays the code that it has written with your rights, outside any box, as it does with the code of
+Claude.
+
+### A cut
+
+A call that ends early, on a quota, a network or the 2 hours, is a cut: what was written comes back. A call that was killed is one too, but
+brings nothing back. The run calls once more, and jorch sends the text of `--file` again when it gives no other. At the second cut of a try
+it asks you: Claude finishes (`jorch task write --over`, which calls nobody), wait for OpenCode, or stop. A cut is no failed try.
+
+### When it is refused
+
+Before anything is sent: `not-listed`, `no-writer`, `nothing-to-say`, `prompt-too-long`, `secret` (of the text of `--file`), `no-opencode`,
+`opencode-rights`, `prepare-failed`, `dirty-worktree`, `task-not-running`, `in-progress`, `converted-files` (`core.autocrlf` is true, or a setting of attributes leads into the
+worktree), `git-too-old` and `no-identity`.
+
+After the work, when the commit is made and the branch cannot take it: `head-moved`, `dirty-worktree` and `merge-failed` name that commit.
+The call counts as `written`: commit what is in the worktree and merge that commit, never call again for it. After `merge-failed`, find the
+cause first: a plain `git merge` may delete an ignored file, such as a `.env`, that this refusal has protected. `git merge --ff-only
+--no-overwrite-ignore` keeps it. `attributes-changed` makes no commit.
+
+### To judge afterwards
+
+After five plans delivered this way, at the earliest, a talk or a framing compares them with the runs closed before, of a like estimate. Five
+say a tendency, not a proof.
+
+| What | Where to read it |
+| --- | --- |
+| Claude, per run | the registry, `session.cost`: `jorch cost` shows the last ten only |
+| Claude, by role | the transcripts |
+| used against estimated, in dollars | the same, and the text of each plan |
+| from the launch to the report | the registry, the event `launch` and the last `report` |
+| runs with a failed try | the registry, `task` |
+| runs with a critical or major finding | the reviews that each session keeps |
+| calls cut, or finished by Claude | `task-written`, and the gates `writer-stops-<n>` |
+| OpenCode | `task-written`: minutes, tokens, dollars; the share of the quota of OpenAI, which you read yourself |
+
+How to read it:
+
+- It is worth going on if Claude costs clearly less for each estimated dollar, about a third at least, with no more failed tries and serious
+  findings than before. If reviews and corrections eat what the writers save, it is not.
+- OpenCode should lead only if writing goes well, and if what is left to save is in the part of the lead. Below a fifth of the cost, it does
+  not pay for a second set of hooks, gates and closures.
+- Many cuts by quota argue for another model, not for another lead.
 
 ## What OpenCode can do
 

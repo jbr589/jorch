@@ -236,7 +236,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   the trunk and its part of the DoD is proven. That fact is kept with the run until its merge
   is reverted, even when the go is withdrawn or the plan rewritten. The state `done` below only says that its criterion is green.
 - **States.** `todo` → `running` → `done` | `failed`.
-  - `todo → running`: **S** (starts a fresh typed agent; the tasks before it are finished, or T would not have started this run).
+  - `todo → running`: **S** (starts a fresh typed agent, or calls OpenCode when the go names a writer; the tasks before it are finished,
+    or T would not have started this run).
   - `running → done`: **T** runs the criterion of the authorized revision on the commit itself, in a temporary checkout; the task
     ends with **one commit** in the session's worktree. With the result, green or red, T warns when the merge would refuse this commit
     now for missing tests or for a conflict. A red one names the failed tests that T finds in the output, and keeps it whole in a file
@@ -305,7 +306,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   by itself. The human who wants nothing more to start gives no go, or withdraws it.
 - **Same files.** T names to O the live runs whose scope holds files of the plan to launch. It is a warning: the merge tells what really
   conflicts.
-- **Invariants.** The queue is registry data; neither markdown nor a handover copies it. A refused launch leaves nothing behind
+- **Invariants.** A call of OpenCode takes no token of heavy work. The queue is registry data; neither markdown nor a handover copies it. A refused launch leaves nothing behind
   (no worktree created).
 
 ## Session
@@ -535,13 +536,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 ## Gate
 
 - **Closed list.** `go` (permission to launch: a plan enters the queue; a framing or a talk starts directly); `arbitration`
-  (design or scope choice, whether what the scanner has found is a secret, or whether to launch above the ceiling of the day, or what that ceiling is on one day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
+  (design or scope choice, whether what the scanner has found is a secret, whether to deliver a commit with its findings, or whether to launch above the ceiling of the day, or what that ceiling is on one day); `acceptance` (of the work of a plan before its last merge, or of an epic's DoD);
   `publication` (any act towards a public: tag, release, public push); `closure` (talk, framing or interactive session, orchestrator
   that has been relieved, or ahead, each finished one of these);
   `instruction` (restrict or stop work in several sessions, or lift that). Nothing else waits for the human: `done` on criteria,
   merge on green and launch from the queue are **T**/**O** transitions.
 - **Attributes.** Type; session; repository and target; question; options, recommendation first; answer; timestamp; for a `go`, the level
-  that H has chosen, if it is not the one of the plan, and for that of a need, whether its session has Claude in Chrome.
+  that H has chosen, if it is not the one of the plan, or the writer, and for that of a need, whether its session has Claude in Chrome.
 - **States.** `asked` → `decided` | `lapsed`.
   - `→ asked`: **S** (the session concerned; **O** for the gates that target it: `go` of a queued plan,
     orphans, epic acceptance, `closure` of the orchestrator it has relieved, or of finished talks and framings, one question for
@@ -592,7 +593,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     no longer be closed holds back neither the yes nor the closure of the others.
   - The question of the `go` of a plan names the repository when there are several, and says at which level the work will be written: role,
     tier with the model that it stands for that day, effort. When H wants another one, O asks the same go again with it: the question says
-    what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go.
+    what it replaces, the yes covers it, and the text of the plan does not change. That choice ends with this go. With a writer, the question
+    says in place of the level that OpenCode writes, with which model, and what leaves for its provider.
   - The question of the `go` of a plan gives its estimate, or says that there is none; for a plan of 10 points or more, it says that
     it is large; for a brief, it holds the whole file.
   - The harness shows no question, label nor description above a length, a constant of its adapter: T refuses one, whoever has worded
@@ -896,6 +898,12 @@ in its scope, acknowledged or not.
   medium | high | xhigh | max`). It is the level of the role of the task in this run, and the agents of that role write everything there,
   a second try and a fix included. It applies neither to the session that leads the run, nor to the reviewer, nor to a scout. H sees it
   at the go and may change it there (see Gate). T sets it when it starts the harness: no session has to pass it on.
+- **Writer.** At a go, H may have OpenCode write the task in place of the typed agent, with a model of another provider
+  (`jorch gate ask go <plan> --writer`); a plan never says it. The session still leads, and the reviewer is still Claude's. S calls
+  `jorch task write`, which holds the reservation of the task: T sends the authorized text, what S asks to correct and the output of a red
+  to the provider, has OpenCode work in a copy of the head, and brings what it changes back as one commit on the branch. The go is the yes
+  of H to send. A try has one conversation. A call that ends early is a cut, no failed try; at the second one of a try, H chooses that Claude
+  finishes, waits, or stops.
 - Review: always a fresh agent that did not write the work. In a run, critical and major findings are fixed before the merge. Minor
   ones alone never send the work back: it is integrated, and each one left, of an earlier review too, is under the open points of the
   report. After a fix that changes only tests, documentation or comments, the check is played, then a fresh reviewer reads that fix

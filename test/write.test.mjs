@@ -109,7 +109,8 @@ test('nothing changed, or changed back to what the head holds, is no commit', as
   const run = setUpRun(t);
   // The copy has a repository of its own, which says nothing of the true one and which OpenCode may use: nothing of it comes back.
   const done = await run.write([`$ git log --format=%an; touch a.txt; echo one > a.txt; ${GIT} commit -q --allow-empty -m mine`, 'say all is well']);
-  assert.deepEqual(done, { outcome: 'nothing', commit: run.head, files: [], left: [], answer: 'jorch\n[0]\nall is well', why: undefined });
+  const used = { read: null, written: null, cached: null, usd: null };
+  assert.deepEqual(done, { outcome: 'nothing', commit: run.head, files: [], left: [], answer: 'jorch\n[0]\nall is well', why: undefined, used });
   assert.equal(run.git('rev-parse', 'run1'), run.head);
   run.assertClean();
 });

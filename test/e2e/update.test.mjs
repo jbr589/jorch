@@ -62,7 +62,7 @@ const environ = (known) => Object.fromEntries(readFileSync(`/proc/${JSON.parse(k
 test('a step of the schema beside a live run, a talk and an orchestrator: the same processes go on, act, and are woken by their waits', async (t) => {
   const project = await setUp(t);
   const { H, O, S, state, folder, fake, base, target, notices, sql, text } = project;
-  const commit = target('schema 9', [EDITS.step, EDITS.sheet('talk')]);
+  const commit = target('schema 10', [EDITS.step, EDITS.sheet('talk')]);
   fake.listen(90_000);
   await O.type('go on');
   await project.launchBoth();
@@ -70,18 +70,18 @@ test('a step of the schema beside a live run, a talk and an orchestrator: the sa
   const [before, was] = [look(), fileOf(state)];
   const armed = Date.now();
 
-  const { stdout, stderr } = ok(await H('update', 'schema-9'));
+  const { stdout, stderr } = ok(await H('update', 'schema-10'));
   const [copy, ...more] = copiesIn(state);
   assert.deepEqual([stderr, more], ['', []]);
   assert.equal(stdout, `jorch ${VERSION} is updated to ${VERSION}, commit ${commit.slice(0, 12)}: the next command of each session runs it.
-The registry goes from schema 8 to 9. Its copy of before: ${join(state, copy)}\n`);
-  assert.match(copy, /^registry-8-\d{4}-\d\d-\d\dT[\d-]+Z\.db$/);
+The registry goes from schema 9 to 10. Its copy of before: ${join(state, copy)}\n`);
+  assert.match(copy, /^registry-9-\d{4}-\d\d-\d\dT[\d-]+Z\.db$/);
   assert.equal(statSync(join(state, copy)).mode & 0o777, 0o600);
   assert.ok(was.equals(readFileSync(join(state, copy))), 'the copy is the registry of before');
   assert.deepEqual([project.place(), leftIn(state)], [['', commit, ''], []]);
-  assert.deepEqual(sql('SELECT schema, tool FROM meta'), [{ schema: 9, tool: VERSION }]);
+  assert.deepEqual(sql('SELECT schema, tool FROM meta'), [{ schema: 10, tool: VERSION }]);
   const [{ actor, object, detail }] = sql("SELECT * FROM event WHERE act = 'update'");
-  assert.deepEqual([actor, object, JSON.parse(detail)], ['H', commit, { from: base, to: commit, schemas: [8, 9] }]);
+  assert.deepEqual([actor, object, JSON.parse(detail)], ['H', commit, { from: base, to: commit, schemas: [9, 10] }]);
 
   // Its sheet has changed: the talk alone is told, by the wait of before, which has the new code and the same end.
   await heard(project.harness('S3'), /^notice \d+: updated /);
@@ -110,7 +110,7 @@ Next: read ${folder}/.claude/commands/talk.md whole: it replaces the one that yo
 
 test('a wait that replaces itself ends when it would have ended, and does not count its time again', async (t) => {
   const { H, as, session, target } = await setUp(t);
-  target('schema 9', [EDITS.step]);
+  target('schema 10', [EDITS.step]);
   // It has 24 hours, that is 90000 s less the margin of an hour. They have passed, to the clock of what replaces it.
   const later = 'const now = Date.now; if (process.env.JORCH_WAIT) Date.now = () => now() + 86_400_000;';
   const env = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(later)}` };
@@ -118,7 +118,7 @@ test('a wait that replaces itself ends when it would have ended, and does not co
   await until('the wait', () => isAlive(session('S1').listener));
   await pause(1500); // more than one look
   assert.equal(wait.child.exitCode, null);
-  ok(await H('update', 'schema-9'));
+  ok(await H('update', 'schema-10'));
   const { code, stdout, stderr } = await wait;
   assert.deepEqual([code, stdout, stderr], [2, '', 'nothing is pending, end your turn\n']);
 });
@@ -135,7 +135,7 @@ test('a higher version alone, then a run launched by it: the waits of before go 
   const before = look();
   const { stdout } = ok(await H('update', 'version'));
   assert.equal(stdout.startsWith(`jorch ${VERSION} is updated to 9.9.9, commit `), true, stdout);
-  assert.match(stdout, /, commit \w+: .*\nThe registry is at schema 8\.\n$/);
+  assert.match(stdout, /, commit \w+: .*\nThe registry is at schema 9\.\n$/);
   assert.deepEqual([copiesIn(state), look()], [[], before]);
   const { code, stdout: second, stderr } = await project.as(ID('S1'))('wait');
   assert.deepEqual([code, second, stderr, look()], [0, '', '', before], 'one wait for each session, still');
@@ -154,7 +154,7 @@ test('a higher version alone, then a run launched by it: the waits of before go 
 test('a hook and a wait held at the lock by an update, begun before it: the end of the turn is recorded, and the notice given', async (t) => {
   const project = await setUp(t);
   const { H, as, jorch, adapters, target, session, sql, text } = project;
-  target('schema 9', [EDITS.step]);
+  target('schema 10', [EDITS.step]);
   await project.launchBoth();
   const [{ harness_id: id, turn }] = [session('S2')];
   assert.equal(turn, 1);
@@ -167,7 +167,7 @@ test('a hook and a wait held at the lock by an update, begun before it: the end 
   const wait = as(ID('S1'))('wait', '--hook', '90000', round);
   const middle = await stopped(t, wait);
 
-  const updating = H('update', 'schema-9', atCommit('SIGSTOP'));
+  const updating = H('update', 'schema-10', atCommit('SIGSTOP'));
   const update = await stopped(t, updating, { inside: true });
   held.goOn();
   middle.goOn();
@@ -186,7 +186,7 @@ test('a hook and a wait held at the lock by an update, begun before it: the end 
 test('what is under way is waited for, each named once, then the update goes; one that never ends gives it up with nothing done', async (t) => {
   const project = await setUp(t);
   const { H, as, state, target, all, repo } = project;
-  target('schema 9', [EDITS.step]);
+  target('schema 10', [EDITS.step]);
   await project.launchBoth();
   await project.rest();
   const [me, far] = [identity(), Date.now() + 3_600_000];
@@ -212,36 +212,36 @@ test('what is under way is waited for, each named once, then the update goes; on
   for (const [name, hold, end] of cases) {
     hold();
     const before = all();
-    const { code, stderr } = await as({})('update', 'schema-9', HURRY);
+    const { code, stderr } = await as({})('update', 'schema-10', HURRY);
     assert.deepEqual([code, stderr], [3, `waits for ${name}
 refused: in-progress: still under way after 60 minutes: ${name}. Nothing is changed: run it again later\n`]);
     assert.deepEqual(all(), before, name);
     end();
   }
   cases.forEach(([, hold]) => hold());
-  const updating = H('update', 'schema-9');
+  const updating = H('update', 'schema-10');
   let said = '';
   updating.child.stderr.on('data', (words) => (said += words));
   for (const [name, , end] of cases) {
     await until(name, () => said.includes(`waits for ${name}\n`));
     await pause(1200);
-    assert.deepEqual(project.sql('SELECT schema FROM meta'), [{ schema: 8 }], name);
+    assert.deepEqual(project.sql('SELECT schema FROM meta'), [{ schema: 9 }], name);
     end();
   }
   const { stderr } = ok(await updating);
   assert.deepEqual(stderr.trim().split('\n').sort(), cases.map(([name]) => `waits for ${name}`).sort());
-  assert.deepEqual(project.sql('SELECT schema FROM meta'), [{ schema: 9 }]);
+  assert.deepEqual(project.sql('SELECT schema FROM meta'), [{ schema: 10 }]);
 });
 
 test('an update asked to stop while it waits stops, and leaves nothing', async (t) => {
   const project = await setUp(t);
   const { H, state, target, all } = project;
-  target('schema 9', [EDITS.step]);
+  target('schema 10', [EDITS.step]);
   mkdirSync(join(state, 'push'), { recursive: true, mode: 0o700 });
   writeFileSync(join(state, 'push/repo.json'), JSON.stringify({ began: Date.now(), ends: Date.now() + 3_600_000 }));
   const before = all();
   for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) {
-    const updating = H('update', 'schema-9');
+    const updating = H('update', 'schema-10');
     let said = '';
     updating.child.stderr.on('data', (words) => (said += words));
     await until('it says that it waits', () => said === 'waits for a push of repo\n');
@@ -254,7 +254,7 @@ test('an update asked to stop while it waits stops, and leaves nothing', async (
 test('a long reader is waited for, before anything is changed', async (t) => {
   const project = await setUp(t);
   const { H, state, target, all, place, base, inFolder } = project;
-  const commit = target('schema 9', [EDITS.step]);
+  const commit = target('schema 10', [EDITS.step]);
   const moves = () => inFolder('reflog', 'show', 'HEAD').split('\n').length;
   const before = moves();
   const db = new DatabaseSync(join(state, 'registry.db'), { timeout: 5000 }); // the hook of a turn that begins may be writing
@@ -276,7 +276,7 @@ test('a switch that git refuses, a copy that fails and a COMMIT that fails: all 
   const project = await setUp(t);
   const { O, S, root, folder, as, target, all, yes, gate, place, base, sql } = project;
   const file = { 'new.txt': () => 'of the commit\n' };
-  const commit = target('schema 9', [EDITS.step, file]);
+  const commit = target('schema 10', [EDITS.step, file]);
   const broken = target('broken', [EDITS.broken]);
   await project.launch();
   await S.endTurn();
@@ -314,7 +314,7 @@ test('a switch that git refuses, a copy that fails and a COMMIT that fails: all 
   assert.deepEqual(gate(), ['decided  0', 'decided update 0']);
   // The command starts the code of the new commit, which looks at the caller again, with the same environment.
   ok(await as({ ...ID('S1'), CLAUDE_CODE_SESSION_ID: 'not-known-yet' })('update', commit));
-  assert.deepEqual([gate().at(-1), place(), sql('SELECT schema FROM meta')], ['decided update 1', ['', commit, ''], [{ schema: 9 }]]);
+  assert.deepEqual([gate().at(-1), place(), sql('SELECT schema FROM meta')], ['decided update 1', ['', commit, ''], [{ schema: 10 }]]);
 });
 
 // git moves on and ends well all the same.
@@ -335,7 +335,7 @@ const FAULTS = {
 for (const [name, { skip = false, edit, env = () => ({}), hold, free, why }] of Object.entries(FAULTS)) {
   test(`${name}, in a move that git says is done: refused, all as before, and the same yes installs it later`, { skip }, async (t) => {
     const { O, H, S, folder, as, target, all, yes, gate, place, sql, inFolder, launch } = await setUp(t);
-    const commit = target('schema 9', [EDITS.step, edit, { 'new/one.txt': () => 'one\n' }]);
+    const commit = target('schema 10', [EDITS.step, edit, { 'new/one.txt': () => 'one\n' }]);
     await launch();
     await S.endTurn();
     await yes(commit);
@@ -349,7 +349,7 @@ for (const [name, { skip = false, edit, env = () => ({}), hold, free, why }] of 
     assert.equal(failed.stdout, '');
     assert.deepEqual([all(), inFolder('status', '--porcelain', '--ignored'), gate()], [before, '', ['decided update 0']]);
     ok(await O.jorch('update', commit));
-    assert.deepEqual([place(), sql('SELECT schema FROM meta'), gate()], [['', commit, ''], [{ schema: 9 }], ['decided update 1']]);
+    assert.deepEqual([place(), sql('SELECT schema FROM meta'), gate()], [['', commit, ''], [{ schema: 10 }], ['decided update 1']]);
     ok(await H('status'));
   });
 }
@@ -381,7 +381,7 @@ test('a folder that cannot be put back after a failure: the message says so, why
 test('an update killed between the move of the folder and the COMMIT is finished on the same yes, and what came meanwhile is not lost', async (t) => {
   const project = await setUp(t);
   const { H, O, as, jorch, adapters, state, base, target, yes, gate, place, sql, session, notices, text } = project;
-  const commit = target('schema 9', [EDITS.step]);
+  const commit = target('schema 10', [EDITS.step]);
   await project.launchBoth();
   // A framing at work; then a talk that has reported and one whose harness is dead, which are not to be told of their sheet.
   ok(await H('frame', 'NEED', 'read the logs'));
@@ -396,7 +396,7 @@ test('an update killed between the move of the folder and the COMMIT is finished
   ok(await as(ID('S2'))('request', 'S3', 'question', '--file', text('which port?')));
   const killed = await as(ID('S1'))('update', commit, atCommit('SIGKILL'));
   assert.deepEqual([killed.code, killed.stdout, place()], [1, '', ['', commit, '']]);
-  assert.deepEqual([sql('SELECT schema FROM meta'), leftIn(state), gate()], [[{ schema: 8 }], [], ['decided update 0']]);
+  assert.deepEqual([sql('SELECT schema FROM meta'), leftIn(state), gate()], [[{ schema: 9 }], [], ['decided update 0']]);
 
   // The code is new, the registry old, and a run is live.
   refused(await H('status'), 'live-run', /the human upgrades it at once, and ends none, with: jorch update HEAD$/m);
@@ -408,9 +408,9 @@ test('an update killed between the move of the folder and the COMMIT is finished
   assert.deepEqual([hook.child.exitCode, wait.child.exitCode], [null, null]);
 
   const { stdout } = ok(await O.jorch('update', commit));
-  assert.match(stdout, /^The registry goes from schema 8 to 9\. Its copy of before: /m);
+  assert.match(stdout, /^The registry goes from schema 9 to 10\. Its copy of before: /m);
   assert.match(stdout, /^If a command of this version is not found: npm link once more, in /m);
-  assert.deepEqual([sql('SELECT schema FROM meta'), gate(), copiesIn(state).length], [[{ schema: 9 }], ['decided update 1'], 2]);
+  assert.deepEqual([sql('SELECT schema FROM meta'), gate(), copiesIn(state).length], [[{ schema: 10 }], ['decided update 1'], 2]);
   await hook;
   assert.equal(session('S2').turn, 0);
   const { code, stderr } = await wait;
@@ -441,7 +441,7 @@ test('new hooks: the question and the command name each open session, the orches
 Commits since the one installed, ${project.base.slice(0, 12)}: 1. The newest:
   > hooks 8
 Open sessions, none of which is stopped: 3.
-The registry goes from schema 8 to 9: update first what reads it, such as the console.
+The registry goes from schema 9 to 10: update first what reads it, such as the console.
 Its hooks are new. To act again, each of these needs its window closed, then a resume: S1, S2, S3.`);
   const before = fake.groups();
   const { stdout } = ok(await O.jorch('update', commit)); // in the very turn of the yes, which nothing has judged yet
@@ -466,7 +466,7 @@ Its hooks are new. To act again, each of these needs its window closed, then a r
 test('without the yes of the human to this very commit, not used yet, by the orchestrator: refused, and nothing moves', async (t) => {
   const project = await setUp(t);
   const { H, O, S, target, all, yes, gate, place, sql } = project;
-  const [commit, other] = [target('schema 9', [EDITS.step]), target('other', [EDITS.step, EDITS.version])];
+  const [commit, other] = [target('schema 10', [EDITS.step]), target('other', [EDITS.step, EDITS.version])];
   await project.launchBoth();
   const no = async (harness, id, code, why) => {
     const before = all();
@@ -485,9 +485,9 @@ test('without the yes of the human to this very commit, not used yet, by the orc
   assert.equal(existsSync(ran), false);
   await yes(other);
   ok(await H('gate', 'list'));
-  await no(O, 'schema-9', 'human-only', none);
+  await no(O, 'schema-10', 'human-only', none);
   // A later question ends the former yes, whatever comes of it.
-  const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'update', 'schema-9')).stdout);
+  const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'update', 'schema-10')).stdout);
   await no(O, other, 'human-only');
   await O.answer(asked, 'Not now');
   ok(await H('gate', 'list'));
@@ -517,7 +517,7 @@ test('without the yes of the human to this very commit, not used yet, by the orc
 test('a yes that nothing proves yet installs nothing; judged after a later question, it is over', async (t) => {
   const project = await setUp(t);
   const { H, O, state, target, all, yes, gate, sql, session } = project;
-  const [commit, other] = [target('schema 9', [EDITS.step]), target('other', [EDITS.step, EDITS.version])];
+  const [commit, other] = [target('schema 10', [EDITS.step]), target('other', [EDITS.step, EDITS.version])];
   // The hook of the question tool has the answer of the human, and the row that says who gave it is not written.
   const asked = JSON.parse(ok(await O.jorch('gate', 'ask', 'update', commit)).stdout);
   const result = { ...asked, answers: { [asked.questions[0].question]: YES }, annotations: {} };
@@ -550,7 +550,7 @@ test('a yes that nothing proves yet installs nothing; judged after a later quest
 test('a yes to an update is no decision on a run or a role: the orchestrator hands over, and the next one carries it out', async (t) => {
   const project = await setUp(t);
   const { H, O, S, target, yes, sql, text } = project;
-  const commit = target('schema 9', [EDITS.step]);
+  const commit = target('schema 10', [EDITS.step]);
   await yes(commit);
   ok(await H('gate', 'list'));
   ok(await O.jorch('handover', '--note', text('Look at the parser.')));
@@ -559,7 +559,7 @@ test('a yes to an update is no decision on a run or a role: the orchestrator han
   assert.deepEqual(sql("SELECT recipient, handled FROM notice WHERE kind = 'gate-decided'"), [{ recipient: 'S0', handled: 0 }]);
   refused(await O.jorch('update', commit), 'relieved');
   ok(await S.jorch('update', commit));
-  assert.deepEqual(sql('SELECT schema FROM meta'), [{ schema: 9 }]);
+  assert.deepEqual(sql('SELECT schema FROM meta'), [{ schema: 10 }]);
   const again = JSON.parse(ok(await S.jorch('gate', 'ask', 'update', 'HEAD')).stdout);
   assert.match(again.questions[0].question, /^Open sessions, none of which is stopped: 1\.$/m); // not the relieved one
   ok(await H('close', 'S1'));

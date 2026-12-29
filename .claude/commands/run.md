@@ -3,7 +3,8 @@ description: "Session sheet of a jorch run: does the one task of its plan, integ
 ---
 # Session sheet: run
 
-You lead one run, from its task to its report. You do not write the work yourself: a fresh agent does, and another one reviews it.
+You lead one run, from its task to its report. You do not write the work yourself: a fresh agent does, or OpenCode when your go names it,
+and a fresh agent reviews it.
 `jorch` records every step, and refuses one that comes too early.
 
 If your first message says that you are reopened, your run is over: go to the last section.
@@ -102,7 +103,7 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 ## 1. The task
 
 1. Read the authorized text.
-2. `jorch task start`
+2. `jorch task start`, and do what it says. With a writer, it is not step 3 but "With a writer", below.
 3. Start a fresh agent with the Agent tool, of the type that the `role` of the plan names: `jorch:implement`, `jorch:test` or
    `jorch:edit`. Give it the command that prints the authorized text, your worktree, and what it cannot guess. It does the work
    and commits. Every agent that writes, for a second try or a fix too, is of that type. Never give it a model or an effort: jorch
@@ -119,6 +120,33 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
      the orchestrator waits for the option.
    - `red`, `The task stays done`: a fix broke it. Have it corrected and commit, then check again.
 5. The agent gave up without a commit: `jorch task failed <reason>`. It counts as a failure and prints the same follow-up.
+
+### With a writer
+
+`jorch task start`, `jorch task check` and `jorch takeover` say who writes next: go by the last one. With OpenCode:
+
+- Run `jorch task write` in the background, with no agent, then check as usual. Never stop it: what it has not brought back would be
+  lost. Wherever this sheet has a fresh agent write or correct, run `jorch task write --file <what to correct>`. A merge of the trunk,
+  its conflicts, and commits to take out or rewrite stay with you: its copy has no history. So do files not committed, found at a
+  takeover or left by an agent: a fresh agent commits them first.
+- `written`: check it.
+- `nothing`, in a try: a commit of the branch not judged yet, after a cut for instance, is checked. Else `jorch task failed <reason>`.
+  After a finding, it is an answer: read why, and give it to the next reviewer or ask again, once.
+- `cut`: run the command again, once in a try, whatever the reason: without `--file`, jorch sends the same text
+  again. At the second cut of a try, its corrections included, ask the human with a choice of your own (see "Asking a gate"), `about`
+  your address, `subject` `writer-stops-<n>`, `n` counting these questions. It says the reason of the cut and what is written. Three
+  options:
+  - **Claude finishes**: `jorch task write --over`, then a fresh agent of the role goes on from the last commit, as without a writer.
+  - **Wait for OpenCode**: end your turn, and run the command again when they say so. Cut again, ask again.
+  - **Stop**: report `blocked`. A cut is no failed try.
+- Refused before anything is sent (`not-listed`, `converted-files`, `git-too-old`, `no-identity`, `prepare-failed`, `no-opencode`,
+  `opencode-rights`): what you have broken yourself, correct it; else ask that question at once.
+- What the answer names as left out and the plan needs, such as a `.gitattributes`: a fresh agent writes it, and your report says so.
+- Refused `head-moved` or `dirty-worktree` after the work, the refusal names the commit that holds it: commit what is in the worktree,
+  merge that commit, then check. `merge-failed` too, but find its cause first, and merge with `git merge --ff-only
+  --no-overwrite-ignore`: a plain `git merge` may delete an ignored file, such as a `.env`. Never call again for it.
+- After a resume or a takeover, a call that was under way is gone, and counts as a cut: run `jorch task write` again.
+- The review stays the one of a fresh `jorch:reviewer`. Your report says who wrote, and, under `Deviations`, any part written by Claude.
 
 ## 2. The review
 
@@ -292,7 +320,7 @@ Tests: <the line of the tests that jorch integrate printed>
 At the `context` notice, or when the human asks for a handover: a new session goes on with the run, in your worktree. Your files
 stay as they are, and no attempt of the go is used. With little left to do, end it instead.
 
-1. End the step: let the present agent finish, and wait for a check or a merge. Stop every background command. Record with `jorch
+1. End the step: let the present agent finish, and wait for a check, a merge or a `jorch task write`. Stop every background command. Record with `jorch
    decide` what the human said freely. Answer, withdraw or acknowledge nothing only because you hand over: requests, notices and
    notes follow.
 2. Write the note, a file of `$JORCH_OUT`, in 40 lines at most: only what jorch does not show, such as what is half done in the

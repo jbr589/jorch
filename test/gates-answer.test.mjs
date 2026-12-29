@@ -1004,3 +1004,27 @@ test('the same yes by name run twice says that the go is given, as long as it is
   withdraw(made.registry, HUMAN, 'hello');
   await assert.rejects(made.yes('hello', words), refused('not-last'));
 });
+
+test('a written yes to a go with a writer needs a text that held OpenCode and the model, and keeps the writer', async (t) => {
+  const made = written(t);
+  const { announce, say, type, gate } = made;
+  announce('p.md', { writer: 'acme/small' });
+  say('G1 hello. "Yes" starts it.');
+  type('yes');
+  await assert.rejects(made.yes('G1', 'yes'), says('not-shown', 'typed before your text with "G1", "hello", "OpenCode", "acme/small" ('
+    + ORDER + '), so without having read it: ask the question'));
+  say('G1 hello, written by OpenCode with acme/small.');
+  type('yes');
+  assert.match(await made.yes('G1', 'yes'), /\nWrites the work: OpenCode, with acme\/small\. /);
+  assert.partialDeepStrictEqual(gate(1), { decision: 'go', writer: 'acme/small' });
+});
+
+test('a go by name is refused when a go of the plan, open or in force, names a writer', async (t) => {
+  const made = written(t);
+  const { registry, announce } = made;
+  announce('p.md', { writer: 'acme/small' });
+  await assert.rejects(made.go('hello'), refused('not-last'));
+  answer(registry, MAIN, reply(ask(registry, MAIN, 'go', 'p.md', { writer: 'acme/small' }), 0));
+  await pause(5);
+  await assert.rejects(made.go('hello'), refused('not-last'));
+});

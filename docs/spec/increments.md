@@ -35,6 +35,7 @@ What is built. Other texts use these names.
 | **6a-2**, criteria 7 and 8 | the CI of the trunk, read; a red told once |
 | **the heavy commands of 5b** | heavy works take turns, `jorch-heavy` included |
 | **`jorch delegate`** | a brief about a repository handed to OpenCode |
+| **OpenCode writes** | the code of a plan written by OpenCode, with the model chosen at the go |
 
 **Rules for every increment.** This spec is updated before the code of the increment; state tests of the failure classes it
 carries, with published coverage (partial is not green); a public command of jorch replaced by the increment is removed in the
@@ -46,7 +47,7 @@ as a friction of the increment.
 
 ## Order
 
-Next: 4b, 6b, then the code that OpenCode would write. Then, without a date: the rest of 5b, criteria 9 to 11 of 6a-2, and 7. The light
+Next: 4b, then 6b. Then, without a date: the rest of 5b, criteria 9 to 11 of 6a-2, and 7. The light
 CI of the trunk branch, of 6a-2 too, is not built.
 
 The items below keep their number, which other texts cite: it is not their rank. The rest of **5b** and **7** stay in this spec, and a piece
@@ -59,7 +60,7 @@ of them is built only if its absence is a hindrance several times in real use. T
     as no revert is managed.
 12. **Revert (6b)**, the second half of increment 6: it takes back what 4b writes, the finished tasks and the plans that depend on them,
     and carries C4.
-13. **OpenCode**, last. Code written by OpenCode for a repository has two plans, `writer-files-back` then `opencode-writes`. Nothing waits for it.
+13. **OpenCode**: built. It writes the code of a plan when the go says so.
 14. **Without a date**: the rest of the queue (5b), and publication and MR (7), replaceable until then by the final act of the human and a
     written procedure.
 

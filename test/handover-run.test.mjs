@@ -231,7 +231,7 @@ test('a third session after a first failure: its red result is told, and one mor
   ok(await S.jorch('task', 'start'));
   const head = project.commit(WORK);
   assert.match(ok(await S.jorch('task', 'check')).stdout, /^red: /);
-  const red = new RegExp(`^task: failed, 1 of 2 tries failed\nred at ${head}:\n {2}> the criterion ended with 1`, 'm');
+  const red = new RegExp(`^task: failed, 1 of 2 tries failed\nwho writes next: a fresh agent\nred at ${head}:\n {2}> the criterion ended with 1`, 'm');
   const { stdout } = await project.relieve();
   assert.match(stdout, red);
   assert.doesNotMatch(stdout, /hear them/);

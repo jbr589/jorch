@@ -291,6 +291,9 @@ END;
   'ALTER TABLE session ADD cost TEXT;',
   // Schema 8. Claude in Chrome, asked for a talk or a framing: of the session, and of the go of the need that starts one.
   ['gate', 'session'].map((table) => `ALTER TABLE ${table} ADD chrome INTEGER NOT NULL DEFAULT 0 CHECK (chrome IN (0, 1));`).join(''),
+  // Schema 9. OpenCode writes the work of a plan. Of the gate of a go, the model that writes, null for Claude. Of a task, the JSON of
+  // src/writer.mjs: the conversation of OpenCode, how its last call ended, and the go whose writer has given way to Claude.
+  'ALTER TABLE gate ADD writer TEXT; ALTER TABLE task ADD writer TEXT;',
 ];
 export const SCHEMA = SCHEMAS.length; // the one that this version writes
 

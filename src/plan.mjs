@@ -104,11 +104,12 @@ export const planAt = (repo, revision) =>
 
 // The level at which the work of a plan is written, `text` being what it says at this revision: each field is the one of `go`, a
 // gate, else the one of the text, never the one of a former go. The go that counts is the last one given on this revision; once
-// withdrawn, it takes its level with it.
-const LAST = `SELECT tier, effort FROM gate JOIN plan ON plan.id = plan WHERE type = 'go' AND decision = 'go' AND plan.state <> 'no go'
+// withdrawn, it takes its level with it. `writer`: the model with which OpenCode writes, which only a go gives.
+const LAST = `SELECT gate.id AS gate, tier, effort, writer FROM gate JOIN plan ON plan.id = plan WHERE type = 'go' AND decision = 'go' AND plan.state <> 'no go'
   AND plan = ? AND gate.revision = ? ORDER BY decided_at DESC, gate.id DESC`;
-export const levelOf = (tx, { id, revision }, { role, tier, effort }, go = tx.get(LAST, id, revision)) =>
-  ({ role, tier: go?.tier ?? tier ?? null, effort: go?.effort ?? effort ?? null });
+export const lastGo = (tx, id, revision) => tx.get(LAST, id, revision);
+export const levelOf = (tx, { id, revision }, { role, tier, effort }, go = lastGo(tx, id, revision)) =>
+  ({ role, tier: go?.tier ?? tier ?? null, effort: go?.effort ?? effort ?? null, writer: go?.writer ?? null });
 
 // The plan as the trunk has it now, refused if it is outside the profile. `shown`: how a refusal names its file.
 export function readPlan(repo, trunk, file, shown = (path) => path) {
