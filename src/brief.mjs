@@ -2,7 +2,7 @@
 // human reads it before it runs, in the question of its go: what could not pass is refused here, before it lands.
 import { readFileSync } from 'node:fs';
 import { git, loadAdapters, orRefuse, refuse, runGit } from './config.mjs';
-import { checkBrief } from './gates.mjs';
+import { checkBrief } from './gates-texts.mjs';
 import { addFile } from './git.mjs';
 import { holding, said } from './guard.mjs';
 import { onTrunk, tipOf } from './idea.mjs';

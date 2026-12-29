@@ -5,7 +5,9 @@ import {
 import { keptOpen } from './decide.mjs';
 import { kept } from './ending.mjs';
 import { closable } from './finished.mjs';
-import { judge, planOf, voided } from './gates.mjs';
+import { planOf } from './gates.mjs';
+import { judge } from './gates-answer.mjs';
+import { voided } from './gates-withdraw.mjs';
 import { MINE, isAlive, turnRuns } from './hold.mjs';
 import { acknowledgeInstruction, expired, uninformed } from './instruction.mjs';
 import { giveNotes, newNotes } from './note.mjs';

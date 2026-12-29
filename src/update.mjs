@@ -10,7 +10,7 @@ import {
   HOOKS, Refusal, UPDATE_DELAY, UsageError, VERSION, cleanEnv, git, heldOf, oneLine, quoted, refuse, runGit, shellQuote, stateDir, tryOr,
   wayBack,
 } from './config.mjs';
-import { useUpdate, yesToUpdate } from './gates.mjs';
+import { useUpdate, yesToUpdate } from './gates-about.mjs';
 import { changedFiles, commitOf, isAncestor, list } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
 import { prove } from './pending.mjs';

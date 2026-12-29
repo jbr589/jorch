@@ -7,7 +7,8 @@ import { wrote } from './finished.mjs';
 import { atCommit, changedFiles, commitOf, discardLeftovers, headOf, inFlight, land, linesOf, list, observeMerge,
   prepareMerge } from './git.mjs';
 import { selectTests } from './foresee.mjs';
-import { checkAccepted, checkDelivered, freedIn } from './gates.mjs';
+import { freedIn } from './gates.mjs';
+import { checkAccepted, checkDelivered } from './gates-about.mjs';
 import { inTurn } from './heavy.mjs';
 import { checkMine, finish, isMine } from './hold.mjs';
 import { checkPlans, planAt, revisionOf } from './plan.mjs';

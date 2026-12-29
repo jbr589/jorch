@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { answer as receive } from '../../src/gates.mjs';
+import { answer as receive } from '../../src/gates-answer.mjs';
 import { prove } from '../../src/pending.mjs';
 import { seed } from './repo.mjs';
 

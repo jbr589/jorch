@@ -4,7 +4,7 @@ import { ceilingOf, ceilingShare, dated, percent } from './ceiling.mjs';
 import { loadAdapters, oneLine, refuse, tryOr } from './config.mjs';
 import { LAST } from './cost.mjs';
 import { wrote } from './finished.mjs';
-import { checkAccepted } from './gates.mjs';
+import { checkAccepted } from './gates-about.mjs';
 import { headOf } from './git.mjs';
 import { holding } from './guard.mjs';
 import { heavyState } from './heavy.mjs';

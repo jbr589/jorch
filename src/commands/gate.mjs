@@ -1,8 +1,9 @@
 // The gates seen from the command line. Only the hook of the question tool records an answer; a go in writing comes this way.
 import { loadAdapters } from '../config.mjs';
 import { list } from '../decide.mjs';
-import { closable, ownYes } from '../finished.mjs';
-import { ask, keep as keepOpen, withdraw, yes } from '../gates.mjs';
+import { keep as keepOpen, yes } from '../gates-answer.mjs';
+import { ask } from '../gates-ask.mjs';
+import { withdraw } from '../gates-withdraw.mjs';
 import { checkChrome, lastHolder } from '../launch.mjs';
 import { caller, openRegistry } from '../registry.mjs';
 import { proposal } from '../update.mjs';
@@ -61,11 +62,11 @@ export async function run([act, what, ...rest], values) {
   const { effortRival: rival, QUESTION_LIMIT: limit } = await loadAdapters();
   // The end of a yes given ahead: empty when it has none, undefined for any other gate.
   const end = ahead ? until?.trim() ?? '' : undefined;
-  if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep, closable });
+  if (act === 'yes') return yes(openRegistry(), caller(), what, words.trim(), { rival, until: end, keep });
   if (act === 'keep') return keepOpen(openRegistry(), caller(), what, words.trim());
   const asked = { kind: name && `${type} ${name}`, need: need?.trim(), repo, again: again?.trim(), review, tier, effort, chrome, rival, announce };
   const checkPayer = (tx) => checkChrome(lastHolder(tx).keyFile);
-  const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], closable, ownYes, day, to };
+  const given = { ...asked, limit, checkPayer, of: session?.trim(), until: end, all, keep, left: [], day, to };
   // Whether a finding is a secret, an update of jorch and the ceiling of the day are arbitrations, which jorch words.
   const registry = openRegistry();
   const [kind, findings] = what === 'secret' ? ['arbitration', rest] : [['update', 'usage'].includes(what) ? 'arbitration' : what];

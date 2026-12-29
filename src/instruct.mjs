@@ -1,6 +1,6 @@
 // The question that confirms an instruction, or lifts one: the gate asks it, and `instruction.mjs` carries out its answer.
 import { loadAdapters, quoted, refuse } from './config.mjs';
-import { ask } from './gates.mjs';
+import { ask } from './gates-ask.mjs';
 import { BLOCKED, inForce } from './guard.mjs';
 import { terms } from './instruction.mjs';
 import { findPlan } from './plan.mjs';

@@ -1,5 +1,5 @@
 // Criteria 1 to 6 and 10 of "A go in writing", as the human lives them: the orchestrator announces, or not, they write, and it
-// launches. Only `jorch` commands and the orders of the harness; test/gates.test.mjs covers each rule by itself. S1 is the
+// launches. Only `jorch` commands and the orders of the harness; test/gates-answer.test.mjs covers each rule by itself. S1 is the
 // orchestrator.
 import { MODELS, addWeb, ok, planText, refused, startProject } from '../helpers/e2e.mjs';
 import assert from 'node:assert/strict';

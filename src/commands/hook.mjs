@@ -89,7 +89,7 @@ export async function run() {
     const actor = caller();
     if (!actor.session) return;
     // Before the input, which an update may follow: loaded after it, they would be those of another version, beside this one.
-    const [{ prove }, { answer }] = [await import('../pending.mjs'), await import('../gates.mjs')];
+    const [{ prove }, { answer }] = [await import('../pending.mjs'), await import('../gates-answer.mjs')];
     input = readFileSync(0, 'utf8');
     const payload = JSON.parse(input);
     const registry = await open();

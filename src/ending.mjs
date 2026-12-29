@@ -1,7 +1,8 @@
 // How a session ends, and a handover that is given up: what they leave is told, taken back or removed.
 import { loadAdapters } from './config.mjs';
 import { heard } from './decide.mjs';
-import { pendingArbitration, withdrawGo } from './gates.mjs';
+import { pendingArbitration } from './gates.mjs';
+import { withdrawGo } from './gates-withdraw.mjs';
 import { isAlive, seen, takeRights } from './hold.mjs';
 import { observedState } from './observed.mjs';
 import { TOOL, notify } from './registry.mjs';

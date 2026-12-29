@@ -106,7 +106,7 @@ const ok = (result) => assert.equal(result.code, 0, result.stderr) ?? result.std
 
 // `what`, once the loop of a `wait` has gone round five more times. Its own rounds say that it is late, never the clock, which goes on
 // while a machine without memory gives nothing to anybody. One that hangs has no rounds: it is late after a minute of turns of this
-// process. How often it looks is not judged here: `gates.test.mjs` waits less for one.
+// process. How often it looks is not judged here: `gates-answer.test.mjs` waits less for one.
 async function late(running, what) {
   const { trace, child } = running;
   const rounds = () => statSync(`${trace}.rounds`, { throwIfNoEntry: false })?.size ?? 0;

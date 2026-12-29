@@ -17,7 +17,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
 import { delegate, harmless, locked } from '../src/delegate.mjs';
-import { answer as receive } from '../src/gates.mjs';
+import { answer as receive } from '../src/gates-answer.mjs';
 import { answerOf, isModel, tooFree, withOpencode } from '../src/harness/opencode.mjs';
 import { identity } from '../src/hold.mjs';
 import { available } from '../src/runner/tmux.mjs';

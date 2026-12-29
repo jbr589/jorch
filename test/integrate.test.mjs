@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { INTEGRATION_DELAY, git as gitIn } from '../src/config.mjs';
 import { decide } from '../src/decide.mjs';
-import { answer as receive } from '../src/gates.mjs';
+import { answer as receive } from '../src/gates-answer.mjs';
 import { answer } from './helpers/answer.mjs';
 import { ends, ok, refused, startProject, until, planText as wholePlan } from './helpers/e2e.mjs';
 import { freeze, heavy } from './helpers/heavy.mjs';
