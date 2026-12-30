@@ -94,6 +94,10 @@ second task is refused with `plan-tasks`, any other mistake of format with `bad-
     when it exits with 0. It is killed, and red, after 15 minutes.
   - The prompt says why and what is expected.
 
+The agents that write, test and review break each condition of a change only in its serious parts: secrets, backup, deletion, merge,
+sending, money, rights. A plan or a brief names any other serious part by one sentence of its prompt:
+`Serious part: <which>, <why>.` It is no key, and nothing is refused.
+
 The question of the `go` says at which level the work will be written. The human may want another one: `jorch gate ask go <plan
 file> --tier <tier> --effort <effort>` asks the same `go` again, and the text of the plan does not change. An option left out is what
 the plan says, never what a former `go` said. That level ends with that `go`. A run at work has it from its next resume.

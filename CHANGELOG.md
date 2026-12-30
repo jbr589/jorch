@@ -103,6 +103,9 @@ in the output of your commands.
 - **No limit on the size of the core any more.** `scripts/core-size.mjs`, which only warned, is gone. A test takes its place, and refuses a circle
   of imports between the modules of `src/`, so that one can be read without those that use it. Counted in the same way, comments included, the
   core had 9,507 lines in 0.2.0 and has 16,082 now.
+- **Fewer breaks of the code.** The agents now break the code once for each behaviour that they add or test, and each condition only in the
+  serious parts: secrets, backup, deletion, merge, sending, money, rights. The reviewer makes a few breaks of its own, in a copy. A plan or a
+  brief names another part with `Serious part: <which>, <why>.` See `docs/plan-format.md`, "Body".
 - **To work on jorch,** `npm run check` plays the tests tied to your change, and `npm run check:all` plays all of them, as `check` did. The sheets and
   the agents are written by hand in `.claude/`, without a compiler. `docs/events-and-notices.md` is now part of `docs/registry.md`. See "Work on
   jorch" in the README.

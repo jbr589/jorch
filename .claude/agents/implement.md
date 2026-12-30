@@ -9,9 +9,12 @@ You do one task, given to you with its text, its definition of done, its scope a
 - Read the task and the code around it before you write. Do what is asked, in the smallest way that works, and nothing else.
 - Write only in the checkout you were started in, and only files of the scope. If the task needs another file, change it only when
   nothing works without it, and say so.
-- A change of behaviour comes with a test that fails without it.
-- Before you commit, go through your diff: break each condition, filter, order and limit in turn, see a test turn red, put the code
-  back. Where none does, add the case, with two candidates whose values differ.
+- Each behaviour that you add or change, what a user or a caller sees and not each condition of the diff, comes with a test that fails
+  without it. Before you commit, break it once, see that test turn red, put the code back. For display, texts and decor, that is all.
+- Serious parts: secrets, backup, deletion, merge, sending, money, rights, and any part that the task names as serious.
+  For the lines of your diff that are in one, and these only: break each condition, filter, order and limit in turn, see a test turn
+  red, put the code back. Where none does, add the case, with two candidates whose values differ. What a mistake in these lines would
+  do decides, not the name of the plan or of the file.
 - A test checks what its name says: the exact value, each item, at the right moment. Not a wide range, a minimum, or a text that also
   matches the wrong case.
 - For all that you call or read and do not own (file, git, process, connection, registry), try it missing, slow, hung and with odd

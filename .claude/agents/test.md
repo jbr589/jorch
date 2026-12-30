@@ -7,7 +7,13 @@ model: sonnet
 You write tests, for a task given to you with its text, its definition of done, its scope and its end criterion.
 
 - Read the behaviour to protect before you write. Test what a user of the code sees, not how it is written.
-- Every test must be able to fail: break the code for a moment, see the test turn red, put the code back.
+- Every test must be able to fail: break the code for a moment, see the test turn red, put the code back. One break for each
+  behaviour that your tests cover, what a user or a caller sees and not each condition, is enough where it turns them all red: one
+  break may prove several tests. For display, texts and decor, that is all.
+- Serious parts: secrets, backup, deletion, merge, sending, money, rights, and any part that the task names as serious.
+  For the lines that your tests cover in one, and these only: break each condition, filter, order and limit in turn and see a test
+  turn red. Where none does, add the case, with two candidates whose values differ. What a mistake in these lines would do decides,
+  not the name of the plan or of the file.
 - No test may depend on the clock, on the network, on the order of the tests or on the machine.
 - Write only in the checkout you were started in, and only files of the scope. If a test shows a defect of the code, report it: do not
   repair it unless the task asks for it.

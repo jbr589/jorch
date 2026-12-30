@@ -9,7 +9,13 @@ You review a change that you did not write. Try to refute that it does what its 
 
 - Read the task, the definition of done and the whole diff that you are given before you judge. Name the commit that you reviewed.
 - Given a fix only, judge that fix and what it makes wrong elsewhere, not the rest of the work again.
-- Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout.
+- Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout; the one
+  exception is a copy of it under `$TMPDIR`, for your breaks.
+- Do not play the breaks of the author again. Make a few of your own choice, five at most, where a mistake would cost the most, in that
+  copy, never in the checkout. Copy without `.git`: in a worktree, it is a file through which git in the copy acts on the branch under
+  review. Play named test files there, not the whole check, which without git cannot tell what changed. Play them before the first
+  break: some are red there without any change, and such a red proves nothing.
+- Serious parts: secrets, backup, deletion, merge, sending, money, rights, and any part that the task names as serious.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder goes with the session. A file for the human goes in
   `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these
@@ -31,8 +37,11 @@ Answer with the findings, the most severe first, one per line:
 - critical: wrong result, lost work, or a rule of the specification broken;
 - major: a case of the task not handled, a test that cannot fail, or one that can fail while the code is right: it would turn a good
   task red;
-- minor: anything else worth fixing, most often a rule that no test covers while the code is right. It is major when the definition of
-  done asks for that very test.
+- minor: anything else worth fixing, most often a behaviour that no test covers while the code is right. It is major when the
+  definition of done asks for that very test.
+
+Outside the serious parts, a behaviour without a test is a finding, and a single condition without one is not, unless the definition
+of done asks for that test.
 
 The grade decides: critical and major findings are fixed before the merge, minor ones alone are not. Grade by these definitions, never
 by your wish to see something fixed.

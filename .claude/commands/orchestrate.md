@@ -165,6 +165,9 @@ propose the go of a framing. The human decides: when they want the brief all the
    `yes`, before the merge, for what they see or handle each day, or what is hard to take back once on the trunk; `after`, once
    merged and when they want, for what is worth a look and easy to correct; `no` when the tests say it all. A small task that no
    test can prove keeps `yes`. The same holds for a plan that you propose: say the choice in one line.
+
+   The agents break each condition of a change only in its serious parts, which their own texts list. Name any other serious part by
+   one sentence of the prompt: `Serious part: <which>, <why>.`
 4. `jorch brief --file <file>`, with `--repo <name>` when there are several, then ask the question that it names. This puts the
    brief on the trunk: you still write nothing in this checkout. Refused `question-too-long` or `texts-red`: shorten or correct your
    brief, and run the command again.

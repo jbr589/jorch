@@ -28,3 +28,12 @@ test('the agents that only read have the tools to read, and no other', () => {
     assert.equal(field(`.claude/agents/${name}.md`, 'tools'), 'Read, Grep, Glob, Bash', name);
   }
 });
+
+// Each agent reads only its own text, so the list is written in three of them.
+test('the agents that write, test and review have the same list of serious parts, whole', () => {
+  const list = 'Serious parts: secrets, backup, deletion, merge, sending, money, rights, and any part that the task names as serious.';
+  for (const name of ['implement', 'test', 'reviewer']) {
+    const text = read(`.claude/agents/${name}.md`).replace(/\s+/g, ' ');
+    assert.deepEqual(text.match(/Serious parts:[^.]*\./g), [list], name);
+  }
+});

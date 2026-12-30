@@ -171,6 +171,9 @@ The header has these six keys and no other; `status`, `size` and `publication` h
 `after` or `no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
 Commit.
 
+The agents break each condition of a change only in its serious parts, which their own texts list. Name any other serious part by one
+sentence of the prompt: `Serious part: <which>, <why>.`
+
 Give an estimate: the time and the dollars of the run alone, not of this framing. Read `jorch cost` first.
 
 Most tasks need no level. For one clearly harder or simpler than usual, propose `- tier: fast|standard|deep` or `- effort:
