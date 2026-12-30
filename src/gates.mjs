@@ -3,6 +3,7 @@
 // `gates-answer`, and how it is taken back in `gates-withdraw`.
 import { correctionIn } from './ceiling.mjs';
 import { addresses, closureAnswers, closureSaid } from './decide.mjs';
+import { LINE } from './registry.mjs';
 import { refOf } from './repo.mjs';
 
 export const isSecret = ({ type, subject, options }) =>
@@ -44,13 +45,18 @@ export function aheadOf(tx, now = Date.now()) {
 }
 
 // The last answer of the human about a session, when it is no yes for it: it keeps it out of the yes ahead. So do their words
-// about a former orchestrator, which a row written before this version holds without a time.
+// about a former orchestrator, which a row written before this version holds without a time. A run keeps what was said of those
+// that held it before a handover.
 export function keptFromAhead(tx, address) {
-  const said = closureSaid(tx, address);
-  if (said && !(said.decision === 'close' && !addresses(said.subject).includes(address))) return said;
+  const run = tx.get("SELECT 1 FROM session WHERE address = ? AND type = 'run'", address);
+  const line = run ? tx.all(LINE, address).map(({ it }) => it) : [address];
+  const [last] = line.map((of) => ({ of, said: closureSaid(tx, of) })).filter(({ said }) => said)
+    .sort((one, other) => other.said.decided_at - one.said.decided_at || other.said.id - one.said.id);
+  if (last && !(last.said.decision === 'close' && !addresses(last.said.subject).includes(last.of))) return last.said;
   return tx.get(`SELECT id FROM gate WHERE type = 'closure' AND target = ?1 AND session <> ?1 AND note IS NOT NULL
     AND decided_at IS NULL`, address);
 }
+
 export const aheadFor = (tx, address, now) => (keptFromAhead(tx, address) ? undefined : aheadOf(tx, now));
 
 // The sessions of an announcement that the human has answered about since its text, or with an answer recorded after it: also one

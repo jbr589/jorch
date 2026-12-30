@@ -6,14 +6,14 @@ import {
 import { costLine } from './cost.mjs';
 import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { archiveClosed, endSession, settle } from './ending.mjs';
-import { closable, ownAgainst, ownYes, wrote } from './finished.mjs';
+import { closable, covered, nextAct, ownAgainst, ownYes, tellClosure, wrote } from './finished.mjs';
 import { aheadFor, pendingArbitration, planOf } from './gates.mjs';
 import { checkNewerGo, withdrawGo } from './gates-withdraw.mjs';
 import { commitOf, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { holds, identity, isAlive, takeRights } from './hold.mjs';
 import { RESUMED, leads, ownPrompt, startHarness, startOrRelease } from './launch.mjs';
 import { observedState } from './observed.mjs';
-import { TOOL, caller, checkOrchestrator, notify, openRegistry } from './registry.mjs';
+import { TOOL, caller, checkOrchestrator, openRegistry } from './registry.mjs';
 import { checkFolder } from './repo.mjs';
 import { currentReport, declared } from './report.mjs';
 import { pendingFor } from './request.mjs';
@@ -76,8 +76,9 @@ function heldBack(tx, address, ready) {
 // Throws what forbids the closure. Else: `closed`, only the removal is left; `gate`, the agreement of the human when there is one;
 // `early`, they close a run whose plan is not done: like an abandon, it keeps the worktree and withdraws the go. `keep`, for a
 // session without a live run, which only the yes of the human closes: work that is not landed stays in its worktree. That yes may
-// be about several sessions, or, for one that can be closed, given ahead, or their command itself: `human` says that the call is
-// theirs. `began`: when the closing did, for the end of a yes ahead.
+// be about several sessions, or their command itself: `human` says that the call is theirs. It may be the one given ahead, for a
+// session that it covers. A run that the human keeps open closes on a yes, never on criteria. `began`: when the closing did, for
+// the end of a yes ahead.
 export function checkClosure(tx, address, human = false, began = Date.now()) {
   const { session, trunk, plan, worktree } = rowsOf(tx, address);
   if (session.state === 'closed') return { closed: true };
@@ -92,15 +93,21 @@ export function checkClosure(tx, address, human = false, began = Date.now()) {
   const yes = ready && (human || said && said.session !== address && yesOf(said, address, report));
   // `listed`: no mark of its gate is this session's alone. Their command also has their own yes that only words hold back.
   const theirs = human ? ownAgainst(tx, address, closureChosen(tx, address)) : undefined;
-  const ahead = ready && !yes ? aheadFor(tx, address, began)?.id : undefined;
+  // Without a yes, whether it takes one: a live run in which nobody has written closes on criteria, unless `act` holds it back.
+  const asks = !plan || who !== 'machine-only';
+  const cover = asks && !yes ? covered(tx, address, { now: began }) : undefined;
+  const ahead = cover && !cover.why ? cover.id : undefined;
   const gate = ownYes(tx, address) ?? (yes || ahead ? { listed: true, ahead } : theirs);
   const early = plan && gate && plan.state !== 'done';
   if (early) checkNewerGo(tx, plan, gate);
   const done = !plan || early || (plan.state === 'done' && (gate || report.verdict === 'done'));
   if (!done) refuse('not-done', `plan "${plan.state}", report "${report.verdict}": send it back, or the human abandons ${address}`);
+  // What holds it back for the orchestrator, under a yes ahead or for a run that the human keeps, and the act that goes with it.
+  const act = gate || human ? undefined : nextAct(tx, address, { now: began });
+  if (act?.code === 'not-acknowledged') refuse(act.code, act.text);
   if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', `read its anomalies, then jorch ack ${address}`);
   const open = !early && !gate && tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
-  if (open) refuse('gate-open', `G${open.id} waits for the human in ${address}`);
+  if (open) refuse('gate-open', act?.code === 'gate-open' ? act.text : `G${open.id} waits for the human in ${address}`);
   // A turn that began is not over because its harness is dead: a closure may have stopped it before the words were written. When
   // nothing is known since the start of a dead harness, there is none, and what it left running goes with its group.
   const gone = !isAlive(session.process) && !holds(session);
@@ -110,15 +117,25 @@ export function checkClosure(tx, address, human = false, began = Date.now()) {
   const [back, running] = [`jorch ack ${address} --send-back <reason>`, session.background ?? 'unknown'];
   if (!gone && running !== '[]') refuse('in-flight', `${back}: background of ${address}: ${running}`);
   const landed = () => nothingInFlight(session.repo, worktree, trunk);
-  if (plan) orRefuse('in-flight', back, landed);
   // Last: when only this forbids the closure, the session is told to ask for it.
-  const needs = !gate && (!plan || who !== 'machine-only');
+  const needs = !gate && asks;
   const held = needs ? heldBack(tx, address, ready) : undefined;
+  // A talk or a framing that is finished has nothing to ask: `quiet`, it is told nothing.
+  if (act?.code && !held) {
+    const then = act.code === 'closure-needed' && !ready ? `. After a yes: ${out}` : '';
+    throw Object.assign(new Refusal(act.code, `${act.text}${then}`), { quiet: ready, why: act.why });
+  }
+  if (plan) orRefuse('in-flight', back, landed);
+  // Their command, which nothing else holds back: the yes ahead closes it once nothing waits for it.
+  if (needs && cover?.why?.[0] === 'pending') refuse('pending', `try again later, G${cover.id} closes it then: ${cover.why[1]}`);
+  const left = cover?.why ? `. G${cover.id}, the yes given ahead, leaves it out: ${cover.why[1]}` : '';
   // Such a session has nothing to ask: `quiet`, it is told nothing.
-  if (needs && (ready || held)) throw Object.assign(new Refusal('closure-needed', asking(tx, address, held, ready)), { quiet: true });
+  if (needs && (ready || held)) {
+    throw Object.assign(new Refusal('closure-needed', `${asking(tx, address, held, ready)}${left}`), { quiet: true });
+  }
   // Anomalies still to read are no reason to wake the session, which can do nothing about them.
   if (needs && why?.[0] === 'not-acknowledged' && wrote(tx, session, report.at) === 'machine-only') refuse(...why);
-  if (needs) refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}`);
+  if (needs) refuse('closure-needed', `wrote: ${who}. Only its closure gate closes it. After a yes: ${out}${left}`);
   const due = gate ? [] : pendingFor(tx, address); // a closure on criteria only: the human is never held back
   if (due.length) refuse('pending', `${back}: ${due.join('; ')}`);
   return { gate, keep: !plan && !tryOr(() => (landed(), true), false) }; // what cannot be told is kept
@@ -256,9 +273,7 @@ export async function close([address]) {
       end(tx, address, session.attempt, gate);
     });
   } catch (error) {
-    const told = "SELECT 1 FROM notice WHERE kind = 'closure-needed' AND object = ? AND handled = 0";
-    const next = 'jorch gate ask closure, then ask the human what it prints, unchanged, with the question tool';
-    const tell = (tx) => void (tx.get(told, address) ?? notify(tx, address, 'closure-needed', address, error.message, next));
+    const tell = (tx) => tellClosure(tx, address, error.why ?? error.message);
     if (error.code === 'closure-needed' && !error.quiet) registry.write(TOOL, 'closure-needed', tell);
     throw error;
   }

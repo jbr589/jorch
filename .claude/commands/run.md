@@ -245,7 +245,7 @@ played on the trunk, from a checkout of its own. A later go may change the momen
    No later go merges a commit answered `Not as it is`, whatever moment it gives to the trial. An answer that gives no yes counts
    also when a go has changed the moment while the question showed. Told then not to integrate after `Keep it waiting` or `Not
    tried yet`, say what jorch prints and end your turn: a new go has it merged.
-   What they write in your window makes the closure theirs (section 6).
+   What they write in your window makes the closure theirs (section 6), unless a yes given ahead covers it.
 8. `Accept it`: integrate at once.
 9. `jorch try` refused to them because the merge would refuse your commit: the notice `tried` says so. Bring your branch up to date
    with the trunk, have it checked and reviewed, then show the trial again.
@@ -320,7 +320,7 @@ Tests: <the line of the tests that jorch integrate printed>
 ## 6. After the report
 
 1. Run `jorch status`. If your session says `interactive: yes` or `interactive: unknown`, run `jorch gate ask closure` and ask the
-   question.
+   question. Refused `nothing-to-ask`, or told by `jorch report` that a yes given ahead covers you: end your turn.
 2. End your turn at once. The session can only be closed once your turn is over.
 3. When a notice wakes you, do as in "Notices", and end your turn.
 4. After **every** new report, do step 1 again. A closure question asked before it no longer counts, whether it was answered or still open,
@@ -396,4 +396,5 @@ started still runs: go on from there.
 
 The human has reopened a closed run to work with you. It has no plan any more: do not start or check a task, and nothing is merged
 (`jorch integrate` is refused). Work with them in your worktree. Then report as in section 5: `Integration`, `SHA`, `Review` and
-`Tests` may be `n/a`, and `Detail` is free text. After each report, run `jorch gate ask closure`, ask it, and end your turn.
+`Tests` may be `n/a`, and `Detail` is free text. After each report, run `jorch gate ask closure`, ask it, and end your turn. Refused
+`nothing-to-ask`: end your turn, a yes given ahead closes you.

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ceilingOf, dayKey, isCorrection, isUsage } from './ceiling.mjs';
 import { loadAdapters, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureChoices, closureSaid, heard, reportOf } from './decide.mjs';
-import { aboutTalks, answeredSince, dayIn, given, isSecret, isUpdate, liveRun, planOf, shown, talks, unclosed, updatesIn } from './gates.mjs';
+import { aboutTalks, aheadOf, answeredSince, dayIn, given, isSecret, isUpdate, liveRun, planOf, shown, talks, unclosed, updatesIn } from './gates.mjs';
 import { heldLines } from './gates-about.mjs';
 import { checkRead, momentShown, mustHold, obstacle, record } from './gates-ask.mjs';
 import { listed, order } from './gates-texts.mjs';
@@ -29,7 +29,9 @@ function conclude(tx, gate, decision) {
   // Kept, and told to nobody, when nothing is left to carry out: unless the closure of a session that has reported waited for it.
   const over = type === 'instruction' || next.startsWith('nothing to ');
   const freed = over && reportOf(tx, session)?.verdict === 'done';
-  const then = freed ? `${session} has reported done and may now be closed: jorch status says how` : next;
+  // Under a yes ahead, the command says it, whether it passes or not: a refusal gives the next act.
+  const how = aheadOf(tx) ? `jorch close ${session}` : `${session} has reported done and may now be closed: jorch status says how`;
+  const then = freed ? how : next;
   notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, then, null, Number(over && !freed));
   return next;
 }
@@ -116,7 +118,8 @@ function giveClosure(tx, event, gate, { text, words, at, keep, numbered }) {
   Object.assign(event, { object: id, detail: { words } });
   const next = conclude(tx, { ...gate, target, subject, answer: words, decided_at: at }, decision);
   const end = subject ? `until ${subject}` : 'until the human takes it back';
-  const done = ahead ? [`${id}: yes given ahead, ${end}: jorch gate withdraw ${id} takes it back.`, ...heldLines(tx)]
+  const covers = 'It covers finished talks, framings and runs whose work is all on the trunk, and former orchestrators.';
+  const done = ahead ? [`${id}: yes given ahead, ${end}: jorch gate withdraw ${id} takes it back.`, covers, ...heldLines(tx)]
     : [`${id}: closure given for ${rest.join(', ')}.`, ...out];
   return [...done, `Next: ${next}`].join('\n');
 }
@@ -188,8 +191,8 @@ export async function keep(registry, actor, name, words) {
     const told = (gate?.question?.match(/^S\d+(?= .*, (talk|framing))/gm) ?? []).filter((address) => !apart.includes(address));
     const listed = gate && [...new Set([...addresses(gate.target), ...gone, ...told])].sort((a, b) => a.slice(1) - b.slice(1));
     const named = listed ? listed.filter((address) => unclosed(tx, address)) : given(name);
-    const other = named.find((address) => (unclosed(tx, address)?.type ?? 'run') === 'run');
-    if (other || !named.length) refuse('unknown-session', `${other ?? name}: no open session without a plan to keep`);
+    const other = named.find((address) => !unclosed(tx, address));
+    if (other || !named.length) refuse('unknown-session', `${other ?? name}: no open session to keep`);
     // Their words win over the yes to any announcement, made before or after them, whichever is recorded first. A later yes by name,
     // which keeps no question, or to a question on screen, stays above them, and its session is left out: also under a yes to an
     // announcement given since, but not under a choice to keep the session. At their time, a yes ranks above the announcement that
@@ -283,7 +286,11 @@ function apply(tx, gate, decision) {
     return decision ? goNext(`--gate ${id}`, held && said(held)) : 'nothing to do';
   }
   if (type === 'acceptance') return acceptance(tx, gate, decision);
-  if (decision === 'ahead') return 'nothing to wait for: run each jorch close that jorch status gives, then those of the reports';
+  if (decision === 'ahead') {
+    return 'nothing to wait for: do what the closure line of jorch status says of each session that has reported, a later included, '
+      + 'then what the reports say. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal '
+      + 'tells it';
+  }
   if (decision === 'close' && aboutTalks(tx, gate)) {
     const open = talks(tx).filter((row) => addresses(target).includes(row.address));
     return open.length ? `run ${open.map((row) => `jorch close ${row.address}`).join(', then ')}` : 'nothing to do';

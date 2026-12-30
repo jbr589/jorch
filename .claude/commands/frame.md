@@ -278,8 +278,9 @@ A `done` report is refused with `pending` while something waits: first `jorch ac
 
 ## 5. The closure
 
-Only the human closes a framing. A `done` report means "this session can be closed": after it, ask nothing. End your turn after one line
-that says where to close it: the window of the orchestrator, or `jorch close <your address>` in a terminal.
+A framing is closed only on a yes of the human, given then or ahead. A `done` report means "this session can be closed": after it, ask
+nothing. End your turn after one line that says where to close it: the window of the orchestrator, or `jorch close <your address>` in
+a terminal; or that it closes by itself, when `jorch report` has said so.
 
 New words of the human after your report: answer them, work on them, and report again once they are done, even with the same text. A
 landing after those words sends you back to work.

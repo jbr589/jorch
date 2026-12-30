@@ -70,8 +70,9 @@ May something be shown to the outside world, such as a new release of your softw
 
 May a session be closed, or several finished ones at once, when the [orchestrator](orchestrator.md) says so in text and
 your written "yes", in a message without a no unless it names what stays open, is enough, or in a question when your
-words are not? Your yes is about the last report of each, so a new one asks again, but you may also say yes ahead for
-every finished talk, framing and former orchestrator, up to a time, keeping some open.
+words are not? Your yes is about the last report of each, so a new one asks again, but you may also say yes ahead, until a time
+or until you take it back, for every finished former orchestrator, and every finished talk, framing and run whose work is all on
+the trunk and where you have not written since its report, keeping some open.
 
 ### `instruction`
 

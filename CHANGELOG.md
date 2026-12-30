@@ -4,6 +4,13 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **One standing yes closes each finished session, runs too.** The yes given ahead now covers a run, reopened or not, those in
+  which you have written included: each talk, framing or run that has reported `done`, with all its work on the trunk and nothing
+  written there since that report. It asks no question, and open points hold nothing back. A yes in force at the update covers the
+  runs from then on. It no longer closes a talk or a framing whose work is not all on the trunk, which you are asked about, nor one
+  with something waiting for it, tried again later. For a session that it leaves out, jorch says why and what comes next. `leave S3
+  open` works for a run too, which then does not close by itself, with or without that yes. See "Close finished talks and framings"
+  and "A night of handovers".
 - **A trial can wait.** `acceptance` of a plan may be `after`: its run merges without you, and the trial stays in a list until you
   try it on the trunk and say good, bad or drop; the question of a go says when you try, and `--trial` changes it. `jorch try <session>
   --later`, or your words in the window of the run, put a trial off: the run gives its slot back, and you may have it merge without

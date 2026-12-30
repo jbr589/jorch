@@ -301,7 +301,7 @@ test('a yes given ahead shows as long as it is in force, and not once its end ha
   const until = (end) => made.fixture('UPDATE gate SET subject = ?', end);
   const line = async () => (await made.status()).match(/^yes given ahead .*$/m)?.[0];
   const ahead = async () => JSON.parse(await made.status('--json')).ahead;
-  const says = (end) => `yes given ahead G1: each finished talk, framing and former orchestrator may be closed without a question, until ${end}: `
+  const says = (end) => `yes given ahead G1: each finished talk, framing and run whose work is all on the trunk, and each former orchestrator, may be closed without a question, until ${end}: `
     + 'jorch gate withdraw G1 takes it back';
   assert.equal(await line(), says('you take it back'));
   assert.deepEqual(await ahead(), { gate: 1, ends: null });

@@ -192,9 +192,9 @@ Commits made after the last landing stay on your branch: `Open points` names the
 A `done` report is refused with `pending` while something waits: first `jorch ack <n>` each `sent-back`, `answer`, `request-lapsed`,
 `updated` and `instruction-over`, answer each request to you, acknowledge each instruction, and await or withdraw each `question` of yours.
 
-Only the human closes a talk. A `done` report means "this session can be closed": after it, ask nothing. End your turn after one line
-that says where to close it: the window of the orchestrator, or `jorch close <your address>` in a terminal. When the human writes after
-that report, answer, and report again once they are done: the same text makes a new report.
+A talk is closed only on a yes of the human, given then or ahead. A `done` report means "this session can be closed": after it, ask
+nothing. End your turn after one line that says where to close it: the window of the orchestrator, or `jorch close <your address>` in
+a terminal; or that it closes by itself, when `jorch report` has said so. When the human writes after that report, answer, and report again once they are done: the same text makes a new report.
 
 After a `blocked` or `question` report, and at a `closure-needed` notice, ask your own closure gate: `jorch gate ask closure`, ask what
 it prints, and end your turn. "Keep it open" sends your report back: ask what is missing.

@@ -126,8 +126,8 @@ function instructionLine(tx, { id, blocks, scope, targets, ends, words }) {
   return `instruction I${id} (blocks ${blocks}, scope ${scope}${name ? ` ${name}` : ''}${end}): ${JSON.stringify(words)}`;
 }
 
-const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each finished talk, framing and former orchestrator may be \
-closed without a question, \
+const aheadLine = ({ gate, ends }) => `yes given ahead G${gate}: each finished talk, framing and run whose work is all on the \
+trunk, and each former orchestrator, may be closed without a question, \
 until ${ends ? new Date(ends).toISOString() : 'you take it back'}: jorch gate withdraw G${gate} takes it back`;
 
 // The same facts as text and as JSON (docs/registry.md), for the sessions that are open or closed with a removal to finish.

@@ -1,8 +1,12 @@
-// Whether a session is finished: who wrote in it, whether it can be closed, and the yes of the human to its own question.
+// Whether a session is finished: who wrote in it, whether it can be closed, whether the yes given ahead covers it, and the yes of the
+// human to its own question.
 import { loadAdapters } from './config.mjs';
-import { closureSaid, reportOf } from './decide.mjs';
+import { closureSaid, keptOpen, reportOf } from './decide.mjs';
+import { aheadOf, keptFromAhead } from './gates.mjs';
+import { nothingInFlight } from './git.mjs';
 import { holds, isAlive } from './hold.mjs';
-import { TOOL } from './registry.mjs';
+import { TOOL, notify } from './registry.mjs';
+import { openQuestions, pendingFor } from './request.mjs';
 
 const { whoWrote } = await loadAdapters();
 
@@ -33,24 +37,164 @@ export function goOn(tx, { session }) {
   tx.run("UPDATE session SET state = 'active' WHERE address = ?", session);
 }
 
+const isGone = (session) => !isAlive(session.process) && !holds(session);
+
+const openGate = (tx, address) => {
+  const open = tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
+  return open && ['gate-open', `G${open.id} waits for the human in ${address}`, 'gate'];
+};
+const liveState = (tx, address) =>
+  tx.get('SELECT state FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address)?.state;
+
+// What makes a session not ready to be read for words: null, else [code, reason, obstacle]. `inside`: asked for its window, where
+// its turn may still run and nothing is acknowledged yet.
+function unready(tx, session, inside) {
+  const { address } = session;
+  const report = reportOf(tx, address);
+  if (session.state !== 'reported' || !report) return ['not-reported', `${address} has no current report`];
+  if (report.verdict !== 'done') return ['not-done', `${address} reports ${report.verdict}`];
+  if (!inside && !report.acknowledged) {
+    return ['not-acknowledged', `read the anomalies of ${address}, then jorch ack ${address}`, 'anomaly'];
+  }
+  const gone = isGone(session);
+  if (!inside && (session.turn ?? !gone)) return ['turn-running', `${address} has not ended its turn`, 'busy'];
+  const running = session.background ?? 'unknown';
+  if (!inside && !gone && running !== '[]') return ['in-flight', `background of ${address}: ${running}`, 'busy'];
+  return openGate(tx, address) || null;
+}
+
+// Words since its report, or nobody can tell.
+function written(tx, session) {
+  const who = wrote(tx, session, reportOf(tx, session.address).at);
+  return who === 'machine-only' ? null : ['closure-needed', `wrote in ${session.address} since its report: ${who}`, 'wrote'];
+}
+
+// What makes a session not finished, whoever agrees to close it: null, else why, as `unready` gives it.
+const unfinished = (tx, session) => unready(tx, session, false) ?? written(tx, session);
+
 // What makes a talk or a framing closable, on a yes of the human alone, without a word from it: null, else [code, reason].
 export function closable(tx, address) {
   const session = tx.get('SELECT * FROM session WHERE address = ?', address);
   if (!session) return ['unknown-session', `there is no session ${address}`];
   if (!['talk', 'framing'].includes(session.type)) return ['not-a-talk', `${address} is not a talk or a framing`];
   if (session.state === 'closed') return ['session-closed', `${address} is closed`];
+  return unfinished(tx, session);
+}
+
+// A live run in which nobody has written, and that nobody keeps, closes on criteria: what only the yes asks is nothing to it.
+const onCriteria = (tx, session, live, kept) => Boolean(live) && !kept && wrote(tx, session) === 'machine-only';
+
+// What of its work is not on the trunk: null, else as `unready` gives it.
+function offTrunk(tx, { address, repo }) {
+  try {
+    const { trunk } = tx.get('SELECT trunk FROM repo WHERE path = ?', repo);
+    nothingInFlight(repo, tx.get('SELECT * FROM worktree WHERE session = ?', address), trunk);
+    return null;
+  } catch (error) {
+    return ['in-flight', error.message, 'trunk']; // what git cannot tell is not on the trunk
+  }
+}
+
+// The first thing that leaves a session out, in the order of the plan of the next act: null, else [code, reason, obstacle].
+function leftBy(tx, session, inside) {
+  const { address, type } = session;
   const report = reportOf(tx, address);
-  if (session.state !== 'reported' || !report) return ['not-reported', `${address} has no current report`];
-  if (report.verdict !== 'done') return ['not-done', `${address} reports ${report.verdict}`];
-  if (!report.acknowledged) return ['not-acknowledged', `read the anomalies of ${address}, then jorch ack ${address}`];
-  const gone = !isAlive(session.process) && !holds(session);
-  if (session.turn ?? !gone) return ['turn-running', `${address} has not ended its turn`];
-  const running = session.background ?? 'unknown';
-  if (!gone && running !== '[]') return ['in-flight', `background of ${address}: ${running}`];
-  const open = tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
-  if (open) return ['gate-open', `G${open.id} waits for the human in ${address}`];
-  const who = wrote(tx, session, report.at);
-  return who === 'machine-only' ? null : ['closure-needed', `wrote in ${address} since its report: ${who}`];
+  const live = liveState(tx, address);
+  if (report?.verdict === 'done' && live && live !== 'done') return ['not-done', `its plan is "${live}"`];
+  const early = unready(tx, session, inside);
+  // A question to the human comes before what the turn or the background holds back.
+  if (early) return (early[2] === 'busy' && openGate(tx, address)) || early;
+  const kept = keptFromAhead(tx, address);
+  const keeps = () => {
+    if (!kept) return null;
+    const chosen = type === 'run' ? undefined : keptOpen(tx, address);
+    // Of a talk or a framing that has reported again, or that they answered in words, only that their last answer is no yes is sure.
+    const other = type === 'run' ? `the human keeps it open (G${kept.id})` : `the last answer about it, G${kept.id}, is no yes`;
+    const by = chosen ? `the human keeps ${address} open (G${chosen.id})` : other;
+    return ['closure-needed', by, 'kept'];
+  };
+  const words = () => written(tx, session);
+  const trunk = () => offTrunk(tx, session);
+  // A live run is never closed with work off the trunk, whatever else holds: that comes first.
+  for (const look of live ? [trunk, words, keeps] : [words, keeps, trunk]) {
+    const why = look();
+    if (why) return why;
+  }
+  // A talk or a framing whose harness is gone reads nothing any more: what waits for it would hold it back for ever.
+  const unread = type !== 'run' && isGone(session);
+  const asked = onCriteria(tx, session, live, kept) ? [] : openQuestions(tx, address);
+  const due = [...(unread ? [] : pendingFor(tx, address)), ...asked];
+  return due.length ? ['pending', due.join('; '), 'pending'] : null;
+}
+
+const sessionToEnd = (tx, address) => tx.get("SELECT * FROM session WHERE address = ? AND type IN ('talk', 'framing', 'run')", address);
+
+// Whether the yes given ahead covers a talk, a framing or a run, told here alone: undefined when none is in force at `now`, else its
+// number, `id`, and what leaves the session out, `why`, null when it is covered. `inside`: as for `unready`.
+export function covered(tx, address, { inside = false, now } = {}) {
+  const session = sessionToEnd(tx, address);
+  const yes = session && aheadOf(tx, now);
+  return yes ? { id: yes.id, why: leftBy(tx, session, inside) } : undefined;
+}
+
+// What the orchestrator does next of a session that has reported `done`, with a yes ahead in force, or of a run that the human
+// keeps: undefined else, and while only its turn or its background holds it back. `text`: the act, with the reason when something
+// does, `code` and `why` then. `asks`: nothing, the run is to ask its own gate.
+export function nextAct(tx, address, { inside = false, now } = {}) {
+  const session = sessionToEnd(tx, address);
+  if (!session || reportOf(tx, address)?.verdict !== 'done') return undefined;
+  const live = liveState(tx, address);
+  if (live && live !== 'done') return undefined;
+  const yes = aheadOf(tx, now);
+  const kept = session.type === 'run' ? keptFromAhead(tx, address) : undefined;
+  if (!yes && !kept) return undefined;
+  const close = `jorch close ${address}`;
+  // Their yes to its own question, while it stands: `jorch close` passes it, but for a live run with work off the trunk.
+  const agreed = ownYes(tx, address);
+  const off = agreed && live ? offTrunk(tx, session) : null;
+  if (agreed && !off) return { text: close };
+  const left = off ?? leftBy(tx, session, inside);
+  if (!left) return { text: live ? close : `${close}, on G${yes.id}, the yes given ahead` };
+  const [code, reason, obstacle] = left;
+  if (obstacle === 'busy') return undefined;
+  const criteria = onCriteria(tx, session, live, kept);
+  const talk = session.type !== 'run';
+  const own = `nothing: ${address} asks its own closure gate`;
+  const all = 'jorch gate ask closure --all --announce, then say it, whatever runs';
+  const back = `jorch ack ${address} --send-back <reason>`;
+  const later = (seconds) => `later, in the background: sleep ${seconds} && ${close}`;
+  const act = {
+    anomaly: () => `read its anomalies, then jorch ack ${address}, or ${back}`,
+    gate: () => later(600),
+    wrote: () => (talk
+      ? `say it to the human; when they want it closed, ${close}: refused on purpose, it has ${address} ask its own closure gate`
+      : own),
+    kept: () => {
+      if (!talk) return own;
+      return keptOpen(tx, address) ? `nothing; on their words, jorch gate ask closure --session ${address} --announce` : all;
+    },
+    trunk: () => (live ? back : talk ? all : own),
+    pending: () => (criteria ? back : later(60)),
+  }[obstacle]();
+  const why = obstacle === 'anomaly' ? 'an anomaly of its report is not acknowledged' : reason;
+  const said = yes && !criteria ? `. G${yes.id}, the yes given ahead, leaves it out: ` : ': ';
+  // Only a live run is refused for what is not on the trunk: any other closes on a yes, which keeps its worktree.
+  return { code: obstacle === 'trunk' && !live ? 'closure-needed' : code, why, asks: act === own, text: `${act}${said}${why}` };
+}
+
+// A run that has reported `done` asks its own gate only once told. Why it is to be told, when its next act is that one and nothing
+// is left to read; else undefined.
+export function leftToAsk(tx, address) {
+  if (!reportOf(tx, address)?.acknowledged) return undefined;
+  const act = nextAct(tx, address, { inside: true });
+  return act?.asks ? act.why : undefined;
+}
+
+// Once, as long as it is not handled.
+export function tellClosure(tx, address, why) {
+  const told = "SELECT 1 FROM notice WHERE kind = 'closure-needed' AND object = ? AND handled = 0";
+  const next = 'jorch gate ask closure, then ask the human what it prints, unchanged, with the question tool';
+  if (!tx.get(told, address)) notify(tx, address, 'closure-needed', address, why, next);
 }
 
 // Their yes to the own question of a session, as long as it stands against `said`, an answer about it: its row, or undefined.

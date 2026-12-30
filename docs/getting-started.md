@@ -20,7 +20,8 @@ sessions of the example ran on the model that Claude Code took by default there,
 Sonnet, the one that reviews it on Opus.
 
 With a subscription, it counts in your usage instead. Once a session is closed, jorch says [what it has cost](#what-it-takes-estimate-and-cost).
-While it lives, `/usage`, typed in its window, shows its own; a run in which you type may then wait for your answer to close. A session that
+While it lives, `/usage`, typed in its window, shows its own; a run in which you type may then wait for your answer to close, unless
+a [standing yes](#close-finished-talks-and-framings) covers it. A session that
 waits costs nothing, but for one short turn a day.
 
 ## 1. What the machine needs
@@ -426,7 +427,9 @@ for example, takes two lines there: one for its number, such as `G2`, and one fo
 - what is not finished yet (`in flight`). `turn over` with `background 1` is work too: the run waits for an agent, a check or a merge that it
   has started. `background unknown` is normal until the first turn of the session ends;
 - why it cannot be closed now. `refused` is normal here: it has not reported yet. After the report, this line may name a command,
-  `jorch ack S2` or `jorch close S2`: it is for the orchestrator, which runs it by itself. When it says `the human`, it is your turn: a
+  `jorch ack S2` or `jorch close S2`: it is for the orchestrator, which runs it by itself. With a [yes given
+  ahead](#close-finished-talks-and-framings), it may say what the orchestrator does next, such as `later, in the background: ...`,
+  then why. When it says `the human`, it is your turn: a
   question to answer in the window of `S2` or, as a last resort, `jorch abandon S2`.
 
 A **slot** is the place that a run takes: [three at a time](#slots), unless you say otherwise.
@@ -465,11 +468,12 @@ finding, `jorch integrate` is refused with `serious-findings`, unless you have s
 nothing. A review whose `Verdict:` line does not count the lines that begin with a grade is refused too (`not-reviewed`).
 
 Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
-to its closure question closes it. Approving an action does not count as writing, as long as you add no words; refusing one does.
+to its closure question closes it, or a [yes given ahead](#close-finished-talks-and-framings), which covers what you wrote before
+its report. To keep it open whatever it reports, tell the orchestrator `leave S2 open`. Approving an action does not count as writing, as long as you add no words; refusing one does.
 
 ## 7. The end
 
-When the report holds, the orchestrator closes the run, without a question, and says so in its window, with the line
+When the report holds, the orchestrator closes a run in which you have not written, and that you have not said to keep open, without a question, and says so in its window, with the line
 [`used:`](#what-it-takes-estimate-and-cost). jorch removes the worktree and the
 branch of the run, which are merged. The window of `S2` closes too, and `jorch status` no longer shows it. This can take a minute after the
 report: a closure asked before the run has quite ended its turn is refused, and the orchestrator tries again by itself.
@@ -616,7 +620,16 @@ reopening: an open session does not get Chrome later, so open another one. You c
 
 ## Close finished talks and framings
 
-A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing. The orchestrator says
+A talk or a framing that has reported `done` can be closed. It asks nothing more, so closing it costs nothing.
+
+**Not to be asked**, give one standing yes: tell the orchestrator `close the finished ones yourself`. It stands until you take it
+back, through every handover; add an end if you want one, as in `until 8 tomorrow`. It covers talks, framings, former
+orchestrators and runs, reopened or not, those in which you have written too: each one that has reported `done`, with all its work on
+the trunk, and nothing written there since that report. This is [the yes given ahead](#a-night-of-handovers). A talk then closes
+soon after its last report, while you may still be reading it: its conversation is kept, and `jorch reopen <address>` brings it
+back.
+
+Without it, the orchestrator says
 all of them in one message, whatever runs, with what each one did and left open:
 
 ```
@@ -634,10 +647,6 @@ When your words are not enough, the orchestrator asks a question instead: **Clos
 
 Your yes does not close a session in which you have written since its report. Write there if you want it to go on: it answers, and
 reports again when you are done. You can also close one yourself, from a terminal, with `jorch close S3`.
-
-To have them closed without being asked, say so, with an end if you want one: `close the finished ones yourself until 8 tomorrow`.
-This is [the yes given ahead](#a-night-of-handovers). A talk then closes soon after its last report, while you may still be reading
-it: its conversation is kept, and `jorch reopen <address>` brings it back.
 
 ## A first framing
 
@@ -1182,7 +1191,8 @@ asks for another one. The three answers, none recommended, are:
   report.
 - **Not as it is**: "Nothing is merged. Say in this window what is missing: it is corrected, and you are asked again." Write what
   is missing. The run has it corrected, checked and reviewed, shows you a new trial, then asks again. This is no failed attempt.
-  Since you wrote there, the session is [yours](#6-follow-the-run): at the end, it asks you to close it.
+  Since you wrote there, the session is [yours](#6-follow-the-run): at the end, it asks you to close it, unless a
+  [yes given ahead](#close-finished-talks-and-framings) covers it.
 - **Not tried yet**: "Nothing is merged. The trial stays in the list, and you are asked again once you have tried." It puts the
   trial off, as below.
 
@@ -1549,7 +1559,8 @@ From a terminal, the command takes you to its window.
 This is for a session that was closed. One that stopped by accident is `interrupted`: the orchestrator resumes it by itself, within seconds
 when it is idle. If nothing has moved after a few minutes, do it yourself with `jorch resume S3`.
 
-A reopened run has no plan any more, and merges nothing. A reopened session closes on your answer only, after a new report.
+A reopened run has no plan any more, and merges nothing. A reopened session closes on your yes only, after a new report: on your
+answer, or on a [yes given ahead](#close-finished-talks-and-framings) that covers it.
 
 ## The next plan
 
@@ -2031,7 +2042,8 @@ for these sessions.
   stop a session, see [Stop everything now](#stop-everything-now).
 - **Refused by Anthropic**, the key makes the turn fail after 4 to 5 minutes, during which `jorch status` shows a turn under way. Without
   credit, it fails at once. Your subscription never pays instead. `jorch status` then says `paid by the key of <path>` and what to check.
-  Once this is settled, type `go on` in the window of the session: a run in which you wrote is then closed on your answer only.
+  Once this is settled, type `go on` in the window of the session: a run in which you wrote is then closed on your yes only, given
+  then or ahead.
 - jorch keeps the path of the file, and shows it in the commands and the notices of `jorch status`. It never keeps, prints or logs the key.
 - A key that is deleted, or that reaches its limit, while a session works was not tried.
 
@@ -2097,12 +2109,14 @@ Close the finished ones yourself until tomorrow at eight
 ```
 
 The orchestrator records your words with that end, with no question, and says what it covers, what it leaves out and how to take it
-back. It covers each finished talk, framing and former orchestrator, those finished before your yes too, and the ones finished
-later. It does not cover a run. From then on, each closure is said in one line, with what the report left open, even while a run is
+back. Given without an end, it stands until you take it back, through every handover. It covers each finished talk, framing, run
+and former orchestrator, those finished before your yes too, and the ones finished later. A talk, a framing or a run, reopened or
+not, is covered once it has reported `done`, with its turn over, nothing in its background, no question open or waiting for it, all
+its work on the trunk, and nothing written there since that report: what you wrote before does not count. From then on, each closure is said in one line, with what the report left open, even while a run is
 live. `jorch status` shows the yes as long as it is in force, with its end in UTC:
 
 ```
-yes given ahead G3: each finished talk, framing and former orchestrator may be closed without a question, until 2030-01-31T08:00:00.000Z: jorch gate withdraw G3 takes it back
+yes given ahead G3: each finished talk, framing and run whose work is all on the trunk, and each former orchestrator, may be closed without a question, until 2030-01-31T08:00:00.000Z: jorch gate withdraw G3 takes it back
 ```
 
 **It ends** at the hour that you gave, without a word. **To take it back** before that, either:
@@ -2115,7 +2129,15 @@ yes given ahead G3: each finished talk, framing and former orchestrator may be c
 
 - a session in which you have written since its report or its note, since those words are not in it, or where jorch cannot tell who
   wrote;
-- a session that you have said to keep open, even once it has reported again, or about which you answered in words of your own.
+- a session that you have said to keep open, even once it has reported again, or about which you answered in words of your own. A
+  run that you keep open, or one that you answered **Keep it open**, asks its own question even when you have not written there;
+- a report `blocked` or `question`: the session asks you;
+- work that is not on the trunk. The orchestrator asks you about such a talk or framing, and a yes keeps its working copy;
+- a session with something waiting for it: it is tried again later. A run in which you have not written is sent back to it
+  instead, as without any yes;
+- a session with a question on your screen, its closure question included: your answer decides.
+
+`leave S3 open` works for a run too, before its report or after it, and follows it through a handover.
 
 ## From a conversation of Claude Code
 
@@ -2215,7 +2237,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `no-trial` | of `jorch integrate`: the run writes its trial first, then merges, and you have nothing to do. Of `jorch try`: nothing is to be tried at that address: `jorch try` lists the trials that wait. After a change of the work, wait for the run to show it again; after `jorch gate withdraw`, give the go again |
 | `dirty-worktree` from `jorch try` | files are not committed in the working copy of the run: say so in its window, with the files that the reason names |
 | `bad-trial` | nothing: the run has written a wrong file for `jorch trial`, and corrects it |
-| the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your answer only |
+| the orchestrator says that a turn ended on an error | go to the window of the run and type `go on`. It is then closed on your yes only, given then or ahead |
 | a run whose work is merged cannot be closed, even after a resume | `jorch abandon S2`. Its plan stays done, its worktree is kept |
 | a report `blocked` because the plan is wrong | `jorch abandon S2`, correct the plan on the trunk, give a new go |
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |

@@ -3,9 +3,9 @@ import { matchesGlob, normalize } from 'node:path';
 import { ceilingOf, dayKey, dayName, figures, isCorrection, isUsage } from './ceiling.mjs';
 import { loadAdapters, oneLine, orRefuse, readProject, refuse, shown as cleaned, tryOr } from './config.mjs';
 import { addresses, closureSaid, heard, keptOpen, reportOf, targetOf, yesOf } from './decide.mjs';
-import { closable, goOn, ownYes } from './finished.mjs';
+import { closable, covered, goOn, nextAct, ownYes } from './finished.mjs';
 import { foresee, guarded, selectTests } from './foresee.mjs';
-import { aboutTalks, aheadFor, dayIn, given, keptFromAhead, liveRun, talks, unanswered, updatesIn } from './gates.mjs';
+import { aboutTalks, dayIn, given, keptFromAhead, liveRun, talks, unanswered, updatesIn } from './gates.mjs';
 import { LATER, UPDATE, USAGE } from './gates-texts.mjs';
 import { takeBack } from './gates-withdraw.mjs';
 import { changedFiles, checkTrunkFree, commitOf, headOf, inFlight, isAncestor, prepareMerge, touchedFiles } from './git.mjs';
@@ -395,23 +395,33 @@ export function checkDelivered(tx, { head, type }, review, subject) {
   return refuse('serious-findings', `${file} holds ${serious(review)} on ${head}: ${fix}, or ask the human: ${ask}`);
 }
 
-export const heldLines = (tx) => tx.all(`SELECT address FROM session WHERE state <> 'closed' AND (type IN ('talk', 'framing')
+export const heldLines = (tx) => tx.all(`SELECT address FROM session WHERE state <> 'closed' AND (type IN ('talk', 'framing', 'run')
   OR state = 'relieved') ORDER BY rowid`).map(({ address }) => [address, keptFromAhead(tx, address)]).filter(([, by]) => by)
   .map(([address, by]) => `${address} is left out: the last answer about it, G${by.id}, is no yes.`);
 
-// Why `--all` leaves out a session that is finished, or undefined.
+// Why `--all` leaves out a session that is finished, or undefined. Under a yes ahead, with the act that goes with the reason.
 function leftOut(tx, address) {
   const why = closable(tx, address);
   // Their yes to its own question answers what they wrote before it. Only what still holds `jorch close` back comes first.
   const own = !['turn-running', 'in-flight'].includes(why?.[0]) && ownYes(tx, address);
-  if (why && !own) return why[1];
+  const act = nextAct(tx, address);
+  if (why && !own) return act?.code ? act.text : why[1];
   const said = own || closureSaid(tx, address);
   if (own || yesOf(said, address, reportOf(tx, address))) return `the yes of G${said.id} is to be carried out: jorch close ${address}`;
-  const ahead = aheadFor(tx, address);
-  if (ahead) return `G${ahead.id}, the yes given ahead, closes it: jorch close ${address}`;
+  const cover = covered(tx, address);
+  if (cover && !cover.why) return `G${cover.id}, the yes given ahead, closes it: jorch close ${address}`;
+  if (act?.code === 'pending') return act.text;
   const kept = keptOpen(tx, address);
   const way = `on their words, jorch gate ask closure --session ${address} --announce`;
-  return kept && `the human keeps it open (G${kept.id}): ${way}`;
+  return kept && (act?.text ?? `the human keeps it open (G${kept.id}): ${way}`);
+}
+
+// What the yes ahead leaves to a question because it is not on the trunk, as the question names it: a yes to it keeps the worktree.
+function offTrunk(tx, address) {
+  const [code, reason] = covered(tx, address)?.why ?? [];
+  if (code !== 'in-flight') return '';
+  const named = oneLine(reason);
+  return `, not on the trunk: ${named.length > 200 ? `${named.slice(0, 200)}...` : named}`;
 }
 
 // One question about several talks and framings: those of `of`, or with `all` each that is finished and can be closed, but those
@@ -443,7 +453,7 @@ function several(tx, actor, { all, of, keep, left = [], byName }) {
     AND (target <> ?2 OR subject <> ?3 OR asked_at < ?4)`, actor.session, target, subject, since);
   const lines = chosen.map(({ address, name, type, repo }) => {
     const label = labelOf(tx, repo);
-    return `${address} ${name}, ${type}${label ? `, in ${label}` : ''}`;
+    return `${address} ${name}, ${type}${label ? `, in ${label}` : ''}${offTrunk(tx, address)}`;
   });
   const stays = subject && `\n${addresses(subject).join(', ')} ${kept.length > 1 ? 'stay' : 'stays'} open.`;
   const what = chosen.length > 1 ? 'these finished sessions' : 'this finished session';
@@ -504,6 +514,9 @@ export function about(tx, actor, type, { file, need, kind, repo: named, own, fin
     return { target: of };
   }
   if (type === 'closure') {
+    const cover = covered(tx, actor.session, { inside: true });
+    const nothing = `covers ${actor.session}: ask nothing, end your turn`;
+    if (cover && !cover.why) refuse('nothing-to-ask', `G${cover.id}, the yes given ahead, ${nothing}`);
     const run = tx.get('SELECT plan, revision FROM run WHERE session = ? AND live = 1', actor.session);
     return { ...run, target: actor.session };
   }

@@ -2,8 +2,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
 import { endChoices } from './decide.mjs';
-import { wrote } from './finished.mjs';
-import { aheadFor } from './gates.mjs';
+import { covered, leftToAsk, nextAct, tellClosure, wrote } from './finished.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
@@ -146,18 +145,38 @@ export function report(registry, actor, file) {
     tx.run("UPDATE session SET state = 'reported' WHERE address = ?", session);
     Object.assign(event, { object: session, detail: { version, verdict, precheck } });
     const title = `${session} reports ${verdict} (report ${version}, ${precheck})`;
-    const ahead = finished && aheadFor(tx, session);
-    const ask = ahead ? `jorch close ${session}, on G${ahead.id}, the yes given ahead`
-      : 'jorch gate ask closure --all --announce, then say it, whatever runs';
-    const then = finished ? `. Once acknowledged: ${ask}` : '';
+    const cover = covered(tx, session, { inside: true });
+    const covers = cover && !cover.why;
+    const act = nextAct(tx, session, { inside: true });
+    // Without an act, only a report that is not done leaves it out.
+    const left = !act && cover?.why ? `. G${cover.id}, the yes given ahead, leaves it out: ${cover.why[1]}` : '';
+    const ask = `jorch gate ask closure --all --announce, then say it, whatever runs`;
+    const after = act?.text ?? (finished ? ask : undefined);
+    const then = after ? `. Once acknowledged: ${after}` : left;
     const read = `read it, then jorch ack ${session}, or jorch ack ${session} --send-back <reason or answer>${then}\n\n${text}`;
-    const own = finished ? ask : 'nothing: the session asks the human for its closure';
-    const ok = type ? own : `jorch close ${session}`;
+    const told = `nothing: the session asks the human for its closure`;
+    const ok = after ?? (type ? `${told}${left}` : `jorch close ${session}`);
     const filed = currentReport(tx, session);
     const lines = [title, ...anomalies, ...declared(filed), ...untriedLines(tx, session)];
     notify(tx, 'S0', 'report', session, lines.join('\n'), anomalies.length ? read : ok);
+    const asks = leftToAsk(tx, session);
+    if (asks) tellClosure(tx, session, asks);
+    // Nor is a session that the yes covers woken for what was told before.
+    if (covers) tx.run("UPDATE notice SET handled = 1 WHERE kind = 'closure-needed' AND object = ?", session);
     return filed;
   });
+}
+
+// The last line of an acknowledgement. `live`: a done report of a run with a plan, which closes on criteria; else only a yes closes it.
+function afterAck(tx, address, live) {
+  const asks = leftToAsk(tx, address);
+  if (asks) tellClosure(tx, address, asks);
+  const act = nextAct(tx, address, { inside: true });
+  if (act) return `Next: ${act.text}`;
+  const cover = covered(tx, address, { inside: true });
+  const moves = 'Only a send-back, or the human, moves the session on';
+  if (cover?.why) return `${moves}. G${cover.id}, the yes given ahead, leaves it out: ${cover.why[1]}`;
+  return live ? `Next: jorch close ${address}` : moves;
 }
 
 // By the orchestrator, or the human. With a reason, the report goes back to its session. Returns what to print.
@@ -172,8 +191,7 @@ export function ack(registry, actor, address, reason) {
       tx.get(sql, address) ?? refuse('no-report', `${address} has no current report: not filed, sent back, or closed`);
     if (!reason) {
       tx.run('UPDATE report SET acknowledged = 1 WHERE id = ?', id);
-      const over = verdict === 'done' && type === 'run' && plan; // without a live run, only its gate closes it
-      const next = over ? `Next: jorch close ${address}` : 'Only a send-back, or the human, moves the session on';
+      const next = afterAck(tx, address, verdict === 'done' && type === 'run' && plan);
       return [`report ${version} of ${address} is acknowledged: ${verdict}`, ...JSON.parse(anomalies), next].join('\n');
     }
     tx.run('UPDATE report SET stale = 1 WHERE id = ?', id);

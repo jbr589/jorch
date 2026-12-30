@@ -96,10 +96,10 @@ Look at its window first: jorch show ${target}`,
 ];
 // The same, given ahead for each finished session: its target is the role, its subject its end, or nothing.
 export const AHEAD = [
-  ({ subject, held }) => `From now on, close each finished talk or framing, and each orchestrator that has handed its job over, \
-without asking you? It holds until ${subject ? new Date(subject) : 'you take it back'}.${held}`,
-  ['Close them (Recommended)', 'ahead', 'Their conversations are kept, unmerged work too, and you are told of each. \
-None is closed this way if you wrote there after its report or its note.'],
+  ({ subject, held }) => `From now on, close each finished talk, framing or run, and each orchestrator that has handed its job \
+over, without asking you? It holds until ${subject ? new Date(subject) : 'you take it back'}.${held}`,
+  ['Close them (Recommended)', 'ahead', 'Talks, framings and runs only when all their work is on the trunk. Conversations are \
+kept, and you are told of each. None is closed this way if you wrote there after its report or its note.'],
   ['Ask me each time', null, 'Nothing is closed without a question, and a yes given ahead before is over.'],
 ];
 

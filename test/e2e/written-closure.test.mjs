@@ -230,7 +230,7 @@ test('by name, a run is refused, live or reopened, and a name that a plan has to
   await launch();
   await type('close S2');
   await refuses(() => yes('S2', 'close S2'), 'not-a-talk', /jorch close S2 says what closes it/);
-  await refuses(() => project.keep('S2', 'close S2'), 'unknown-session', /S2: no open session without a plan/);
+  await refuses(() => project.keep('S9', 'close S2'), 'unknown-session', /S9: no open session to keep/);
   await finish();
   ok(await close('S2'));
   ok(await H('reopen', 'S2'));
@@ -408,13 +408,15 @@ test('the yes given ahead in writing closes each finished session, before it or 
   await type('close the finished ones yourself until then');
   assert.equal(ok(await ahead('close the finished ones yourself until then', '--until', FAR)).stdout,
     `G3: yes given ahead, until ${FAR}: jorch gate withdraw G3 takes it back.
+It covers finished talks, framings and runs whose work is all on the trunk, and former orchestrators.
 S3 is left out: the last answer about it, G2, is no yes.
-Next: nothing to wait for: run each jorch close that jorch status gives, then those of the reports
+Next: nothing to wait for: do what the closure line of jorch status says of each session that has reported, a later included, then what the reports say. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal tells it
 `);
   assert.deepEqual((await notices('gate-decided')).at(-1).handled, 1);
   assert.equal(await closureLine('S2'), 'jorch close S2');
   assert.equal(await closureLine('S4'), 'jorch close S4');
-  assert.match(await closureLine('S3'), /^refused: closure-needed: the human keeps S3 open/);
+  assert.equal(await closureLine('S3'), 'refused: closure-needed: nothing; on their words, jorch gate ask closure --session S3 '
+    + '--announce. G3, the yes given ahead, leaves it out: the human keeps S3 open (G2)');
   await talk('S6', 'LATE');
   assert.match((await notices('report')).at(-1).text, /\nNext: jorch close S6, on G3, the yes given ahead$/);
   refused(await O.jorch('gate', 'ask', 'closure', '--all'), 'nothing-to-close', /S2 is left out: G3, the yes given ahead, closes it: /);
@@ -426,7 +428,7 @@ Next: nothing to wait for: run each jorch close that jorch status gives, then th
     [['S2', { ahead: 3 }], ['S4', { ahead: 3 }], ['S6', { ahead: 3 }]]);
   // The one that they keep: not even after its new report, which is announced.
   await finished('S3', { Frictions: 'one more' });
-  assert.match((await notices('report')).at(-1).text, /\nNext: jorch gate ask closure --all --announce, then say it, whatever runs$/);
+  assert.match((await notices('report')).at(-1).text, /\nNext: jorch gate ask closure --all --announce, then say it, whatever runs\. G3, the yes given ahead, leaves it out: the last answer about it, G2, is no yes$/);
   refused(await close('S3'), 'closure-needed');
   assert.match(await announce('--all'), /holds "G\d", "S3": /);
   assert.notEqual(await stateOf('S5'), 'closed', 'the run beside is untouched');
@@ -441,7 +443,7 @@ test('a yes ahead: words written in a talk before the closure, or while its wind
     ok(await ahead('close them yourself', '--until', FAR));
     await harness('S2').type('not yet');
     await harness('S2').endTurn();
-    refused(await close('S2'), 'closure-needed', /wrote: human/);
+    refused(await close('S2'), 'closure-needed', /wrote in S2 since its report: human\. After a yes: /);
     // While the window is being stopped.
     const stopped = async (address, during) => {
       const { attempt } = await project.session('S1');
@@ -546,7 +548,7 @@ test('the question ahead says which sessions it leaves out', async (t) => {
   await type('keep S3');
   ok(await keep('S3', 'keep S3'));
   const { questions: [{ question }] } = await ask('--ahead');
-  assert.match(question, /^From now on, close each finished talk or framing, .*\nS3 is left out: the last answer about it, G1, is no yes\.$/s);
+  assert.match(question, /^From now on, close each finished talk, framing or run, .*\nS3 is left out: the last answer about it, G1, is no yes\.$/s);
 });
 
 test('a no to an announcement: its number keeps them all and takes no yes any more', async (t) => {
@@ -685,7 +687,7 @@ test('"close them all but S3", then a new report of S3: no yes ahead closes it, 
   ok(await close('S2'));
   await finished('S3', { Frictions: 'one more' });
   assert.match((await notices('report')).at(-1).text, /\nNext: jorch gate ask closure --all --announce/);
-  refused(await close('S3'), 'closure-needed', /waits for the yes of the human/);
+  refused(await close('S3'), 'closure-needed', /: jorch gate ask closure --all --announce, then say it, whatever runs\. G1, the yes given ahead, leaves it out: the last answer about it, G2, is no yes$/m);
   await type('close them yourself again');
   assert.match(ok(await ahead('close them yourself again')).stdout, /\nS3 is left out: the last answer about it, G2, is no yes\./);
   refused(await close('S3'), 'closure-needed');

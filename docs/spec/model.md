@@ -377,8 +377,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   | `closed → relieved` (former outgoing session) | **H** | read only, no branch recreated |
 
 - **Reopened run.** Its run ended with the closure, and another session may carry the plan since. T treats it as a talk, but for the merge:
-  it reports a verdict and its open points, lands nothing, is resumed without a go and closes on H's `closure` gate. Its failed start, its
-  closure and its abandon change neither the plan nor its go.
+  it reports a verdict and its open points, lands nothing, is resumed without a go and closes on H's `closure` gate, or on a yes given
+  ahead that covers it: then, its harness gone, it is not told as `interrupted`. Its failed start, its closure and its abandon change
+  neither the plan nor its go.
 - **Starting a harness.** One rule for a launch, a resume, a reopening and the start of the orchestrator; nothing else starts a
   harness.
   1. *Reserve.* One transaction checks the condition of the act (the launch of a run: no live run of this
@@ -438,8 +439,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   decision. Who closes:
   - **H**, by a direct yes, for any `talk`, `framing` or `interactive` session. **O** executes. The `S0` holder and outgoing
     sessions follow the lease and handover rules. After a `blocked` or `question` report, a reopened or `interactive` run, or a
-    refusal of T that tells it to, **S** asks the `closure` gate itself and stays `reported`; H may also ask for it spontaneously in
-    the session.
+    refusal of T that tells it to, **S** asks the `closure` gate itself, unless a yes given ahead covers it, and stays
+    `reported`; H may also ask for it spontaneously in the session.
   - **A finished talk or framing** costs nothing more: its `done` report means that it can be closed, and it asks nothing. It can
     be closed when that report is current, and acknowledged if it was an anomaly, its turn is over, nothing runs in its background,
     no gate of it is open, and nobody but the machine has written there since that report. **O** announces to H, whatever runs,
@@ -455,7 +456,17 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     human writes
     after the report, S answers, and reports again: the same text is then a new report. A session that can be closed and
     whose harness is gone is not told as `interrupted`, unless H has kept it open: its closure needs no resume.
-  - **O** otherwise (non-interactive `run`), only if **T** attests at closing time: current `done` report checked, task finished by
+  - **The yes given ahead** (see Gate) covers a talk, a framing and a run, reopened or not: its current report is `done`, and
+    acknowledged if it was an anomaly, the plan of a live run is `done`, its turn is over, nothing runs in its background, nobody
+    but the machine has written there since that report, no gate of it is open, nothing is pending for it and no question of its own
+    is open, all its work is on the trunk, and the last answer of H about it is no refusal. What H wrote before the report does
+    not count. A session so covered asks nothing: T refuses its `closure` gate with `nothing-to-ask`. A talk or a framing whose
+    harness is gone reads nothing any more, so what waits for it does not hold it back. A session that it leaves out is never
+    named without what **O** does next: **T** gives that act with the reason at the report, at the acknowledgement, at the refusal
+    of the closure and in the status. It is a send-back, a later try, an announcement, a word to H, or nothing when the run is to
+    ask its own gate, which **T** then tells it (see `docs/registry.md`). The status only shows: **O** closes such a run once, and
+    the refusal tells it.
+  - **O** otherwise (non-interactive `run` that H does not keep open), only if **T** attests at closing time: current `done` report checked, task finished by
     this run (whatever the attempt that merged), no open gate, nothing pending for it (see Message), **nothing in flight**.
   - A `blocked` or `question` run is not closed on criteria: it goes back to `active` (send-back or answer) or H abandons it.
     Closing a run before its task is finished, by a direct yes, follows the session-abandon rule, and the question says so; T refuses it once H
@@ -587,7 +598,8 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     replaced still takes the yes typed after its text, so that a report never costs a second yes. A session about which H has answered
     since that text is left out. A session that H names by themselves ("close S98"), announced or not, is closed on that message,
     unless it has filed a report since, or its closure was answered then or since. A run is never closed this way. H also **keeps**
-    sessions open in writing, those of an announcement by its number, or those that they name: this gives no right, so T only checks
+    sessions open in writing, those of an announcement by its number, or those that they name, runs included, before or after their
+    report: this gives no right, so T only checks
     that H typed the words. Words so recorded win over the yes to an announcement, made before or after them, whichever O
     records first: the session leaves the list of that yes and what it orders. Announced again once they are recorded, it takes a new
     yes. A session with a later yes by its name, or to a question on screen, that no later choice to keep it follows, is left out, and
@@ -643,13 +655,16 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - The question about a **secret** is worded by T and asked by the session whose merge it stops, or by O for a push. It names each finding
     by its commit, file, rule and line, never the text. "It is none" frees these findings in this repository, whoever asked, and nothing
     else; any other answer frees nothing.
-  - The `closure` may be given **ahead**, for every finished session: each talk or framing that can be closed, and each former
-    orchestrator where nobody but the machine has written since its note, finished before the yes or after it. H says so in the window
+  - The `closure` may be given **ahead**, for every finished session: each talk, framing or run that it covers (see "Closure"),
+    and each former orchestrator where nobody but the machine has written since its note, finished before the yes or after it. H says so in the window
     of O, which gives it with their words, or asks it as a question; both give its end, a date or until H takes it back. It belongs to
-    the role, so every later holder may use it, as long as its end has not passed when the closing starts. It does not cover a run, nor
+    the role, so every later holder may use it, as long as its end has not passed when the closing starts. It does not cover
     a session about which the last answer of H, whichever window it was given in, is not a yes: a choice to keep it, free words to a
     question of O, an answer not judged yet, or words that keep it, before or after the yes, and whatever it has reported since. Such a
-    session is announced after its next report. One message never gives it twice, nor after it was asked or taken back. The last
+    talk or framing is announced after its next report, and such a run asks its own gate: T tells it at its report, or when O
+    acknowledges it, as it does for a run in which H has written since its report. A run that H keeps open, or answered "Keep it
+    open", does not close on criteria either, and what H said of a former session of the run counts for the one that carries it
+    now. A yes ahead never closes a run whose plan is not `done`. One message never gives it twice, nor after it was asked or taken back. The last
     question or written yes counts: asked again, it ends the former yes at once, whatever comes of it, a "no", free words, or nothing.
     **H** also takes it back by its number. The status shows it while it is in force.
   - Unanswered (tool closed without a choice): asked again **once** by **S** on the next turn, then it stays the turn's output.
@@ -753,7 +768,8 @@ in its scope, acknowledged or not.
 - **Invariants.** One log: requests, notes and instructions live in the registry, state events in its event table. No message
   carries a decision of the human. No answer changes a scope or a go. No secret in a text (Guard 2). T accepts a `done` report
   only when nothing is pending for the session and no `question` it sent is open: S answers, acknowledges or withdraws first. A
-  closure by H or an abandon is never held back: it closes the items of the session, withdraws the questions it asked and lapses
+  closure by H or an abandon is never held back, but one on a yes given ahead, by what waits for the session: it closes the items of
+  the session, withdraws the questions it asked and lapses
   what was addressed to it, except for a relieved session. An `act` that it asked stays open.
 
 ## Instruction
@@ -1101,6 +1117,8 @@ tag), carried by the increment that publishes.
   proposal of the plan of that lot, which H accepts with it: how that yes is worded, shown and taken back, which orchestrators it covers,
   what "nothing runs" means, and that one kept open is not proposed again. **Revised by H on 26 December 2026**: a closure is
   announced and given in writing, as a go, and a yes ahead covers every finished session. "Nothing runs" no longer matters.
+  **Revised by H on 29 December 2026**: that yes covers the runs too, those in which H has written and the reopened ones, when all
+  their work is on the trunk, and open points hold no closure back.
 - **R2** T stops the former session of a run at the transfer, since its files change hands (rejected: it stays open, its tools refused by a
   hook).
 - **E1** A command of its own, `jorch eta` (rejected: more lines in `jorch status`, which stays as it is).

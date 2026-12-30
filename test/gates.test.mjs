@@ -6,7 +6,7 @@ import {
 } from './helpers/gates.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aheadOf, freedIn, pendingArbitration } from '../src/gates.mjs';
+import { aheadOf, freedIn, keptFromAhead, pendingArbitration } from '../src/gates.mjs';
 import { withdraw } from '../src/gates-withdraw.mjs';
 
 test('a yes ahead that a hook gave is none, one without proof is signalled with the command that takes it back', async (t) => {
@@ -24,7 +24,7 @@ test('a yes ahead that a hook gave is none, one without proof is signalled with 
   const [{ recipient, text }] = talk.told('gate-unproven');
   assert.equal(recipient, 'H');
   assert.match(text, /nothing proves that you gave it[^]*AskUserQuestion; jorch gate withdraw G1 takes it back$/);
-  assert.match(talk.told('gate-decided')[0].text, /"Close them \(Recommended\)"\nNext: nothing to wait for: run each jorch close that jorch status gives/);
+  assert.match(talk.told('gate-decided')[0].text, /"Close them \(Recommended\)"\nNext: nothing to wait for: do what the closure line of jorch status says of each session that has reported/);
   assert.equal((await made.jorch(['gate', 'withdraw', 'G1'])).stdout, 'G1 is withdrawn\n');
   assert.equal(aheadOf(made.registry), undefined);
 });
@@ -135,4 +135,26 @@ test('nothing but that answer frees a finding: neither a choice on the subject `
   assert.deepEqual(free(), []);
   answer(registry, MAIN, { ...reply(asked, 1), tool_use_id: undefined });
   assert.deepEqual(free(), [one]);
+});
+
+test('what the human last said of a run counts for the one that carries it now, and of no other session through a handover', (t) => {
+  const { registry, repo, fixture } = setUp(t);
+  const session = "INSERT INTO session (address, name, repo, type) VALUES (?, 'X', ?, ?)";
+  for (const [address, type] of [['S2', 'run'], ['S3', 'run'], ['S4', 'orchestrator'], ['S5', 'orchestrator']]) {
+    fixture(session, address, repo, type);
+  }
+  for (const [outgoing, incoming] of [['S2', 'S3'], ['S4', 'S5']]) {
+    fixture(`INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, state, deadline)
+      VALUES (?, 1, ?, 'x', 'transferred', 1)`, outgoing, incoming);
+  }
+  const says = (target, decision, at) => fixture(`INSERT INTO gate (session, type, repo, target, question, options, state, decision,
+    source, answer, decided_at) VALUES ('S1', 'closure', ?, ?, '?', '[]', 'decided', ?, 'free', 'x', ?)`, repo, target, decision, at);
+  const kept = () => ['S2', 'S3', 'S4', 'S5'].map((address) => keptFromAhead(registry, address)?.id);
+  says('S2', null, 1);
+  says('S4', null, 1);
+  assert.deepEqual(kept(), [1, 1, 2, undefined]);
+  says('S2', 'close', 2); // a later yes of the former one
+  assert.deepEqual(kept(), [undefined, undefined, 2, undefined]);
+  says('S3', null, 3);
+  assert.deepEqual(kept(), [undefined, 4, 2, undefined]);
 });
