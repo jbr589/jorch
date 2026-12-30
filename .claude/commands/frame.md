@@ -166,8 +166,8 @@ publication: no
 <The prompt: why, and what is expected.>
 ````
 
-The header has these six keys and no other; `status`, `size` and `publication` have these values, and `acceptance` is `yes` or
-`no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
+The header has these six keys and no other; `status`, `size` and `publication` have these values, and `acceptance` is `yes`,
+`after` or `no`. There are no other `## ` headings. The criterion runs without a shell on a clean checkout, and is done when it exits with 0.
 Commit.
 
 Give an estimate: the time and the dollars of the run alone, not of this framing. Read `jorch cost` first.
@@ -175,8 +175,9 @@ Give an estimate: the time and the dollars of the run alone, not of this framing
 Most tasks need no level. For one clearly harder or simpler than usual, propose `- tier: fast|standard|deep` or `- effort:
 low|medium|high|xhigh|max` beside `role`, with one line to the human that says why. Never name a model.
 
-Propose `acceptance: yes` when the result is something to see or to handle, such as a screen or the output of a command: its run
-then asks the human to try it before the merge. `acceptance: no`, as above, when the tests say it all.
+`acceptance` says when the human tries the result. Propose `yes`, before the merge, for what is seen or handled every day or hard
+to take back; `after`, once merged and when they want, for what is worth a look and easy to correct; `no`, as above, when the tests
+say it all. When you propose the plan, say the choice in one line.
 
 Plans run side by side:
 

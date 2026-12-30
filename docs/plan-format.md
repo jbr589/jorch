@@ -47,7 +47,7 @@ and there is no other key.
 | `status` | `ready` | `plan-not-ready` |
 | `size` | `S` | `plan-size` |
 | `requires` | empty, or the ids of other plans of the repository, separated by commas, each once | `plan-requires` |
-| `acceptance` | `no`, or `yes`: the human tries the result before it is merged | `plan-acceptance` |
+| `acceptance` | when the human tries the result: `yes`, before the merge; `after`, once merged, when they want; `no`, not at all | `plan-acceptance` |
 | `publication` | `no` | `plan-publication` |
 
 An unknown key is refused with `plan-key`, in the header as in the task.
@@ -63,7 +63,14 @@ With `acceptance: yes`, the run has the human try its work, in its worktree, onc
 commit so. They are also refused to a plan that does not ask for it (`no-acceptance`), for a head not checked or with files not
 committed (`not-checked`), and for a commit already merged (`already-merged`). The question is refused with `not-tried` until the
 commit has been tried. Another commit, a new `go` or a later no ends the yes, and the question is asked again. The plans that require
-this one wait.
+this one wait. The human may put the trial off, which takes back a yes to merge it without a trial that has not landed yet, and
+may then have it merged without trying it. It does not take back an `Accept it`, unless the trial was shown again since.
+
+With `acceptance: after`, the run writes its trial and merges with no question: `jorch integrate` is refused with `no-trial` until
+the trial of that commit is written, and the trial stays in the list until the human ends it. The go of a plan may say another
+moment than its file, with `jorch gate ask go <plan> --trial <before|after|none>`: that one counts, for that go. No moment merges a
+commit that the human has answered `Not as it is` to (`not-accepted`). A go that changes the moment ends the question still open,
+but an answer to it that gives no yes counts: after `Keep it waiting` or `Not tried yet`, the commit is merged only after another go.
 
 ## Body
 

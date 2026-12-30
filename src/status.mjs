@@ -17,8 +17,8 @@ import { standing } from './push.mjs';
 import { LINE, openRegistry } from './registry.mjs';
 import { isOpen, labelOf, lacks, liveRuns, refOf } from './repo.mjs';
 import { openRequests } from './request.mjs';
-import { holders, queued, shares, slotsOf, waits } from './slots.mjs';
-import { openTrials, tryCommand, waitingTrial } from './trials.mjs';
+import { holders, queued, shares, slotRuns, slotsOf, waits } from './slots.mjs';
+import { idleLine, idleTrials, mergedTrials, momentFor, openTrials, tryCommand, waitingTrial } from './trials.mjs';
 
 const { contextSize, dialogWaits } = await loadAdapters();
 
@@ -48,7 +48,7 @@ async function facts(registry, row, human) {
   if (dialog) human.push({ kind: 'dialog', about: address, text: `${dialog.tool} waits for your answer`, since: dialog.since, closes: null });
   const oldest = "SELECT min(asked_at) AS at FROM gate WHERE session = ? AND state = 'asked' AND asks > 0";
   const gated = () => registry.get(oldest, address).at;
-  const since = dialog.since ?? (observed === 'waiting' ? gated() ?? waitingTrial(registry, address).at : null);
+  const since = dialog.since ?? (observed === 'waiting' ? gated() ?? waitingTrial(registry, address)?.at ?? null : null);
   const idle = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, Date.now());
   const payer = row.key_file ? 'key' : 'claude'; // never the path here
   const context = contextSize(transcriptOf(registry, row)); // read here each time, and kept nowhere
@@ -154,19 +154,24 @@ export async function status(words, { json, orders = true } = {}) {
     if (text) human.push({ kind: 'repository', about: row.label, text, since: null, closes: null });
     return { name: row.label, path: row.path, trunk: row.trunk, lacks: lacks(row) };
   });
-  const trials = openTrials(registry).map((row) => ({
-    session: row.session, plan: refOf(registry, row), repository: repos.find(({ path }) => path === row.repo).name, commit: row.head,
-    command: tryCommand(row.session), since: row.at, tried: row.tried_at !== null,
+  // Not one that comes after a merge still to be made.
+  const shownTrials = [...openTrials(registry).filter((row) => momentFor(registry, row) === 'before'), ...mergedTrials(registry)];
+  const trials = shownTrials.map((row) => ({
+    session: row.session, plan: refOf(registry, row), repository: repos.find(({ path }) => path === row.repo)?.name, commit: row.head,
+    command: tryCommand(row.session), since: row.at, tried: row.tried_at !== null, putOff: !row.merge && row.later_at !== null,
+    why: row.later, merge: JSON.parse(row.merge),
   }));
-  human.push(...trials.filter(({ tried }) => !tried).map(({ session, plan, command, since }) =>
-    ({ kind: 'trial', about: session, text: `to try (${plan}): ${command}`, since, closes: null })));
+  human.push(...trials.filter(({ session, merge }) => !merge && waitingTrial(registry, session))
+    .map(({ session, plan, command, since }) =>
+      ({ kind: 'trial', about: session, text: `to try (${plan}): ${command}`, since, closes: null })));
   const pushes = standing(registry); // read in git and in the state folder: no call to the network
   human.push(...pushes.human);
   human.sort((one, other) => (one.since ?? Infinity) - (other.since ?? Infinity)); // the oldest first
   // A launch killed between the release of a failed start and its own reservation leaves a plan that nothing else names.
   const seen = new Map();
   const plans = queued(registry).map((plan) => queuedPlan(registry, plan, seen));
-  const live = liveRuns(registry);
+  const live = slotRuns(registry);
+  const rest = liveRuns(registry).filter((run) => !live.some(({ session }) => session === run.session));
   const slots = { used: live.length, total: null };
   try {
     slots.total = slotsOf(registry.dir);
@@ -192,14 +197,16 @@ export async function status(words, { json, orders = true } = {}) {
     readyPlans(registry, row).map(({ id, file }) => ({ name: refOf(registry, { repo: row.path, name: id }), file })));
   if (json) return shownJson({ human, trials, repos, sessions, plans, requests, instructions, problems, slots, heavy, ahead, announced, ready });
   const taken = live.length ? `, held by ${holders(registry, live)}` : '';
-  const count = live.length || plans.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
+  const count = live.length || plans.length || rest.length ? [`slots: ${slots.used} of ${slots.total ?? 'unknown'}${taken}`] : [];
+  if (rest.length) count.push(`without a slot, their trial is put off: ${holders(registry, rest)}`);
   // Cleaned as a whole, whatever part a text comes from.
   return shownLines([
     ...human.map(({ about, text, since, closes }) =>
       `waits for you, ${about}: ${text.split('\n')[0]}${when(since)}${closes ? `, ${closes}` : ''}`),
     ...sessions.flatMap((one) => shown(one, repos.length > 1, orders)), ...(ahead ? [aheadLine(ahead)] : []),
     ...instructions.map((one) => instructionLine(registry, one)),
-    ...requests.map(requestLine), ...count, ...plans.map(planLine), ...(heavy?.works.length ? [heavyLine(heavy)] : []),
+    ...requests.map(requestLine), ...count, ...plans.map(planLine), ...idleTrials(registry).map((row) => idleLine(registry, row)),
+    ...(heavy?.works.length ? [heavyLine(heavy)] : []),
     ...announced.map(({ gate, plan, closes }) =>
       `announced, still open: G${gate} ${plan ?? (closes ? `(to close ${closes.join(', ')})` : '(a need)')}`),
     ...ready.map(({ name, file }) => `ready, no go: ${name} (${file})`), ...pushes.lines, ...problems,

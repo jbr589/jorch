@@ -8,7 +8,8 @@ You can approve more work than can run at once. The queue holds it, so that you 
 next or watch for a free moment.
 
 There is one queue for all your projects. Each place where work can run is called a **slot**. You choose how many there
-are. A piece of work keeps its slot until its session is closed, even while it waits for your answer. The plans in the queue have a **priority**, an order in
+are. A piece of work keeps its slot until its session is closed, even while it waits for your answer. A work whose trial you have
+put off gives it back while nothing works there. The plans in the queue have a **priority**, an order in
 which they are meant to start. Unless you say otherwise, it is the order in which you gave your go. A plan can also name
 others that must be finished first, and it waits for them.
 

@@ -4,6 +4,11 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A trial can wait.** `acceptance` of a plan may be `after`: its run merges without you, and the trial stays in a list until you
+  try it on the trunk and say good, bad or drop; the question of a go says when you try, and `--trial` changes it. `jorch try <session>
+  --later`, or your words in the window of the run, put a trial off: the run gives its slot back, and you may have it merge without
+  trying, which the report and the list say. The registry keeps its schema; a program that counts slots itself, such as the console,
+  must count as `jorch status` does. See "Try the work before it is merged".
 - **Three gaps of the search for secrets are closed.** A token cut by the reset of tmux, screen or the Linux console, `ESC[m` followed
   by SI, is now refused or hidden. In "Failed tests:", a line of a private key is no longer shown. Of an output of more than 64 million
   characters without any line end, what is before its last white space is kept, and jorch says that it was cut. Of an output that was

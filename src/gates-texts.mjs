@@ -1,7 +1,7 @@
 // The texts of the gates: the questions, their options and the act that each one allows, and what they say of a plan.
 import { git, quoted, refuse } from './config.mjs';
 import { liveRun } from './gates.mjs';
-import { LARGE, estimateText, isBrief, levelOf, planAt } from './plan.mjs';
+import { LARGE, estimateText, isBrief, levelOf, momentOf, planAt } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { refOf } from './repo.mjs';
 
@@ -32,6 +32,12 @@ Nothing is merged yet.\n${tried}${stray}`,
     ['Keep it open', null, 'The session goes on, and its report will have to be filed again.'],
   ],
 };
+// What of a trial that the human has put off. None is recommended: their words are not the choice.
+export const LATER = [
+  ['Keep it waiting', 'not-yet', 'Nothing is merged. Its slot is free for another work, and the plans that need it wait.'],
+  ['Merge it, I try it later', 'merge-untried',
+    'This commit, and no other, may be merged into the trunk once green there, without a trial. The trial stays in your list.'],
+];
 // The go of a need: of no plan, so its target is the need and its subject `<type> <NAME>`, of the session to start.
 export const NEED = [
   ({ target, subject, label, level }) =>
@@ -131,23 +137,39 @@ ${run ? ` ${run.session} has it from its next call.` : ''}${asked.programs ? `\n
   return `\nWrites the work: ${text.role}, ${what}${instead}.${from}`;
 }
 
-// What it says under the level: the estimate, that the plan is large when it is, then for a brief the whole file, which nobody else
-// has shown to the human.
-function textLines({ repo, path }, revision) {
+// When a go has the work tried: the line of its question, and how another one names it.
+const TRIALS = {
+  before: ['you try it before the merge', 'before the merge'],
+  after: ['after the merge, when you want', 'after the merge'],
+  none: ['none', 'none'],
+};
+// What an announcement holds of a moment that its go gives.
+export const trialHeld = (moment) => `Trial: ${TRIALS[moment][0].split(',')[0]}`;
+function trialLine(tx, { id }, revision, text, moment) {
+  const was = id === undefined ? text.trial : momentOf(tx, { id, revision }, text); // a brief not landed has no row yet
+  const now = moment ?? text.trial;
+  return `\nTrial: ${TRIALS[now][0]}${now === was ? '' : `, instead of ${TRIALS[was][1]}`}.`;
+}
+
+// What it says under the level: the estimate, when the work is tried, that the plan is large when it is, then for a brief the whole
+// file, which nobody else has shown to the human.
+function textLines(tx, plan, revision, moment) {
+  const { repo, path } = plan;
   const file = isBrief(path) ? `\n\n${git(repo, ['cat-file', 'blob', revision]).replace(/[\r\n]+$/, '')}` : '';
-  const { estimate, dod } = planAt(repo, revision);
+  const text = planAt(repo, revision);
+  const { estimate, dod } = text;
   const large = dod.length >= LARGE ? `\nLarge plan: ${dod.length} points in its definition of done. From ${LARGE} on, \
 it may be better cut into several plans.` : '';
-  return `\nEstimate: ${estimateText(estimate)}.${large}${file}`;
+  return `\nEstimate: ${estimateText(estimate)}.${trialLine(tx, plan, revision, text, moment)}${large}${file}`;
 }
 
 // What the question of a go holds under its first line: the level, what wins over its effort, Chrome, and what the text of a plan says.
-export function goLines(tx, gate, plan, { tier, effort, writer, programs, chrome, rival }) {
+export function goLines(tx, gate, plan, { tier, effort, writer, programs, moment, chrome, rival }) {
   const line = levelLine(tx, gate, { tier, effort, writer, programs });
   // The effort is the one of an agent of Claude: none writes with a writer.
   const wins = line && !writer && rival?.(gate.repo, tx.get('SELECT trunk FROM repo WHERE path = ?', gate.repo).trunk);
   const browser = chrome && '\nWith Claude in Chrome: this session can act in your browser, with the accounts signed in there.';
-  return [line, wins && `\n${wins}`, browser, plan && textLines(plan, gate.revision)].filter(Boolean).join('');
+  return [line, wins && `\n${wins}`, browser, plan && textLines(tx, plan, gate.revision, moment)].filter(Boolean).join('');
 }
 
 // A brief whose go could not be shown is refused before it lands: by the whole question of this go, at the level of its text.

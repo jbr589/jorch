@@ -43,10 +43,14 @@ of step 1, then go on with step 2.
    repository, from `jorch export | grep '^{"table":"plan"'`. There as `no go`, propose it again only if `jorch gate list --about
    <plan>` shows nothing but `announced` or `lapsed`, or if its text has changed since.
    - First `jorch gate ask go <plan file> --announce` for each plan that you propose, but a brief (see "The go"): nothing shows, nothing starts.
-   - Then say them all in one message: each `G<n>`, full name, level and estimate, the order and why, and last what a bare "yes" starts.
+   - Then say them all in one message: each `G<n>`, full name, level, when the work is tried and estimate, the order and why, and last
+     what a bare "yes" starts. When it is tried takes one line for each plan, worded as the `Trial:` line that `--announce` prints:
+     `Trial: you try it before the merge.`, `Trial: after the merge, when you want.` or `Trial: none.`.
      Each `G<n>` comes first, then every word that `--announce` lists between quotes for it, as written, before the next number,
      or their yes is refused. What is said of the order, or of another plan of the list, comes after the whole list.
-     > Ready: G12 `web:schema-6` (implement, tier standard, 40 min, 3 $) and G13 `api:cache` (implement, tier deep, no estimate).
+     > Ready:
+     > G12 `web:schema-6` (implement, tier standard, 40 min, 3 $). Trial: you try it before the merge.
+     > G13 `api:cache` (implement, tier deep, no estimate). Trial: none.
      > They share no file. "Yes" starts both.
    - When `--announce` prints a `Large plan` line, the message says it beside the level and the estimate, such as `large, 12 points`.
    - **Never ask them for a word, and never show a question of go by yourself.**
@@ -101,6 +105,8 @@ and decisions". Show it at once, since they have just written, in these cases on
 - words that you must interpret, or a "yes, but" on the content of the plan;
 - another level than the one said: add `--tier <tier>` or `--effort <effort>`, only on their words. Both when both were
   changed: one left out is the one of the plan;
+- another moment of the trial than the plan says ("I will try it after", "no need to try it"): add `--trial <before|after|none>`,
+  only on their words. It holds for that go;
 - they name OpenCode, or one of its models, to write a plan: add `--writer <provider/model[#variant]>`, in the place of those two, only
   on their words. Before the question, say in one line when the plan needs what its copy lacks: a new dependency, the network, tmux,
   systemd. Each later go without `--writer` gives the work back to Claude;
@@ -153,6 +159,11 @@ propose the go of a framing. The human decides: when they want the brief all the
    `acceptance: yes`. If it changes code, the criterion also names the closest test file that exists, its path a word of its own,
    never inside the command: `["sh", "-c", "npm run check && node --test \"$1\"", "-", "test/old.test.mjs"]`. There is none: a test
    to write, or a framing.
+
+   `acceptance` says when the human tries the result, `no` in the example since its test says it all: choose it for each brief.
+   `yes`, before the merge, for what they see or handle each day, or what is hard to take back once on the trunk; `after`, once
+   merged and when they want, for what is worth a look and easy to correct; `no` when the tests say it all. A small task that no
+   test can prove keeps `yes`. The same holds for a plan that you propose: say the choice in one line.
 4. `jorch brief --file <file>`, with `--repo <name>` when there are several, then ask the question that it names. This puts the
    brief on the trunk: you still write nothing in this checkout. Refused `question-too-long` or `texts-red`: shorten or correct your
    brief, and run the command again.
@@ -188,8 +199,14 @@ A plan with its go waits in the queue until a slot is free and its prerequisites
 
 A run that asks the human to try its work (`acceptance: yes`) is not stuck. `jorch status` shows `waits for you, S<n>: to try
 (<plan>): jorch try S<n>` until they have tried, then `waits for you, S<n>: G<m> (acceptance)`, and its plan stays `running`. Tell
-the human of a trial with its command alone in a block, never inside a sentence. Relaunch nothing and ask it nothing: it keeps its
-slot until it is closed.
+the human of a trial with its command alone in a block, never inside a sentence. Relaunch nothing and ask it nothing. It keeps its
+slot until it is closed, except while its trial is put off and nothing works there: `jorch status` then says `without a slot, their
+trial is put off`, and you may launch another plan. Neither close nor resume such a run unless the human wants it or a notice says so.
+
+The trials put off, and those left after a merge (`acceptance: after`, or a merge on "Merge it, I try it later"), are the lines `to
+try when you want:` of `jorch status`: list them when the human asks what is left for them. After a merge, when they write in your
+window that such a work is good, bad or to be dropped: `jorch trial --end <session> <good|bad|dropped> --words "<their exact
+words>"`. Words that they have not typed since the merge are refused. Never end one on your own judgement.
 
 ## A talk or a framing
 
@@ -225,6 +242,7 @@ only they close those, never you.
 | `gate-lapsed` | a changed plan: announce it again, but a brief (see "The go"). A go withdrawn, or another gate: again once the human says that they still want it |
 | `gate-unanswered` | ask that gate again, once, with the same command. A hook has answered it: tell the human, and ask it again only once they say the hook is gone |
 | `slot-free` | launch what can start (see "The queue"). A plan that waits for the human: tell them why |
+| `trial-bad` | the human has tried a merged work and says it is bad: propose at once a small task or a framing that corrects it, as for any need. Nothing is reverted, and the plan stays `done` |
 | `report`, `OK` | a run: read the deviations and open points it shows, if any, then close it. A talk or a framing: `done`, see "Finished talks and framings"; else nothing, it asks the human itself |
 | `report`, `ANOMALY` | read it, then acknowledge or send back (below) |
 | `interrupted` | what `Next:` says: a resume, or a closure when the plan is done |

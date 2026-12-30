@@ -178,7 +178,7 @@ test('the go of a plan of 10 points or more says after its estimate that it is l
     commit({ 'p.md': points(count) });
     assert.equal(asked(), `${ROLE}\n${large(count)}`);
     const lines = ask(registry, MAIN, 'go', 'p.md', { announce: true }).split('\n');
-    assert.equal(lines[lines.indexOf(NONE) + 1], large(count));
+    assert.equal(lines[lines.indexOf('Trial: none.') + 1], large(count));
   }
 });
 
@@ -320,13 +320,13 @@ test('the go of a plan gives its estimate under the level, asked or announced, a
   for (const [text, line] of [['40 min, 3 $', '40 min, 3 $.'], ['5 min, 0.50 $', '5 min, 0.5 $.'], ['soon', 'cannot be read ("soon").'],
     ['', 'cannot be read ("").']]) {
     estimated(text);
-    assert.deepEqual(last(), [ROLE.split('\n')[0], `Estimate: ${line}`]);
+    assert.deepEqual(last(), [ROLE.split('\n')[0], `Estimate: ${line}`, 'Trial: none.']);
   }
   // Announced: the line is there, the words that must be said are those of today, and a yes gives the go.
   const said = announce();
-  assert.ok(said.includes(`\nEstimate: cannot be read ("").\nSay it to the human as text, which holds "G5", "hello": ${ORDER}. Once they say yes:\n`), said);
+  assert.ok(said.includes(`\nEstimate: cannot be read ("").\nTrial: none.\nSay it to the human as text, which holds "G5", "hello": ${ORDER}. Once they say yes:\n`), said);
   say('G5 hello');
   type('yes');
-  assert.match(await made.yes('G5', 'yes'), /^G5: go given to plan hello\.\nWrites .*\nEstimate: cannot be read \(""\)\.\nNext: run jorch launch hello$/);
+  assert.match(await made.yes('G5', 'yes'), /^G5: go given to plan hello\.\nWrites .*\nEstimate: cannot be read \(""\)\.\nTrial: none\.\nNext: run jorch launch hello$/);
   assert.equal(gate(5).decision, 'go');
 });

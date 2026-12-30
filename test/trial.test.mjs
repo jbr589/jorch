@@ -505,11 +505,13 @@ test('from the go to the merge by jorch try: not tried yet, tried again, accepte
   assert.deepEqual(await lines(), []);
 
   await S.answer(await ask(), 'Not tried yet');
-  assert.match((await lines()).join(), /^waits for you, S2: to try /);
+  // Put off, it presses nobody any more: it has a line of its own.
+  assert.deepEqual(await lines(), []);
+  assert.match(ok(await H('status')).stdout, /\nto try when you want: jorch try S2 \(hello\), not merged, put off on \S+Z\n/);
   assert.deepEqual(await trials(), ['open null']);
   const told = (await project.rows('notice')).filter(({ kind, object }) => kind === 'gate-decided' && object !== 'G1');
   assert.deepEqual(told.map(({ recipient }) => recipient), ['S2']);
-  assert.match(told[0].text, /"Not tried yet"\nNext: nothing is merged: say the message of the trial again in one line, with jorch try S2, and end your turn: no other question comes before a new trial$/);
+  assert.match(told[0].text, /"Not tried yet"\nNext: nothing is merged, and the trial is put off: say the message of the trial again in one line, with jorch try S2, and end your turn with nothing left in the background: no question about the work comes before it is tried$/);
   refusedCommand(await S.jorch('gate', 'ask', 'acceptance'), 'not-tried');
   refusedCommand(await project.integrate(), 'not-accepted', /Not tried yet/);
   assert.deepEqual([git('rev-parse', 'dev'), project.merges()], [base, 0]);
@@ -551,7 +553,8 @@ test('a trial that waits: status, eta, and no silence; another commit, a withdra
   };
   const [row] = await project.rows('trial');
   const head = project.inTree('S2', 'rev-parse', 'HEAD');
-  const listed = { session: 'S2', plan: 'hello', repository: 'repo', commit: head, command: 'jorch try S2', since: row.at, tried: false };
+  const listed = { session: 'S2', plan: 'hello', repository: 'repo', commit: head, command: 'jorch try S2', since: row.at, tried: false,
+    putOff: false, why: null, merge: null };
   assert.deepEqual(await waits(), {
     trials: [listed], observed: 'waiting', since: row.at,
     human: [{ kind: 'trial', about: 'S2', text: 'to try (hello): jorch try S2', since: row.at, closes: null }],

@@ -295,9 +295,9 @@ END;
   // src/writer.mjs: the conversation of OpenCode, how its last call ended, and the go whose writer has given way to Claude.
   'ALTER TABLE gate ADD writer TEXT; ALTER TABLE task ADD writer TEXT;',
   // Schema 10. The trial of the work of a run, outside the question: `head`, the commit shown; `what`, the JSON of its file; `at`,
-  // when it was shown, or opened again; `tried_at` and `tried`, a JSON that says how. `later_at`, `later`, `merge`, `words` and
-  // `gate.trial` are for putting a trial off (docs/plans/trial-later.md), which has no step of its own, so that who reads the
-  // schema follows one instead of two: nothing reads them yet.
+  // when it was shown, or opened again; `tried_at` and `tried`, a JSON that says how. `later_at` and `later`, since when and why it
+  // is put off; `merge`, a JSON of the merge that left it to be tried; `words`, those of the human that have ended it. `gate.trial`:
+  // the moment of the trial that a go gives, null for the one of the plan.
   `
 CREATE TABLE trial (
   id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES session, plan INTEGER NOT NULL REFERENCES plan, head TEXT NOT NULL,

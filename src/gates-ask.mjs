@@ -1,12 +1,12 @@
 // Asking: `ask` records a gate, and returns the question that the harness asks, or the text of an announcement.
 import { dayKey, isCorrection, isUsage, quotaAt } from './ceiling.mjs';
-import { refuse } from './config.mjs';
+import { refuse, tryOr } from './config.mjs';
 import { addresses, consult } from './decide.mjs';
 import { aboutTalks, answeredSince, dayIn, liveRun, pendingArbitration, planOf, shown, talks } from './gates.mjs';
 import { about, choice, delivery, refuseUnjudged } from './gates-about.mjs';
-import { AHEAD, CONFIRM, END, FORMER, LIFT, NEED, SECRET, SEVERAL, TYPES, checkShown, goLines, listed, order, shorter } from './gates-texts.mjs';
+import { AHEAD, CONFIRM, END, FORMER, LIFT, NEED, SECRET, SEVERAL, TYPES, checkShown, goLines, listed, order, shorter, trialHeld } from './gates-texts.mjs';
 import { outdated } from './instruction.mjs';
-import { askGo, isBrief, levelOf, planAt, revisionOf } from './plan.mjs';
+import { askGo, isBrief, levelOf, momentOf, planAt, revisionOf } from './plan.mjs';
 import { midnight } from './quota.mjs';
 import { checkFolder, labelOf, refOf } from './repo.mjs';
 import { textIn } from './secrets.mjs';
@@ -69,9 +69,25 @@ export function obstacle(tx, gate) {
 export const checkRead = (tx, plan) => isBrief(plan?.path)
   && refuse('brief-question', `a brief has its go by its question only, which shows the whole file: ${askGo(tx, plan)}`);
 
+// The moment of the trial that the human must have been shown before this go counts, or undefined: one that it gives, one that is not
+// the moment of the go in force, or any but `before` once another go of this plan had asked for `before`.
+export function momentShown(tx, { plan, revision, trial }) {
+  if (trial || !plan) return trial ?? undefined;
+  const { repo, state, revision: given } = planOf(tx, plan);
+  const moment = planAt(repo, revision).trial;
+  // This row has no moment of its own, and no gate but a go has one.
+  if (moment !== 'before' && tx.get("SELECT 1 FROM gate WHERE plan = ? AND trial = 'before'", plan)) return moment;
+  if (!['queued', 'running'].includes(state)) return undefined;
+  // A former text that cannot be read says nothing: the moment is then shown.
+  const force = tryOr(() => momentOf(tx, { id: plan, revision: given }, planAt(repo, given)), null);
+  return force === moment ? undefined : moment;
+}
+
 // What the text of an announcement holds for a yes to count: its number, the plan or the need and its name, the level and Chrome if
-// asked. With a writer, also the programs of its box, as the question has them under the line of who writes.
-export function mustHold(tx, { id, type, plan, revision, target, subject, tier, effort, writer, chrome, question }) {
+// asked, and the moment of the trial if `momentShown` gives one. With a writer, also the programs of its box, as the question has
+// them under the line of who writes.
+export function mustHold(tx, gate) {
+  const { id, type, plan, revision, target, subject, tier, effort, writer, chrome, question } = gate;
   if (type === 'closure') return [`G${id}`, ...addresses(target), ...addresses(subject)];
   const { repo, ref = target } = plan ? planOf(tx, plan) : {};
   const level = plan ? levelOf(tx, { id: plan, revision }, planAt(repo, revision), { tier, effort, writer }) : { tier, effort };
@@ -79,7 +95,8 @@ export function mustHold(tx, { id, type, plan, revision, target, subject, tier, 
   const [, , third = ''] = level.writer ? question.split('\n') : [];
   const programs = third.startsWith('Programs in the box: ') && third.slice('Programs in the box: '.length);
   const who = level.writer ? ['OpenCode', level.writer, programs] : [level.tier, level.effort];
-  return [`G${id}`, ref, subject.split(' ')[1], ...who, chrome && 'Claude in Chrome'].filter(Boolean);
+  const moment = momentShown(tx, gate);
+  return [`G${id}`, ref, subject.split(' ')[1], ...who, moment && trialHeld(moment), chrome && 'Claude in Chrome'].filter(Boolean);
 }
 
 // Records the gate and returns the input of the question tool, to be passed on as it is; `announce`, for a go or a closure,
@@ -114,7 +131,8 @@ jorch gate yes ${event.object} --words "<their exact words>"`;
 // says when a setting of the harness wins over the effort. `chrome`: of the go of a need, whose session is to have Claude in Chrome;
 // `checkPayer` then refuses one that could not. It comes from the command, as `programs`, the line of `checkWriter` on the programs of
 // the writer.
-export function record(tx, actor, type, file, { need, own, trial, again, proposal, tier, effort, writer, programs, chrome, checkPayer, rival, announce, ...more }) {
+export function record(tx, actor, type, file, {
+  need, own, trial, again, proposal, tier, effort, writer, programs, moment, chrome, checkPayer, rival, announce, ...more }) {
   if (chrome) checkPayer(tx);
   const what = about(tx, actor, type, { file, need, own, proposal, trial, ...more });
   const asked = { plan: null, revision: null, subject: '', ...what };
@@ -130,8 +148,8 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   // An announcement and a question never share a number, nor do two announced that differ in level or in Chrome; an answer not judged
   // yet keeps its own.
   tx.run(`UPDATE gate SET state = 'lapsed' WHERE ${open} AND (revision IS NOT ? OR tool_use IS NULL
-    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ? OR writer IS NOT ? OR chrome <> ?)))`,
-  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null, writer ?? null, Number(Boolean(chrome)));
+    AND ((asks = 0) <> ? OR asks = 0 AND (tier IS NOT ? OR effort IS NOT ? OR writer IS NOT ? OR trial IS NOT ? OR chrome <> ?)))`,
+  ...key, revision, announce ? 1 : 0, tier ?? null, effort ?? null, writer ?? null, moment ?? null, Number(Boolean(chrome)));
   // Answered about one of its sessions since, the same list is announced under a new number.
   const before = announce && type === 'closure' && tx.get(`SELECT * FROM gate WHERE ${open} AND asks = 0`, ...key);
   if (before && answeredSince(tx, before).length) tx.run("UPDATE gate SET state = 'lapsed' WHERE id = ?", before.id);
@@ -143,13 +161,13 @@ export function record(tx, actor, type, file, { need, own, trial, again, proposa
   const stated = proposal && [() => proposal.question, ...(proposal.lift ? LIFT : CONFIRM)];
   const worded = what.worded && [() => what.worded, ...(what.options ?? SEVERAL)];
   const [question, ...options] = own ? [() => own.question + added, ...own.options] : stated ?? worded ?? fixed;
-  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, programs, chrome, rival }) : '';
+  const level = type === 'go' ? goLines(tx, gate, plan, { tier, effort, writer, programs, moment, chrome, rival }) : '';
   const text = question({ ...gate, label: labelOf(tx, repo), level }, plan);
-  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, writer, chrome, asks)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
+  const sql = `INSERT INTO gate (session, type, repo, target, subject, plan, revision, question, options, tier, effort, writer, trial,
+    chrome, asks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET asks = asks + excluded.asks,
     question = excluded.question, options = excluded.options, tier = excluded.tier, effort = excluded.effort,
-    writer = excluded.writer, chrome = excluded.chrome`;
-  const levels = [tier ?? null, effort ?? null, writer ?? null, Number(Boolean(chrome))];
+    writer = excluded.writer, trial = excluded.trial, chrome = excluded.chrome`;
+  const levels = [tier ?? null, effort ?? null, writer ?? null, moment ?? null, Number(Boolean(chrome))];
   tx.run(sql, ...key, asked.plan, revision, text, JSON.stringify(options), ...levels, announce ? 0 : 1);
   return tx.get(`SELECT * FROM gate WHERE ${open}`, ...key);
 }

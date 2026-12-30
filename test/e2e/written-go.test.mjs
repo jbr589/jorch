@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const PLANS = { 'p.md': planText('hello'), 'q.md': planText('more') };
-const LEVEL = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.\nEstimate: none given.`;
+const LEVEL = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.\nEstimate: none given.\nTrial: none.`;
 const NEED = 'Tidy the docs.';
 
 const logOf = (repo) => join(repo, '.git/logs/refs/heads/dev');

@@ -17,7 +17,8 @@ test('scenario Z: the last go answered gives the level of the next start; a go w
   const project = await startProject(t, { 'p.md': planText('hello', { level: ['tier: deep', 'effort: high'] }) });
   const { H, O, git } = project;
   const ask = async (...level) => JSON.parse(ok(await O.jorch('gate', 'ask', 'go', 'p.md', ...level)).stdout);
-  const says = (asked, line) => assert.equal(asked.questions[0].question.split('\n').at(-2), `Writes the work: implement, ${line}.`);
+  const says = (asked, line) => assert.equal(asked.questions[0].question.split('\n').find((it) => it.startsWith('Writes the work: ')),
+    `Writes the work: implement, ${line}.`);
   const give = async (asked) => {
     await O.answer(asked, GO);
     ok(await H('gate', 'list'));

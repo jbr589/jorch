@@ -16,6 +16,7 @@ import { TOOL, caller, notify, openRegistry } from './registry.mjs';
 import { labelOf, refOf } from './repo.mjs';
 import { moved, overdue } from './request.mjs';
 import { followNeeds, full, waits, wakeUp } from './slots.mjs';
+import { putOffTrial } from './trials.mjs';
 
 // What T says of something late, silent or deaf: an item like another for its reader, but never signalled itself.
 const SIGNALS = ['late', 'silent', 'deaf', 'request-overdue'];
@@ -150,6 +151,8 @@ function unseen(tx, now) {
     const kind = observedState(tx, session);
     if (!['interrupted', 'failed-start'].includes(kind) || relieving(tx, address, now)) return [];
     if (kind === 'interrupted' && !closable(tx, address) && !keptOpen(tx, address)) return [];
+    // No attempt is spent on it: the usual notice comes once its trial is no longer put off.
+    if (kind === 'interrupted' && putOffTrial(tx, address)) return [];
     const wait = (own) => own.run('UPDATE session SET deadline = ? WHERE address = ?', now + DELIVERY_DELAY, address);
     if (session.settled && !(now >= (session.deadline ?? Infinity))) return session.deadline ? [] : [wait];
     const told = "SELECT 1 FROM notice WHERE kind = ? AND object = ? AND (attempt = ? OR kind = 'failed-start')";
@@ -228,7 +231,8 @@ function quiet(tx, now) {
     const asks = () => (plan() ? `ask for its report: jorch request ${refOf(tx, plan())} act --file <text>; then ${human}` : human);
     // Awaited by the human, it is not silent; gone or being started, it is told otherwise.
     const silent = type !== 'orchestrator' && state === 'active' && !row.holder && at !== null && now >= at + SILENCE_DELAY;
-    const unheard = silent && !observedState(tx, session) && !told('silent', at);
+    // A run whose trial is put off has nothing to do, and nothing to say.
+    const unheard = silent && !observedState(tx, session) && !told('silent', at) && !putOffTrial(tx, address);
     const out = unheard ? [tell('silent', 'S0', 'stays silent', asks())] : [];
     const deaf = session.alive && ['active', 'reported'].includes(state) && !turnRuns(session, now) && !isAlive(row.listener);
     // The delay runs from the moment this is first seen.

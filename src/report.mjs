@@ -12,6 +12,7 @@ import { openQuestions, pendingFor } from './request.mjs';
 import { serious } from './review.mjs';
 import { strays } from './scan.mjs';
 import { screened } from './secrets.mjs';
+import { lastQuestion, tryCommand } from './trials.mjs';
 
 const LABELS = ['Verdict', 'Integration', 'SHA', 'Open points', 'Detail', 'Frictions', 'Review', 'Tests'];
 export const isNone = (text) => /^(none|n\/a)\.?$/i.test(text);
@@ -35,6 +36,17 @@ export const declared = (row, { Deviations: deviations = 'none', 'Open points': 
 
 // The one that counts: undefined when there is none, or once it is sent back.
 export const currentReport = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
+
+// What jorch says by itself of a merge that nobody has tried, chosen by the human: no anomaly.
+function untriedLines(tx, session) {
+  const sql = `SELECT trial.head, run.plan, run.revision FROM trial JOIN run ON run.session = trial.session AND run.plan = trial.plan
+    WHERE trial.session = ? AND trial.state = 'open' AND trial.merge IS NOT NULL AND tried_at IS NULL`;
+  return tx.all(sql, session).map((row) => {
+    const last = lastQuestion(tx, row, row.head);
+    const how = last?.decision === 'merge-untried' ? `on "try it later" (G${last.id})` : 'its trial comes after the merge';
+    return `trial: nobody has tried commit ${row.head.slice(0, 12)}, merged, ${how}: ${tryCommand(session)}`;
+  });
+}
 
 // Returns the row of the report. The same one filed again changes nothing, unless it is the done of a talk or a framing and the
 // human, or nobody can tell who, has written since: it is a new one, about which they are asked.
@@ -142,7 +154,8 @@ export function report(registry, actor, file) {
     const own = finished ? ask : 'nothing: the session asks the human for its closure';
     const ok = type ? own : `jorch close ${session}`;
     const filed = currentReport(tx, session);
-    notify(tx, 'S0', 'report', session, [title, ...anomalies, ...declared(filed)].join('\n'), anomalies.length ? read : ok);
+    const lines = [title, ...anomalies, ...declared(filed), ...untriedLines(tx, session)];
+    notify(tx, 'S0', 'report', session, lines.join('\n'), anomalies.length ? read : ok);
     return filed;
   });
 }

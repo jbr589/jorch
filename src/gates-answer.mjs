@@ -6,16 +6,17 @@ import { loadAdapters, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureChoices, closureSaid, heard, reportOf } from './decide.mjs';
 import { aboutTalks, answeredSince, dayIn, given, isSecret, isUpdate, liveRun, planOf, shown, talks, unclosed, updatesIn } from './gates.mjs';
 import { heldLines } from './gates-about.mjs';
-import { checkRead, mustHold, obstacle, record } from './gates-ask.mjs';
+import { checkRead, momentShown, mustHold, obstacle, record } from './gates-ask.mjs';
 import { listed, order } from './gates-texts.mjs';
 import { lapse, takeBack, withdrawGo } from './gates-withdraw.mjs';
+import { headOf } from './git.mjs';
 import { holding, said } from './guard.mjs';
 import { decided } from './instruction.mjs';
-import { namedPlan, plansNamed, revisionOf } from './plan.mjs';
+import { momentOf, namedPlan, planAt, plansNamed, revisionOf } from './plan.mjs';
 import { checkOrchestrator, notify } from './registry.mjs';
 import { refOf } from './repo.mjs';
 import { screened } from './secrets.mjs';
-import { trialAt, tryCommand } from './trials.mjs';
+import { CORRECT, actOf, goneSince, heldBy, momentFor, trialAt, tryCommand } from './trials.mjs';
 import { goNext, needs, waits } from './slots.mjs';
 
 // Applies a decision, and tells who has to carry it out. Returns what is left to do.
@@ -41,7 +42,7 @@ const saidSince = (tx, repo, name, at, session, revision) => tx.get(`WITH own AS
   SELECT 1 FROM own WHERE decided_at >= ?3
     OR asks > 0 AND (asked_at >= ?3 OR session = ?4 AND revision = ?5 AND (asks > 1 OR note IS NOT NULL)
       AND id > ifnull((SELECT max(id) FROM own WHERE state = 'decided'), 0))
-    OR coalesce(tier, effort, writer) IS NOT NULL AND (state = 'asked' OR decision = 'go' AND now IN ('queued', 'running'))
+    OR coalesce(tier, effort, writer, trial) IS NOT NULL AND (state = 'asked' OR decision = 'go' AND now IN ('queued', 'running'))
   UNION ALL SELECT 1 FROM notice WHERE at >= ?3 AND (kind = 'go-withdrawn' AND object = ?2 || ' in ' || ?1
     OR kind = 'gate-lapsed' AND object IN (SELECT 'G' || id FROM own))`, repo, name, at, session, revision);
 
@@ -64,7 +65,11 @@ function byName(tx, actor, name, at, rival) {
   if (saidSince(tx, repo, id, at, actor.session, now)) refuse('not-last', `${why}: ask the question`);
   // The text of an open announcement may not have been read: another row.
   tx.run("UPDATE gate SET state = 'lapsed' WHERE type = 'go' AND asks = 0 AND state = 'asked' AND repo = ? AND target = ?", repo, id);
-  return record(tx, actor, 'go', `${label}:${file}`, { announce: true, rival });
+  const row = record(tx, actor, 'go', `${label}:${file}`, { announce: true, rival });
+  // Named alone, it shows nothing to the human: thrown, this takes the row back.
+  const moment = momentShown(tx, row);
+  if (moment) refuse('not-last', `its trial would come ${moment === 'none' ? 'no more' : `${moment} the merge`}, not as before: ask the question`);
+  return row;
 }
 
 // The closure of a session that the human names by themselves, in a message of this time: a row of its own, since the time of an
@@ -300,6 +305,7 @@ function apply(tx, gate, decision) {
     const wait = !run && waits(tx, given, tx.dir);
     const human = wait && needs(tx, given, wait, true);
     if (!run) return goNext(given.ref, (human || wait)?.reason, Boolean(human));
+    retrial(tx, run, given, gate);
     const { state } = tx.get('SELECT state FROM session WHERE address = ?', run.session);
     const act = `run jorch ack ${run.session} --send-back "the go is given again", or it stays on its report. Then `;
     // Closed: an abandon had begun before this go, and leaves the plan in the queue.
@@ -317,18 +323,71 @@ function apply(tx, gate, decision) {
   return 'nothing to do';
 }
 
-// The answer about a tried commit, and what it does to its trial. A talk has none.
-function acceptance(tx, { session, subject, decided_at: at }, decision) {
+// A go to a run at work that changes the moment of its trial: it ends the putting off, or the trial itself, and the run is told.
+const MOVED = {
+  before: ['before the merge', 'show the trial (jorch trial --file <json>), or say its message again: the merge waits for it'],
+  after: ['after the merge', 'run jorch integrate: it waits for nobody. Refused no-trial, first write the trial: jorch trial --file <json>'],
+  none: ['not at all', 'run jorch integrate: it waits for no trial'],
+};
+function retrial(tx, { session }, { id: plan, repo, ref }, { id, revision }) {
+  const text = planAt(repo, revision);
+  const sql = `SELECT trial FROM gate WHERE type = 'go' AND decision = 'go' AND plan = ? AND revision = ? AND id <> ?
+    ORDER BY decided_at DESC, id DESC`;
+  const was = momentOf(tx, { id: plan, revision }, text, tx.get(sql, plan, revision, id) ?? {});
+  const now = momentOf(tx, { id: plan, revision }, text);
+  const head = tryOr(() => headOf(tx.get('SELECT * FROM worktree WHERE session = ?', session)));
+  // A wait that this go ends: the run was told to integrate nothing, and only this go can say otherwise.
+  const former = "SELECT max(decided_at) AS at FROM gate WHERE type = 'go' AND decision = 'go' AND plan = ? AND id <> ?";
+  const ended = head && heldBy(tx, { plan }, head, now, tx.get(former, plan, id).at) && !heldBy(tx, { plan }, head, now);
+  if (was === now && !ended) return;
+  // A question not answered yet is over: its answers would promise what the new moment does not hold. `executed` says that
+  // this is what ended it: an answer that gives no yes still counts (see `settle`).
+  const asked = "session = ? AND type = 'acceptance' AND state = 'asked' AND answer IS NULL";
+  tx.run(`UPDATE gate SET state = 'lapsed', executed = 1 WHERE ${asked}`, session);
+  const open = "WHERE session = ? AND state = 'open' AND merge IS NULL";
+  const change = now === 'none' ? "state = 'dropped'" : 'later_at = NULL, later = NULL';
+  tx.run(`UPDATE trial SET ${change} ${open}`, session);
+  const what = was === now ? `G${id} gives the go of plan ${ref} again: what the human had answered holds its merge back no more`
+    : `G${id} changes the trial of plan ${ref}: ${MOVED[now][0]}, no longer ${MOVED[was][0]}`;
+  const held = head && heldBy(tx, { plan }, head, now);
+  const next = held ? `${held.why} about this commit: do not integrate it, ${held.next}` : MOVED[now][1];
+  notify(tx, session, 'trial-moment', `G${id}`, what, next);
+}
+
+// The answer about a commit, tried or not, and what it does to its trial. A talk has none.
+function acceptance(tx, gate, decision) {
+  const { session, subject, options, decided_at: at } = gate;
+  const moment = gate.plan ? momentFor(tx, gate) : 'before'; // a talk has none
   const trial = trialAt(tx, session, subject);
-  if (decision === 'not-yet') {
-    // It waits again, from the time of this answer.
-    if (trial) tx.run("UPDATE trial SET state = 'open', at = ?, tried_at = NULL, tried = NULL, ended_at = NULL WHERE id = ?", at, trial.id);
-    const again = `say the message of the trial again in one line, with ${tryCommand(session)}, and end your turn`;
-    return `nothing is merged: ${again}: no other question comes before a new trial`;
+  const change = (columns, ...values) => trial && tx.run(`UPDATE trial SET ${columns} WHERE id = ?`, ...values, trial.id);
+  // What a try made while the question showed has said is answered too.
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'tried' AND recipient = ?", session);
+  // Given after the last go, it is the last word: what that go has told the run to do is over.
+  if (at > goneSince(tx, gate.plan)) {
+    tx.run("UPDATE notice SET handled = 1 WHERE kind = 'trial-moment' AND recipient = ?", session);
   }
-  if (trial) tx.run('UPDATE trial SET state = ? WHERE id = ?', decision === 'accept' ? 'good' : 'bad', trial.id);
+  if (decision === 'not-yet') {
+    // It is put off, and waits again from the time of this answer. Kept waiting, it keeps the reason it was put off for.
+    const kept = JSON.parse(options).some(([, act]) => act === 'merge-untried');
+    const later = kept ? 'later_at = ifnull(later_at, ?)' : 'later_at = ?, later = NULL';
+    change("state = 'open', at = ?, tried_at = NULL, tried = NULL, ended_at = NULL", at);
+    // Under another moment: held back when answered after the go, else answered before a go that has moved the trial.
+    const held = heldBy(tx, gate, subject, moment);
+    if (held) return `do not integrate this commit: ${held.next}`;
+    if (moment !== 'before') return 'nothing to do: a go given since has changed when this work is tried';
+    change(later, at);
+    const rest = 'end your turn with nothing left in the background';
+    if (kept) return `nothing is merged, and the trial stays put off: ${rest}. ${tryCommand(session)} of the human ends that`;
+    const again = `say the message of the trial again in one line, with ${tryCommand(session)}, and ${rest}`;
+    return `nothing is merged, and the trial is put off: ${again}: no question about the work comes before it is tried`;
+  }
+  if (decision === 'merge-untried') {
+    change('later_at = NULL');
+    return 'run jorch integrate: nobody has tried this commit';
+  }
+  change('state = ?, later_at = NULL, later = NULL', decision === 'accept' ? 'good' : 'bad');
   if (decision === 'accept') return 'run jorch integrate';
-  return `have it corrected, then ${trial ? 'show it again with jorch trial and ' : ''}ask again`;
+  return trial || moment !== 'before' ? CORRECT[moment] : 'have it corrected, then ask again';
 }
 
 const ofAnother = ({ type, session, target }) => type === 'closure' && target !== session && target !== 'S0';
@@ -344,10 +403,16 @@ export function judge(tx, found, said) {
   const [id, to] = [`G${gate.id}`, gate.type === 'go' ? 'S0' : gate.session];
   const set = (columns, ...values) => tx.run(`UPDATE gate SET ${columns} WHERE id = ?`, ...values, gate.id);
   const given = `the answer "${gate.answer}" to ${id} (${gate.type}, ${gate.session})`;
+  // Of an acceptance, `executed` marks only the question that a change of moment had ended and that `settle` has opened again.
+  const revived = gate.type === 'acceptance' && gate.executed;
   if (source === 'hook') {
     const worded = gate.note !== null && ofAnother(gate); // those words stay the last answer
     set('answer = NULL, tool_use = NULL, decided_at = ?, executed = 0', worded ? gate.decided_at : null);
-    const next = `tell the human to remove the hook that answers AskUserQuestion, and end your turn: ${id} is asked again after that`;
+    let next = `tell the human to remove the hook that answers AskUserQuestion, and end your turn: ${id} is asked again after that`;
+    if (revived) { // ended by a change of moment: it is not asked again
+      set("state = 'lapsed'");
+      next = 'tell the human to remove the hook that answers AskUserQuestion';
+    }
     return notify(tx, to, 'gate-unanswered', id, `${given} comes from a hook, not from the human: it is not counted`, next);
   }
   const why = obstacle(tx, gate);
@@ -356,13 +421,22 @@ export function judge(tx, found, said) {
   // The id of the call tells the reader of the transcript that the human only answered gates: not so with a text or a note.
   // Without a row nothing tells it, and the answer is counted as it is.
   const alone = !said || !noted && tx.get('SELECT count(*) AS n FROM gate WHERE tool_use = ?', gate.tool_use).n === questions;
-  set("state = 'decided', decision = ?, tool_use = ?", decision, alone ? gate.tool_use : null);
-  conclude(tx, gate, decision);
+  const executed = revived ? 0 : gate.executed;
+  set("state = 'decided', decision = ?, tool_use = ?, executed = ?", decision, alone ? gate.tool_use : null, executed);
+  conclude(tx, { ...gate, executed }, decision);
   if (source === 'user_temporary') return;
   const doubt = `${given} is counted, but nothing proves that you gave it (source: ${source ?? 'not read'})`;
   const taken = decision === 'ahead' ? `; jorch gate withdraw ${id} takes it back` : '';
   const back = gate.type === 'go' ? '; jorch gate withdraw takes the go back, as long as its plan is not done' : taken;
   notify(tx, 'H', 'gate-unproven', id, doubt, `if it was not you, remove the hook that answers AskUserQuestion${back}`);
+}
+
+// Whether an answer to a question that a change of moment has ended still counts: one that gives no yes, to the last question
+// of this run about the merge. It is the last word of the human on this commit, and takes no right away from the go.
+function outlasts(tx, gate, text) {
+  if (gate.type !== 'acceptance' || !gate.executed) return false;
+  const newer = "SELECT 1 FROM gate WHERE session = ? AND type = 'acceptance' AND id > ?";
+  return [null, 'not-yet'].includes(actOf({ ...gate, answer: text })) && !tx.get(newer, gate.session, gate.id);
 }
 
 function settle(tx, session, { header, question, options }, text, call) {
@@ -374,9 +448,10 @@ function settle(tx, session, { header, question, options }, text, call) {
   if (gate.state === 'decided' || gate.state === 'lapsed' && !given) return refused('gate-over', `${header} is already ${gate.state}`);
   if (!given) return { gate: header }; // closed without a choice
   // It may lapse with its target while the dialog is shown.
+  const kept = outlasts(tx, gate, given);
   let why = ['gate-over', 'what it was about ended before the answer'];
   try {
-    if (gate.state !== 'lapsed') why = obstacle(tx, gate);
+    if (gate.state !== 'lapsed' || kept) why = obstacle(tx, gate);
   } catch (error) {
     if (error.code === 'moved') return refused(error.code, error.message); // still open, and the others answered with it count
     throw error;
@@ -385,6 +460,7 @@ function settle(tx, session, { header, question, options }, text, call) {
     lapse(tx, gate, why[1]);
     return refused(...why);
   }
+  if (kept) tx.run("UPDATE gate SET state = 'asked' WHERE id = ?", gate.id); // to be judged as any answer
   if (!JSON.parse(gate.options).some(([label]) => label === text)) {
     // Words about the closure of other sessions are the last answer about each, from now on.
     const at = ofAnother(gate) ? Date.now() : gate.decided_at;

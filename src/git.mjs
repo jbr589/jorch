@@ -426,10 +426,13 @@ export async function discardLeftovers(dir, held = null) {
   }
 }
 
-// Gives `fn` a temporary checkout of `commit`, prepared unless there is no `prepare`: { path, run }. `await run([command, ...args])`
-// runs there and gives { code, signal, stdout, stderr }. `dir` is the state folder. The commands see neither the session nor the real
-// registry.
-export async function atCommit({ repo, dir, commit, prepare }, fn) {
+// Gives `fn` a temporary checkout of `commit`, prepared unless there is no `prepare`: { path, state, run }. `state` is the empty state
+// folder of what runs there: a command that `fn` starts by itself, on a terminal and without a limit of time, is given it too.
+// `await run([command, ...args])` runs there and gives { code, signal, stdout, stderr }. `dir` is the state folder. The commands see
+// neither the session nor the real registry.
+// `interruptible`, for a checkout that the human waits for on their terminal: Ctrl+C while it is prepared stops `prepare`, whose
+// group the terminal does not reach, then refuses with `interrupted`, and the checkout is removed.
+export async function atCommit({ repo, dir, commit, prepare, interruptible }, fn) {
   const checkouts = join(dir, 'checkouts');
   mkdirSync(checkouts, { recursive: true, mode: 0o700 });
   await discardLeftovers(dir);
@@ -437,7 +440,9 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
   const [path, state] = [join(folder, 'tree'), join(folder, 'state')];
   mkdirSync(state, { recursive: true, mode: 0o700 });
   // With the group of the command that runs: whoever finds this call killed stops it. Renamed, so that it is never read half.
+  let running;
   const own = (group) => {
+    running = group;
     const file = join(folder, 'owner.json');
     writeFileSync(`${file}.new`, JSON.stringify({ process: identity(), repo, group }));
     renameSync(`${file}.new`, file);
@@ -448,6 +453,12 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
     own(); // the former group is over: were this call killed before it records the next one, nobody would look for that one
     return execute(command, path, cleanEnv({ JORCH_STATE_DIR: state }), limit, own);
   };
+  let cut = false;
+  const stop = () => {
+    cut = true;
+    if (running) stopGroup(running).catch(() => {}); // what is left is looked for again at the end
+  };
+  if (interruptible) process.on('SIGINT', stop);
   try {
     git(repo, ['worktree', 'add', '--quiet', '--detach', path, commit]);
     if (prepare) {
@@ -457,13 +468,15 @@ export async function atCommit({ repo, dir, commit, prepare }, fn) {
         const { stdout, stderr, notes } = quotable(output);
         return [(hidden(stderr).trim() || hidden(stdout).trim()).slice(-500), ...notes].join('\n');
       };
-      if (code !== 0) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end()}`);
+      if (code !== 0 && !cut) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end()}`);
     }
-    return await fn({ path, run });
+    if (cut) refuse('interrupted', 'stopped by Ctrl+C before the command started: nothing is recorded, and the checkout is removed');
+    return await fn({ path, state, run });
   } finally {
     // What has left the group of its command too: a `jorch-heavy` that it has called, for instance. One that does not end keeps the checkout,
     // which a later call removes: it must not hide the result.
     if (await stopCheckout(basename(folder)).then(() => true, () => false)) discard(repo, folder);
+    process.off('SIGINT', stop); // last: a second Ctrl+C must not cut the removal short
   }
 }
 

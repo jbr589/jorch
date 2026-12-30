@@ -212,14 +212,14 @@ function question(tx, gate) {
   const words = '  the human writes these words again in this window, before jorch instruct: it looks for them here';
   const how = gate.type === 'instruction' && (gate.subject ? words : `  ask it as it is: jorch instruct --lift ${gate.target}`);
   const plan = gate.type === 'go' && gate.plan && planOf(tx, gate.plan);
-  const level = ['tier', 'effort', 'writer'].map((key) => (gate[key] ? ` --${key} ${key === 'writer' ? shellQuote(gate[key]) : gate[key]}` : '')).join('');
+  const level = ['tier', 'effort', 'writer', 'trial'].map((key) => (gate[key] ? ` --${key} ${key === 'writer' ? shellQuote(gate[key]) : gate[key]}` : '')).join('');
   let usage = isUsage(gate) && '  ask it again only if a plan is still held: jorch gate ask usage';
   if (isCorrection(gate)) {
     const { day, to } = correctionIn(gate.target);
     usage = `  ask it again only if the human still wants it: jorch gate ask usage --day ${day} --to ${to}`;
   }
   const again = isBrief(plan?.path) ? `  ask it only once the human has written in this window, since a question on screen holds back \
-the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && '  announce it again at once: jorch gate ask go, as before, with --announce';
+the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && `  announce it again at once: jorch gate ask go, as before, with --announce${gate.trial ? ` --trial ${gate.trial}` : ''}`;
   return [described(tx, gate), ...options, ...(how || again || usage ? [how || again || usage] : [])].join('\n');
 }
 
@@ -264,7 +264,8 @@ export function told(registry, { outgoing, incoming, note, at, lapsed }) {
   const trial = openTrial(registry, incoming);
   return [
     run && work(registry, run),
-    trial && `a trial is open: commit ${trial.head.slice(0, 12)}, ${trial.tried_at === null ? 'not tried yet' : 'tried'}. The message \
+    trial && `a trial is open: commit ${trial.head.slice(0, 12)}, ${trial.tried_at === null ? 'not tried yet' : 'tried'}\
+${trial.later_at === null ? '' : ', put off'}. The message \
 that the human has gives the address of ${outgoing}: show it again under yours, with jorch trial --file <json>, and say it. It holds:
 ${quoted(trial.what)}`,
     [`decided by the human in ${from.join(', ')}, beside the state above:`,

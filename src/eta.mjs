@@ -13,12 +13,12 @@ import { heavyState } from './heavy.mjs';
 import { asks } from './hold.mjs';
 import { looked, observedState } from './observed.mjs';
 import { isOpenai, openaiLine, openaiUsage } from './openai-quota.mjs';
-import { planAt, readyPlans } from './plan.mjs';
+import { momentOf, planAt, readyPlans } from './plan.mjs';
 import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
 import { labelOf, liveRuns } from './repo.mjs';
-import { missingOf, needs, queued, shares, slotsOf, waits } from './slots.mjs';
-import { waitingTrial } from './trials.mjs';
+import { missingOf, needs, queued, shares, slotRuns, slotsOf, waits } from './slots.mjs';
+import { putOffTrial, waitingTrial } from './trials.mjs';
 
 const { dialogWaits } = await loadAdapters();
 
@@ -73,16 +73,44 @@ function trialWaits(tx, log, line, now) {
   const gates = tx.all(`SELECT decision, asked_at, decided_at FROM gate WHERE type = 'acceptance' AND asks > 0
     AND session IN (${line.map(() => '?').join(', ')})`, ...line);
   const starts = [...at(about, 'trial'), ...gates.filter(({ decision }) => decision === 'not-yet').map((gate) => gate.decided_at)];
-  const ends = [...at(about, 'try', 'report', 'close', 'abandoned'), ...gates.map((gate) => gate.asked_at)];
+  // What the run is told of a try, after it or since `jorch try` has refused its commit, and of a go that changes the moment.
+  const theirs = line.map(() => '?').join(', ');
+  const told = tx.all(`SELECT at FROM notice WHERE kind IN ('tried', 'trial-moment') AND recipient IN (${theirs})`, ...line);
+  const ends = [...at(about, 'try', 'report', 'close', 'abandoned'), ...gates.map((gate) => gate.asked_at), ...told.map((one) => one.at)];
   const works = at(by, 'task-check', 'task-write');
   const typed = by.filter(({ act, typed: human }) => act === 'UserPromptSubmit' && human).map((event) => event.at);
-  return starts.map((from) => {
+  // Shown again while its wait still runs, a trial opens no other one: their words would end the first and not the second.
+  const opened = starts.sort((one, other) => one - other)
+    .filter((from, rank) => !rank || [...ends, ...works].some((time) => time >= starts[rank - 1] && time <= from));
+  return opened.map((from) => {
     const [ended, worked] = [ends, works].map((times) => Math.min(...times.filter((time) => time >= from)));
     const wrote = (before) => Math.max(...typed.filter((time) => time > from && time < before));
     const last = (before) => (wrote(before) > from ? wrote(before) : undefined);
     if (worked < ended) return [from, last(worked) ?? worked];
     if (ended < Infinity) return [from, ended];
     return [from, line.some((address) => waitingTrial(tx, address)) ? now : last(now) ?? now];
+  });
+}
+
+// The times during which the trial of a line was put off: from the command or the question that has put it off,
+// to `jorch try`, a new trial, an answer, a go that changes its moment, the report or the end of the run.
+function putOffWaits(tx, log, line, now) {
+  const [about, by] = [each(log.about, line), each(log.by, line)];
+  const at = (events, ...acts) => events.filter(({ act }) => acts.includes(act)).map((event) => event.at);
+  const sessions = line.map(() => '?').join(', ');
+  const gates = tx.all(`SELECT options, state, decision, asked_at, decided_at FROM gate WHERE type = 'acceptance' AND asks > 0
+    AND session IN (${sessions})`, ...line);
+  const moved = tx.all(`SELECT at FROM notice WHERE kind = 'trial-moment' AND recipient IN (${sessions})`, ...line);
+  const starts = [...at(about, 'put-off'), ...gates.filter(({ options }) => options.includes('"merge-untried"')).map((gate) => gate.asked_at)];
+  const answered = gates.filter(({ state, decision }) => state === 'decided' && decision !== 'not-yet');
+  const ends = [...at(about, 'put-off-over', 'try', 'trial', 'report', 'close', 'abandoned'), ...moved.map((notice) => notice.at),
+    ...answered.map((gate) => gate.decided_at)];
+  const still = line.some((address) => putOffTrial(tx, address));
+  return starts.map((from) => {
+    const [ended, worked] = [ends, at(by, 'task-check', 'task-write')].map((times) => Math.min(...times.filter((time) => time >= from)));
+    if (ended < Infinity) return [from, ended];
+    if (still) return [from, now];
+    return [from, worked < Infinity ? worked : from]; // the branch has moved on: nothing says when
   });
 }
 
@@ -97,7 +125,7 @@ function waitsOf(tx, log, line, now, open) {
     const events = log.by.get(address) ?? [];
     events.forEach(({ act, at }, rank) => act === 'PermissionRequest' && found.push([at, events[rank + 1]?.at]));
   }
-  found.push(...trialWaits(tx, log, line, now));
+  found.push(...trialWaits(tx, log, line, now), ...putOffWaits(tx, log, line, now));
   if (open !== undefined) found.push([open, now]);
   return found.filter(([from, to]) => from !== null && to !== null && to !== undefined).sort(([one], [other]) => one - other);
 }
@@ -190,12 +218,12 @@ function isReviewed({ turn, background }) {
 
 // Whether the plan of a run asks the human to try the work, and no yes stands for its head.
 function toTry(tx, run, text) {
-  if (!text.acceptance) return false;
+  if (momentOf(tx, { id: run.plan, revision: run.revision }, text) !== 'before') return false;
   const worktree = tx.get('SELECT * FROM worktree WHERE session = ?', run.session);
   const head = tryOr(() => headOf(worktree));
   if (!head) return true;
   try {
-    checkAccepted(tx, { plan: run.plan, name: run.name, repo: run.repo, revision: run.revision, head });
+    checkAccepted(tx, { session: run.session, plan: run.plan, name: run.name, repo: run.repo, revision: run.revision, head });
     return false;
   } catch (error) {
     if (error.code !== 'not-accepted') throw error;
@@ -234,7 +262,9 @@ function atWork(tx, row, { log, run, heavy, now }) {
   }
   const measured = type !== 'talk' && !again;
   const bounds = boundsOf(type, start, check, merge);
-  const began = measured ? bounds[step] : undefined;
+  // Nothing works on it until the human tries it, or says to merge it.
+  const putOff = type === 'run' && !waiting && !stopped && session.turn === 0 && Boolean(putOffTrial(tx, address));
+  const began = measured && !putOff ? bounds[step] : undefined;
 
   const claimed = (log.by.get(address) ?? []).findLast(({ act }) => act === 'claim')?.at;
   let since = began ?? claimed ?? start;
@@ -252,6 +282,7 @@ function atWork(tx, row, { log, run, heavy, now }) {
   if (again) said = again;
   if (answered) said = `${named} is answered, not counted yet`;
   if (waiting) said = `waits for you: ${named}`;
+  if (putOff) said = 'its trial is put off';
   if (stopped) said = stopped;
 
   let ends = type === 'talk' && !stopped && !again ? 'when you say' : 'no estimate';
@@ -329,7 +360,7 @@ function queueText(tx, now, several, seen) {
     return [rank + 1, `${plan.name}${label}`, heldBy(tx, plan, seen, now)];
   });
   const total = tryOr(() => slotsOf(tx.dir), 'unknown');
-  const taken = `queue, in the order of your gos: ${liveRuns(tx).length} of ${total} slots taken`;
+  const taken = `queue, in the order of your gos: ${slotRuns(tx).length} of ${total} slots taken`;
   const ready = tx.all('SELECT * FROM repo ORDER BY label').flatMap((repo) => {
     const found = readyPlans(tx, repo).map(({ id }) => id);
     return found.length ? [`${found.join(', ')}${several ? ` (${repo.label})` : ''}`] : [];

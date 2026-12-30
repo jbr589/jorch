@@ -8,9 +8,11 @@ import { checkTrunk, isOpen, refOf, split } from './repo.mjs';
 const PROFILE = {
   status: ['ready', 'plan-not-ready'],
   size: ['S', 'plan-size'],
-  acceptance: ['yes or no', 'plan-acceptance'],
+  acceptance: ['yes or after or no', 'plan-acceptance'],
   publication: ['no', 'plan-publication'],
 };
+// When the human tries the work, by the `acceptance` of the header: before its merge, after it, or not at all.
+const MOMENTS = { yes: 'before', after: 'after', no: 'none' };
 const ROLES = ['implement', 'test', 'edit']; // those whose work ends with a commit
 const SECTIONS = ['Definition of done', 'Task'];
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
@@ -91,7 +93,7 @@ export function parse(text) {
   modelOf({ effort: level.effort }); // whether its tier has a model is asked at the go and at each start: the policy changes
   if (!prompt) bad('task: the prompt is missing, after an empty line');
   const texts = { role, scope: list(scope, 'scope'), criterion: list(criterion, 'criterion'), prompt, estimate: estimateOf(estimate) };
-  return { id: header.id, requires, acceptance: header.acceptance === 'yes', dod, ...texts, ...level };
+  return { id: header.id, requires, trial: MOMENTS[header.acceptance], dod, ...texts, ...level };
 }
 
 // The revision of a plan is the blob of its file on the trunk; null when the trunk has no such file.
@@ -105,11 +107,13 @@ export const planAt = (repo, revision) =>
 // The level at which the work of a plan is written, `text` being what it says at this revision: each field is the one of `go`, a
 // gate, else the one of the text, never the one of a former go. The go that counts is the last one given on this revision; once
 // withdrawn, it takes its level with it. `writer`: the model with which OpenCode writes, which only a go gives.
-const LAST = `SELECT gate.id AS gate, tier, effort, writer FROM gate JOIN plan ON plan.id = plan WHERE type = 'go' AND decision = 'go' AND plan.state <> 'no go'
+const LAST = `SELECT gate.id AS gate, tier, effort, writer, trial FROM gate JOIN plan ON plan.id = plan WHERE type = 'go' AND decision = 'go' AND plan.state <> 'no go'
   AND plan = ? AND gate.revision = ? ORDER BY decided_at DESC, gate.id DESC`;
 export const lastGo = (tx, id, revision) => tx.get(LAST, id, revision);
 export const levelOf = (tx, { id, revision }, { role, tier, effort }, go = lastGo(tx, id, revision)) =>
   ({ role, tier: go?.tier ?? tier ?? null, effort: go?.effort ?? effort ?? null, writer: go?.writer ?? null });
+// The moment of the trial of a plan at a revision, found as its level is: `before`, `after` or `none`.
+export const momentOf = (tx, { id, revision }, text, go = lastGo(tx, id, revision)) => go?.trial ?? text.trial;
 
 // The plan as the trunk has it now, refused if it is outside the profile. `shown`: how a refusal names its file.
 export function readPlan(repo, trunk, file, shown = (path) => path) {

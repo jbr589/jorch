@@ -22,7 +22,7 @@ export const MAIN = as('S1');
 export const RUN = as('S2');
 export const refused = (code) => (error) => error.code === code;
 // The levels as a question writes them: that of the role, with the line of the estimate under it, and one that is asked.
-export const NONE = 'Estimate: none given.';
+export const NONE = 'Estimate: none given.\nTrial: none.';
 export const ROLE = `Writes the work: implement, tier standard (${MODELS.standard} today), usual effort.\n${NONE}`;
 export const tier = (name, effort = 'usual effort') => `tier ${name} (${MODELS[name] ?? 'no model'} today), ${effort}`;
 export const plan = (prompt = 'Say hello.', id = 'hello') => `---

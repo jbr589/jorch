@@ -59,7 +59,8 @@ out.
 ### `acceptance`
 
 Is the result what you wanted? You try the work of a talk, or of a [plan](plan.md) with a command that its session gives
-you, before it joins the shared code, or look at the whole of an [epic](epic.md), a group of plans with one goal.
+you, before it joins the shared code or, for a plan, later if you prefer, or look at the whole of an [epic](epic.md), a group
+of plans with one goal.
 
 ### `publication`
 

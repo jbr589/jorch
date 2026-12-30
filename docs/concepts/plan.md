@@ -28,6 +28,10 @@ the list of gardeners. You read it, give your go once, and it waits for its turn
 The plan also says that you want to accept the result. So before the page joins the shared code, a [gate](gate.md) asks
 you to try it. You find a wrong plot number, the session corrects it, and you say yes.
 
+A plan says when you try the result: before it joins the shared code, as here; after, when you want, while the trial stays
+in a list; or not at all. You may change this when you give your go. Before the result has joined, you may also put a trial
+off: the work then waits, or you have it join the shared code and try it later.
+
 ## States
 
 A plan has two states at once. `draft` and `ready` say how far the writing is. The others say how far the work is.

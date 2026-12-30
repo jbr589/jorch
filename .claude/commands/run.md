@@ -54,6 +54,7 @@ Never start `jorch wait`. Do what its `Next:` says, then run `jorch ack <n>`, un
 | --- | --- |
 | `sent-back` | go on with the work, or correct the report only, as it says. Then report again |
 | `closure-needed` | ask the closure gate |
+| `trial-moment` | a new go has changed when the trial is made: `jorch ack <n>`, then do what `Next:` says |
 | `gate-decided` | the answer to your acceptance or about a secret, or the yes to "Deliver as it is": `jorch ack <n>` at once, then go on as section 3 or 4 says |
 | `go-withdrawn` | start and integrate nothing more. Commit what you have, and report `blocked` if you have not reported |
 | `tried` | the human has run `jorch try`: it says how the command ended. `jorch ack <n>`, then go on as section 3 says. It cannot start: correct the command, and show the trial again |
@@ -204,18 +205,22 @@ only case in which a critical or major finding is merged unfixed.
 
 ## 3. The acceptance
 
-Only when the header of the authorized text says `acceptance: yes`. With `no`, ask nothing: go to the integration. Once the review
-and its fixes are done, or the human has chosen to deliver as it is, they try your work before it is merged: first with a command of
-their own, then the question.
+When the human tries your work is what the `Trial:` line of your go says, else the header of the authorized text: before the merge
+(`acceptance: yes`), after it (`after`) or not at all (`no`). Not at all: ask nothing, go to the integration. Once the review and its
+fixes are done, or the human has chosen to deliver as it is: before the merge, they try your work, first with a command of their
+own, then the question (the steps below). After the merge: steps 1 to 3, then integrate at once, with no question; the command is then
+played on the trunk, from a checkout of its own. A later go may change the moment: the notice `trial-moment` says what to do. A question about the trial still open then lapses.
 
 1. Write in `$JORCH_OUT` one command that shows them the work, such as a script that starts a server and prints its address. It starts
-   all that it needs, stops on Ctrl+C, works as it is from your worktree, and leaves their real data alone: it gets an empty
-   `JORCH_STATE_DIR` of its own. It leaves no file in the worktree that is neither committed nor ignored by git. When it costs and
+   all that it needs, stops on Ctrl+C, and leaves their real data alone: it gets an empty `JORCH_STATE_DIR` of its own. Before the
+   merge as after, it works as it is from any checkout: it takes the work from the folder it is run in, never names your worktree and
+   needs nothing there that `prepare` of the project file does not make. Your worktree goes, and a trial put off may be played on the
+   trunk, once merged. It leaves no file in the worktree that is neither committed nor ignored by git. When it costs and
    spends nothing, play it once yourself.
 2. Write beside it a JSON file: `{ "run": ["node", "<path>"], "look": [<one to three points>], "note": "<what is not done>" }`, the
    `note` optional. `look` says what to check, one line each: it says in a few words why files outside the scope are there.
-3. `jorch trial --file <json>`. Say the message that it prints as your text, its command alone in its block, and end your turn: ask
-   no question. Refused `bad-trial`, `no-text`: correct the file. `no-acceptance`: go to the integration. `not-checked`: commit or remove
+3. `jorch trial --file <json>`. Say the message that it prints as your text, its command alone in its block; before the merge, end
+   your turn: ask no question. Refused `bad-trial`, `no-text`: correct the file. `no-acceptance`: go to the integration. `not-checked`: commit or remove
    what it names, then check and review the head. `no-tests`, `merge-conflict`: as the table of "The integration" says, then show the
    trial again. `already-merged`: it is on the trunk. Tell the human so if they had a doubt, and go on to the report; what is missing
    is a new plan, named under `Open points`.
@@ -226,18 +231,29 @@ their own, then the question.
    look at why before you ask. One that cannot start: correct it, and show the trial again.
 5. No trial yet: the run waits, it is not `blocked`, and `jorch status` shows what they have to try. Still no answer to the question
    after the second time: the same.
-6. `Not tried yet`: say the message of the trial again in one line, with its command, and end your turn: no other question before a
-   new trial.
+6. When they write, in your window, that they will try later or want it merged without trying: `jorch gate ask acceptance --later
+   --words "<their exact words>"`, then ask what it prints. It puts the trial off at once; `jorch try <your address> --later` of
+   theirs does too, and does not wake you: it takes back a `Merge it, I try it later` not landed yet, so
+   `jorch integrate` is then refused `not-accepted`, and you end your turn. It does not take back an `Accept it`: the command is
+   refused to them and the merge goes on, unless the trial was shown again since. `Keep it waiting`, `Not tried yet` and a trial put off: end your turn with nothing left
+   in the background, no server nor wait of yours, so that your slot is free; after `Not tried yet`, say the message of the trial
+   again in one line first. No question about the work comes before it is tried, unless their words ask to merge it. `Merge it, I
+   try it later`: integrate at once; nobody has tried the commit, so never say that they have. A new commit needs a new trial.
 7. `Not as it is`, or words that say what is missing, which count as a no: if they have not said it, ask in the window and end
    your turn. Have it corrected by a fresh agent, check and review again (section 2), then show the trial again: the new question
    replaces one left open, whose `gate-unanswered`, if any, you only acknowledge. It is no failure of the task.
+   No later go merges a commit answered `Not as it is`, whatever moment it gives to the trial. An answer that gives no yes counts
+   also when a go has changed the moment while the question showed. Told then not to integrate after `Keep it waiting` or `Not
+   tried yet`, say what jorch prints and end your turn: a new go has it merged.
    What they write in your window makes the closure theirs (section 6).
 8. `Accept it`: integrate at once.
+9. `jorch try` refused to them because the merge would refuse your commit: the notice `tried` says so. Bring your branch up to date
+   with the trunk, have it checked and reviewed, then show the trial again.
 
 The yes holds for that commit only: a new commit, a conflict solved or a go given again asks for a new one. After a go given again,
 the trial of the same commit still counts: ask at once. If they take the yes back before the merge has landed, ask again at once,
-since an open question already holds the merge back. After a resume or a takeover, `jorch takeover` shows the open trial: a
-takeover needs it shown again under your address. `jorch takeover` does not list the last answer: read it with
+since an open question already holds the merge back. After a resume, `jorch status` shows the open trial. After a takeover,
+`jorch takeover` shows it, and it needs to be shown again under your address. `jorch takeover` does not list the last answer: read it with
 `jorch gate list --about <plan>`. A yes still holds, a no still has to be corrected before you show the trial again. Never write in
 your report that the work was tried when the question does not say so.
 
@@ -254,6 +270,7 @@ your report that the work was tried when the question does not say so.
 | `not-checked`, `not-reviewed` | check or review the present head. When it says what a verdict gives, ask the same reviewer to correct its answer: never do it yourself |
 | `serious-findings` | have the findings corrected, then check and review again; or "The question", when it applies. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
 | `not-accepted` | there is no yes of the human to this head since the last go: section 3, where a trial still to be made comes first. `the answer to G<n> is not judged yet`: run the command again, and if nothing changes, end your turn: jorch wakes you |
+| `no-trial` | the work is tried after its merge, and no trial of this head is written: `jorch trial --file <json>` (section 3), then run the command again |
 | `tests-red` | the merge is judged with what landed since your branch was made. For `the criterion is red once merged`, or a test that does not fail on your branch, merge the trunk into your branch first. Have it corrected and commit, then check and review again. The tests run before the criterion, where only `prepare` of the project file has run: one that needs what the criterion builds is red. For `the suite is red once merged`, first: a failed test that seems to have no link with your work, play its file alone on your branch, once; green, run the same `jorch integrate` again, once, and say it under `Frictions`: same head, no new check, review or acceptance. Red alone, red again, or tied to your work: as above. With no `Failed tests:`, two cases. The output shows no cause in your work, whatever the `<why>` in brackets is (`no start`, `SIGKILL, out of time`): report `blocked`, with `<why>` and the end of the output, since your branch cannot change the command of the suite. It says what is wrong, such as a check of texts that names a file of yours: as above |
 | `no-tests`, `tests-not-run` | have it corrected, then check and review again |
 | `secret` | it names `<commit>:<file>:<rule>:<line>`. Have your branch rewritten, in this worktree, until no commit of it holds the secret: a new commit on top is not enough. Then check and review again. A false one: `jorch gate ask secret <finding>...`, ask it, and on "It is none" run the same command again. Never quote the secret |

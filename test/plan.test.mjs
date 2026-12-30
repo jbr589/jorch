@@ -51,7 +51,7 @@ test('a size-S plan is read from the trunk, with its blob as revision', (t) => {
     revision,
     id: 'hello',
     requires: [],
-    acceptance: false,
+    trial: 'none',
     dod: [
       { id: 'D1', text: 'it says hello: always' },
       { id: 'D2', text: 'a test covers it' },
@@ -88,7 +88,7 @@ test('the prerequisites are the ids that requires lists', (t) => {
 
 test('a plan says whether the human tries the result before it is merged', (t) => {
   const { repo } = makeRepo(t, { 'p.md': PLAN.replace('acceptance: no', 'acceptance: yes') });
-  assert.equal(readPlan(repo, 'dev', 'p.md').acceptance, true);
+  assert.equal(readPlan(repo, 'dev', 'p.md').trial, 'before');
 });
 
 test('a plan may ask a tier, an effort or both beside its role; whether the tier has a model is not asked here', (t) => {

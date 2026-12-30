@@ -176,7 +176,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   brief under way is not added to it: S reports `blocked`, and H chooses between another brief and a framing.
 - **Attributes (repository).** Id, unique in its repository, which is the target; size S/M/L; DoD, each item proven by one or several
   tasks; tasks; `requires`
-  (prerequisite plans, never a task of one); `epic` (optional); `acceptance` (yes/no: the human tries the result before its last merge);
+  (prerequisite plans, never a task of one); `epic` (optional); `acceptance` (`yes`, `after` or `no`: the human tries the result before its last merge, once merged, or not at all; the last `go` on the revision may say otherwise);
   `publication` (yes/no); originating idea; drafting status. The plan's log points to the
   gates and to the report's deviations in the registry.
 - **Drafting (repository).** `draft` → `ready`.
@@ -263,7 +263,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
 - **Attributes.** Entries (plan, timestamped go, priority), whatever their repository; number of slots, common to all; stock of heavy
   commands.
 - **Slot.** A place for one live run, taken from its reservation to its closure whatever its state: a run that is dead, reported or
-  waiting for H keeps it, since its work is not over. A talk, a framing and an orchestrator take none. A slot is a count, read in the
+  waiting for H keeps it, since its work is not over. Except a run whose trial H has put off and that is not merged, while nothing
+  works there (harness gone, or turn over with nothing in the background): it holds one again as soon as it works, even above the
+  number, and the plans that require it still wait. A talk, a framing and an orchestrator take none. A slot is a count, read in the
   live runs: it is neither a row nor a window, and each run has a process, a window and a worktree of its own.
 - **Number of slots.** Set by **H** in the configuration, read at each use. It says how much work the machine and H can follow. It
   comes from no measure of use: that is the ceiling of the day. It holds **O** back. **H** may launch above it, and T says so.
@@ -341,7 +343,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   at the file of the user and at those of the checkout, not at the trunk nor at what an organization manages. A command that T proposes to
   start the orchestrator again names its key file. The agents can read that file.
 - **Stored states**: `launched`, `active`, `reported`, `relieved`, `closed`. **Observed states**, computed at each reading and
-  never stored: `waiting` (a blocking gate is open, an identified answer is missing, the harness shows the human a permission or a question outside any gate, or a trial waits for H) and `interrupted` (the session is
+  never stored: `waiting` (a blocking gate is open, an identified answer is missing, the harness shows the human a permission or a question outside any gate, or a trial waits for H, one that is not put off nor after the merge) and `interrupted` (the session is
   `active` or `reported`, no start is in progress, and either its **harness process** is gone, whether or not descendants survive
   it, or its last start was never reported and its reservation no longer holds, or its rights were taken away and nobody has
   closed it yet). An observed state hides the stored one without
@@ -563,18 +565,19 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   - **A go in writing.** O may announce a plan or a need, as text, instead of showing its question. The gate is `asked`, bound to the
     revision and the level, and holds nothing back: no dialog, no reminder, and it makes no session `waiting`. H answers in free words. O
     says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words,
-    when it comes after a text of O that says the number of the gate first, then the plan and the level asked, or the need and the name of
-    its session, before the number of another gate, the plan or the need being named under no other number before, and
-    when all that the question would check still holds. What H pasted or quoted in a message holds no words of H: a pasted block, a line
+    when it comes after a text of O that says the number of the gate first, then the plan and the level asked, with the moment of its
+    trial when the go gives one, differs in it from the go in force, or follows a go of the plan that asked for one before the
+    merge, or the need and the name of its session, before the number of another gate, the plan or the need being named under no other
+    number before, and when all that the question would check still holds. What H pasted or quoted in a message holds no words of H: a pasted block, a line
     that begins with `>`, a comment, and in a line with ` -> ` what is before the last arrow. And T takes no written yes from a message
     whose typed part, after the first arrow of each line, holds a word of refusal of its closed list, whatever words O quotes: the
     question shows. T cannot tell what words mean: it keeps the whole message with the gate, and O
     says in one line what it launches. Words that the
     harness does not sign as typed by H, those of another session included, never count. A plan that H names by themselves in such a
     message, announced or not, has its go too, at the level of its text: T checks that this name stands for one plan, that the trunk had the
-    same revision of it when H wrote, and that no question, answer or withdrawal of this go came since. Unclear words, another level, or a
-    refusal of T: the question shows, as another gate. A go that the same session announces again at the same revision and level keeps its
-    number. Another revision or level, or the question after the announcement, gives another number, and so does, for the go of a need,
+    same revision of it when H wrote, that no question, answer or withdrawal of this go came since,
+    and that no moment of the trial would have to be shown. Unclear words, another level, or a refusal of T: the question shows, as
+    another gate. A go that the same session announces again at the same revision and level keeps its number. Another revision or level, or the question after the announcement, gives another number, and so does, for the go of a need,
     Claude in Chrome added or taken out: the former one lapses and takes no yes. No other type of gate is given in writing but a `closure`, nor is the go of a
     **brief**: H has not read its text, which only its question holds, so T refuses to announce it or to take its name for a go.
   - **A closure in writing.** It goes the way of a go. O announces the sessions as text: T decides `close` on words typed after a text
@@ -611,12 +614,19 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     look at. H runs it with `jorch try`, or says in the window of S that the work was tried; T refuses the question until this commit
     is tried. The question says how and when it was tried, and offers to accept it, not as it is, or not tried yet, which merges
     nothing and leaves the trial to make. A trial counts for one commit while its run is live and its plan running: another commit or
-    the end of the run ends it, a withdrawn go suspends it. The question names the files of the commits
+    the end of the run ends it, a withdrawn go suspends it. H may put it off, by `jorch try --later` or by words in the window of S,
+    which S turns into one question: keep it waiting, or merge that commit and try it later. With `acceptance: after`, or on that
+    second answer, nobody waits: the trial is written, the commit is merged, and the trial stays in the list until H says it good,
+    bad or dropped, at the end of `jorch try` on the trunk or by words to the orchestrator. A bad one reverts nothing. The question names the files of the commits
     that are outside the scope or change what the scanner excuses, and T refuses to ask it as long as the merge would refuse that
     commit for missing tests or for a conflict. It is about one commit; the last
-    question about it counts, and a yes ends with the go. Yes:
+    question about it counts, and a yes ends with the go. A
+    `jorch try --later` of H before the merge has landed ends a yes to merge without a trial, and one to the tried work only if
+    the trial was shown again since. A go that changes the moment of the trial lapses the question not answered yet, and merges
+    no commit that H has answered not as it is. An answer given to the question so lapsed still counts when it gives no yes, and not tried yet or keep it waiting then holds the merge back until a later go. Yes:
     S asks for the integration. No: nothing is merged, H says what is missing, and S corrects, has it checked and reviewed, then asks
-    again; what goes beyond the plan is a replan. A no counts as no failure of the task. The run keeps its slot meanwhile.
+    again; what goes beyond the plan is a replan. A no counts as no failure of the task. The run keeps its slot meanwhile, unless H has
+    put the trial off.
   - The `acceptance` of a talk is asked by the talk, to merge the head of its branch. It is about no plan: its target is the address
     of the talk, its subject that commit, then the tests that the talk names. Its yes stands for the go, its files for the scope and
     its tests for the criterion: H is asked once, after the tests and the review. jorch words what it knows by itself: the files that
@@ -842,7 +852,8 @@ in its scope, acknowledged or not.
     refused, and nothing lands. Any other end that is not green: T warns, and the text lands. A run plays none: its criterion judges
     it. An idea plays none either. The merge of a talk plays it when no code changes and the project names no `suite`.
   - `→ refused | prepared | integrated`: **T** on the exact candidate (expected trunk and reviewed head), valid holder and go,
-    prerequisites re-checked for a run, `acceptance` given by H to this very head when the plan asks for it and this is its last task,
+    prerequisites re-checked for a run, `acceptance` given by H to this very head when the trial is before the merge and this is its last
+    task, or the trial of that head written when it is after,
     targeted tests selected and green (code without a test = refusal), review cited and countable (`not-reviewed`), without a
     critical or major finding unless H has said to deliver this head with them (`serious-findings`), clean worktree and, in a
     repository whose trunk T pushes, no secret in the commits of the branch, but one that **H** has said to be none. Base change:

@@ -15,6 +15,7 @@ import { checkPlans, planAt, revisionOf } from './plan.mjs';
 import { TOOL, notify, ownWork } from './registry.mjs';
 import { projectOf, refOf } from './repo.mjs';
 import { take } from './reserve.mjs';
+import { landTrial, untriedAt } from './trials.mjs';
 import { readReview } from './review.mjs';
 import { scan } from './scan.mjs';
 import { hidden } from './secrets.mjs';
@@ -221,7 +222,9 @@ async function work(registry, actor, row, now, review, place) {
   const [talk, framing] = [type === 'talk', type === 'framing'];
   if (!framing) await discardLeftovers(registry.dir); // nothing starts beside the command of a killed call
   const seen = observeMerge({ repo, trunk, base: worktree.base, head: row.head, merge: row.merge });
-  if (seen === 'done') return save('integrated', {}, undefined, 'merge-found') ?? false;
+  // A landing found afterwards leaves its trial as the call that was killed would have.
+  const late = (tx) => void (type || landTrial(tx, actor.session, row.head, row.merge));
+  if (seen === 'done') return save('integrated', {}, late, 'merge-found') ?? false;
   if (seen !== 'absent') refuse(seen, `${row.head} of ${actor.session} is on ${trunk} by another commit, or nobody can tell`);
   if (row.head !== head) refuse('head-moved', `${actor.session} is now at ${head}`);
   if (!type) {
@@ -239,6 +242,7 @@ async function work(registry, actor, row, now, review, place) {
   const yes = talk ? checkTalkAccepted(registry, now) : null;
   const accepted = (tx) => (type ? undefined : checkAccepted(tx, now));
   const evidence = { review: found ? { ...found, gate: delivery(registry) } : null, accepted: yes?.gate ?? accepted(registry) };
+  if (!type && untriedAt(registry, actor.session, head)?.tried_at === null) evidence.untried = true;
   const expected = commitOf(repo, `refs/heads/${trunk}`);
   await checkSecrets(registry, repo, expected, head);
   // A git that outlived its killed call may still land the recorded commit: on the same trunk, no other one is made.
@@ -273,6 +277,13 @@ async function work(registry, actor, row, now, review, place) {
     if (last) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.accepted', ?) WHERE id = ?", last, row.id);
     const gate = delivery(tx); // and so for the yes to deliver
     if (gate) tx.run("UPDATE integration SET evidence = json_set(evidence, '$.review.gate', ?) WHERE id = ?", gate, row.id);
+    if (!type) {
+      // Said as the landing finds it: a go or an answer may have come while the tests ran.
+      const untried = untriedAt(tx, actor.session, head)?.tried_at === null;
+      const change = untried ? "json_set(evidence, '$.untried', json('true'))" : "json_remove(evidence, '$.untried')";
+      tx.run(`UPDATE integration SET evidence = ${change} WHERE id = ?`, row.id);
+      landTrial(tx, actor.session, head, merge);
+    }
     land({ repo, trunk, commit: merge, expected });
   });
   if (warning) console.error(`warning: ${warning}`);

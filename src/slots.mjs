@@ -5,10 +5,12 @@ import { ceilingOf } from './ceiling.mjs';
 import { HOLDS_LEASE, Refusal, refuse, settingsOf, tryOr } from './config.mjs';
 import { list } from './git.mjs';
 import { holding, said } from './guard.mjs';
+import { holds, seen as looked } from './hold.mjs';
 import { askGo, levelOf, planAt, revisionOf } from './plan.mjs';
 import { modelOf } from './policy.mjs';
 import { notify } from './registry.mjs';
 import { checkReady, liveRuns, refOf } from './repo.mjs';
+import { putOffTrial } from './trials.mjs';
 
 // How many runs may live at once, by the setting of the human in the state folder `dir`.
 export function slotsOf(dir) {
@@ -23,10 +25,21 @@ export const queued = (tx) =>
     LEFT JOIN gate ON gate.plan = plan.id AND type = 'go' AND decision = 'go' WHERE plan.state = 'queued'
     GROUP BY plan.id ORDER BY max(decided_at), plan.id`);
 
+// Whether nothing works in the run of a session while its trial is put off: its harness is gone, or its turn is over with nothing
+// left in the background.
+function rests(tx, { session }) {
+  const row = looked(tx.get('SELECT * FROM session WHERE address = ?', session));
+  const gone = row.holder ? !holds(row) : !row.alive;
+  const idle = gone || row.turn === 0 && !JSON.parse(row.background ?? '[]').length;
+  return idle && Boolean(putOffTrial(tx, session));
+}
+// The live runs that hold a slot. There may be more of them than slots, once one that rested works again.
+export const slotRuns = (tx) => liveRuns(tx).filter((run) => !rests(tx, run));
+
 export const holders = (tx, live) => live.map((run) => `${run.session} (${refOf(tx, run)})`).join(', ');
 
 // Asked before any plan is read from git. A setting that cannot be read fills nothing: each plan then says why it waits.
-export const full = (tx, dir) => tryOr(() => liveRuns(tx).length >= slotsOf(dir), false);
+export const full = (tx, dir) => tryOr(() => slotRuns(tx).length >= slotsOf(dir), false);
 
 // What a go, given for a plan without a run or for a need, tells the orchestrator to do.
 const WAIT = 'nothing to launch yet: ';
@@ -63,7 +76,7 @@ export function waits(tx, { id: plan, repo, trunk, path, revision }, dir, instru
     if (missing.length) return { code: 'prerequisite', reason: `not done yet: ${missing.map(named).join(', ')}` };
     const held = instructed && holding(tx, { repo, id: plan });
     if (held) return { code: 'instructed', reason: said(held) };
-    const [slots, live] = [slotsOf(dir), liveRuns(tx)];
+    const [slots, live] = [slotsOf(dir), slotRuns(tx)];
     if (live.length >= slots) {
       return { code: 'no-slot', reason: `no slot is free, ${live.length} taken of ${slots}, by ${holders(tx, live)}` };
     }

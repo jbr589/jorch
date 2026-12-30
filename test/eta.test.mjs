@@ -465,6 +465,52 @@ test('the question asked about the work ends the wait for its trial, whatever it
   assert.equal(made.worked(), 45);
 });
 
+// A run checked nowhere yet, started some days and an hour ago, whose past runs take 200 minutes: what counts since its start.
+function days(t) {
+  const made = setUp(t);
+  made.many(5, { check: 200, end: 200 });
+  made.started('S2', 'run', 'A', ago(3 * 24 * 60 + 60));
+  return { ...made, worked: () => 200 - (Date.parse(`2026-12-27T${made.row('S2').ends.slice(0, 5)}:00+01:00`) - NOW) / MIN };
+}
+
+test('the days during which a trial was put off are no work, however it was put off and whatever ends it', (t) => {
+  // 40 minutes of work before, 20 after: each way to put it off, and each way it ends.
+  const [from, to] = [3 * 24 * 60 + 20, 20];
+  const accepting = { type: 'acceptance', options: '[["Merge it","merge-untried",""]]' };
+  const starts = {
+    command: (made) => trialAt(made, from, 'put-off'),
+    question: (made) => made.gate('S2', ago(from), { ...accepting, state: 'lapsed' }),
+    'not tried yet': (made) => made.gate('S2', ago(from + 5), { type: 'acceptance', decision: 'not-yet', ...decided(ago(from)) }),
+  };
+  const ends = {
+    try: (made) => trialAt(made, to, 'try'),
+    'no longer mergeable': (made) => {
+      trialAt(made, to, 'put-off-over');
+      made.sql("INSERT INTO notice (at, recipient, kind, object, text) VALUES (?, 'S2', 'tried', 'S2', 'x')", ago(to));
+    },
+    'a new trial': (made) => trialAt(made, to, 'trial'),
+    'an answer': (made) => made.gate('S2', ago(to + 1), { type: 'acceptance', decision: 'merge-untried', ...decided(ago(to)) }),
+    'a go that changes the moment': (made) =>
+      made.sql("INSERT INTO notice (at, recipient, kind, object, text) VALUES (?, 'S2', 'trial-moment', 'G9', 'x')", ago(to)),
+  };
+  for (const [how, put] of Object.entries(starts)) {
+    for (const [by, end] of Object.entries(ends)) {
+      const made = days(t);
+      put(made);
+      end(made);
+
+      // A new trial waits in its turn, to now.
+      const extra = ({ 'not tried yet': 5 }[how] ?? 0) + ({ 'a new trial': to }[by] ?? 0);
+      assert.equal(made.worked(), 60 - extra, `${how}, then ${by}`);
+    }
+  }
+  // Ended by nothing, and no longer put off since its branch has moved on: up to the next call of its writer.
+  const made = days(t);
+  trialAt(made, from, 'put-off');
+  made.event(ago(to), 'S2', 'task-write', 'x');
+  assert.equal(made.worked(), 60);
+});
+
 test('words of the human end the wait for a trial when they have the run work: at the last ones before its check', (t) => {
   const made = corrected(t);
   trialAt(made, 50, 'trial');
@@ -479,6 +525,15 @@ test('words of the human end the wait for a trial when they have the run work: a
   assert.equal(made.worked(), 25);
   made.check('S2', ago(30));
   assert.equal(made.worked(), 45, 'the words before that check, not the later ones');
+});
+
+test('a trial shown again between their words and the check opens no wait of its own', (t) => {
+  const made = corrected(t);
+  trialAt(made, 50, 'trial');
+  prompted(made, 40);
+  trialAt(made, 35, 'trial');
+  made.check('S2', ago(20));
+  assert.equal(made.worked(), 45, 'from 55 to 50, then from their words at 40');
 });
 
 test('a check or a call of the writer with nothing typed ends the wait for a trial itself', (t) => {
@@ -676,7 +731,7 @@ test('the yes to try the work is asked until one stands for the head of the run,
     return { plan: id, revision, head: made.git('rev-parse', address) };
   };
   const one = run('S2', 'p', 1);
-  run('S3', 'q', 2);
+  const two = run('S3', 'q', 2);
   made.many(5, { check: 100, end: 100 });
   const why = (address) => made.row(address).why;
   const toTry = '5 past runs; you try it before the merge';
@@ -692,6 +747,10 @@ test('the yes to try the work is asked until one stands for the head of the run,
   made.sql("UPDATE gate SET state = 'lapsed' WHERE state = 'asked'");
   made.sql("UPDATE gate SET decision = NULL WHERE subject = ?", one.head);
   assert.match(made.row('S2').why, /you try it before the merge$/);
+  // A go that has it tried after the merge says nothing of a trial before it.
+  made.gate('S2', ago(1), { type: 'go', plan: 1, revision: one.revision, trial: 'after', decision: 'go', ...decided(ago(1)) });
+  assert.equal(why('S2'), '5 past runs');
+  made.sql("DELETE FROM gate WHERE type = 'go'");
   made.check('S2', ago(9));
   made.merged('S2', ago(8));
   assert.equal(why('S2'), 'no past run');
@@ -699,6 +758,14 @@ test('the yes to try the work is asked until one stands for the head of the run,
   run('S4', 'p', 3);
   made.sql("UPDATE worktree SET state = 'wanted' WHERE session = 'S4'");
   assert.equal(why('S4'), toTry);
+  // Put off 50 minutes ago, and still so: a call of its writer that moves no commit ends nothing. Its go has asked for the trial.
+  made.gate('S3', ago(55), { type: 'go', plan: 2, revision: two.revision, trial: 'before', decision: 'go', ...decided(ago(55)) });
+  made.sql("INSERT INTO trial (session, plan, head, what, later_at) VALUES ('S3', 2, ?, '{}', ?)",
+    made.git('rev-parse', 'S3'), ago(50));
+  made.event(ago(50), 'H', 'put-off', 'S3');
+  made.event(ago(30), 'S3', 'task-write', 'x');
+  const worked = 100 - (Date.parse(`2026-12-27T${made.row('S3').ends.slice(0, 5)}:00+01:00`) - NOW) / MIN;
+  assert.equal(worked, 10);
 });
 
 test('a plan or a session that cannot be read takes the end off its own row only', (t) => {

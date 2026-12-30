@@ -304,8 +304,8 @@ test('the question of its go ends with the whole file, as it is, and its answer 
   const words = text({ more, level: ['estimate: 40 min, 3 $'] });
   const revision = await written(project, words);
   const { questions: [{ question }] } = await project.ask();
-  const [first, level, estimate, empty, ...file] = question.split('\n');
-  assert.deepEqual([first, estimate, empty], [headOf(revision), 'Estimate: 40 min, 3 $.', '']);
+  const [first, level, estimate, trial, empty, ...file] = question.split('\n');
+  assert.deepEqual([first, estimate, trial, empty], [headOf(revision), 'Estimate: 40 min, 3 $.', 'Trial: none.', '']);
   assert.match(level, /^Writes the work: implement, /);
   assert.equal(file.join('\n'), words.trimEnd());
   await project.go(FILE);

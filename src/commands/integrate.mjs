@@ -3,6 +3,7 @@ import { oneLine } from '../config.mjs';
 import { integrate } from '../integrate.mjs';
 import { whereItGoes } from '../push.mjs';
 import { caller, openRegistry } from '../registry.mjs';
+import { tryCommand } from '../trials.mjs';
 
 export const usage = 'jorch integrate --review <file>   (in a talk: jorch integrate [--review <file>])';
 export const options = { review: { type: 'string' } };
@@ -31,5 +32,7 @@ export async function run(words, { review }) {
   const sql = "SELECT repo.* FROM session JOIN repo ON repo.path = session.repo WHERE address = ? AND type = 'talk'";
   const talk = registry.get(sql, row.session);
   const leaves = talk ? `\n${whereItGoes(registry, registry.dir, talk)}` : '';
-  return `${row.head} is integrated: ${row.expected}..${row.merge}${testsLine(row, talk)}${leaves}`;
+  const untried = JSON.parse(row.evidence)?.untried
+    ? `\nNobody has tried this commit. Its trial stays in the list: ${tryCommand(row.session)}` : '';
+  return `${row.head} is integrated: ${row.expected}..${row.merge}${testsLine(row, talk)}${untried}${leaves}`;
 }

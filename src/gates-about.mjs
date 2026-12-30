@@ -6,10 +6,10 @@ import { addresses, closureSaid, heard, keptOpen, reportOf, targetOf, yesOf } fr
 import { closable, goOn, ownYes } from './finished.mjs';
 import { foresee, guarded, selectTests } from './foresee.mjs';
 import { aboutTalks, aheadFor, dayIn, given, keptFromAhead, liveRun, talks, unanswered, updatesIn } from './gates.mjs';
-import { UPDATE, USAGE } from './gates-texts.mjs';
+import { LATER, UPDATE, USAGE } from './gates-texts.mjs';
 import { takeBack } from './gates-withdraw.mjs';
 import { changedFiles, checkTrunkFree, commitOf, headOf, inFlight, isAncestor, prepareMerge, touchedFiles } from './git.mjs';
-import { isBrief, locate, planAt, planFiles, readPlan, revisionOf } from './plan.mjs';
+import { isBrief, locate, momentOf, planAt, planFiles, readPlan, revisionOf } from './plan.mjs';
 import { midnight } from './quota.mjs';
 import { whereItGoes } from './push.mjs';
 import { checkOrchestrator, ownRun, ownWork } from './registry.mjs';
@@ -17,7 +17,7 @@ import { labelOf, projectOf, refOf, repoFor } from './repo.mjs';
 import { GRADES, readReview, serious } from './review.mjs';
 import { strayFiles } from './scan.mjs';
 import { jsonIn } from './secrets.mjs';
-import { clock, trialAt, tryCommand } from './trials.mjs';
+import { clock, goneSince, heldBy, lastQuestion, trialAt, tryCommand } from './trials.mjs';
 
 const { typedSince } = await loadAdapters();
 
@@ -146,8 +146,9 @@ export function mergeable(tx, actor) {
   const run = ownRun(tx, actor);
   const { id, plan, name, revision, repo, trunk, worktree } = run;
   const none = `plan ${refOf(tx, { repo, name })} asks for none: once reviewed, jorch integrate`;
-  const { acceptance, scope } = planAt(repo, revision);
-  if (!acceptance) refuse('no-acceptance', none);
+  const text = planAt(repo, revision);
+  const [moment, { scope }] = [momentOf(tx, { id: plan, revision }, text), text];
+  if (moment === 'none') refuse('no-acceptance', none);
   const head = headOf(worktree);
   const merged = tx.get("SELECT 1 FROM integration WHERE run = ? AND head = ? AND state = 'integrated'", id, head);
   if (merged) refuse('already-merged', `${head} is on ${trunk} already: go on to the report; what is missing is a new plan`);
@@ -157,7 +158,7 @@ export function mergeable(tx, actor) {
   if (files.length) refuse('not-checked', `files not committed: take them out, or commit and check them: ${files.join(', ')}`);
   const no = foresee(tx, run, head, actor.attempt);
   if (no) throw no; // the yes would be lost: corrected, then checked and asked again
-  return { run, head, scope };
+  return { run, head, scope, moment };
 }
 
 // An unanswered question about another commit is over, unless the human is reading it. So is what the run was told of the former
@@ -169,6 +170,16 @@ export function lapseFormer(tx, actor, head) {
   tx.run("UPDATE notice SET handled = 1 WHERE kind = 'gate-decided' AND recipient = ?", actor.session);
 }
 
+// The last message that the human has typed in the window of the run since the trial was shown, which holds `words`.
+function typedOn(tx, session, words, trial) {
+  const said = typedSince(...heard(tx, session), words);
+  if (!said || said.at < trial.at) {
+    refuse('not-tried', `no message that the human has typed in this window since the trial was shown holds these words: \
+quote what they typed themselves, not what they pasted or quoted, nor an answer to a question`);
+  }
+  return said;
+}
+
 // How the human has tried the commit, as the question says it. `words`: those of the human that say so, kept when they have typed
 // them in the window of the run since the trial was shown.
 function triedLine(tx, session, head, words) {
@@ -177,11 +188,7 @@ function triedLine(tx, session, head, words) {
   if (words !== undefined) {
     if (!trial) refuse('not-tried', `commit ${head.slice(0, 12)} was not shown to the human: ${ask}`);
     if (trial.state === 'open') {
-      const said = typedSince(...heard(tx, session), words);
-      if (!said || said.at < trial.at) {
-        refuse('not-tried', `no message that the human has typed in this window since the trial was shown holds these words: \
-quote what they typed themselves, not what they pasted or quoted, nor an answer to a question`);
-      }
+      const said = typedOn(tx, session, words, trial);
       trial = { ...trial, tried_at: said.at, tried: JSON.stringify({ words }) };
       tx.run('UPDATE trial SET tried_at = ?, tried = ? WHERE id = ?', trial.tried_at, trial.tried, trial.id);
     }
@@ -198,13 +205,34 @@ quote what they typed themselves, not what they pasted or quoted, nor an answer 
   return `Tried: ${tryCommand(session)}, over since ${at}, ${end}.`;
 }
 
-// The question of a run about the merge of its head, once the human has tried it.
-function trialOf(tx, actor, words) {
-  const { run, head, scope } = mergeable(tx, actor);
+// The words of the human that put the trial off do so at once, as their reason: an answer that never comes leaves the work waiting.
+function putOff(tx, session, head, words) {
+  const trial = trialAt(tx, session, head);
+  if (!trial) refuse('not-tried', `commit ${head.slice(0, 12)} was not shown to the human: jorch trial --file <json>`);
+  if (trial.tried_at !== null) refuse('already-tried', `commit ${head.slice(0, 12)} has been tried: jorch gate ask acceptance`);
+  typedOn(tx, session, words, trial);
+  tx.run('UPDATE trial SET later_at = ifnull(later_at, ?), later = ? WHERE id = ?', Date.now(), words, trial.id);
+  tx.run("UPDATE notice SET handled = 1 WHERE kind = 'tried' AND recipient = ?", session);
+}
+
+// The question of a run about the merge of its head, once the human has tried it, or once they have put its trial off.
+function trialOf(tx, actor, words, later) {
+  const { run, head, scope, moment } = mergeable(tx, actor);
   const { plan, name, revision, repo, trunk } = run;
+  const ref = refOf(tx, { repo, name });
+  if (moment === 'after') {
+    refuse('no-acceptance', `plan ${ref} has its trial after the merge: once reviewed, jorch trial, then jorch integrate`);
+  }
   lapseFormer(tx, actor, head);
+  const found = { plan, revision, target: name, subject: head };
+  if (later) {
+    putOff(tx, actor.session, head, words);
+    const asked = `The trial of plan ${ref} is put off: "${cleaned(oneLine(words))}". What of commit ${head.slice(0, 12)} of \
+${actor.session}? Nobody has tried it.${strayLines(repo, trunk, head, scope)}`;
+    return { ...found, worded: asked, options: LATER };
+  }
   const tried = () => triedLine(tx, actor.session, head, words);
-  return { plan, revision, target: name, subject: head, stray: strayLines(repo, trunk, head, scope), tried };
+  return { ...found, stray: strayLines(repo, trunk, head, scope), tried };
 }
 
 // The tests that the subject of the question of a talk names, under its commit.
@@ -328,17 +356,27 @@ function talkTrial(tx, actor, work, { trial, review, tests = [], limit }) {
   return { target: session, subject, worded, options: TALK_MERGE };
 }
 
-// The gate by which the human accepts this very commit, when its plan asks for it. The last question about it counts, whatever
-// came of it: open, or answered and not judged yet, it already takes a former yes back. So does a go given since.
-export function checkAccepted(tx, { plan, name, repo, revision, head }) {
-  if (!planAt(repo, revision).acceptance) return undefined;
-  const about = "type = 'acceptance' AND plan = ? AND revision = ? AND subject = ?";
-  const last = tx.get(`SELECT * FROM gate WHERE ${about} ORDER BY id DESC`, plan, revision, head);
-  const { at } = tx.get("SELECT max(decided_at) AS at FROM gate WHERE type = 'go' AND decision = 'go' AND plan = ?", plan);
-  if (last?.decision === 'accept' && last.decided_at > at) return `G${last.id}`;
+// The gate by which the human accepts this very commit, when its plan has it tried before the merge: with a yes to the tried work,
+// or to merge it without a trial. The last question about it counts, whatever came of it: open, or answered and not judged yet, it
+// already takes a former yes back. So does a go given since. A plan tried after the merge asks for the trial of the commit alone.
+// Under another moment, only an answer of theirs holds it back: see `heldBy`.
+export function checkAccepted(tx, { session, plan, name, repo, revision, head }) {
+  const moment = momentOf(tx, { id: plan, revision }, planAt(repo, revision));
+  const held = heldBy(tx, { plan }, head, moment);
+  if (held) refuse('not-accepted', `${held.why} about this very commit, ${head.slice(0, 12)}: ${held.next}`);
+  if (moment === 'none') return undefined;
+  if (moment === 'after') {
+    if (trialAt(tx, session, head)) return undefined;
+    const ref = refOf(tx, { repo, name });
+    const why = `plan ${ref} has its trial after the merge, and none is written for ${head.slice(0, 12)}`;
+    refuse('no-trial', `${why}: jorch trial --file <json>, then jorch integrate`);
+  }
+  const last = lastQuestion(tx, { plan, revision }, head);
+  if (['accept', 'merge-untried'].includes(last?.decision) && last.decided_at > goneSince(tx, plan)) return `G${last.id}`;
   const again = 'run this again, and if nothing changes, end your turn: jorch tells you what it gives';
   if (last?.state === 'asked' && last.answer) refuse('not-accepted', `the answer to G${last.id} is not judged yet: ${again}`);
-  const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state})` : '';
+  const off = trialAt(tx, session, head)?.later_at ? '. The human has put its trial off since: end your turn' : '';
+  const found = last ? ` (last question: G${last.id}, ${last.answer ?? last.state}${off})` : '';
   const ref = refOf(tx, { repo, name });
   const needs = `plan ${ref} needs the yes of the human to this very commit, ${head.slice(0, 12)}, since its last go`;
   return refuse('not-accepted', `${needs}${found}: jorch trial --file <json>, and once tried jorch gate ask acceptance`);
@@ -417,7 +455,7 @@ export const refuseUnjudged = (gate) =>
 
 // What a new gate is about: a session asks about itself or words a choice, the orchestrator asks the go of a plan or of a need,
 // whatever its repository.
-export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, trial, words, review, tests, limit, ...list }) {
+export function about(tx, actor, type, { file, need, kind, repo: named, own, findings, update, usage, day, to, proposal, of, until, trial, words, later, review, tests, limit, ...list }) {
   if (type === 'instruction') {
     if (!proposal) refuse('gate-type', 'an instruction is asked by jorch instruct');
     return { target: proposal.target, subject: proposal.subject };
@@ -430,11 +468,11 @@ export function about(tx, actor, type, { file, need, kind, repo: named, own, fin
       if (file === undefined) refuse('no-text', 'a talk asks with --file <text>: what the human accepts');
       return talkTrial(tx, actor, work, { trial, review, tests, limit });
     }
-    const { tried, ...run } = trialOf(tx, actor, words);
+    const { tried, ...run } = trialOf(tx, actor, words, later);
     if (file !== undefined || review !== undefined || tests?.length) {
       refuse('not-a-talk', '--file, --review and --test are for a talk: a run shows its work with jorch trial --file <json>');
     }
-    return { ...run, tried: tried() };
+    return later ? run : { ...run, tried: tried() };
   }
   if (findings) return secretOf(tx, actor, findings, named);
   if (update) {
