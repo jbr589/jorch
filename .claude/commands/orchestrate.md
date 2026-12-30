@@ -325,6 +325,9 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
     talk is settled. For a go or a closure, a written yes is still enough where it is today.
 - **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
   turn.
+- `jorch gate withdraw G<n>` takes back the go of a need or a yes given ahead, and no other question. The number of another one is refused,
+  `not-withdrawable`, to you as to the human, with what the question is and what ends it: before you give them that command, know
+  that the number is one of these two.
 - Before you ask about a plan or a session, read what is already decided: `jorch gate list --about <plan|session>`.
 - A decision that the human writes freely in your window: record it with their exact words,
   `jorch decide --about <plan|session> --subject <short key> --words "<their words>"`. When you cannot tell what it is about, ask a
@@ -334,8 +337,12 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 
 Several reports waiting: close the `OK` runs first, since each closure frees a slot.
 
-An `ANOMALY` is a file outside the scope, a change of what the scanner excuses, work of others taken out, a review that found something,
-an answer without proof, or a verdict other than `done`. The notice then holds the whole report.
+An `ANOMALY` is a file outside the scope, a change of what the scanner excuses, work of others taken out, a review with a critical or
+major finding, a review that is not recorded or that has no count by grade and found something, an answer without proof, or a verdict
+other than `done`. The notice then holds the whole report.
+
+Minor findings alone are no anomaly. A line `minor findings:` of the notice quotes these verdicts, on an `OK` report or beside the
+causes of an `ANOMALY`: it calls for nothing.
 
 `deviations:` and `open points:` are what the session declares: no anomaly by themselves, and they hold no closure back. An `OK` report
 shows them in full too. You may still send the report back, before you close, when one of them needs an answer first.
@@ -348,7 +355,7 @@ shows them in full too. You may still send the report back, before you close, wh
 - `what the scanner excuses:` names `.gitleaks.toml` or `.gitleaksignore`, which a commit of that work has changed. Once that is on the
   trunk and pushed, the search for secrets may let through what it found before. Tell the human which file and which session, whatever
   the report says of it, then acknowledge: to put it back is a new plan.
-- `review:` quotes each review of a merged commit that does not say `no finding`: that work is on the trunk. `Open points` must say what
+- `review:` quotes each review of a merged commit that is a cause, as said above: that work is on the trunk. `Open points` must say what
   was left: without it, send the report back to ask. Minor findings may stay. A critical or major one is merged only on a yes of the
   human, which the line names, `delivered on G<n>`: tell them what it is, do not ask it again, then acknowledge and close as for
   another report. It stays on the trunk, and what to do about it, a new plan or a revert, is theirs.
@@ -421,7 +428,7 @@ keeps their worktree and branch. A yes given ahead covers them, and a run in whi
 | `in-flight` | `jorch ack <session> --send-back <what the refusal names>` |
 | `not-acknowledged` | read the report, then `jorch ack <session>`, or send it back |
 | `pending` | something waits for it, or its own question to a session is open. Two cases, told by its text. `later, in the background`: a yes given ahead closes it once that is over, so send nothing back, and run the command that it gives. `jorch ack <session> --send-back`, for a live run that closes on criteria: do that |
-| `gate-open` | a question of its own waits for the human: tell them which, and where. With a yes given ahead, run the `later` command that it gives, in the background: its end wakes you. Else wait |
+| `gate-open` | a question of its own waits for the human: tell them which, where, and what ends it, as the refusal says. With a yes given ahead, run the `later` command that it gives, in the background: its end wakes you. Else wait |
 | `not-reported` | the session is not finished: wait |
 | `not-done` | send it back, or the human abandons it |
 | `already-decided` | `jorch abandon <session>` |

@@ -200,11 +200,17 @@ test('the orchestrator closes only what is over: each condition alone forbids it
   project.commit({ ...WORK, 'other.txt': 'outside the scope' });
   ok(await project.integrate());
   await project.report();
-  refused(await O('close', 'S2'), 'not-acknowledged');
+  const unread = await O('close', 'S2');
+  refused(unread, 'not-acknowledged');
+  assert.equal(unread.stderr.split('\n')[0],
+    'refused: not-acknowledged: read its anomalies, then jorch ack S2 (ANOMALY: outside the scope: other.txt)');
   ok(await O('ack', 'S2'));
   // A question of the human still open.
   await S.jorch('gate', 'ask', 'closure');
-  refused(await O('close', 'S2'), 'gate-open', /G2/);
+  const waiting = await O('close', 'S2');
+  refused(waiting, 'gate-open');
+  assert.equal(waiting.stderr.split('\n')[0], 'refused: gate-open: G2 waits for the human in S2: it is the question of S2 about its '
+    + 'own closure: its answer ends it, or a new report of S2');
   assert.match(ok(await O('status')).stdout, /S2 run HELLO: reported, waiting since [^,\n]+, no wait\n/);
   project.fixture("UPDATE gate SET state = 'lapsed' WHERE type = 'closure'");
   // A file that nobody has committed, then a commit that is nowhere else.

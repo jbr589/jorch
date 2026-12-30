@@ -306,8 +306,9 @@ Tests: <the line of the tests that jorch integrate printed>
   hold nothing back, and `none` when there are some is a false report.
 - In a `done` report, no `D`, `Review` or `Tests` may be `none` or `n/a`. When that line says that no test ran, name the criterion
   too.
-- A review with findings makes the report an anomaly, which the orchestrator reads: say under `Open points` what each one left is, of
-  an earlier review too. This is no reason to fix a minor one.
+- A review with a critical or major finding makes the report an anomaly, which the orchestrator reads. Minor findings alone do not:
+  the orchestrator is shown their verdicts. Say under `Open points` what each finding left is, of an earlier review too. This is no
+  reason to fix a minor one.
 - So does a line that others landed since your branch was made, and that your merge takes out or rewrites: say under `Deviations` which
   one and why.
 - `Verdict: blocked` when you cannot go on, `Verdict: question` when you need a fact from the orchestrator. `Open points` then says why,
@@ -346,6 +347,8 @@ Tests: <the line of the tests that jorch integrate printed>
 5. **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
    turn.
 6. "Keep it open" sends your report back. Ask the human what is missing, then report again.
+7. `jorch gate withdraw G<n>` ends no question of yours: never give the human that command. What ends one is said by the refusal of
+   your closure, `gate-open`, and by the refusal `not-withdrawable`.
 
 ## When your context is full
 

@@ -1,6 +1,7 @@
 // The texts of the gates: the questions, their options and the act that each one allows, and what they say of a plan.
-import { git, quoted, refuse } from './config.mjs';
-import { liveRun } from './gates.mjs';
+import { git, quoted, refuse, shellQuote } from './config.mjs';
+import { isChoice } from './decide.mjs';
+import { liveRun, planOf } from './gates.mjs';
 import { LARGE, estimateText, isBrief, levelOf, momentOf, planAt } from './plan.mjs';
 import { levelText, modelOf } from './policy.mjs';
 import { refOf } from './repo.mjs';
@@ -184,3 +185,78 @@ export function checkBrief(tx, { repo, path, name, revision }, { limit, rival })
 export const listed = (texts) => texts.map((text) => JSON.stringify(text)).join(', ');
 export const order = ({ type }) => `the number first, then the rest, before the number of another gate, and no \
 ${type === 'closure' ? 'session' : 'plan or need'} named earlier under another number`;
+
+// A word of a command that a reason gives, quoted when a shell would read it otherwise.
+const word = (text) => (/^[\w.:][\w.:-]*$/.test(text) ? text : shellQuote(text));
+const flag = (name, value) => `--${name}${value.startsWith('-') ? '=' : ' '}${word(value)}`;
+
+// The command by which the session of a choice records the words that answer it. To deliver a commit, the subject is not the one of
+// the gate, which jorch has given. A text with a control character fits on no line: it is then not written out.
+function recording(tx, { plan, target, subject, options }) {
+  const delivers = JSON.parse(options).some(([, act]) => act === 'deliver');
+  const about = plan ? planOf(tx, plan).ref : target;
+  const key = delivers ? 'review-<n>' : subject;
+  const written = /[\p{Cc}\p{Bidi_Control}]/u.test(about + key)
+    ? '`jorch decide`, about and on what `jorch gate list` shows of it'
+    : `\`jorch decide ${flag('about', about)} ${flag('subject', key)} --words "<their words>"\``;
+  return `${written}${delivers ? ', which delivers nothing' : ''}`;
+}
+
+// The last decided go of a plan that is queued or running: any other one is over.
+function inForce(tx, { id, plan }) {
+  if (!['queued', 'running'].includes(planOf(tx, plan).state)) return false;
+  const sql = "SELECT id, decision FROM gate WHERE type = 'go' AND state = 'decided' AND plan = ? ORDER BY decided_at DESC, id DESC";
+  const last = tx.get(sql, plan);
+  return last.id === id && last.decision === 'go';
+}
+
+function goEnds(tx, gate) {
+  const { session, plan, state, asks, tool_use: call } = gate;
+  const { ref, state: now } = planOf(tx, plan);
+  // One named like the number of a question has to be told apart.
+  const command = `\`jorch gate withdraw ${word(ref)}${/^G[1-9]\d*$/.test(ref) ? ' --plan' : ''}\``;
+  const byHuman = `the human takes it back with ${command}, which stops the work`;
+  if (state === 'decided') return `it is the go of plan ${ref}, in force: ${byHuman}`;
+  if (asks && call === null) {
+    return `it is the go of plan ${ref}, asked in ${session}: its answer ends it, and withdrawing the go of the plan leaves it open`;
+  }
+  const how = asks ? `answered in ${session} and not judged yet` : `announced in ${session}`;
+  const stops = ['queued', 'running'].includes(now) ? ', which also takes back the go in force and stops the work' : '';
+  return `it is the go of plan ${ref}, ${how}: the human ends it with ${command}${stops}`;
+}
+
+// What kind of question a gate is, and what ends it, or that it is over: for who is refused because of it. It never gives a command
+// that jorch would refuse to who it names.
+export function endsQuestion(tx, gate) {
+  const { type, session, state, target, note, asks, tool_use: call } = gate;
+  const go = type === 'go'; // of a plan: that of a need never comes here
+  if (state !== 'asked' && !(go && inForce(tx, gate))) {
+    return 'it is over already and waits for no answer any more';
+  }
+  if (go) return goEnds(tx, gate);
+  const chosen = isChoice(gate);
+  const own = type === 'closure' && target === session;
+  const kind = chosen ? `a choice that ${session} has worded` : own ? `the question of ${session} about its own closure` : {
+    arbitration: 'a question that jorch words', acceptance: 'the acceptance of a work', closure: 'a question about a closure',
+    instruction: 'a question about an instruction or its end',
+  }[type] ?? `a question of type ${type}`;
+  // Answered and not judged yet: nothing but the reading of the conversation ends it.
+  if (call !== null) return `it is ${kind}, which waits in ${session}`;
+  // The orchestrator files no report.
+  const reports = tx.get('SELECT type FROM session WHERE address = ?', session).type !== 'orchestrator';
+  if (chosen && note !== null) {
+    const done = reports ? `, or files its done report` : '';
+    return `it is ${kind}, answered in words: it ends when ${session} records them with ${recording(tx, gate)}${done}`;
+  }
+  if (chosen) {
+    const words = `words of the human there, which ${session} records with ${recording(tx, gate)}`;
+    return `it is ${kind}: an option picked in its window ends it, or ${words}`;
+  }
+  if (type === 'arbitration') return `it is ${kind}, in ${session}: one of its options ends it`;
+  if (own) return `it is ${kind}: its answer ends it, or a new report of ${session}`;
+  if (type === 'closure' && !asks) {
+    return `it is a closure that ${session} has announced: the words of the human in the window of ${session} answer it`;
+  }
+  if (['acceptance', 'closure', 'instruction'].includes(type)) return `it is ${kind}, asked in ${session}: its answer ends it`;
+  return `it is ${kind}, which waits in ${session}`;
+}

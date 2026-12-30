@@ -2919,6 +2919,7 @@ test('D3: the lines of others that the merge of a talk takes out are in its evid
   await made.yes('--review', made.review);
   ok(await made.reviewed());
   assert.deepEqual(undone(made), ['shop.js']);
+  made.fixture("UPDATE integration SET evidence = json_remove(evidence, '$.review.minor')"); // as an older version left it
   const file = join(made.root, 'report.md');
   const lines = ['Verdict: done', 'Integration: n/a', 'SHA: n/a', 'Open points: none', 'Detail: d', 'Frictions: none', 'Review: n/a', 'Tests: n/a'];
   writeFileSync(file, `${lines.join('\n')}\n`);
@@ -2974,6 +2975,7 @@ test('D5: the report of a talk whose merges needed no review is no anomaly; a fi
   const head = made.ready(WITH_TEST);
   await made.yes('--review', made.review);
   ok(await made.reviewed());
+  made.fixture("UPDATE integration SET evidence = json_remove(evidence, '$.review.minor')"); // as an older version left it
   ok(await made.jorch(['report', file], { env: TALK }));
   assert.deepEqual(JSON.parse(filed().anomalies), [`review: Verdict: 1 findings, commit ${head}`]);
 });

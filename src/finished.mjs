@@ -1,8 +1,9 @@
 // Whether a session is finished: who wrote in it, whether it can be closed, whether the yes given ahead covers it, and the yes of the
 // human to its own question.
 import { loadAdapters } from './config.mjs';
-import { closureSaid, keptOpen, reportOf } from './decide.mjs';
+import { causesShown, closureSaid, keptOpen, reportOf } from './decide.mjs';
 import { aheadOf, keptFromAhead } from './gates.mjs';
+import { endsQuestion } from './gates-texts.mjs';
 import { nothingInFlight } from './git.mjs';
 import { holds, isAlive } from './hold.mjs';
 import { TOOL, notify } from './registry.mjs';
@@ -40,8 +41,8 @@ export function goOn(tx, { session }) {
 const isGone = (session) => !isAlive(session.process) && !holds(session);
 
 const openGate = (tx, address) => {
-  const open = tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
-  return open && ['gate-open', `G${open.id} waits for the human in ${address}`, 'gate'];
+  const open = tx.get("SELECT * FROM gate WHERE session = ? AND state = 'asked'", address);
+  return open && ['gate-open', `G${open.id} waits for the human in ${address}: ${endsQuestion(tx, open)}`, 'gate'];
 };
 const liveState = (tx, address) =>
   tx.get('SELECT state FROM run JOIN plan ON plan.id = plan WHERE session = ? AND live = 1', address)?.state;
@@ -54,7 +55,8 @@ function unready(tx, session, inside) {
   if (session.state !== 'reported' || !report) return ['not-reported', `${address} has no current report`];
   if (report.verdict !== 'done') return ['not-done', `${address} reports ${report.verdict}`];
   if (!inside && !report.acknowledged) {
-    return ['not-acknowledged', `read the anomalies of ${address}, then jorch ack ${address}`, 'anomaly'];
+    const then = `jorch ack ${address}${causesShown(report)}`;
+    return ['not-acknowledged', `read the anomalies of ${address}, then ${then}`, 'anomaly'];
   }
   const gone = isGone(session);
   if (!inside && (session.turn ?? !gone)) return ['turn-running', `${address} has not ended its turn`, 'busy'];
@@ -176,7 +178,8 @@ export function nextAct(tx, address, { inside = false, now } = {}) {
     trunk: () => (live ? back : talk ? all : own),
     pending: () => (criteria ? back : later(60)),
   }[obstacle]();
-  const why = obstacle === 'anomaly' ? 'an anomaly of its report is not acknowledged' : reason;
+  const unread = () => `an anomaly of its report is not acknowledged${causesShown(reportOf(tx, address))}`;
+  const why = obstacle === 'anomaly' ? unread() : reason;
   const said = yes && !criteria ? `. G${yes.id}, the yes given ahead, leaves it out: ` : ': ';
   // Only a live run is refused for what is not on the trunk: any other closes on a yes, which keeps its worktree.
   return { code: obstacle === 'trunk' && !live ? 'closure-needed' : code, why, asks: act === own, text: `${act}${said}${why}` };

@@ -1,6 +1,6 @@
 // What the human has decided already: the log of the gates, what stops a question from being asked twice, and the decisions that
 // they wrote freely in a session, which the session records and T can only show. And what they have said of the closure of a session.
-import { loadAdapters, refuse, shownLines } from './config.mjs';
+import { loadAdapters, oneLine, refuse, shownLines } from './config.mjs';
 import { findPlan, revisionOf } from './plan.mjs';
 import { labelOf, refOf } from './repo.mjs';
 import { screened } from './secrets.mjs';
@@ -41,6 +41,15 @@ export function yesOf(said, address, report) {
 }
 
 export const reportOf = (tx, address) => tx.get('SELECT * FROM report WHERE session = ? AND stale = 0', address);
+
+// Why a report is an anomaly, on one line, to stand beside the mark: empty for one that is OK.
+const CAUSES = 300;
+export function causesOf({ anomalies }) {
+  const line = JSON.parse(anomalies).map(oneLine).join('; ');
+  return line.length > CAUSES ? `${line.slice(0, CAUSES)}... (the notice of the report has the rest)` : line;
+}
+// The same after a refusal that asks to read them.
+export const causesShown = (report) => ` (ANOMALY: ${causesOf(report)})`;
 
 // The answer by which the human has chosen to keep the session open since its report, or undefined.
 export function keptOpen(tx, address) {

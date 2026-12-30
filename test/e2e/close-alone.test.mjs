@@ -291,10 +291,14 @@ test('a choice of its own open in a live run: the notice of its OK report says s
   await ahead();
   ok(await project.report({ Frictions: 'one' }));
   // Nobody has written there: it is not said to be left out.
-  const later = 'later, in the background: sleep 600 && jorch close S2: G2 waits for the human in S2';
+  const waits = 'G2 waits for the human in S2: it is a choice that S2 has worded: an option picked in its window ends it, or words of '
+    + 'the human there, which S2 records with `jorch decide --about S2 --subject colour --words "<their words>"`';
+  const later = `later, in the background: sleep 600 && jorch close S2: ${waits}`;
   assert.equal(await next(project), later);
   await S.endTurn();
-  refused(await close(), 'gate-open', /: later, in the background: sleep 600 && jorch close S2: G2 waits for the human in S2$/m);
+  const refusal = await close();
+  refused(refusal, 'gate-open');
+  assert.equal(refusal.stderr.split('\n')[0], `refused: gate-open: ${later}`);
   assert.equal(ok(await O.jorch('ack', 'S2')).stdout.trim().split('\nNext: ')[1], later);
   assert.deepEqual(await notices('closure-needed'), []);
 });

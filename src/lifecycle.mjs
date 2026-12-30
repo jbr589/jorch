@@ -4,10 +4,11 @@ import {
   HOLDS_LEASE, Refusal, loadAdapters, orRefuse, refuse, restartCommand, resumeCommand, shellQuote, tryOr,
 } from './config.mjs';
 import { costLine } from './cost.mjs';
-import { closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
+import { causesShown, closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { archiveClosed, endSession, settle } from './ending.mjs';
 import { closable, covered, nextAct, ownAgainst, ownYes, tellClosure, wrote } from './finished.mjs';
 import { aheadFor, pendingArbitration, planOf } from './gates.mjs';
+import { endsQuestion } from './gates-texts.mjs';
 import { checkNewerGo, withdrawGo } from './gates-withdraw.mjs';
 import { commitOf, isMaking, nothingInFlight, removeWorktree } from './git.mjs';
 import { holds, identity, isAlive, takeRights } from './hold.mjs';
@@ -105,9 +106,11 @@ export function checkClosure(tx, address, human = false, began = Date.now()) {
   // What holds it back for the orchestrator, under a yes ahead or for a run that the human keeps, and the act that goes with it.
   const act = gate || human ? undefined : nextAct(tx, address, { now: began });
   if (act?.code === 'not-acknowledged') refuse(act.code, act.text);
-  if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', `read its anomalies, then jorch ack ${address}`);
-  const open = !early && !gate && tx.get("SELECT id FROM gate WHERE session = ? AND state = 'asked'", address);
-  if (open) refuse('gate-open', act?.code === 'gate-open' ? act.text : `G${open.id} waits for the human in ${address}`);
+  const unread = () => `read its anomalies, then jorch ack ${address}${causesShown(report)}`;
+  if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', unread());
+  const open = !early && !gate && tx.get("SELECT * FROM gate WHERE session = ? AND state = 'asked'", address);
+  const waits = () => `G${open.id} waits for the human in ${address}: ${endsQuestion(tx, open)}`;
+  if (open) refuse('gate-open', act?.code === 'gate-open' ? act.text : waits());
   // A turn that began is not over because its harness is dead: a closure may have stopped it before the words were written. When
   // nothing is known since the start of a dead harness, there is none, and what it left running goes with its group.
   const gone = !isAlive(session.process) && !holds(session);

@@ -2,6 +2,7 @@
 import { correctionIn, dayKey, isCorrection, isUsage } from './ceiling.mjs';
 import { refuse } from './config.mjs';
 import { dayIn, lastAhead, liveRun, unanswered } from './gates.mjs';
+import { endsQuestion } from './gates-texts.mjs';
 import { askGo, findPlan, plansNamed } from './plan.mjs';
 import { notify } from './registry.mjs';
 import { refOf } from './repo.mjs';
@@ -92,13 +93,23 @@ function withdrawPlan(tx, event, name) {
   return { refused: ['no-go', `plan ${refOf(tx, plan)} has no go: it is ${plan.state}${lost}`] };
 }
 
+// Refuses the number of a question that this command never withdraws, and says what ends it.
+function checkWithdrawable(registry, name) {
+  const gate = registry.get('SELECT * FROM gate WHERE id = ?', Number(name.slice(1)));
+  if (!gate || gate.type === 'go' && gate.plan === null || gate.type === 'closure' && gate.target === 'S0') return;
+  refuse('not-withdrawable', `${name} is not withdrawn by its number: ${endsQuestion(registry, gate)}`);
+}
+
 // The act of the human outside any gate: takes back the go of a plan, by its name, or by the number of its gate the go of a need
 // or the yes given ahead to close, whose question may still be open. `as`, `plan` or `gate`: which of the two, for a plan
 // that is named like the number of a gate.
 export function withdraw(registry, actor, name, as) {
+  const isGate = /^G[1-9]\d*$/.test(name) && as !== 'plan';
+  const sharesName = (tx) => !as && tx.get('SELECT 1 FROM plan WHERE ?1 IN (name, path)', name);
+  // Before the transaction, which refuses a session as if the human could do it.
+  if (isGate && !sharesName(registry)) checkWithdrawable(registry, name);
   const done = registry.write(actor, 'withdraw', (tx, event) => {
-    const isGate = /^G[1-9]\d*$/.test(name) && as !== 'plan';
-    if (isGate && !as && tx.get('SELECT 1 FROM plan WHERE ?1 IN (name, path)', name)) {
+    if (isGate && sharesName(tx)) {
       const act = `jorch gate withdraw ${name}`;
       refuse('ambiguous-name', `${name} is a plan too: ${act} --plan for the go of that plan, ${act} --gate for the question`);
     }

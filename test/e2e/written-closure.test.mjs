@@ -216,6 +216,7 @@ test('by name, refused when the session cannot be closed, with the reason, and n
   await until('the framing', async () => (await project.session('S6')).turn === 1);
   project.review(project.commit({ 'docs/bye.md': planText('bye') }, 'S6'), 'S6', '1 minor');
   ok(await project.integrate('S6'));
+  project.uncounted();
   await project.finished('S6', { Plan: 'docs/bye.md', Review: '1 minor', 'Open points': 'a minor finding' });
   await no('S6', 'not-acknowledged', /jorch ack S6/);
   await harness('S5').type('and then?');

@@ -352,7 +352,10 @@ test('what keeps a finished session from the question is named, and a session as
   await harness('S3').endTurn();
   assert.match((await ask('--all')).left, /^S3 is left out: the yes of G\d+ is to be carried out: jorch close S3$/m);
   ok(await harness('S4').jorch('gate', 'ask', 'closure')); // a question of its own, on screen
-  refused(await O.jorch('gate', 'ask', 'closure', '--session', 'S4'), 'gate-open', /waits for the human in S4/);
+  const waiting = await O.jorch('gate', 'ask', 'closure', '--session', 'S4');
+  refused(waiting, 'gate-open');
+  const own = 'it is the question of S4 about its own closure: its answer ends it, or a new report of S4';
+  assert.match(waiting.stderr.split('\n')[0], new RegExp(`^refused: gate-open: G\\d+ waits for the human in S4: ${own}$`));
   refused(await O.jorch('gate', 'ask', 'closure', '--all'), 'nothing-to-close', /S4 is left out: G\d+ waits for the human in S4/);
   assert.equal((await H('gate', 'ask', 'closure', '--keep', 'S3')).code, 2);
   assert.equal((await H('gate', 'ask', 'closure', '--all', '--session', 'S3')).code, 2);
@@ -405,6 +408,7 @@ test('an anomaly is read and acknowledged before its session is asked about', as
   await until('the framing', async () => (await project.session('S2')).turn === 1);
   project.review(project.commit({ 'docs/bye.md': planText('bye') }, 'S2'), 'S2', '1 minor');
   ok(await project.integrate('S2'));
+  project.uncounted();
   ok(await project.report('S2', { Plan: 'docs/bye.md', Review: '1 minor', 'Open points': 'a minor finding' }));
   await harness('S2').endTurn();
   const notice = (await project.notices('report'))[0];
@@ -597,7 +601,7 @@ test('words typed while the closure stops one of the two keep it from the yes, a
   assert.deepEqual(project.left('S3'), NOTHING);
 });
 
-// A framing that has reported `done` with a finding of its review: an anomaly, not acknowledged yet.
+// A framing that has reported `done` with a finding that its merge has not counted: an anomaly, not acknowledged yet.
 async function anomaly(t) {
   const documents = JSON.stringify({ ...PROJECT, documents: ['docs/**'] });
   const project = await talks(t, [], { 'jorch.json': documents });
@@ -605,6 +609,7 @@ async function anomaly(t) {
   await until('the framing', async () => (await project.session('S2')).turn === 1);
   project.review(project.commit({ 'docs/bye.md': planText('bye') }, 'S2'), 'S2', '1 minor');
   ok(await project.integrate('S2'));
+  project.uncounted();
   ok(await project.report('S2', { Plan: 'docs/bye.md', Review: '1 minor', 'Open points': 'a minor finding' }));
   await project.harness('S2').endTurn();
   return project;
@@ -616,7 +621,11 @@ test('an anomaly not acknowledged yet is the reason given for a session that is 
   for (const refusal of [await close('S2'), await H('close', 'S2')]) {
     refused(refusal, 'not-acknowledged', /read the anomalies of S2, then jorch ack S2/);
   }
-  assert.equal(await closureLine('S2'), 'refused: not-acknowledged: read the anomalies of S2, then jorch ack S2');
+  const [{ head }] = await project.rows('integration');
+  const why = `ANOMALY: review: Verdict: 1 minor, commit ${head}`;
+  const line = `refused: not-acknowledged: read the anomalies of S2, then jorch ack S2 (${why})`;
+  assert.equal(await closureLine('S2'), line);
+  assert.equal((await close('S2')).stderr.split('\n')[0], line);
   assert.deepEqual(await notices('closure-needed'), []);
   // After words of the human, as for any session: refused, and it asks its own gate.
   await says('S2', 'one more thing');

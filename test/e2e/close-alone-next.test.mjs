@@ -70,18 +70,24 @@ async function setUp(t, column, { written = false, ahead = true } = {}) {
   return state;
 }
 
+// What ends the choice that the gate obstacle leaves open.
+const COLOUR = 'it is a choice that S2 has worded: an option picked in its window ends it, or words of the human there, which S2 '
+  + 'records with `jorch decide --about S2 --subject colour --words "<their words>"`';
+
 // The obstacles. `before`: in place when the report is filed, so the notice tells of it. `after`: it comes once that is done. `why`,
 // `act`, `code`: what each place then says, by the column. `end` takes it away.
 const OBSTACLES = {
   anomaly: {
     // A gate answered without proof of who gave the answer is an anomaly of the next report.
-    before(s) {
+    async before(s) {
       s.move(`INSERT INTO gate (session, type, repo, target, subject, question, options, asks, state)
         VALUES ('S2', 'arbitration', (SELECT repo FROM session WHERE address = 'S2'), 'S2', 'proof', '', '[]', 1, 'lapsed')`);
       s.move(`INSERT INTO notice (recipient, kind, object, text, handled)
         VALUES ('H', 'gate-unproven', (SELECT 'G' || max(id) FROM gate), 'unproven', 1)`);
+      s.proof = (await s.project.rows('gate')).at(-1).id;
     },
-    code: () => 'not-acknowledged', act: () => READ, why: () => 'an anomaly of its report is not acknowledged',
+    code: () => 'not-acknowledged', act: () => READ,
+    why: (s) => `an anomaly of its report is not acknowledged (ANOMALY: answers without proof: G${s.proof})`,
   },
   gate: {
     async before(s) {
@@ -89,7 +95,7 @@ const OBSTACLES = {
         VALUES ('S2', 'arbitration', (SELECT repo FROM session WHERE address = 'S2'), 'S2', 'colour', 'Which?', '[]', 1, 'asked')`);
       s.gate = (await s.project.rows('gate')).at(-1).id;
     },
-    code: () => 'gate-open', act: () => later(600), why: (s) => `G${s.gate} waits for the human in S2`,
+    code: () => 'gate-open', act: () => later(600), why: (s) => `G${s.gate} waits for the human in S2: ${COLOUR}`,
     end: (s) => s.move("UPDATE gate SET state = 'lapsed' WHERE id = ?", s.gate),
   },
   wrote: {

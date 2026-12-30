@@ -178,6 +178,11 @@ A question, or a label or a description of an option, above the 1,990 characters
 `question-too-long`, whoever has worded it, `jorch instruct` and the second failure of a task included: nothing is kept but the event
 `refused`, and an open gate stays as it was. An announcement shows no question, and is not refused for it.
 
+`jorch gate withdraw G<n>` takes back the go of a need or the yes given ahead, and nothing else. The number of any other question is
+refused with `not-withdrawable`, to a session as to the human, and nothing is written. The reason says what kind of question it is, in
+which session it waits and what ends it, or that it is over already. A closure that is refused with `gate-open` says the same. The
+go of a plan that is in force is the last decided one of a plan that is `queued` or `running`: a former one is over.
+
 `jorch brief --check` records nothing but that `refused`. It and `jorch brief` play the command `texts` of `jorch.json`, as `jorch
 integrate` of a framing does: no event of its own, and `texts-red` is recorded as any refusal.
 

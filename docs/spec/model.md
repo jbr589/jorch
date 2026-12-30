@@ -532,12 +532,15 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
   dropped by S; a trunk moved back is for H to settle. Recording
   the deviations and the plan's `done` may happen in the same act. On refusal S stays active and corrects.
 - **Deciders.** Write: **S**. Validate the format and the presence of evidence: **T** (refusal otherwise). Check scope,
-  sensitive paths, evidence, the verdict of each review merged (anything but `no finding` is read, with the gate of the yes to
-  deliver and the serious findings that it let through) and what each merge takes out of the
+  sensitive paths, evidence, the verdict of each review merged and what each merge takes out of the
   work of others: a line that they landed since the worktree was made, and that is gone. **T** first (pre-check
   `OK | ANOMALY`, recorded in the registry); **O** reads only the
   `ANOMALY` ones, which it justifies and acknowledges or sends back to S before a closure on criteria. T acknowledges the `OK` ones
-  for the role. An anomaly is what T finds, or a verdict other than `done`. The deviations and the open points that S declares are
+  for the role. An anomaly is what T finds, or a verdict other than `done`. A review is one when it holds a critical or major finding,
+  which the line gives with the gate of the yes to deliver it, when its merge holds no count by grade and its verdict is not exactly
+  `no finding`, or when it is not recorded. Minor findings alone are none: the notice of the report quotes their verdicts apart. The
+  causes of an `ANOMALY` are said wherever the mark asks for something: by the report to S, and by each refusal that waits for O to
+  read them. The deviations and the open points that S declares are
   none: O is shown them in full with the report, the closure says them again, and they hold no closure back. A `done` report of a framing
   names its plan: T refuses it until that plan can be read on the trunk, something that the session has landed touches it, and
   nothing is left to land.
@@ -573,6 +576,9 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     commit, the question of a brief for OpenCode apart) also ends `lapsed` when that session records the words of H about its target
     and subject, under `review-<n>` also the choice to deliver a commit, or files a `done` report after H answered it in free words.
     T gives such an end its time and no notice, leaves alone an answer not judged yet, and ends no other gate so.
+  - **What ends a question.** By its number, `gate withdraw` takes back the go of a need and the yes given ahead. For any other gate
+    it is refused, to S as to H (`not-withdrawable`), with the kind of question it is and what ends it, or that it is over. A closure
+    refused for an open question (`gate-open`) says the same. T names no act that it would refuse to who it names.
   - **A go in writing.** O may announce a plan or a need, as text, instead of showing its question. The gate is `asked`, bound to the
     revision and the level, and holds nothing back: no dialog, no reminder, and it makes no session `waiting`. H answers in free words. O
     says which gates they are about and quotes them; T decides `go` when a message that H typed in this session holds these words,

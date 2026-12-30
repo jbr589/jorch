@@ -176,7 +176,7 @@ test('a run whose go nothing proves says so in its report, which has to be read'
   const made = setUp(t);
   await unproven(made);
   await made.merge(WORK);
-  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY\./);
+  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY: answers without proof: G1\. /);
   assert.deepEqual(JSON.parse(made.current().anomalies), ['answers without proof: G1']);
   assert.equal(made.current().acknowledged, 0);
 });
@@ -433,7 +433,7 @@ test('a trunk moved back after the merge: not done, until the work is there agai
 
 test('a done report sent back is corrected without new code, and new code is refused', async (t) => {
   const made = setUp(t);
-  const head = await made.merge(WORK, 1, '1 finding');
+  const head = await made.merge({ ...WORK, 'other.txt': 'x\n' });
   ok(await made.S('report', made.write({ 'Open points': 'maybe' })));
   assert.match(ok(await made.O('ack', 'S2', '--send-back', 'which point?')), /report 1 is sent back.*correct the report only/);
   assert.deepEqual(made.states(), ['active', 'done']);
@@ -651,17 +651,96 @@ test('a submodule that git cannot read stops neither the integration nor the rep
   assert.deepEqual(made.states(), ['reported', 'done']);
 });
 
-test('a review that found anything makes the report an anomaly to be read, whichever merge of the run it judged', async (t) => {
+test('D1: a review with minor findings only is no anomaly: acknowledged at once, its verdict on a line of the notice', async (t) => {
   const made = setUp(t);
   const first = await made.merge(WORK, 1, '2 findings');
   const second = await made.merge({ 'src/b.js': 'b\n' }, 1, 'no finding that blocks, 1 minor');
   await made.merge({ 'src/c.js': 'c\n' });
-  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, ANOMALY\./);
-  const found = [`Verdict: 2 findings, commit ${first}`, `Verdict: no finding that blocks, 1 minor, commit ${second}`];
-  assert.deepEqual(JSON.parse(made.current().anomalies), [`review: ${found.join('; ')}`]);
-  assert.equal(made.current().acknowledged, 0);
-  assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\n.*ANOMALY\)\nreview: Verdict: 2 findings/);
-  assert.match(ok(await made.O('ack', 'S2')), /\nreview: Verdict: 2 findings/);
+  assert.match(ok(await made.S('report', made.write())), /^report 1 is filed: done, OK\. What becomes of it/);
+  assert.deepEqual(made.reports(), [{ version: 1, verdict: 'done', stale: 0, precheck: 'OK', acknowledged: 1 }]);
+  assert.equal(made.current().anomalies, '[]');
+  const minor = `minor findings: Verdict: 2 findings, commit ${first}; Verdict: no finding that blocks, 1 minor, commit ${second}`;
+  assert.equal(made.notices().at(-1).text, `S2 reports done (report 1, OK)\n${minor}\nNext: jorch close S2`);
+  assert.match(ok(await ends(made.O('wait'))), /^notice 1: report S2\n.*\(report 1, OK\)\nminor findings: .*\nNext: jorch close S2\n/);
+});
+
+test('D2: a serious finding, a yes to deliver, and a review without its counts stay causes, the minor ones shown apart', async (t) => {
+  const made = setUp(t);
+  const heads = [];
+  for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']) {
+    heads.push(await made.merge({ [`src/${name}.js`]: `${name}\n`, ...(name === 'a' && WORK) }, 1, '1 finding'));
+  }
+  // As a yes to deliver, or an older version of jorch, would leave the evidence of each merge.
+  const evidence = (rank, sql) => made.fixture(`UPDATE integration SET evidence = ${sql} WHERE head = ?`, heads[rank]);
+  evidence(1, "json_set(evidence, '$.review.critical', 1)");
+  evidence(2, "json_set(evidence, '$.review.major', 2)");
+  evidence(3, "json_set(evidence, '$.review.gate', 'G9', '$.review.major', 1)");
+  evidence(4, "json_remove(evidence, '$.review.critical')");
+  evidence(5, "json_remove(evidence, '$.review.major')");
+  evidence(6, "json_remove(evidence, '$.review.minor')");
+  evidence(7, "json_remove(evidence, '$.review')");
+  // Nothing was found, whatever else the verdict says: neither a cause nor a line.
+  evidence(8, "json_set(evidence, '$.review.minor', 0)");
+  // An older version counted no grade: a verdict that says no finding was none all the same.
+  evidence(9, "json_set(evidence, '$.review', json_object('verdict', 'Verdict: no finding, commit ' || head))");
+  ok(await made.S('report', made.write()));
+  const said = (rank) => `Verdict: 1 finding, commit ${heads[rank]}`;
+  const causes = [said(1), said(2), `${said(3)} (delivered on G9 with 1 major finding)`, said(4), said(5), said(6), 'not recorded'];
+  assert.deepEqual(JSON.parse(made.current().anomalies), [`review: ${causes.join('; ')}`]);
+  assert.deepEqual([made.current().precheck, made.current().acknowledged], ['ANOMALY', 0]);
+  const notice = made.notices().at(-1).text;
+  assert.ok(notice.startsWith(`S2 reports done (report 1, ANOMALY)\nreview: ${causes.join('; ')}\nminor findings: ${said(0)}\nNext: read`));
+});
+
+test('D2: a delivered review is a cause even if no count of it is serious', async (t) => {
+  const made = setUp(t);
+  const head = await made.merge(WORK, 1, '1 minor');
+  made.fixture("UPDATE integration SET evidence = json_set(evidence, '$.review.gate', 'G9')");
+  ok(await made.S('report', made.write()));
+  assert.match(made.current().anomalies, new RegExp(`^\\["review: Verdict: 1 minor, commit ${head} \\(delivered on G9 `));
+});
+
+test('D2: minor findings beside another cause are on their own line, and are no cause', async (t) => {
+  const made = setUp(t);
+  const head = await made.merge({ ...WORK, 'other.txt': 'x\n' }, 1, '1 minor');
+  const minor = `minor findings: Verdict: 1 minor, commit ${head}`;
+  const seen = async (changes, causes) => {
+    const printed = ok(await made.S('report', made.write(changes)));
+    assert.deepEqual(JSON.parse(made.current().anomalies), causes);
+    assert.equal(made.current().precheck, 'ANOMALY');
+    assert.ok(made.notices().at(-1).text.includes(`\n${[...causes, minor].join('\n')}\n`), made.notices().at(-1).text);
+    return printed;
+  };
+  await seen({}, ['outside the scope: other.txt']);
+  // D3: the causes stand beside the mark, on one line.
+  const printed = await seen({ Verdict: 'blocked', 'Open points': 'no disk' }, ['verdict: blocked', 'outside the scope: other.txt']);
+  assert.match(printed, /^report 2 is filed: blocked, ANOMALY: verdict: blocked; outside the scope: other\.txt\. What becomes of it/);
+});
+
+test('D3: the causes stay on the line of the mark, also where the name of a file holds a line break', async (t) => {
+  const made = setUp(t);
+  made.commit({ 'src/a\nb': 'the stock\n' });
+  made.work(WORK);
+  gitIn(made.path, ['merge', '-q', '-m', 'trunk', 'dev']);
+  await made.merge({ 'src/a\nb': 'the price\n' });
+  const printed = ok(await made.S('report', made.write()));
+  assert.equal(printed, 'report 1 is filed: done, ANOMALY: work of others taken out: src/a b. What becomes of it will be handed to you\n');
+});
+
+test('D3: a long cause is cut in what jorch report prints, which says where the rest is', async (t) => {
+  for (const [last, cut] of [[77, false], [78, true]]) {
+    await t.test(`${223 + last} characters`, async (t) => {
+      const made = setUp(t);
+      const names = ['a'.repeat(100), 'b'.repeat(100), 'c'.repeat(last)];
+      await made.merge({ ...WORK, ...Object.fromEntries(names.map((name) => [name, 'x\n'])) });
+      const printed = ok(await made.S('report', made.write()));
+      const line = `outside the scope: ${names.join(', ')}`;
+      assert.equal(line.length, 223 + last);
+      const shown = cut ? `${line.slice(0, 300)}... (the notice of the report has the rest)` : line;
+      assert.equal(printed, `report 1 is filed: done, ANOMALY: ${shown}. What becomes of it will be handed to you\n`);
+      assert.ok(made.notices().at(-1).text.includes(`\n${line}\n`), 'the notice has it whole');
+    });
+  }
 });
 
 test('a done report says what was reviewed and tested: none and n/a are refused there, and only there', async (t) => {

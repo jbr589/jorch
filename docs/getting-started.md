@@ -465,7 +465,9 @@ Until you answer, the run waits.
 
 jorch holds the merge itself, of a run as of a framing: as long as the review of what is to be merged holds a critical or major
 finding, `jorch integrate` is refused with `serious-findings`, unless you have said yes to deliver it. Minor findings hold
-nothing. A review whose `Verdict:` line does not count the lines that begin with a grade is refused too (`not-reviewed`).
+nothing: they do not make a report an `ANOMALY`, which the orchestrator has to read before the closure, and it is shown their
+verdicts. Where jorch says `ANOMALY` or `not-acknowledged` to a session, it says why. A review whose `Verdict:` line does not count
+the lines that begin with a grade is refused too (`not-reviewed`).
 
 Look at its window as much as you like, but **what you write there makes the session yours**: it is then `interactive`, and only your answer
 to its closure question closes it, or a [yes given ahead](#close-finished-talks-and-framings), which covers what you wrote before
@@ -2223,6 +2225,8 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `no-copy` | the registry could not be copied, so nothing was upgraded: look at the free space and at the right to write in the state folder |
 | `bad-config` | correct `config.json` of the state folder: the orchestrator launches nothing until then |
 | `no-user-manager` | systemd does not answer: see [what the machine needs](#1-what-the-machine-needs) |
+| `not-withdrawable` | `jorch gate withdraw G<n>` takes back only the go of a need or the yes given ahead. The reason says what the question `G<n>` is and what ends it, such as its answer or the withdrawal of a plan, or that it is over |
+| `gate-open` | a session cannot be closed while a question of it waits: the reason says which, where, and what ends it |
 | `human-only` | the command is yours: type it in a terminal. From a [conversation of Claude Code](#from-a-conversation-of-claude-code) that jorch has not started, most commands are |
 | `lease-held` | an orchestrator is already recorded. If its window is gone, `jorch resume`. If that fails, or if you want a fresh one, add `--replace` to `jorch start`, with `--api-key-file` again if a key pays |
 | the orchestrator is gone | `jorch resume` brings it back with its conversation. If that fails: `jorch start . --permission-mode auto --replace`, with `--api-key-file` if a key pays |

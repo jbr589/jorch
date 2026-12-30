@@ -204,6 +204,8 @@ export async function startProject(t, files = { 'p.md': planText() }, folder = f
       writeFileSync(file, `${'minor src/hello.mjs:1 - a name\n'.repeat(count)}Verdict: ${findings}, commit ${commit}\n`);
       return file;
     },
+    // Leaves the merges as an older version of jorch would have: without all the counts, a finding of a review is a cause.
+    uncounted: () => seed(project.registry(), (tx) => void tx.run("UPDATE integration SET evidence = json_remove(evidence, '$.review.minor')")),
     // From the start of the task to a commit checked green and reviewed.
     async ready(files = WORK, address = 'S2') {
       const S = harness(address);

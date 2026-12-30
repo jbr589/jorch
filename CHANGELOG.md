@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **A minor finding no longer makes a report an `ANOMALY`.** A `done` report whose reviews hold minor findings only is `OK`, and
+  their verdicts are shown apart. A report that is an `ANOMALY` says why, when it is filed and when a closure waits for it to be
+  read. `jorch gate withdraw G<n>` on a question that it never withdraws is refused with `not-withdrawable`, which says what ends the
+  question, as does a closure refused with `gate-open`. See "Follow the run" and "When something goes wrong".
 - **OpenCode can look at the pictures that it makes.** Beside its shell, it has the tool `jorch_look`, which shows its model a PNG, JPEG,
   WebP or GIF file of 5 MiB at most, so that it renders, looks and corrects in one turn. The pictures that are only to be looked at go in the
   new folder `/pictures` of the box of its commands, which `jorch task write` does not bring back; a `folder` of `opencode.programs` can no

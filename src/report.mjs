@@ -114,10 +114,13 @@ export function report(registry, actor, file) {
     const needed = merges.filter((row) => JSON.parse(row.evidence)?.review !== null);
     const reviews = needed.map((row) => {
       const { verdict = 'not recorded', gate, ...counts } = JSON.parse(row.evidence)?.review ?? {};
-      return gate ? `${verdict} (delivered on ${gate} with ${serious(counts)})` : verdict;
-    });
-    const doubts = reviews.filter((line) => !/^Verdict: no finding, commit \w+$/.test(line)); // any finding has to be read
-    const review = doubts.join('; ') || 'none';
+      return { ...counts, gate, line: gate ? `${verdict} (delivered on ${gate} with ${serious(counts)})` : verdict };
+    }).filter(({ line }) => !/^Verdict: no finding, commit \w+$/.test(line));
+    // Without the counts of each grade, as in the evidence of an older version, any finding has to be read.
+    const light = ({ gate, critical, major, minor }) => !gate && critical === 0 && major === 0 && Number.isInteger(minor);
+    const lines = (kept) => reviews.filter(kept).map(({ line }) => line).join('; ') || 'none';
+    const review = lines((one) => !light(one));
+    const slight = { 'minor findings': lines((one) => light(one) && one.minor) }; // shown, and no cause
     const undone = [...new Set(merges.flatMap((row) => JSON.parse(row.evidence)?.undone ?? []))].join(', ') || 'none';
     // What this session owes its rights to, or has asked, it or one that it has relieved: an answer counted without proof of who
     // gave it is read with the report.
@@ -157,8 +160,8 @@ export function report(registry, actor, file) {
     const told = `nothing: the session asks the human for its closure`;
     const ok = after ?? (type ? `${told}${left}` : `jorch close ${session}`);
     const filed = currentReport(tx, session);
-    const lines = [title, ...anomalies, ...declared(filed), ...untriedLines(tx, session)];
-    notify(tx, 'S0', 'report', session, lines.join('\n'), anomalies.length ? read : ok);
+    const shown = [title, ...anomalies, ...said(slight), ...declared(filed), ...untriedLines(tx, session)];
+    notify(tx, 'S0', 'report', session, shown.join('\n'), anomalies.length ? read : ok);
     const asks = leftToAsk(tx, session);
     if (asks) tellClosure(tx, session, asks);
     // Nor is a session that the yes covers woken for what was told before.
