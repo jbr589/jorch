@@ -2,7 +2,7 @@
 // command, a run in a worktree of its own, and the lines of the brief that OpenCode plays, which come from the plan and from `--file`.
 import { makeRepo, seed } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -311,6 +311,20 @@ test('a first call gives the whole prompt, brings one commit, and leaves in the 
   assert.deepEqual(made.stored(), { conversation: { id: call.id, model: M, try: 1, begun: true }, last: 'written', commits: 1 });
   assert.equal(made.task().holder, null);
   assert.deepEqual(made.first('session')[0].words.slice(1), ['session', 'export', '--standalone', '--sanitize', call.id]);
+});
+
+test('jorch task write has jorch_look and /pictures, which the preface names and nothing of which comes back in the commit', async (t) => {
+  const made = setUp(t);
+  const lines = ['$ ls -A /pictures; printf "GIF89a;" > /pictures/a.gif', '$ cp /pictures/a.gif kept.gif', 'see /pictures/a.gif'];
+  const answer = ok(await made.write(lines));
+  assert.match(answer[5], /^ {2}> image image\/gif 7 [0-9a-f]{64}$/, answer.join('\n'));
+  assert.equal(made.git('diff', '--name-only', made.base, made.head()), 'kept.gif');
+  assert.ok(made.calls()[0].prompt.includes(`Only your shell and your tool jorch_look see the copy. Your tool jorch_look shows you a picture (PNG, JPEG, \
+WebP or GIF, 5 MiB at most), by its path. Write in /pictures those that are only to be looked at, since /tmp is emptied at each command. Each \
+command starts`), made.calls()[0].prompt);
+  // Empty at the next turn, and nothing of the checkout stays.
+  assert.equal(ok(await made.write('$ ls -A /pictures | wc -l'))[2], '  > 0');
+  assert.deepEqual(readdirSync(join(made.state, 'checkouts')), [], 'its files go with those of the copy');
 });
 
 test('a correction goes on in the conversation, with its point alone; what cannot be exported is null', async (t) => {

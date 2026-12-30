@@ -315,6 +315,9 @@ proof.
 - A finding in a file of the base whose name jorch cannot match with git's, one that is not UTF-8, counts even where the diff does not
   show it.
 - A follow-up compares findings, not contents: a secret that the scanner does not know leaves in it as in a first turn.
+- The tool `jorch_look` is played with a false `opencode`, and the true one is asked once to name the colour of a picture
+  (`test/host/opencode.test.mjs`). What OpenCode says to a model that takes no picture was tried by hand only.
+- `jorch_look` reads the first bytes and the end of a picture, not the rest: a damaged one that has both is shown, and a provider may refuse it.
 
 **Closure**
 

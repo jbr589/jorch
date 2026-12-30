@@ -5,13 +5,14 @@
 import { CLI, PROJECT, run, seed } from './helpers/repo.mjs';
 import { ask } from './helpers/ask.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs, {
   chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { release, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,7 @@ import { answerOf, cardDevices, isModel, programOf, tooFree, tryPrograms, withOp
 import { identity } from '../src/hold.mjs';
 import { LONGEST_LINE } from '../src/openai-quota.mjs';
 import { available } from '../src/runner/tmux.mjs';
+import { png } from './fixtures/opencode/pictures.mjs';
 import { MODEL, answered, falseScope, living, ok, refusal, setUp as bare, until } from './fixtures/opencode/set-up.mjs';
 import { answer, writeRow } from './helpers/answer.mjs';
 import { stopAtEnd } from './helpers/cleanup.mjs';
@@ -392,7 +394,8 @@ test('OpenCode has its program, its data folder and an empty folder, the network
     ...[...shells].map((path) => ['--ro-bind', join(folder, 'sh'), path])], 'the covers of the shells come last');
   assert.deepEqual(others, { HOME: home, XDG_DATA_HOME: join(home, '.local/share'), PATH: `${NODE}/bin:/usr/bin:/bin`, LANG: 'C.UTF-8',
     OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' });
-  assert.deepEqual(JSON.parse(settings), { shell: '/run/jorch/sh', permission: { '*': 'deny', bash: 'allow', external_directory: 'allow' }, share: 'disabled' });
+  assert.deepEqual(JSON.parse(settings), { shell: '/run/jorch/sh', mcp: { jorch: { type: 'local', command: [process.execPath, '/run/jorch/look.mjs'] } },
+    permission: { '*': 'deny', bash: 'allow', jorch_look: 'allow', external_directory: 'allow' }, share: 'disabled' });
   assert.deepEqual(env, [], 'bwrap itself shows its environment to its box');
   assert.deepEqual(words.slice(0, -1), [program, 'run', '--standalone', '--agent', 'build', '--archived', '-m', MODEL, '--title', words.at(-2)]);
   assertClean();
@@ -408,7 +411,8 @@ test('a command is played in a box of its own, with the copy and Node, and neith
   const [, copy] = options.find(([option]) => option === '--bind');
   assert.ok(copy.startsWith(join(state, 'checkouts')) && copy.endsWith('/tree') && place === copy, copy);
   const variables = [['HOME', '/tmp'], ['PATH', `${NODE}/bin:/usr/local/bin:/usr/bin:/bin`], ['LANG', 'C.UTF-8']].map((one) => ['--setenv', ...one]);
-  assert.deepEqual(options, [...BOTH, same('--ro-bind-try', '/etc/alternatives'), ...NODE_MOUNT, ['--bind', copy, '/review'], ['--chdir', '/review'], ...variables]);
+  assert.deepEqual(options, [...BOTH, same('--ro-bind-try', '/etc/alternatives'), ...NODE_MOUNT, ['--bind', copy, '/review'], ['--chdir', '/review'],
+    ['--bind', join(dirname(copy), 'pictures'), '/pictures'], ...variables]);
   assert.deepEqual(env, []);
   assert.deepEqual(words, ['/bin/bash', '-c', 'cat a.txt; echo wrong >&2; exit 7']);
   assertClean();
@@ -557,6 +561,232 @@ test('Node is mounted alone when the folder of its installation holds the logins
   }
 });
 
+// ---- The tool `look` ----
+
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const MOST = 5 * 2 ** 20;
+const latin = (text) => Buffer.from(text, 'latin1');
+// What the false `opencode` says of a picture that comes, and of one that does not.
+const shows = (mimeType, bytes) => `image ${mimeType} ${bytes.length} ${sha(bytes)}`;
+const hides = (path, why) => `error: ${path} is not shown: ${why}`;
+const NONE = 'it is no PNG, JPEG, WebP nor GIF picture';
+const CUT = 'this picture is cut short: it may still be being written';
+const LARGE = 'it holds more than 5 MiB: make a smaller picture';
+// The smallest of each kind that is whole. The JPEG holds a segment with a whole small picture of its own.
+const EXIF = '\xff\xe1\x00\x06\xff\xd8\xff\xd9';
+const SCAN = '\xff\xda\x00\x02\x11';
+const PICTURES = {
+  'image/png': png([0, 0, 255], 2),
+  'image/jpeg': latin(`\xff\xd8${EXIF}${SCAN}\xff\xd9`),
+  'image/gif': latin('GIF89a\x01\x00\x01\x00\x00\x00\x00;'),
+  'image/webp': latin('RIFF\x08\x00\x00\x00WEBPVP8 '),
+};
+// The same followed by what does no harm, where the kind allows it.
+const PADDED = {
+  'filled': latin(`\xff\xd8\xff${EXIF}${SCAN}\xff\xd9`),
+  'image/png': Buffer.concat([PICTURES['image/png'], latin('more')]),
+  'image/jpeg': Buffer.concat([PICTURES['image/jpeg'], latin('more')]),
+  'image/webp': Buffer.concat([PICTURES['image/webp'], latin('more')]),
+};
+
+test('look shows a PNG, JPEG, WebP or GIF picture, byte for byte, by its first bytes and not its name, from the root of the copy or absolute', async (t) => {
+  const old = latin('GIF87a\x01\x00\x01\x00\x00\x00\x00;');
+  const files = { 'a.txt.d/a.txt': PICTURES['image/png'], 'b.png': PICTURES['image/jpeg'], 'c d.jpg': PICTURES['image/gif'], '-e': PICTURES['image/webp'],
+    'old.webp': old, 'f': PADDED['image/png'], 'g': PADDED['image/jpeg'], 'h': PADDED['image/webp'], 'i': PADDED.filled };
+  const { delegate, brief, second, assertClean } = setUp(t, { files });
+  const lines = ['see a.txt.d/a.txt', 'see b.png', 'see c d.jpg', 'see -e', 'see /review/old.webp', 'see f', 'see g', 'see h', 'see i'];
+  const said = answered(await delegate(['--file', brief(lines.join('\n')), '--send']));
+  assert.deepEqual(said.split('\n'), [shows('image/png', files['a.txt.d/a.txt']), shows('image/jpeg', files['b.png']),
+    shows('image/gif', files['c d.jpg']), shows('image/webp', files['-e']), shows('image/gif', old), shows('image/png', PADDED['image/png']),
+    shows('image/jpeg', PADDED['image/jpeg']), shows('image/webp', PADDED['image/webp']), shows('image/jpeg', PADDED.filled)]);
+  // Read in the second box, by the command that jorch plays for the socket.
+  assert.deepEqual(second()[0].words, ['/bin/bash', '-c', `/usr/bin/head -c ${MOST + 1} -- "$1"`, '-', 'a.txt.d/a.txt']);
+  assertClean();
+});
+
+test('look shows a picture of 5 MiB, and not of one byte more, nor a device without end', async (t) => {
+  const { delegate, brief, assertClean } = setUp(t);
+  const sized = (name, size) => `$ cd /pictures; printf GIF89a > ${name}; truncate -s ${size - 1} ${name}; printf ';' >> ${name}`;
+  const whole = Buffer.alloc(MOST);
+  whole.write('GIF89a');
+  whole.write(';', MOST - 1);
+  const said = answered(await delegate(['--file', brief([sized('most', MOST), sized('over', MOST + 1), 'see /pictures/most', 'see /pictures/over',
+    'see /dev/zero', 'say after'].join('\n')), '--send']));
+  const lines = said.split('\n').slice(2);
+  assert.match(lines[1], /\/pictures\/over is not shown: it holds more than 5 MiB: make a smaller picture$/); // the false box names its folder
+  assert.deepEqual([lines[0], ...lines.slice(2)], [shows('image/gif', whole), hides('/dev/zero', LARGE), 'after']);
+  assertClean();
+});
+
+test('anything else gives look an error in words, and the turn goes on', async (t) => {
+  const cut = {
+    png: PICTURES['image/png'].subarray(0, -1), gif: latin('GIF89a\x01\x00\x01\x00\x00'), webp: PICTURES['image/webp'].subarray(0, -1),
+    jpeg: latin(`\xff\xd8${EXIF}${SCAN}`), // the end of the small picture is not the end of this one
+    header: latin(`\xff\xd8\xff\xd9\x00\x00`), segment: latin('\xff\xd8\xff\xe1\x40\x00\xff\xd9'), short: latin('\xff\xd8\xff\xe1\x00'),
+    noscan: latin('\xff\xd8\xff\xe0\x00\x02\xff\xd9'),
+  };
+  const other = { text: 'PNG\n', empty: '', wave: latin('RIFF\x04\x00\x00\x00WAVE'), gif88: latin('GIF88a;'), 'n.png': latin('\x89PNG\r\n\x1a '),
+    'n.jpg': latin('\xff\xd8\x00\xff\xd9'), riff: latin('RIFX\x04\x00\x00\x00WEBP') };
+  const { delegate, brief, assertClean } = setUp(t, { files: { ...cut, ...other, 'dir/in': 'x' } });
+  const lines = [...Object.keys(cut), ...Object.keys(other), 'none', 'dir'].map((name) => `see ${name}`);
+  const said = answered(await delegate(['--file', brief([...lines, 'see', 'say after'].join('\n')), '--send']));
+  assert.deepEqual(said.split('\n'), [...Object.keys(cut).map((name) => hides(name, CUT)), ...Object.keys(other).map((name) => hides(name, NONE)),
+    hides('none', "head: cannot open 'none' for reading: No such file or directory"), hides('dir', "head: error reading 'dir': Is a directory"), 'error: look takes a "path", a string', 'after']);
+  assertClean();
+});
+
+test('look gives up a pipe that nobody fills after 10 seconds, stops its read, and the turn goes on', { timeout: 60_000 }, async (t) => {
+  const { delegate, brief, assertClean } = setUp(t);
+  const mark = `pipe-${process.pid}`;
+  const alive = `grep -l '[p]ipe-${process.pid}' /proc/[0-9]*/cmdline 2> /dev/null | xargs -r grep -l '^/usr/bin/head' 2> /dev/null`;
+  const began = Date.now();
+  const said = answered(await delegate(['--file', brief(`$ mkfifo /pictures/${mark}
+see /pictures/${mark}
+$ for i in $(seq 100); do test -z "$(${alive})" && break; sleep 0.05; done; test -z "$(${alive})" && echo gone`), '--send']));
+  assert.ok(Date.now() - began >= 10_000, 'given up before its time');
+  const [made, seen, ...rest] = said.split('\n');
+  assert.equal(made, '[0]');
+  assert.match(seen, new RegExp(`/pictures/${mark} is not shown: it was not read after 10 seconds: a pipe that nobody fills, for instance$`));
+  assert.deepEqual(rest, ['gone', '[0]']);
+  assertClean();
+});
+
+// The processes of `look` of the tests of this folder.
+const looking = (root) => readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((pid) => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').some((word) => word.startsWith(root) && word.endsWith('/look.mjs'));
+  } catch {
+    return false;
+  }
+});
+
+test('a call that is killed while look reads leaves no process of the tool', async (t) => {
+  const { delegate, brief, root, calls } = setUp(t);
+  const mark = `held-${process.pid}`;
+  const running = delegate(['--file', brief(`$ mkfifo /pictures/${mark}\nsee /pictures/${mark}`), '--send']);
+  const reading = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name)).some((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, 'utf8').startsWith('/usr/bin/head\0') && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(mark);
+    } catch {
+      return false;
+    }
+  });
+  await until(reading, 'the picture was never read');
+  assert.equal(looking(root).length, 1);
+  const began = Date.now();
+  running.child.kill('SIGKILL');
+  await running;
+  await until(() => !looking(root).length && !reading(), 'something of the tool still runs');
+  assert.ok(Date.now() - began < 8000, 'it went with its time limit, not with the call');
+  rmSync(calls()[0].options.find(([, , to]) => to === '/run/jorch')[1], { recursive: true }); // the socket, in /tmp
+});
+
+test('/pictures is empty at the start of a turn, lasts from one command to the next, and goes with the turn', async (t) => {
+  const { delegate, brief, assertClean } = setUp(t);
+  const text = '$ ls -A /pictures; echo kept > /pictures/kept\n$ cat /pictures/kept; mkdir /pictures/shut; chmod 000 /pictures/shut';
+  for (const turn of [1, 2]) {
+    assert.equal(answered(await delegate(['--file', brief(text), '--send'])), '[0]\nkept\n[0]', `turn ${turn}`);
+    assertClean();
+  }
+});
+
+test('the preface of a brief names jorch_look and /pictures, at the first turn and at a follow-up', async (t) => {
+  const { delegate, file, first } = setUp(t);
+  ok(await delegate(['--file', file, '--name', 'TRY', '--send']));
+  ok(await delegate(['--to', 'TRY', '--file', file, '--send']));
+  for (const { words } of first('run')) {
+    assert.ok(words.at(-1).includes(`Only your shell and your tool jorch_look see it. Your tool jorch_look shows you a picture (PNG, JPEG, WebP or GIF, \
+5 MiB at most), by its path. Write in /pictures those that are only to be looked at, since /tmp is emptied at each command. Each command starts`), words.at(-1));
+  }
+  assert.equal(first('run').length, 2);
+});
+
+// The messages that `look` gets, then what it answers, one line each. `socket`: the place of the socket of jorch for this copy of it.
+function looks(t, socket) {
+  const source = readFileSync(new URL('../src/harness/opencode-look.mjs', import.meta.url), 'utf8');
+  const folder = mkdtempSync('/tmp/jorch-');
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'look.mjs');
+  writeFileSync(file, socket ? source.replace("'/run/jorch/sock'", JSON.stringify(socket)) : source);
+  const child = spawn(process.execPath, [file], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => child.kill('SIGKILL'));
+  let out = '';
+  child.stdout.setEncoding('utf8').on('data', (part) => (out += part));
+  const send = (...messages) => child.stdin.write(messages.map((one) => `${typeof one === 'string' ? one : JSON.stringify(one)}\n`).join(''));
+  const answers = () => out.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return { child, folder, send, answers };
+}
+const request = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+const calling = (id, args, name = 'look') => request(id, 'tools/call', { name, arguments: args });
+const failure = (text) => ({ isError: true, content: [{ type: 'text', text }] });
+
+test('look speaks MCP: it gives back the version asked, lists its one tool, and answers a request alone', async (t) => {
+  const { child, send, answers } = looks(t);
+  send(request(1, 'initialize', { protocolVersion: '1999-01-01' }), { jsonrpc: '2.0', method: 'notifications/initialized' },
+    'no JSON', 'null', { jsonrpc: '2.0', id: 9, result: {} }, request(2, 'ping'), request(3, 'tools/list'), calling(4, { path: 'x' }, 'read'),
+    calling(5, {}), calling(6, { path: 7 }));
+  await until(() => answers().length === 6, 'no answer');
+  const [first, ping, list, ...calls] = answers();
+  assert.deepEqual(first, { jsonrpc: '2.0', id: 1, result: { protocolVersion: '1999-01-01', capabilities: { tools: {} },
+    serverInfo: { name: 'jorch', version: '1' } } });
+  assert.deepEqual(ping, { jsonrpc: '2.0', id: 2, result: {} });
+  const [{ name, inputSchema }, ...more] = list.result.tools;
+  assert.deepEqual([name, more, inputSchema.required, Object.keys(inputSchema.properties)], ['look', [], ['path'], ['path']]);
+  assert.deepEqual(calls.map(({ result }) => result), [failure('jorch has no tool read'), failure('look takes a "path", a string'),
+    failure('look takes a "path", a string')]);
+  child.stdin.end();
+  assert.deepEqual(await once(child, 'exit'), [0, null]);
+});
+
+test('look answers a path that holds U+2028 or U+2029, and a message that comes in two pieces, cut inside a character', async (t) => {
+  const { child, send, answers } = looks(t, '/nowhere/sock');
+  const unanswered = (path) => failure(`${path} is not shown: jorch does not answer: connect ENOENT /nowhere/sock`);
+  send(calling(1, { path: 'a\u2028b' }), calling(2, { path: 'c\u2029d' }));
+  await until(() => answers().length === 2, 'no answer');
+  const cut = Buffer.from(`${JSON.stringify(calling(4, { path: '\u00e9' }))}\n`);
+  const at = cut.indexOf(0xc3) + 1;
+  // The answer to 3 says that the first piece has been read.
+  child.stdin.write(Buffer.concat([Buffer.from(`${JSON.stringify(request(3, 'ping'))}\n`), cut.subarray(0, at)]));
+  await until(() => answers().length === 3, 'no answer');
+  child.stdin.write(cut.subarray(at));
+  await until(() => answers().length === 4, 'no answer');
+  assert.deepEqual(answers().sort((a, b) => a.id - b.id).map(({ id, result }) => [id, result]),
+    [[1, unanswered('a\u2028b')], [2, unanswered('c\u2029d')], [3, {}], [4, unanswered('\u00e9')]]);
+});
+
+test('look says in words that jorch does not answer, whether its socket is missing or closes without a word', async (t) => {
+  const { folder, send, answers } = looks(t, '/nowhere/sock');
+  send(calling(1, { path: 'x' }));
+  await until(() => answers().length === 1, 'no answer');
+  assert.deepEqual(answers()[0].result, failure('x is not shown: jorch does not answer: connect ENOENT /nowhere/sock'));
+  const socket = join(folder, 'sock');
+  const server = createServer((one) => one.on('data', () => one.end()));
+  await new Promise((resolve) => server.listen(socket, resolve));
+  t.after(() => server.close());
+  const closed = looks(t, socket);
+  closed.send(calling(1, { path: 'x' }));
+  await until(() => closed.answers().length === 1, 'no answer');
+  assert.deepEqual(closed.answers()[0].result, failure('x is not shown: jorch does not answer'));
+});
+
+test('look ends with OpenCode, also in the middle of a read, and lets that read go', async (t) => {
+  const folder = mkdtempSync('/tmp/jorch-');
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  let [asked, gone] = [null, false];
+  const server = createServer((one) => one.on('data', (text) => (asked = `${text}`)).on('close', () => (gone = true)));
+  await new Promise((resolve) => server.listen(join(folder, 'sock'), resolve));
+  t.after(() => server.close());
+  const { child, send } = looks(t, join(folder, 'sock'));
+  send(calling(1, { path: 'a b' }));
+  await until(() => asked, 'nothing asked');
+  assert.deepEqual(JSON.parse(asked), { args: ['-c', `/usr/bin/head -c ${MOST + 1} -- "$1"`, '-', 'a b'] });
+  const began = Date.now();
+  child.stdin.end();
+  await once(child, 'exit');
+  assert.ok(Date.now() - began < 5000, 'it waited for the read');
+  await until(() => gone, 'the read is held');
+});
+
 // ---- The rights ----
 
 const rule = (action, effect, resource = '*') => ({ action, effect, resource });
@@ -579,14 +809,18 @@ test('an agent may have the shell and nothing else, by the last rule that matche
     ['no action', 'undefined', ...SHELL, { effect: 'allow', resource: '*' }],
     ['not a rule', 'undefined', ...SHELL, null],
   ]) assert.deepEqual(tooFree(agent(...rules)), [`odd: ${free}`], why);
+  // `look` of jorch, and no other tool of an MCP server, of jorch or of another one.
+  assert.deepEqual(tooFree(agent(...SHELL, rule('jorch_look', 'allow'))), []);
+  for (const one of ['jorch_read', 'other_look', 'look']) assert.deepEqual(tooFree(agent(...SHELL, rule(one, 'allow'))), [`odd: ${one}`]);
   assert.deepEqual(tooFree(agent()), ['odd: *'], 'no rule');
   assert.deepEqual(tooFree(JSON.stringify([{ id: 'odd', permissions: 'none' }])), ['odd: *', 'odd: undefined']);
   for (const text of ['', 'none', '[]', '{}', 'null', '{"build":[]}']) assert.deepEqual(tooFree(text), ['no agent can be read'], text);
 });
 
-test('nothing is sent when OpenCode has more rights than the shell, or does not say them', async (t) => {
+test('nothing is sent when OpenCode has more rights than the shell and look, or does not say them', async (t) => {
   for (const [program, reason] of [
-    [{ agents: agent(...SHELL, rule('read', 'allow')) }, /more than the shell, so nothing is sent: odd: read$/m],
+    [{ agents: agent(...SHELL, rule('read', 'allow')) }, /more than the shell and jorch_look, so nothing is sent: odd: read$/m],
+    [{ agents: agent(...SHELL, rule('jorch_look', 'allow'), rule('other_look', 'allow')) }, /nothing is sent: odd: other_look$/m],
     [{ agents: 'none' }, /no agent can be read$/m],
     [{ broken: 'no such command' }, /its agents cannot be read: no such command$/m],
   ]) {
@@ -1221,6 +1455,25 @@ test('a tab shows a turn and its answer, plays the follow-ups, opens the interfa
   assertClean();
 });
 
+test('a tab plays look in its turns and in the interface, each on a /pictures of its own', { skip: noTmux }, async (t) => {
+  const { delegate, brief, sees, screen, enter } = tabs(t);
+  const gif = latin('GIF89a;');
+  const draw = '$ ls -A /pictures | wc -l; printf "GIF89a;" > /pictures/a.gif';
+  const drawn = `0\n[0]\n${shows('image/gif', gif)}`;
+  const asked = brief(`${draw}\nsee /pictures/a.gif`);
+  assert.equal(answered(await delegate(['--file', asked, '--name', 'TRY', '--window', '--send'])), drawn);
+  assert.equal(answered(await delegate(['--to', 'TRY', '--file', asked, '--send'])), drawn);
+  await sees('-- Enter: go on in OpenCode.');
+  enter();
+  await sees('interface of ses_');
+  enter(draw);
+  await sees(/(0\n\[0\][^]*){3}/);
+  enter('see /pictures/a.gif');
+  await sees(new RegExp(`(${sha(gif)}[^]*){3}`));
+  assert.equal(screen().split(sha(gif)).length - 1, 3);
+  enter('quit');
+});
+
 test('a turn in a tab is played at once, a second one is refused, and what is typed meanwhile is lost', { skip: noTmux }, async (t) => {
   const { delegate, brief, root, state, isOpen, sees, type, assertClean } = tabs(t);
   const over = join(root, 'over');
@@ -1759,9 +2012,10 @@ const HELLO_LINE = `hello (${at('current')}, read only)`;
 const OTHER_LINE = `other (${at('tools')}, read only)`;
 const HAS = ' Beside the system and Node, your shell also has: ';
 const variables = (path) => [['HOME', '/tmp'], ['PATH', path], ['LANG', 'C.UTF-8']].map((one) => ['--setenv', ...one]);
-// The options of a second box with these mounts of programs, and these folders of them in PATH.
-const boxWith = (copy, mounts, folders) => [...BOTH, same('--ro-bind-try', '/etc/alternatives'), ...NODE_MOUNT, ...mounts, ['--bind', copy, '/review'],
-  ['--chdir', '/review'], ...variables([`${NODE}/bin`, ...folders, '/usr/local/bin', '/usr/bin', '/bin'].join(':'))];
+// The options of a second box with these mounts of programs, and these folders of them in PATH. The try of the box has no /pictures.
+const boxWith = (copy, mounts, folders, pictures = [['--bind', join(dirname(copy), 'pictures'), '/pictures']]) => [...BOTH,
+  same('--ro-bind-try', '/etc/alternatives'), ...NODE_MOUNT, ...mounts, ['--bind', copy, '/review'],
+  ['--chdir', '/review'], ...pictures, ...variables([`${NODE}/bin`, ...folders, '/usr/local/bin', '/usr/bin', '/bin'].join(':'))];
 const copyOf = ({ options }) => options.find(([option]) => option === '--bind')[1];
 const promptOf = ({ words }) => words.at(-1);
 // What the tries of the box, in their order, were asked to find.
@@ -1787,7 +2041,7 @@ test('the second box, and it alone, has each program of the repository, read onl
   assert.equal(tries().length, 1);
   const [tried] = tries();
   assert.deepEqual(tried.words.slice(4), [OTHER.run, HELLO.run, HELLO.run]);
-  assert.deepEqual(tried.options, boxWith(copyOf(tried), mounts, [at('tools'), at('current')]));
+  assert.deepEqual(tried.options, boxWith(copyOf(tried), mounts, [at('tools'), at('current')], []));
   assert.notEqual(copyOf(tried), copyOf(one));
   assert.deepEqual([tried.holds, existsSync(copyOf(tried))], [[], false]);
   for (const { options } of [...first('--version'), ...first('debug'), ...first('run')]) {
@@ -1959,7 +2213,7 @@ test('a folder that would open too much is refused, as written and by its real p
   for (const folder of [data, join(data, 'bin'), join(of, '.local')]) refused(folder, 'it is in or above the data folder of OpenCode');
   for (const folder of [state, join(state, 'x'), join(root, 'deep')]) refused(folder, 'it is in or above the state folder of jorch');
   process.env.HOME = '/nowhere/home'; // that of a test is in /tmp, which its reason would hide
-  for (const one of ['/proc', '/dev', '/tmp', '/run', '/etc', '/review']) {
+  for (const one of ['/proc', '/dev', '/tmp', '/run', '/etc', '/review', '/pictures']) {
     if (one !== '/tmp') refused(one, `it is, or is in, ${one}`); // /tmp itself holds the state of this test
     refused(`${one}/x`, `it is, or is in, ${one}`);
   }
@@ -2191,6 +2445,18 @@ const noBox = TRUE_BOX.status !== 0 && `bwrap cannot start a box here: ${TRUE_BO
 const unmounted = (path, ...names) => (error) => error.code === 'bad-config' && error.message.includes(path)
   && error.message.startsWith(`opencode.programs of config.json: the box does not start with ${names.join(', ')}: bwrap: `)
   || assert.fail(`${error.code}: ${error.message}`);
+
+test('in the true box, look shows what the second box has and no more: a link to the data of OpenCode shows nothing', { skip: noBox }, async (t) => {
+  const { delegate, brief, home, assertClean } = setUp(t, { bwrap: null, files: { 'in.png': PICTURES['image/png'] } });
+  // The first box has it, with its data folder, and the second one does not.
+  const kept = join(home, '.local/share/opencode/kept.png');
+  writeFileSync(kept, PICTURES['image/png']);
+  const lines = [`$ ls -A /pictures; ln -s '${kept}' link; ln -s /review/in.png /pictures/in`, 'see link', `see ${kept}`, 'see /pictures/in'];
+  const said = answered(await delegate(['--file', brief(lines.join('\n')), '--send']));
+  const lost = (path) => hides(path, `head: cannot open '${path}' for reading: No such file or directory`);
+  assert.deepEqual(said.split('\n'), ['[0]', lost('link'), lost(kept), shows('image/png', PICTURES['image/png'])]);
+  assertClean();
+});
 
 test('in the true box, what the box has is found: folders, links of folders, nested folders and the system', { skip: noBox }, (t) => {
   const { of, exe, link } = tree(t);

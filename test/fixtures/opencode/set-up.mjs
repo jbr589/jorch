@@ -18,6 +18,8 @@ function install(folder, cases) {
   }
 }
 
+const isTry = (words) => Boolean(words[2]?.startsWith('for file; '));
+
 // A repository `web`, listed in the setting, with the talk S2 of jorch, and a home of its own.
 export function setUp(t, { files = {}, opencode = { model: MODEL, repos: ['web'] }, bwrap = {}, program = {} } = {}) {
   const made = makeRepo(t, { 'a.txt': 'one\n', ...files });
@@ -45,9 +47,9 @@ export function setUp(t, { files = {}, opencode = { model: MODEL, repos: ['web']
     delegate: (args, more = {}) => made.jorch(['delegate', ...args], { env: { ...env, ...more } }),
     // The first boxes that ran `opencode <verb>`, and the second ones.
     first: (verb) => calls().filter(({ words }) => words[0].endsWith('/opencode') && words[1] === verb),
-    second: () => calls().filter(({ words }) => words[0] === '/bin/bash' && words[3] !== '-'),
-    // The second boxes that jorch has started to try the programs: the script has `-` for its name.
-    tries: () => calls().filter(({ words }) => words[0] === '/bin/bash' && words[3] === '-'),
+    second: () => calls().filter(({ words }) => words[0] === '/bin/bash' && !isTry(words)),
+    // The second boxes that jorch has started to try the programs.
+    tries: () => calls().filter(({ words }) => words[0] === '/bin/bash' && isTry(words)),
     // What a call of jorch must have taken away with it.
     assertClean() {
       const checkouts = join(made.state, 'checkouts');

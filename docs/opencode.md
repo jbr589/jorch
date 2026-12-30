@@ -63,7 +63,7 @@ snap moves. For a snap, give that path, not `/snap/bin/<program>`, which `which`
 in the box, so it is refused by its name.
 
 `folder` is never `/`, your home folder or a folder above it, a folder in or above the data folder of OpenCode or the state folder of jorch,
-or `/proc`, `/dev`, `/tmp`, `/run`, `/etc`, `/review` or a folder in one of these. A folder of `/usr` is accepted: that is how a program of
+or `/proc`, `/dev`, `/tmp`, `/run`, `/etc`, `/review`, `/pictures` or a folder in one of these. A folder of `/usr` is accepted: that is how a program of
 the system, which the box has already, gets the card.
 
 **The box is tried first.** jorch starts it once with the programs of the repository, on an empty folder in the place of the copy, and asks
@@ -133,7 +133,7 @@ for example, until you answer otherwise; the yes of a [named conversation](#go-o
 line of the quota may move in between: a yes holds with any line of the quota that jorch writes, and with no other text in its place. A Claude Code session that
 jorch did not start sends nothing (`no-session`).
 
-jorch adds a preface to the brief: that this is a throwaway copy without network, how to run a command there, the commands of its
+jorch adds a preface to the brief: that this is a throwaway copy without network, how to [show a picture](#show-it-a-picture) and run a command there, the commands of its
 [programs](#the-programs-of-a-repository), and to say what was not checked.
 
 ## The OpenAI quota
@@ -275,8 +275,8 @@ The last go given on the text of the plan counts whole: one without `--writer` g
 ### What leaves
 
 Your yes to the go is the yes to send: no other question is asked. Each call sends to the provider of the model the authorized text of the
-plan, what the run asks to correct, the output of a red check for a second try, and, through the commands of OpenCode, any file of the
-repository at the commit of the run, prepared as `jorch.json` says, and any file of the folder of a
+plan, what the run asks to correct, the output of a red check for a second try, and, through the commands and the
+[pictures](#show-it-a-picture) of OpenCode, any file of the repository at the commit of the run, prepared as `jorch.json` says, and any file of the folder of a
 [program](#the-programs-of-a-repository). No look for secrets is made on them. jorch looks for a few known
 forms in the text of the run, and hides them in the output of a red.
 
@@ -345,17 +345,38 @@ How to read it:
 It runs in a first box, with its program, its data folder, which holds your logins, the network, and an empty working folder. Your files are not there, nor
 your environment, nor your own settings, agents and plugins of OpenCode.
 
-Its only tool is the shell, and each command is played in a second box: the copy, which it may change, the system and Node, the
-[programs](#the-programs-of-a-repository) of the repository, and an empty temporary folder. There
+It has two tools, the shell and [`look`](#show-it-a-picture), and each command is played in a second box: the copy, which it may change, the
+system and Node, the [programs](#the-programs-of-a-repository) of the repository, an empty temporary folder, and the folder `/pictures`. There
 is no network there, no login, and nothing of the first box. The copy is a commit prepared as `jorch.json` says, in a git repository of its own, of
-one commit. All of it is removed at the end of the turn, or of the interface.
+one commit. All of it, `/pictures` included, is removed at the end of the turn, or of the interface.
 
 Before anything leaves, jorch asks OpenCode what each of its agents may do, and refuses (`opencode-rights`) when one may do more than that.
 
+## Show it a picture
+
+The shell gives text. With the tool `look`, which the model calls `jorch_look`, it also sees a picture: it renders one, looks at it in the same
+turn, and corrects. It works in `jorch delegate`, its follow-ups, tab and interface, and in `jorch task write`, with no setting. The preface
+names it.
+
+`jorch_look` takes one parameter, `path`: from the root of the copy, or absolute in the box. It shows a PNG, JPEG, WebP or GIF file of 5 MiB at
+most, told by its first bytes and not by its name. Anything else gives the model an error in words, and its turn goes on: no such file, a folder,
+another kind of file, a larger one, a picture that is cut short, such as one that is still being written, and a pipe or a device that gives nothing
+for 10 seconds or never ends.
+
+The file is read in the second box, as by a command of the shell: the first box still has no file of the copy, and a link shows only what the
+second box has. No tool of OpenCode reads a file in the first box.
+
+Each command has a `/tmp` of its own, so a picture drawn there is gone at the next call. `/pictures` is a folder of the second box for the
+pictures that are only to be looked at: empty at the start of a turn, it lasts from one command to the next, until the turn or the interface ends.
+Nothing of it comes back in the commit of `jorch task write`, as a picture written in the copy would.
+
+**A picture that is shown leaves for the provider of the model**, as any file of the copy may: no look for secrets reads it, and jorch keeps no
+copy of it. A model that takes no picture is told so by OpenCode, and its turn goes on.
+
 ## What to know
 
-- **The whole commit and the diff may reach the provider of the model**, and the files of the folders of its
-  [programs](#the-programs-of-a-repository). The [look for secrets](#the-look-for-secrets) does not read all of the copy, nor those folders,
+- **The whole commit and the diff may reach the provider of the model**, the files of the folders of its
+  [programs](#the-programs-of-a-repository), and the [pictures](#show-it-a-picture) that it draws and looks at. The [look for secrets](#the-look-for-secrets) does not read all of the copy, nor those folders,
   and stops nothing on a first turn. In the brief, jorch refuses a few known forms.
 - **The commit is prepared before any box**, by the `prepare` of `jorch.json`: it runs with your rights and with the network, the scripts of its dependencies
   included. Hand over no commit that you would not check with jorch.
@@ -372,7 +393,8 @@ Before anything leaves, jorch asks OpenCode what each of its agents may do, and 
 
 ## MCP servers
 
-OpenCode has no MCP server here, and jorch gives it none.
+The only MCP server that OpenCode has here is the one of jorch, for [`jorch_look`](#show-it-a-picture). No other one is given to it, and a right
+to a tool of another name is refused (`opencode-rights`).
 
 - A program first: most of what an MCP server does, a command of the box does.
 - An MCP server that needs neither the network nor a login could run in the second box, named one by one in the setting as a program is.

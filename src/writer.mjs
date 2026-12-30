@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { CHECK_DELAY, WRITE_DELAY, git, oneLine, quoted, readProject, refuse, shown, tryOr } from './config.mjs';
 import { modelFor, programsFor } from './delegate.mjs';
 import { headOf } from './git.mjs';
-import { commandsOf, programLine, withOpencode } from './harness/opencode.mjs';
+import { LOOKS, commandsOf, programLine, withOpencode } from './harness/opencode.mjs';
 import { finish } from './hold.mjs';
 import { locate, planAt } from './plan.mjs';
 import { ownRun } from './registry.mjs';
@@ -47,8 +47,8 @@ for it.',
 };
 
 const preface = (label, role, programs) => `You write the work of one task of the repository ${label}, in a throwaway copy of it. Only your shell \
-sees the copy. Each command starts at its root, without network: to work in a folder below, use cd in the command, not a parameter of \
-the tool.${commandsOf(programs)} What you change in the copy comes back as one commit: commit nothing yourself. Read CLAUDE.md and AGENTS.md at the root, if \
+and your tool jorch_look see the copy.${LOOKS} Each command starts at its root, without network: to work in a folder below, use cd in \
+the command, not a parameter of the tool.${commandsOf(programs)} What you change in the copy comes back as one commit: commit nothing yourself. Read CLAUDE.md and AGENTS.md at the root, if \
 they are there. ${RULES[role]} Do only the task, and change only files of its scope. Never weaken a test or the criterion. Play the \
 tests close to your change, not the whole suite: jorch plays the criterion. Say in your last message what you did and what you did not \
 check.\n\nThe task, as authorized:`;

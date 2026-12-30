@@ -17,7 +17,7 @@ while (words[0]?.startsWith('--')) options.push(words.splice(0, 1 + (COUNTS[word
 const has = (name) => options.some(([option]) => option === name);
 const vars = Object.fromEntries(options.filter(([option]) => option === '--setenv').map(([, name, value]) => [name, value]));
 const env = readFileSync('/proc/self/environ', 'utf8').split('\0').filter(Boolean);
-const isTry = words[1] === '-c' && words[3] === '-';
+const isTry = words[1] === '-c' && words[2].startsWith('for file; ') && words[3] === '-'; // `look` has `-` too
 const runs = isTry ? words.slice(4) : [];
 const seen = {};
 if (isTry) seen.holds = readdirSync(options.find(([option]) => option === '--bind')[1]);
@@ -56,7 +56,9 @@ const placed = (path) => {
 };
 const empty = mkdtempSync(join(dirname(CASE.log), 'empty-')); // it goes with the folder of the test
 const cwd = placed(options.find(([option]) => option === '--chdir')[1]) ?? empty;
-const command = [placed(words[0].replace(/^\/bin\//, '/usr/bin/')), ...words.slice(1)];
+// The folders of the box that a command or a path may name, where the machine has them.
+const moved = (word) => word.replace(/(?<=^|[\s'"=>])\/(pictures|review)(?=$|[/\s;'"])/g, (at) => placed(at) ?? at);
+const command = [placed(words[0].replace(/^\/bin\//, '/usr/bin/')), ...words.slice(1).map(moved)];
 // As the true one, if it is told to, it goes with the process that has started it, and takes what it runs with it.
 const parent = process.ppid;
 if (has('--die-with-parent')) setInterval(() => process.ppid !== parent && process.kill(process.pid, 'SIGKILL'), 20).unref();

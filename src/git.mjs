@@ -426,8 +426,8 @@ export async function discardLeftovers(dir, held = null) {
   }
 }
 
-// Gives `fn` a temporary checkout of `commit`, prepared unless there is no `prepare`: { path, state, run }. `state` is the empty state
-// folder of what runs there: a command that `fn` starts by itself, on a terminal and without a limit of time, is given it too.
+// Gives `fn` a temporary checkout of `commit`, prepared unless there is no `prepare`: { path, state, pictures, run }. `pictures` is an empty
+// folder beside the files, which goes with them: /pictures in the box of OpenCode. `state` is the empty state folder of what runs there: a command that `fn` starts by itself, on a terminal and without a limit of time, is given it too.
 // `await run([command, ...args])` runs there and gives { code, signal, stdout, stderr }. `dir` is the state folder. The commands see
 // neither the session nor the real registry.
 // `interruptible`, for a checkout that the human waits for on their terminal: Ctrl+C while it is prepared stops `prepare`, whose
@@ -437,8 +437,8 @@ export async function atCommit({ repo, dir, commit, prepare, interruptible }, fn
   mkdirSync(checkouts, { recursive: true, mode: 0o700 });
   await discardLeftovers(dir);
   const folder = join(checkouts, randomBytes(6).toString('hex'));
-  const [path, state] = [join(folder, 'tree'), join(folder, 'state')];
-  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const [path, state, pictures] = ['tree', 'state', 'pictures'].map((name) => join(folder, name));
+  for (const one of [state, pictures]) mkdirSync(one, { recursive: true, mode: 0o700 });
   // With the group of the command that runs: whoever finds this call killed stops it. Renamed, so that it is never read half.
   let running;
   const own = (group) => {
@@ -471,7 +471,7 @@ export async function atCommit({ repo, dir, commit, prepare, interruptible }, fn
       if (code !== 0 && !cut) refuse('prepare-failed', `${prepare.join(' ')} at ${commit} (${signal ?? code}): ${end()}`);
     }
     if (cut) refuse('interrupted', 'stopped by Ctrl+C before the command started: nothing is recorded, and the checkout is removed');
-    return await fn({ path, state, run });
+    return await fn({ path, state, pictures, run });
   } finally {
     // What has left the group of its command too: a `jorch-heavy` that it has called, for instance. One that does not end keeps the checkout,
     // which a later call removes: it must not hide the result.

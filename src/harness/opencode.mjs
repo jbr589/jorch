@@ -21,12 +21,17 @@ export function isSetting(opencode) {
   return isModel(model) && Array.isArray(repos) && repos.every((name) => typeof name === 'string');
 }
 
-// The last rule that matches wins, and these come after those of OpenCode. The shell is the only tool: another one would act in the first
-// box. `external_directory` would only refuse a command that names a folder such as /tmp.
+// The last rule that matches wins, and these come after those of OpenCode. The tools are the shell and `look` of jorch: another one would act
+// in the first box. `external_directory` would only refuse a command that names a folder such as /tmp.
 const SETTINGS = {
-  shell: '/run/jorch/sh', permission: { '*': 'deny', bash: 'allow', external_directory: 'allow' }, share: 'disabled',
+  shell: '/run/jorch/sh', mcp: { jorch: { type: 'local', command: [process.execPath, '/run/jorch/look.mjs'] } },
+  permission: { '*': 'deny', bash: 'allow', jorch_look: 'allow', external_directory: 'allow' }, share: 'disabled',
 };
-const ALLOWED = ['shell', 'external_directory'];
+const ALLOWED = ['shell', 'jorch_look', 'external_directory'];
+
+// What each preface says of `look`.
+export const LOOKS = ' Your tool jorch_look shows you a picture (PNG, JPEG, WebP or GIF, 5 MiB at most), by its path. Write in /pictures \
+those that are only to be looked at, since /tmp is emptied at each command.';
 
 // What an agent may do beyond that, as `<agent>: <action>`. What cannot be read counts as allowed, and so does what no rule denies.
 export function tooFree(text) {
@@ -93,7 +98,7 @@ function unfit(folder, state) {
     const kept = [['the data folder of OpenCode', data], ['the state folder of jorch', both(state)]];
     const held = kept.find(([, paths]) => paths.some((one) => isIn(one, path) || isIn(path, one)));
     if (held) return `it is in or above ${held[0]}`;
-    const root = ['/proc', '/dev', '/tmp', '/run', '/etc', '/review'].find((one) => isIn(path, one));
+    const root = ['/proc', '/dev', '/tmp', '/run', '/etc', '/review', '/pictures'].find((one) => isIn(path, one));
     if (root) return `it is, or is in, ${root}`;
   }
   return null;
@@ -152,8 +157,9 @@ function firstBox(bwrap, program, folder, ...more) {
 // option keeps a program of the box from pushing keys into the terminal, which the system does by itself where this setting holds 0.
 const keysHeld = () => tryOr(() => readFileSync('/proc/sys/dev/tty/legacy_tiocsti', 'utf8').trim() === '0', false);
 
-// `programs`: those of the repository, each at the path that the setting writes, and the devices of the card for those that draw.
-function secondBox(bwrap, copy, programs) {
+// `programs`: those of the repository, each at the path that the setting writes, and the devices of the card for those that draw. `pictures`:
+// the folder of the checkout that is /pictures there, which the try of the box does without.
+function secondBox(bwrap, copy, programs, pictures) {
   const unique = (values) => [...new Set(values)];
   const path = [dirname(process.execPath), ...unique(programs.map(({ run }) => dirname(run))), '/usr/local/bin', '/usr/bin', '/bin'];
   // A folder that holds another comes after it: bwrap cannot mount on a link with an absolute target that an earlier mount has brought.
@@ -161,7 +167,7 @@ function secondBox(bwrap, copy, programs) {
   const folders = unique(programs.map(({ folder }) => folder)).sort((a, b) => depth(b) - depth(a));
   return box(bwrap, ...same('--ro-bind-try', '/etc/alternatives'), ...nodeMount(), ...same('--ro-bind', ...folders),
     ...same('--dev-bind', ...unique(programs.flatMap(({ devices }) => devices))), '--bind', copy, '/review', '--chdir', '/review',
-    ...env({ HOME: '/tmp', PATH: path.join(':'), LANG: 'C.UTF-8' }), '/bin/bash');
+    ...(pictures ? ['--bind', pictures, '/pictures'] : []), ...env({ HOME: '/tmp', PATH: path.join(':'), LANG: 'C.UTF-8' }), '/bin/bash');
 }
 
 const TRY_LIMIT = 10_000; // for one start of the box, in ms
@@ -263,10 +269,10 @@ export function answerOf({ code, signal, stdout, stderr }, limit = LIMIT) {
   return why ? refuse('opencode-failed', `${why}: ${lastOf(stderr)}`) : stdout;
 }
 
-// Gives `fn` what asks OpenCode and what opens its interface, once it is seen to start in its box, with no more rights than the shell.
-// `ask({ run, path }, model, title, prompt, id, answered, limit)` gives its answer, `run` and `path` being those of `atCommit`; `id` names
-// the conversation, which `open({ path }, id)` then shows in the terminal until the human quits, and `answered` is called once something
-// has come out of OpenCode. `limit`: how long it may take, in ms, 30 minutes by default. When either returns, nothing works in the copy
+// Gives `fn` what asks OpenCode and what opens its interface, once it is seen to start in its box, with no more rights than its two tools.
+// `ask({ run, path, pictures }, model, title, prompt, id, answered, limit)` gives its answer, `run`, `path` and `pictures` being those of
+// `atCommit`; `id` names the conversation, which `open({ path, pictures }, id)` then shows in the terminal until the human quits, and
+// `answered` is called once something has come out of OpenCode. `limit`: how long it may take, in ms, 30 minutes by default. When either returns, nothing works in the copy
 // any more. `say(...args)` runs `opencode <args>` in the first box, in a minute at most, and gives what `execute` gives.
 // `programs`: what the second box has beside the system and Node, as `programOf` gives it.
 export async function withOpencode(fn, programs = []) {
@@ -275,6 +281,7 @@ export async function withOpencode(fn, programs = []) {
   try {
     const shell = readFileSync(new URL('./opencode-shell.mjs', import.meta.url), 'utf8');
     writeFileSync(join(folder, 'sh'), `#!${process.execPath}\n${shell}`, { mode: 0o700 });
+    writeFileSync(join(folder, 'look.mjs'), readFileSync(new URL('./opencode-look.mjs', import.meta.url)));
     const first = firstBox(bwrap, realpathSync(found), folder);
     const say = (...args) => execute([...first, ...args], '/', {}, 60_000, () => {});
 
@@ -284,12 +291,13 @@ export async function withOpencode(fn, programs = []) {
     if (version !== TESTED) console.error(`warning: opencode ${version} is not the version tested, ${TESTED}`);
     const agents = await say('debug', 'agents', '--standalone');
     const free = agents.code === 0 ? tooFree(agents.stdout) : [`its agents cannot be read: ${lastOf(agents.stderr)}`];
-    if (free.length) refuse('opencode-rights', `opencode ${version} would have more than the shell, so nothing is sent: ${free.join(', ')}`);
+    const more = 'would have more than the shell and jorch_look, so nothing is sent';
+    if (free.length) refuse('opencode-rights', `opencode ${version} ${more}: ${free.join(', ')}`);
 
-    // Plays the commands of the shell of OpenCode in the copy `path` as long as `act` lasts.
-    const served = async (path, act) => {
+    // Plays the commands of the two tools of OpenCode in the copy `path` as long as `act` lasts.
+    const served = async ({ path, pictures }, act) => {
       const live = new Set();
-      const [command, ...args] = secondBox(bwrap, path, programs);
+      const [command, ...args] = secondBox(bwrap, path, programs, pictures);
       let over = false;
       const start = (words) => {
         if (over) return null;
@@ -307,13 +315,14 @@ export async function withOpencode(fn, programs = []) {
         await Promise.all([...live].map((child) => new Promise((resolve) => child.on('close', resolve).kill('SIGKILL'))));
       }
     };
-    const ask = ({ run, path }, model, title, prompt, id, answered, limit = LIMIT) => served(path, async () => {
+    const ask = (checkout, model, title, prompt, id, answered, limit = LIMIT) => served(checkout, async () => {
+      const { run } = checkout;
       const asked = ['run', '--standalone', '--agent', 'build', ...(id ? ['-s', id] : []), '--archived', '-m', model, '--title', title, prompt];
       const done = await run([...first, ...asked], limit);
       if (done.stdout.trim()) answered?.(); // a run that fails after that has answered too
       return answerOf(done, limit);
     });
-    const open = ({ path }, id) => served(path, () => new Promise((resolve, reject) => {
+    const open = (checkout, id) => served(checkout, () => new Promise((resolve, reject) => {
       const shown = firstBox(bwrap, realpathSync(found), folder, '--setenv', 'TERM', process.env.TERM || 'xterm-256color');
       const [command, ...args] = keysHeld() ? shown.filter((word) => word !== '--new-session') : shown;
       const child = spawn(command, [...args, '--standalone', '-s', id], { cwd: '/', env: {}, stdio: 'inherit' });

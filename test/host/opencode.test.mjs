@@ -5,12 +5,14 @@
 import { run } from '../helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
+import { png } from '../fixtures/opencode/pictures.mjs';
 import { answered, living, ok, setUp, until } from '../fixtures/opencode/set-up.mjs';
 import { stopAtEnd } from '../helpers/cleanup.mjs';
 import { cleanEnv } from '../../src/config.mjs';
@@ -123,6 +125,19 @@ test('what the true OpenCode changes, adds and deletes in a repository comes bac
   assert.equal(spawnSync('git', ['-C', path, 'status', '--porcelain'], { env: cleanEnv(), encoding: 'utf8' }).stdout, '');
 });
 
+test('the true OpenCode looks at a picture of the copy, and names its colour', { ...options, timeout: 600_000 }, async (t) => {
+  const colours = { red: [220, 0, 0], green: [0, 160, 0], blue: [0, 0, 220], yellow: [240, 220, 0] };
+  const [colour, pixel] = Object.entries(colours)[randomInt(4)];
+  const made = setUp(t, { opencode: { model: MODEL, repos: ['web'] }, bwrap: null, program: null, files: { 'swatch.dat': png(pixel) } });
+  const { brief, jorch, assertClean } = made;
+  const text = 'Call your tool jorch_look once, on swatch.dat, and run no command. The picture that it shows you has one plain colour. Answer with '
+    + 'the name of that colour alone: red, green, blue or yellow. If the tool shows you no picture, answer with the word NONE and why.';
+  const done = await jorch(['delegate', '--send', '--file', brief(text)], { env: { HOME: homedir(), XDG_DATA_HOME: DATA_HOME } });
+  console.log(`the picture is ${colour}\n${done.stderr}${done.stdout}`);
+  assert.equal(answered(done).replace(/\W+$/, '').toLowerCase(), colour);
+  assertClean();
+});
+
 // The line of the probe that a follow-up and the interface have run, read in the copy while it lives.
 const probeOf = (checkouts) => readdirSync(checkouts, { withFileTypes: true }).map((one) => join(checkouts, one.name, 'tree/probe.out'))
   .filter(existsSync).map((file) => readFileSync(file, 'utf8'))[0];
@@ -224,7 +239,7 @@ $ (sleep 60 > /dev/null 2>&1 &); sleep 60 & echo at once`)])).split('\n');
   assert.equal(temporary.length, 1, 'the folder of this test alone, for its home and its program');
   assert.deepEqual(env, ['LANG', 'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_DISABLE_CLAUDE_CODE', 'OPENCODE_DISABLE_PROJECT_CONFIG', 'PATH', 'PWD', 'XDG_DATA_HOME']);
   assert.equal(processes, 2, 'its init and itself');
-  assert.deepEqual(rest, [system.join(' '), 'passwd', '.git a.txt jorch.json', '[0]', '0', 'HOME LANG PATH PWD SHLVL _', '0', '[0]',
+  assert.deepEqual(rest, [[...system, 'pictures'].sort().join(' '), 'passwd', '.git a.txt jorch.json', '[0]', '0', 'HOME LANG PATH PWD SHLVL _', '0', '[0]',
     '0', 'Read-only file system', 'npm', '[0]', 'at once', '[0]']);
   assertClean();
 });

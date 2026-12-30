@@ -14,7 +14,7 @@ import {
 } from './config.mjs';
 import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
-import { commandsOf, isSetting, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
+import { LOOKS, commandsOf, isSetting, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
 import { identity, isAlive } from './hold.mjs';
 import { LONGEST_LINE, isOpenai, isOpenaiLine, openaiLine, openaiUsage } from './openai-quota.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
@@ -226,8 +226,8 @@ export function makeCopy(path, { repo, commit, base, files }) {
 
 const preface = ({ label, commit, base, isFollowUp, programs }, diff) => `${isFollowUp ? 'This follows what you were asked before, on a fresh \
 copy: nothing that you changed is in it. ' : ''}You are given a throwaway copy of the repository ${label} at the commit ${commit}. \
-Only your shell sees it. Each command starts at its root, without network: to work in a folder below, use cd in the command, not a parameter of \
-the tool.${commandsOf(programs)} You may change the copy; nothing comes back from it but your answer.${diff ? ` The file ${diff}, at the root, holds the diff to read, \
+Only your shell and your tool jorch_look see it.${LOOKS} Each command starts at its root, without network: to work in a folder below, \
+use cd in the command, not a parameter of the tool.${commandsOf(programs)} You may change the copy; nothing comes back from it but your answer.${diff ? ` The file ${diff}, at the root, holds the diff to read, \
 from ${base}.` : ''} Give your whole answer in your last message, in the language of the brief, and say what you did not check.`;
 
 // No line of it may pass for the verdict that `jorch integrate` reads in a review: with `m`, a line starts after U+2028 too.

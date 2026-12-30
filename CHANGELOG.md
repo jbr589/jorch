@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **OpenCode can look at the pictures that it makes.** Beside its shell, it has the tool `jorch_look`, which shows its model a PNG, JPEG,
+  WebP or GIF file of 5 MiB at most, so that it renders, looks and corrects in one turn. The pictures that are only to be looked at go in the
+  new folder `/pictures` of the box of its commands, which `jorch task write` does not bring back; a `folder` of `opencode.programs` can no
+  longer be it. A picture shown leaves for the provider of the model. See "Show it a picture" in `docs/opencode.md`.
 - **One standing yes closes each finished session, runs too.** The yes given ahead now covers a run, reopened or not, those in
   which you have written included: each talk, framing or run that has reported `done`, with all its work on the trunk and nothing
   written there since that report. It asks no question, and open points hold nothing back. A yes in force at the update covers the

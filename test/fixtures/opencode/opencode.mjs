@@ -6,21 +6,25 @@
 //   stall <command>   asks for it on the socket, and reads nothing of what comes back
 //   raw <text>        writes this line on the socket
 //   long <count>      asks for a command of so many characters; endless <count> writes them without an end of line
+//   see <path>        calls the tool `look` of the setting, and tells the picture that comes, its kind, size and sha256, or the error;
+//                     `see` alone gives no path
 //   folder            says what its working folder holds; look tells, as JSON, what it sees of the machine
 //   say <text>, fail <code> <text>, die, noise <JSON string>, which it writes on its error stream
 //   used <text>       what it exports of the conversation from now on; without it, the export fails
 // `models` lists those of its case.
-// Called for its interface, it says so, then plays each `$ <command>` that is typed until `quit`, or ends at once with the code of its case.
+// Called for its interface, it says so, then plays each `$ <command>` and `see <path>` that is typed until `quit`, or ends at once with the code of its case.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const CASE = {}; // { version, agents, broken, quit, models }: what it answers in the place of the usual
+const started = {}; // the MCP server of the setting, once it is called
 
-const { shell, permission } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+const { shell, mcp, permission } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
 const [verb] = process.argv.slice(2);
 const rules = Object.entries(permission).map(([action, effect]) => ({ action: action === 'bash' ? 'shell' : action, resource: '*', effect }));
 const usual = ['build', 'plan'].map((id) => ({ id, permissions: [{ action: '*', resource: '*', effect: 'allow' }, ...rules] }));
@@ -54,12 +58,12 @@ function exportOf(id) {
   return placed(join(process.env.XDG_DATA_HOME, 'opencode', `${id}.json`));
 }
 
-// The shell of jorch names the place of its socket in the box: a copy names the one that the false box has.
+// The shell and the tool of jorch name the place of the socket in the box: a copy names the one that the false box has.
 function program(path) {
   const file = placed(path);
   const text = readFileSync(file, 'latin1');
   if (!process.env.FALSE_MOUNTS || !text.includes("'/run/jorch/sock'")) return file;
-  const copy = join(mkdtempSync(join(process.cwd(), 'shell-')), 'sh');
+  const copy = join(mkdtempSync(join(process.cwd(), 'shell-')), basename(path));
   writeFileSync(copy, text.replace("'/run/jorch/sock'", JSON.stringify(placed('/run/jorch/sock'))), { mode: 0o700, encoding: 'latin1' });
   return copy;
 }
@@ -72,6 +76,26 @@ async function played(path, command, how) {
   if (how === 'left$') return once(child.stdout, 'data').then(() => out.join('').trim());
   const [code] = await once(child, 'close');
   return `${out.join('')}${errors.length ? `2>${errors.join('')}` : ''}[${code}]`; // apart: they come by two pipes, in no sure order
+}
+
+// The MCP server `jorch` of the setting is started once, as OpenCode does, and kept until the end.
+async function seen(path) {
+  if (!started.server) {
+    const [node, file] = mcp.jorch.command;
+    const child = spawn(node, [program(file)], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    let id = 0;
+    const asked = async (method, params) => {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params })}\n`);
+      return JSON.parse((await lines.next()).value).result;
+    };
+    started.server = { asked, ready: asked('initialize', { protocolVersion: '2025-06-18' }) };
+  }
+  await started.server.ready;
+  const { isError, content: [one] } = await started.server.asked('tools/call', { name: 'look', arguments: path === '' ? {} : { path } });
+  if (isError) return `error: ${one.text}`;
+  const bytes = Buffer.from(one.data, 'base64');
+  return `${one.type} ${one.mimeType} ${bytes.length} ${createHash('sha256').update(bytes).digest('hex')}`;
 }
 
 // What jorch answers to a text on its socket.
@@ -95,6 +119,7 @@ async function talk(id) {
   for await (const line of createInterface({ input: process.stdin })) {
     if (line === 'quit') break;
     if (line.startsWith('$ ')) console.log(await played(shell, line.slice(2)));
+    if (line.startsWith('see ')) console.log(await seen(line.slice(4)));
   }
   process.exit();
 }
@@ -104,6 +129,7 @@ async function play(lines) {
   const folder = readdirSync('.').length; // before a copy of the shell is there
   for (const line of lines) {
     const [, word, rest] = /^(\S+) ?([^]*)$/.exec(line) ?? [];
+    if (word === 'see') console.log(await seen(rest));
     if (word === 'folder') console.log(`folder: ${folder} entries`);
     if (word === 'look') console.log(JSON.stringify(look()));
     if (['$', 'leave$', 'left$'].includes(word)) console.log(await played(shell, rest, word));
