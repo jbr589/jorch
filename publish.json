@@ -24,6 +24,9 @@
     ".gitleaksignore",
     "docs/briefs/**",
     "docs/ideas/**",
-    "docs/plans/**"
+    "docs/plans/**",
+    "scripts/away/**",
+    "test/away.test.mjs",
+    "test/helpers/away.mjs"
   ]
 }
