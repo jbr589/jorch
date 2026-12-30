@@ -10,7 +10,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, HEAVY_DELAY, INTEGRATION_DELAY, cleanEnv, heavyOf, oneLine, refuse, tryOr } from './config.mjs';
 import { discardLeftovers, execute, playIn, quotable, stopGiven, stopGroup, stopProcess } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
-import { oomKills } from './runner/scope.mjs';
+import { freeMemory, oomKills } from './runner/scope.mjs';
 import { hidden } from './secrets.mjs';
 
 export const MARK = 'JORCH_HEAVY'; // in the environment of what a command starts: the name of its place
@@ -21,6 +21,7 @@ const BEAT = 5_000; // between two signs of life
 const LOCKED = 30_000; // how long `heavy.db` may stay busy before a work goes without a turn
 const ASKED = 10_000; // how long an answer of `heavy.busy` holds
 const BUSY_DELAY = 30 * 60_000; // from its first yes: a work then goes beside the other program
+const SETTLE = 20_000; // with `heavy.free`, after a work has begun: it takes its memory only after some seconds
 
 // `at`: when it began to work, null while it waits. `inside`: a merge in a heavy command, which takes no place. `groups`: a JSON list,
 // the process groups of what it runs. `yes`: the first one of `heavy.busy`. `lost`: another work stops it, and takes its place.
@@ -125,10 +126,25 @@ const isMute = (row, now) => now - row.seen > SILENCE;
 // Of a work that has its place: killed, or past its limit and the grace.
 const isBroken = (row, now) => row.at !== null && (now > row.deadline + GRACE || !isAlive(row.process));
 
+// The free memory, or null when it cannot be read: the works then go as without `heavy.free`.
+function freeFor(dir) {
+  try {
+    return freeMemory(dir);
+  } catch (error) {
+    warn(`the free memory cannot be read, and heavy.free is left out: ${oneLine(error.message)}`);
+    return null;
+  }
+}
+// Rounded so that what is free never reads as what is asked while it is less.
+const inGB = (bytes, round) => `${(round((bytes / 1024 ** 3) * 10) / 10).toFixed(1)} GB`;
+const lackOf = ({ free, asked }) => `waiting for memory: ${inGB(free, Math.floor)} free, ${inGB(asked, Math.ceil)} asked, \
+and none starts within ${SETTLE / 1000} seconds of another`;
+
 // Where `own`, a row that waits, stands among all of them. `first`: nobody that waits goes before it, but merges in heavy commands, which
 // leave to those outside what a killed work has left. `go`: a place is there for it, the `last` one if so; else `behind`, the row that it
-// waits for. One merge at a time, whatever the stock.
-function standing(rows, own, places, now) {
+// waits for, or `short`, the memory that it waits for. One merge at a time, whatever the stock. With `heavy.free`, nobody passes one that
+// could have a place, and a work goes beside another one only with that much memory free, and not as that one has just begun.
+function standing(dir, rows, own, { places, free: asked }, now) {
   const others = rows.filter((row) => row.place !== own.place);
   const working = others.filter((row) => row.at !== null);
   const merge = working.find((row) => row.kind === 'merge');
@@ -142,7 +158,17 @@ function standing(rows, own, places, now) {
   // A merge that cannot go yet, beside another one, holds nobody back. Nor does one in a heavy command, which takes no place.
   const ahead = before.filter((row, index) => !row.inside && (row.kind !== 'merge' || (!merge && index === 0)));
   const used = held.length + ahead.length;
-  return used < places ? { first, go: true, last: used === places - 1 } : { first, behind: held[0] ?? ahead[0] };
+  if (used >= places) return { first, behind: held[0] ?? ahead[0] };
+  const go = { first, go: true, last: used === places - 1 };
+  if (asked === null) return go;
+  const living = working.filter((row) => !isBroken(row, now)); // the others are stopped before anything begins
+  const beside = living.some((row) => !row.inside);
+  if (!beside && !ahead.length) return go; // the first place never waits for memory
+  const free = freeFor(dir);
+  if (free === null) return go;
+  if (ahead.length) return { first, behind: ahead[0] };
+  const settling = living.some((row) => now - row.at < SETTLE);
+  return settling || free < asked ? { first, short: { free, asked } } : go;
 }
 
 const nameOf = ({ kind, session }) => `the ${kind} of ${session ?? 'the human'}`;
@@ -203,7 +229,7 @@ async function waitForTurn(dir, db, own, over, past) {
   const enter = () => db.run(`INSERT INTO work (place, process, session, kind, command, inside, since, seen, yes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, own.place, own.process, own.session, own.kind, own.command, own.inside, own.since, Date.now(),
   past.yes ?? null);
-  let [told, beat, answer] = ['', 0, null];
+  let [told, beat, answer, toldMemory] = ['', 0, null, false];
   const tell = (text) => {
     if (text !== told) say(text);
     told = text;
@@ -218,21 +244,26 @@ async function waitForTurn(dir, db, own, over, past) {
       });
       beat = Date.now();
     }
-    const { places, busy } = settings(dir);
+    const found = settings(dir);
+    const { busy } = found;
     const look = () => {
       const [rows, now] = [db.all(ROWS), Date.now()];
       const me = rows.find((row) => row.place === own.place);
       if (!me) return { behind: null }; // somebody has emptied the file: it enters again
       // From inside a heavy command, that command is left to those outside.
       const broken = rows.filter((row) => row.place !== own.place && isBroken(row, now) && (!own.inside || row.kind === 'merge'));
-      return { ...standing(rows, me, places, now), broken, yes: me.yes };
+      return { ...standing(dir, rows, me, found, now), broken, yes: me.yes };
     };
-    const { first, go, last, behind, broken, yes } = await patient(look, over);
+    const { first, go, last, behind, short, broken, yes } = await patient(look, over);
     // Of the same check or merge, called twice, the second one is refused as soon as the first has its reservation: it waits for nothing,
     // unless the first one waits too. First of the line, that one goes at once, but for the other program or for what does not end.
     const isTwin = behind && own.kind !== 'command' && own.kind === behind.kind && own.session === behind.session;
     const from = behind?.at ?? (behind?.yes === null ? behind.since : 0);
     if (behind && !(isTwin && Date.now() - from < 60_000)) tell(`waiting for ${nameOf(behind)}`);
+    if (short && !toldMemory) { // once: what is free changes at each look
+      tell(lackOf(short));
+      toldMemory = true;
+    }
     if (behind === null) beat = 0;
     if (!broken || !(go || (first && broken.length))) continue;
     try {
@@ -367,7 +398,7 @@ export async function inTurn(registry, table, session, known, act, work, past) {
 // What works and waits now, in the order in which it will go, for the status: { used, total, works }. Nothing without the file.
 export function heavyState(dir) {
   if (!existsSync(join(dir, 'heavy.db'))) return { used: 0, total: heavyOf(dir).places, works: [] };
-  const { places } = settings(dir);
+  const found = settings(dir);
   const db = open(dir);
   try {
     const now = Date.now();
@@ -380,14 +411,16 @@ export function heavyState(dir) {
     const stateOf = (row) => {
       if (row.at !== null) return isAlive(row.process) ? 'works' : 'killed';
       if (isMute(row, now)) return 'stopped';
-      return row.yes !== null && standing(rows, row, places, now).last ? 'program' : 'waits';
+      const { short, last } = standing(dir, rows, row, found, now);
+      if (short) return 'memory';
+      return row.yes !== null && last ? 'program' : 'waits';
     };
     const works = [...working, ...waiting].map((row) => {
       const command = row.command === null ? null : oneLine(row.command);
       const short = command?.length > 60 ? `${command.slice(0, 57)}...` : command;
       return { session: row.session, kind: row.kind, command: short, state: stateOf(row), since: row.at ?? row.since };
     });
-    return { used: working.length, total: places, works };
+    return { used: working.length, total: found.places, works };
   } finally {
     db.close();
   }
@@ -395,7 +428,7 @@ export function heavyState(dir) {
 
 const STATES = {
   killed: ', killed: the next one stops what it has left', stopped: ', gives no sign of life: the others pass it',
-  program: `, for ${PROGRAM}`,
+  program: `, for ${PROGRAM}`, memory: ', for memory',
 };
 export function heavyLine({ used, total, works }) {
   const lineOf = (one) => {

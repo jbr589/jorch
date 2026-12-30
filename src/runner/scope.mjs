@@ -1,8 +1,9 @@
 // The process group of a session: one systemd user scope per attempt. It holds every descendant, even detached. Its memory is
 // limited, and so is that of all the groups of a registry together, in their slice. The slice above those has a low CPU weight.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv, memoryOf, oneLine, refuse, tryOr } from '../config.mjs';
 
@@ -14,6 +15,11 @@ const systemctl = (...args) =>
 
 // The id of the registry is in the name: the sessions of another registry, in a test for example, are out of reach.
 export const groupName = (registry, session) => `jorch-${registry.id}-${session.address}-${session.attempt}`;
+
+// The slice of all the groups of a registry. systemd reads each hyphen as a level: it is under app-jorch.slice.
+const sliceName = (id) => `app-jorch-${id}.slice`;
+// Where the system shows app-jorch.slice of a user.
+export const slicesOf = (uid) => `${CGROUPS}/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/app-jorch.slice`;
 
 export const available = () => systemctl('show', '--property=Version').status === 0;
 
@@ -50,9 +56,9 @@ function limits({ id, dir }) {
     return [];
   }
   weigh();
-  // systemd reads each hyphen as a level: the slice is under app-jorch.slice. Its setting lives until the machine restarts, hence
-  // `infinity` for none. The swap stays closed as long as one of the two limits is there.
-  const slice = `app-jorch-${id}.slice`;
+  // The setting of the slice lives until the machine restarts, hence `infinity` for none. The swap stays closed as long as one of the
+  // two limits is there.
+  const slice = sliceName(id);
   const properties = [`MemoryMax=${total ?? 'infinity'}`, `MemorySwapMax=${none ? 'infinity' : 0}`];
   const set = systemctl('set-property', '--runtime', slice, ...properties);
   if (set.status !== 0) {
@@ -79,6 +85,52 @@ export function oomKills(env = process.env) {
     const count = /^oom_kill (\d+)$/m.exec(readFileSync(env.JORCH_MEMORY_EVENTS ?? own(), 'utf8'))?.[1];
     return count === undefined ? null : Number(count);
   }, null);
+}
+
+// The id of the registry in `dir`, which names its slice; null where there is none yet. Read in the file alone, since the callers have
+// no registry and this must neither make nor upgrade one. Once read, it never changes.
+const ids = new Map();
+function idIn(dir) {
+  const file = join(dir, 'registry.db');
+  if (ids.has(dir) || !existsSync(file)) return ids.get(dir) ?? null;
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meta'").get()) return null;
+    ids.set(dir, db.prepare('SELECT id FROM meta').get().id);
+    return ids.get(dir);
+  } finally {
+    db.close();
+  }
+}
+
+// The number that `form` finds in a file of the system.
+function numberIn(file, form) {
+  const found = form.exec(readFileSync(file, 'utf8'))?.[1];
+  if (found === undefined) throw new Error(`${file} does not hold what is looked for`);
+  return Number(found);
+}
+
+// The bytes of memory that can still be taken: what the machine has available, and no more than what is left under the limit of the
+// slice of the registry in `dir`, where it has one. Its cache that is not in use is free: the system takes it back. A program that has
+// left the slice, as a snap does, is seen by the figure of the machine alone. Throws when it cannot be told. For a test,
+// `JORCH_MEMINFO` names the file of the machine, and `JORCH_SLICES` the folder of the slices.
+export function freeMemory(dir, env = process.env) {
+  const available = numberIn(env.JORCH_MEMINFO ?? '/proc/meminfo', /^MemAvailable:\s+(\d+) kB$/m) * 1024;
+  const id = idIn(dir);
+  if (id === null) return available;
+  const slice = join(env.JORCH_SLICES ?? slicesOf(process.getuid()), sliceName(id));
+  let max;
+  try {
+    max = readFileSync(join(slice, 'memory.max'), 'utf8').trim();
+  } catch (error) {
+    if (error.code === 'ENOENT') return available; // no slice at work, so no limit
+    throw error;
+  }
+  if (max === 'max') return available;
+  if (!/^\d+$/.test(max)) throw new Error(`${join(slice, 'memory.max')} does not hold what is looked for`);
+  const used = numberIn(join(slice, 'memory.current'), /^(\d+)$/m);
+  const idle = numberIn(join(slice, 'memory.stat'), /^inactive_file (\d+)$/m);
+  return Math.min(available, Math.max(0, Number(max) - used + idle));
 }
 
 // For a push: a group that `stop` does not look for, and that the system ends whole after `limit` ms. Its name is new each time, since

@@ -3,7 +3,7 @@
 import { CLI, run } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
@@ -12,9 +12,10 @@ import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { execute, groupOf, stopGroup } from '../src/git.mjs';
-import { heavyState, inTurn, takePlace } from '../src/heavy.mjs';
+import { heavyLine, heavyState, inTurn, takePlace } from '../src/heavy.mjs';
 import { identity } from '../src/hold.mjs';
 import { openRegistry } from '../src/registry.mjs';
+import { freeMemory, slicesOf } from '../src/runner/scope.mjs';
 import { killAtEnd, stopAtEnd } from './helpers/cleanup.mjs';
 import { ends, until } from './helpers/e2e.mjs';
 import { HEAVY, delays, freeze, groupLives, groupNices, isLiving, machine, niceOf, slowToDie } from './helpers/heavy.mjs';
@@ -966,6 +967,276 @@ test('the status shows a command whole up to 60 characters, and a merge inside a
   assert.equal(heavyState(made.state).works[2].state, 'waits');
   made.change('DELETE FROM work WHERE at IS NOT NULL');
   assert.equal(heavyState(made.state).works[0].state, 'program');
+});
+
+// ---- With `heavy.free`: a work goes beside another one only with enough memory free ----
+
+const KB = 1024 ** 2; // one GB, in the unit of /proc/meminfo
+
+// A machine that asks 8 GB free, with its own memory: `available(kB)` writes what the machine has, `env` names it for a process.
+function memoried(t, places = 4, more = {}) {
+  const made = machine(t, { heavy: { places, free: '8G', ...more } });
+  const [meminfo, slices] = [made.at('meminfo'), made.at('slices')];
+  const available = (kB) => writeFileSync(meminfo, `MemTotal: ${64 * KB} kB\nMemFree: 1 kB\nMemAvailable:    ${kB} kB\n`);
+  available(32 * KB);
+  return Object.assign(made, {
+    meminfo, slices, available, env: { JORCH_MEMINFO: meminfo, JORCH_SLICES: slices },
+    // The works at work have begun that long ago.
+    begunAgo: (ms) => made.change('UPDATE work SET at = ? WHERE at IS NOT NULL', Date.now() - ms),
+  });
+}
+const SHORT = (free, asked = '8.0') =>
+  `waiting for memory: ${free} GB free, ${asked} GB asked, and none starts within 20 seconds of another\n`;
+
+// The same variables for what this process does itself.
+function here(t, env) {
+  for (const [name, value] of Object.entries(env)) {
+    const former = process.env[name];
+    t.after(() => (former === undefined ? delete process.env[name] : (process.env[name] = former)));
+    process.env[name] = value;
+  }
+}
+
+test('with heavy.free, the first place never waits, and another one waits until that much is free, and says so once', async (t) => {
+  const made = memoried(t);
+  made.available(1);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  made.begunAgo(MINUTE);
+  made.available(8 * KB - 1);
+  const b = made.heavy(...made.work('b'), made.env);
+  await made.says(b, SHORT('7.9'));
+  made.available(2 * KB);
+  await looksAgain(made, b);
+  assert.deepEqual(made.names(), ['begin a']);
+  made.available(8 * KB);
+  await made.began('b');
+  assert.equal(b.said, SHORT('7.9'));
+  made.free('a');
+  ok(await a);
+  ok(await b);
+});
+
+test('what is asked is rounded up and what is free down', async (t) => {
+  const made = memoried(t, 2, { free: '8100M' });
+  made.hold('a');
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  made.available(Math.floor(1.96 * KB));
+  const b = made.heavy('true', made.env);
+  await made.says(b, SHORT('1.9'));
+  made.free('a');
+  ok(await a);
+  ok(await b);
+});
+
+test('a work that waits for memory is passed by none behind it, and after a work has begun the next one waits for it to age', async (t) => {
+  const made = memoried(t);
+  for (const name of ['a', 'b', 'c']) made.hold(name);
+  const a = made.heavy(...made.work('a'), { ...made.env, JORCH_SESSION: 'S4' });
+  await made.began('a');
+  const b = made.heavy(...made.work('b'), made.env);
+  await made.says(b, SHORT('32.0')); // enough is free, but the first one has just begun
+  const c = made.heavy(...made.work('c'), made.env);
+  await made.says(c, HUMAN);
+  made.begunAgo(MINUTE);
+  await made.began('b');
+  await made.says(c, SHORT('32.0'));
+  assert.deepEqual(made.names(), ['begin a', 'begin b']);
+  made.begunAgo(MINUTE);
+  await made.began('c');
+  for (const name of ['a', 'b', 'c']) made.free(name);
+  for (const one of [a, b, c]) ok(await one);
+  assert.equal(b.said, SHORT('32.0'));
+  assert.equal(c.said, HUMAN + SHORT('32.0'));
+});
+
+test('memory that is gone while heavy.busy is asked: looked at again as the place is taken, the work waits', async (t) => {
+  const made = memoried(t, 2);
+  writeFileSync(join(made.state, 'config.json'), JSON.stringify({ heavy: {
+    places: 2, free: '8G', busy: ['sh', '-c', 'echo "MemAvailable: 1048576 kB" > "$1"', 'sh', made.meminfo],
+  } }));
+  made.hold('a');
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  made.begunAgo(MINUTE);
+  const b = made.heavy(...made.work('b'), made.env);
+  await made.says(b, SHORT('1.0'));
+  assert.deepEqual(made.names(), ['begin a']);
+  made.available(32 * KB);
+  await made.began('b');
+  made.free('a');
+  ok(await a);
+  ok(await b);
+});
+
+test('with heavy.free, who goes: nobody passes a waiter that could have a place; a merge first; the silent are passed', async (t) => {
+  const cases = [
+    [[[AT_WORK, 'command', 'S1']], 'command', null],
+    [[[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S2']], 'command', 'the merge of S2'],
+    [[[AT_WORK, 'command', 'S1'], [WAITS, 'command', 'S2']], 'command', 'the command of S2'],
+    [[[WAITS, 'command', 'S2']], 'command', 'the command of S2'],
+    [[[AT_WORK, 'command', 'S1'], [WAITS, 'command', 'S2']], 'merge', null],
+    [[[AT_WORK, 'command', 'S1'], [WAITS, 'command', 'S2', 'silent']], 'command', null],
+    [[[AT_WORK, 'merge', 'S1'], [WAITS, 'merge', 'S2']], 'command', null],
+    [[[AT_WORK, 'command', 'S1'], [WAITS, 'merge', 'S1', 'inside']], 'command', null],
+  ];
+  await Promise.all(cases.map(async ([others, kind, behind], index) => {
+    const made = memoried(t);
+    ok(await made.heavy('true', made.env)); // makes the file
+    const now = Date.now();
+    for (const [rank, [works, other, session, more]] of others.entries()) {
+      made.change(`INSERT INTO work (place, process, session, kind, inside, since, seen, at, deadline) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `${rank}`, identity(), session, other, Number(more === 'inside'), now, more === 'silent' ? now - 31_000 : now + 3_600_000,
+        works ? now - 61_000 : null, works ? now + 3_600_000 : null);
+    }
+    const running = takes(t, made, kind, made.env);
+    if (behind) {
+      await until(`case ${index} waits`, () => running.said !== '');
+      made.change('DELETE FROM work WHERE process = ?', identity());
+    }
+    assert.equal(ok(await ends(running, `the end of case ${index}`)).stderr, behind ? `waiting for ${behind}\n` : '', `case ${index}`);
+  }));
+});
+
+test('the status says who waits for memory, at the exact moment: 20 seconds after a start, and as much free as asked', async (t) => {
+  const made = memoried(t, 4, { busy: ['true'] });
+  here(t, made.env);
+  ok(await made.heavy('true')); // makes the file
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const dead = JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' });
+  // Each work: its kind, when it began, null while it waits, then what differs from a living one that stands by itself.
+  const states = (...works) => {
+    made.change('DELETE FROM work');
+    for (const [rank, [kind, ago, { inside = 0, process = identity(), yes = null } = {}]] of works.entries()) {
+      made.change(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline, yes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `${rank}`, process, kind, inside, now, now, ago === null ? null : now - ago, ago === null ? null : now + 3_600_000, yes);
+    }
+    return heavyState(made.state).works.map(({ state }) => state);
+  };
+  const [old, waits] = [['command', MINUTE], ['command', null]];
+  assert.deepEqual(states(['command', 19_999], waits), ['works', 'memory']);
+  assert.deepEqual(states(['command', 20_000], waits), ['works', 'waits']);
+  assert.deepEqual(states(old, ['command', 0], waits), ['works', 'works', 'memory'], 'the last one that began counts');
+  made.available(8 * KB - 1);
+  assert.deepEqual(states(old, waits, waits), ['works', 'memory', 'waits'], 'the one behind waits for the one ahead');
+  assert.deepEqual(states(old, ['command', null, { yes: 1 }]), ['works', 'memory'], 'before the other program');
+  assert.deepEqual(states(waits), ['waits'], 'the first place');
+  assert.deepEqual(states(['merge', MINUTE, { inside: 1 }], waits), ['waits'], 'the first place, beside a merge in a command');
+  assert.deepEqual(states(['command', MINUTE, { process: dead }], waits), ['killed', 'waits'], 'what is killed is stopped first');
+  made.available(8 * KB);
+  assert.deepEqual(states(old, waits), ['works', 'waits']);
+  assert.deepEqual(states(old, ['merge', 0, { inside: 1 }], waits), ['works', 'memory'], 'a merge in a command has begun too');
+  assert.deepEqual(states(old, old, old, ['command', null, { yes: 1 }]), ['works', 'works', 'works', 'program']);
+  made.available(1);
+  assert.deepEqual(states(old, old, old, old, waits), ['works', 'works', 'works', 'works', 'waits'], 'no place: not the memory');
+  states(old, waits);
+  assert.ok(heavyLine(heavyState(made.state)).endsWith(`, waiting the command of the human since ${new Date(now).toISOString()}, for memory`));
+});
+
+test('free memory that cannot be read: the work goes as without heavy.free, and one line says so', async (t) => {
+  const made = memoried(t);
+  rmSync(made.meminfo);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  const b = made.heavy(...made.work('b'), made.env);
+  await made.began('b'); // at once: the first one has just begun
+  made.free('a');
+  ok(await a);
+  assert.match(ok(await b).stderr,
+    /^warning: the free memory cannot be read, and heavy\.free is left out: ENOENT[^\n]*meminfo[^\n]*\n$/);
+});
+
+test('a slice at its limit holds a work back, whatever the machine has', async (t) => {
+  const made = memoried(t);
+  const registry = openRegistry({ dir: made.state });
+  const slice = join(made.slices, `app-jorch-${registry.id}.slice`);
+  registry.close();
+  mkdirSync(slice, { recursive: true });
+  const used = (bytes) => writeFileSync(join(slice, 'memory.current'), `${bytes}\n`);
+  writeFileSync(join(slice, 'memory.max'), `${20 * 1024 ** 3}\n`);
+  writeFileSync(join(slice, 'memory.stat'), 'anon 5\ninactive_file 0\n');
+  used(15 * 1024 ** 3);
+  made.hold('a');
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  made.begunAgo(MINUTE);
+  const b = made.heavy('true', made.env);
+  await made.says(b, SHORT('5.0'));
+  used(12 * 1024 ** 3);
+  ok(await b);
+  made.free('a');
+  ok(await a);
+});
+
+test('what is free: the smaller of what the machine has and what the slice of the registry leaves; else it cannot be told', (t) => {
+  const made = memoried(t);
+  const G = 1024 ** 3;
+  const free = () => freeMemory(made.state, made.env);
+  made.available(10 * KB);
+  assert.equal(free(), 10 * G, 'no registry');
+  writeFileSync(join(made.state, 'registry.db'), '');
+  assert.equal(free(), 10 * G, 'one that is just being made');
+  const registry = openRegistry({ dir: made.state });
+  const slice = join(made.slices, `app-jorch-${registry.id}.slice`);
+  registry.close();
+  assert.equal(free(), 10 * G, 'no slice at work');
+  mkdirSync(slice, { recursive: true });
+  assert.equal(free(), 10 * G, 'no controller of memory');
+  const write = (name, text) => writeFileSync(join(slice, name), text);
+  const files = (max, current, idle) => {
+    write('memory.max', `${max}\n`);
+    write('memory.current', `${current}\n`);
+    write('memory.stat', `active_file 7\ninactive_file ${idle}\ninactive_anon 9\n`);
+  };
+  files('max', 9 * G, 0);
+  assert.equal(free(), 10 * G, 'no limit');
+  files(12 * G, 9 * G, 2 * G);
+  assert.equal(free(), 5 * G, 'what is left, its idle cache counted');
+  files(64 * G, G, 0);
+  assert.equal(free(), 10 * G, 'the machine has less, as with a program that has left the slice');
+  files(8 * G, 9 * G, 0);
+  assert.equal(free(), 0, 'over a limit that was lowered');
+  for (const [name, text] of [['memory.max', 'lots'], ['memory.current', 'odd'], ['memory.stat', 'anon 5'], ['memory.current', null],
+    ['memory.stat', null], ['memory.max', null]]) {
+    files(12 * G, 9 * G, 0);
+    rmSync(join(slice, name));
+    if (text !== null) write(name, `${text}\n`);
+    else if (name === 'memory.max') mkdirSync(join(slice, name)); // there, and not to be read
+    assert.throws(free, new RegExp(name === 'memory.max' && text === null ? 'EISDIR' : name), `${name} ${text}`);
+    rmSync(join(slice, name), { recursive: true, force: true });
+  }
+  files(12 * G, 9 * G, 0);
+  writeFileSync(made.meminfo, 'MemTotal: 5 kB\n');
+  assert.throws(free, /meminfo does not hold/);
+  made.available(10 * KB);
+  writeFileSync(join(made.state, 'registry.db'), 'x'.repeat(5000));
+  assert.equal(free(), 3 * G, 'the id, once read, is kept');
+  const other = memoried(t);
+  writeFileSync(join(other.state, 'registry.db'), 'x'.repeat(5000));
+  assert.throws(() => freeMemory(other.state, other.env), /not a database/);
+});
+
+test('without a variable, the memory is read in /proc/meminfo and in the slice of the user', (t) => {
+  const made = memoried(t);
+  const registry = openRegistry({ dir: made.state });
+  const { id } = registry;
+  registry.close();
+  const { readFileSync: read } = fs;
+  const asked = [];
+  fs.readFileSync = (file, ...rest) => (asked.push(file), file === '/proc/meminfo' ? 'MemAvailable: 7 kB\n' : read(file, ...rest));
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.readFileSync = read;
+    syncBuiltinESMExports();
+  });
+  assert.equal(freeMemory(made.state, {}), 7 * 1024);
+  const root = '/sys/fs/cgroup/user.slice/user-1234.slice/user@1234.service/app.slice/app-jorch.slice';
+  assert.equal(slicesOf(1234), root);
+  assert.deepEqual(asked, ['/proc/meminfo', `${slicesOf(process.getuid())}/app-jorch-${id}.slice/memory.max`]);
 });
 
 // ---- Heavy works give way: nice 19 ----

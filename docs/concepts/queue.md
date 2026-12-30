@@ -22,7 +22,8 @@ the next day or for your yes. If you want nothing more to start, do not give you
 Some commands are heavy, such as a full test run that uses much of your machine's memory. They take turns: one runs at a time, unless you
 allow more, and the others wait. This holds for the checks and merges of jorch, and for what an agent, or you, starts with `jorch-heavy`.
 Once at work, they also run at a low priority, so that the quick commands of the sessions, and applications such as your
-browser, are served first.
+browser, are served first. Where you allow more than one, you can also ask that one starts beside another only when enough
+memory is free.
 
 ## Example
 

@@ -121,19 +121,23 @@ export function settingsOf(dir) {
 }
 const isObject = (value) => Object.prototype.toString.call(value) === '[object Object]';
 
-// How many heavy works may be played at once, and the command that says whether another program works here: { places, busy, wrong }.
-// Nothing waits for a repair: `wrong` says in one line what cannot be used, and counts as left out; null when all is right.
-export function heavyOf(dir) {
-  const found = { places: 1, busy: null, wrong: null };
+// How many heavy works may be played at once, the command that says whether another program works here, and the bytes of memory that
+// must be free for one to go beside another, null for none: { places, busy, free, wrong }. Nothing waits for a repair: `wrong` says in
+// one line what cannot be used, and counts as left out; null when all is right. `machine`: the memory of this one.
+export function heavyOf(dir, machine = totalmem()) {
+  const found = { places: 1, busy: null, free: null, wrong: null };
   try {
     const { heavy = {} } = settingsOf(dir);
-    if (!isObject(heavy)) refuse('bad-config', `it must be { "places", "busy" }, not ${JSON.stringify(heavy)}`);
-    const { places = 1, busy = null, ...rest } = heavy;
+    if (!isObject(heavy)) refuse('bad-config', `it must be { "places", "busy", "free" }, not ${JSON.stringify(heavy)}`);
+    const { places = 1, busy = null, free = 'none', ...rest } = heavy;
     const wrong = Object.keys(rest).map((key) => `heavy.${key} is not a setting`);
     if (Number.isInteger(places) && places > 0) found.places = places;
     else wrong.push(`heavy.places must be a whole number above 0, not ${JSON.stringify(places)}`);
     if (isList(busy)) found.busy = busy;
     else if ('busy' in heavy) wrong.push(`heavy.busy must be a command, a list of words, not ${JSON.stringify(busy)}`);
+    const bytes = sizeOf(free, machine);
+    if (bytes === undefined) wrong.push(`heavy.free must be ${SIZE_FORM}, not ${JSON.stringify(free)}`);
+    else found.free = bytes;
     if (wrong.length) found.wrong = `${join(dir, 'config.json')}: ${wrong.join('; ')}: left out`;
   } catch (error) {
     found.wrong = `heavy is left out: ${oneLine(error.message)}`;
@@ -152,6 +156,14 @@ function bytesOf(value, machine) {
   return Number.isSafeInteger(bytes) ? bytes : null;
 }
 
+const SIZE_FORM = 'a percentage from "1%" to "100%", a size in "G" or "M", or "none", that gives 1 GB at least';
+// What a setting of memory asks, in bytes, null for "none"; undefined when it is of another form, or below 1 GB.
+function sizeOf(value, machine) {
+  if (value === 'none') return null;
+  const bytes = bytesOf(value, machine);
+  return bytes >= GB ? bytes : undefined;
+}
+
 // The limits of memory of each session and of all of them together, in bytes, null for none: { session, total, wrong }, `wrong` as
 // for `heavyOf`. `machine`: the memory of this one.
 export function memoryOf(dir, machine = totalmem()) {
@@ -163,12 +175,9 @@ export function memoryOf(dir, machine = totalmem()) {
     const wrong = Object.keys(memory).filter((key) => !(key in SHARES)).map((key) => `memory.${key} is not a setting`);
     for (const key of Object.keys(SHARES).filter((key) => key in memory)) {
       const value = memory[key];
-      const bytes = value === 'none' ? null : bytesOf(value, machine);
-      if (value === 'none' || bytes >= GB) found[key] = bytes;
-      else {
-        const form = 'a percentage from "1%" to "100%", a size in "G" or "M", or "none", that gives 1 GB at least';
-        wrong.push(`memory.${key} must be ${form}, not ${JSON.stringify(value)}`);
-      }
+      const bytes = sizeOf(value, machine);
+      if (bytes === undefined) wrong.push(`memory.${key} must be ${SIZE_FORM}, not ${JSON.stringify(value)}`);
+      else found[key] = bytes;
     }
     if (wrong.length) found.wrong = `${join(dir, 'config.json')}: ${wrong.join('; ')}: left out`;
   } catch (error) {

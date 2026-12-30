@@ -1737,6 +1737,33 @@ then goes beside it, and says so. The job never waits: one that comes during a h
 takes one of them, and a heavy work may go beside it. When this command fails, or takes more than 5 seconds, it counts as a no, and a
 `warning:` line says why.
 
+**To allow more only when there is memory for it,** add `free`. Here up to 4 heavy works are at work at once, and one goes beside another
+only when at least 8 GB of memory are free:
+
+```json
+{ "slots": 4, "heavy": { "places": 4, "free": "8G" } }
+```
+
+`free` is a percentage of the memory of the machine from `1%` to `100%`, a size in `G` or `M`, or `"none"`, as `memory.total`: 1 GB at
+least. A wrong one is named by a `warning:` line and counts as left out. Without it, nothing of what follows holds.
+
+- **The first place never waits for memory,** so the works always go on.
+- **What is free** is the smaller of two figures: the memory that the machine has available, and, when the
+  [total of the sessions](#the-memory-of-the-sessions) is limited, what is left under that limit. The cache of files that is not in use
+  counts as free.
+- **After a work has begun,** no other one goes beside it for 20 seconds: what it runs, a render for instance, takes its memory only after
+  some seconds.
+- **Nobody passes one that waits** for memory, or for those 20 seconds: those behind it in the line wait with it. A merge still goes first.
+  One that gives no sign of life is passed, and a merge that waits only for another merge holds nobody back. A merge that a heavy command
+  runs takes no place, and never waits for memory.
+- Whoever waits so says it once, `waiting for memory: 5.2 GB free, 8.0 GB asked, and none starts within 20 seconds of another`, and
+  `jorch status` says `for memory` on its line of heavy works.
+- When the free memory cannot be read, a work goes as without `free`, and a `warning:` line says so.
+
+This is no guarantee. A work that grows after its first 20 seconds is not held back, so 8 GB may be too little beside a large render. Nor
+is a program that you start without `jorch-heavy`. Both can still fill the memory: keep the [limits of memory](#the-memory-of-the-sessions),
+which do not hold a program installed as a snap.
+
 **Permissions.** The rule `Bash(jorch:*)` does not match `jorch-heavy`, which can run anything. Allow one command at a time, such as
 `Bash(jorch-heavy npm run check:*)`. A rule that denies a command does not see it behind `jorch-heavy`.
 
@@ -1767,7 +1794,10 @@ Claude Code is taken after its commands, unless it is larger than each of their 
 reached. When the system kills the agent itself, the session is `interrupted`: the orchestrator is told that it was most likely for lack
 of memory, and resumes it. The orchestrator itself is brought back by `jorch resume`. A tab of OpenCode may end with its command.
 
-- Two heavy works at once share the total.
+- Two heavy works at once share the total. To hold one back while little is free, set `free` for the
+  [heavy works](#heavy-commands-take-turns).
+- A program installed as a snap, such as Blender from the Snap Store, leaves the group of its session: neither `memory.session` nor
+  `memory.total` holds it, and the figures of the group of all sessions leave it out.
 - Files in a `/tmp` that is in memory count until they are removed, whatever is killed. A session that has filled its memory so may end:
   remove them from another terminal, in its [temporary folder](#temporary-files), then it is resumed.
 - `systemd-oomd`, where it runs, may still end a whole session under a long pressure.
@@ -1797,6 +1827,8 @@ When something heavy works or waits, one more line says so, in the order in whic
 ```
 heavy works: 1 of 1, at work the command of S2 "npm run check" since <time>, waiting the merge of S3 since <time>; the check of S4 since <time>
 ```
+
+One that waits for the other program of `busy`, or for [memory](#heavy-commands-take-turns), says so after its time: `, for memory`.
 
 ### Stop the queue
 
@@ -2234,6 +2266,8 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | a plan does not start | `jorch status` says on its line what it waits for |
 | a command ends with 137 or `Killed`, or `warning: the system has killed a process of this session for lack of memory` | it has most likely gone over a [limit of memory](#the-memory-of-the-sessions): make it smaller, or raise the limit |
 | `waiting for the check of S4`, `for the merge of S4`, `for the command of S4` | no refusal: a [heavy work](#heavy-commands-take-turns) waits for its turn. `jorch status` shows them all |
+| `waiting for memory: ... GB free, ... GB asked` | no refusal: a heavy work waits for its turn until [enough memory is free](#heavy-commands-take-turns). If it lasts, close what takes the memory, or lower `heavy.free` |
+| `warning: the free memory cannot be read` | the work goes on, as without `heavy.free`. The line names what cannot be read |
 | `reservation-lost` | a check or a merge has lost its place to another one, after 2 minutes past its limit, as when it was stopped by `Ctrl-Z` or when the machine slept: run the same command again |
 | `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |
 | `jorch-heavy` is not found | in the folder of jorch, `npm link` once more, or the second link [made by hand](#if-npm-link-is-refused) |

@@ -2,7 +2,7 @@ import { makeRepo, PROJECT, run, tempDir } from './helpers/repo.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { test } from 'node:test';
 import { cleanEnv, heavyOf, heldOf, loadAdapters, memoryOf, pushOf, readProject, restartCommand, runGit, stateDir } from '../src/config.mjs';
@@ -234,11 +234,11 @@ test('what the remote holds is read in the file of its repository; one that cann
 test('a wrong `heavy` is left out, key by key, and named in one line; the other keys are judged as before', (t) => {
   const dir = tempDir(t);
   const file = join(dir, 'config.json');
-  const right = { places: 1, busy: null, wrong: null };
+  const right = { places: 1, busy: null, free: null, wrong: null };
   assert.deepEqual(heavyOf(dir), right, 'no file');
   const places = (value) => `heavy.places must be a whole number above 0, not ${value}`;
   const busy = (value) => `heavy.busy must be a command, a list of words, not ${value}`;
-  const object = (value) => `it must be { "places", "busy" }, not ${value}`;
+  const object = (value) => `it must be { "places", "busy", "free" }, not ${value}`;
   const words = ['docker', 'ps', '-q'];
   for (const [heavy, found, wrong] of [
     [undefined, {}, null],
@@ -269,12 +269,33 @@ test('a wrong `heavy` is left out, key by key, and named in one line; the other 
   for (const [text, why] of [['{ "heavy":', 'cannot be read: '], ['', 'cannot be read: '], ['[]', 'must hold a JSON object']]) {
     writeFileSync(file, text);
     const { wrong, ...rest } = heavyOf(dir);
-    assert.deepEqual(rest, { places: 1, busy: null });
+    assert.deepEqual(rest, { places: 1, busy: null, free: null });
     assert.ok(wrong.startsWith(`heavy is left out: ${file} ${why}`) && !wrong.includes('\n'), wrong);
   }
 });
 
 const G = 1024 ** 3;
+
+test('`heavy.free` takes the forms of `memory.total`; a wrong one is left out and named, and the other keys of `heavy` hold', (t) => {
+  const dir = tempDir(t);
+  const file = join(dir, 'config.json');
+  const of = (heavy, machine = 16 * G) => {
+    writeFileSync(file, JSON.stringify({ heavy }));
+    return heavyOf(dir, machine);
+  };
+  const kept = { places: 4, busy: ['x'] };
+  for (const [free, bytes] of [['8G', 8 * G], ['1G', G], ['1024M', G], ['25%', 4 * G], ['100%', 16 * G], ['none', null]]) {
+    assert.deepEqual(of({ ...kept, free }), { ...kept, free: bytes, wrong: null }, free);
+  }
+  assert.equal(heavyOf(dir).free, null, 'the last one: none');
+  writeFileSync(file, '{ "heavy": { "free": "50%" } }');
+  assert.equal(heavyOf(dir).free, Math.floor(totalmem() / 2), 'of the memory of this machine');
+  const form = 'a percentage from "1%" to "100%", a size in "G" or "M", or "none", that gives 1 GB at least';
+  for (const free of ['8', 8, '8g', '8GB', '101%', '1023M', '0G', '6%', '', null, true, ['8G']]) {
+    const wrong = `${file}: heavy.free must be ${form}, not ${JSON.stringify(free)}: left out`;
+    assert.deepEqual(of({ ...kept, free }), { ...kept, free: null, wrong }, JSON.stringify(free));
+  }
+});
 
 test('the limits of memory: 40% and 60% of the machine without a setting, never less than 1 GB, and each form of a setting', (t) => {
   const dir = tempDir(t);
