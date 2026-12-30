@@ -428,7 +428,7 @@ for example, takes two lines there: one for its number, such as `G2`, and one fo
   has started. `background unknown` is normal until the first turn of the session ends;
 - why it cannot be closed now. `refused` is normal here: it has not reported yet. After the report, this line may name a command,
   `jorch ack S2` or `jorch close S2`: it is for the orchestrator, which runs it by itself. With a [yes given
-  ahead](#close-finished-talks-and-framings), it may say what the orchestrator does next, such as `later, in the background: ...`,
+  ahead](#close-finished-talks-and-framings), it may say what the orchestrator does next, such as `nothing now, jorch tells you once S2 is held back no more`,
   then why. When it says `the human`, it is your turn: a
   question to answer in the window of `S2` or, as a last resort, `jorch abandon S2`.
 
@@ -2135,7 +2135,7 @@ yes given ahead G3: each finished talk, framing and run whose work is all on the
   run that you keep open, or one that you answered **Keep it open**, asks its own question even when you have not written there;
 - a report `blocked` or `question`: the session asks you;
 - work that is not on the trunk. The orchestrator asks you about such a talk or framing, and a yes keeps its working copy;
-- a session with something waiting for it: it is tried again later. A run in which you have not written is sent back to it
+- a session with something waiting for it: jorch tells the orchestrator once it is over, and it closes then. A run in which you have not written is sent back to it
   instead, as without any yes;
 - a session with a question on your screen, its closure question included: your answer decides.
 

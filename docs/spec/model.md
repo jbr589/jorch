@@ -463,9 +463,13 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     not count. A session so covered asks nothing: T refuses its `closure` gate with `nothing-to-ask`. A talk or a framing whose
     harness is gone reads nothing any more, so what waits for it does not hold it back. A session that it leaves out is never
     named without what **O** does next: **T** gives that act with the reason at the report, at the acknowledgement, at the refusal
-    of the closure and in the status. It is a send-back, a later try, an announcement, a word to H, or nothing when the run is to
+    of the closure and in the status. It is a send-back, an announcement, a word to H, nothing for now, or nothing when the run is to
     ask its own gate, which **T** then tells it (see `docs/registry.md`). The status only shows: **O** closes such a run once, and
     the refusal tells it.
+  - **Held back for a while.** Under a yes ahead, a session that is finished may be held back by what ends by itself: a question
+    of it to H, something that waits for it, or its own question to another session. **T** then tells **O** nothing to do, and
+    tells it once the session is held back no more, or once the yes is over, by one notice, `may-close`, held until then (see
+    `docs/registry.md`). It follows the state of the registry, not the act that met the obstacle, and belongs to the role.
   - **O** otherwise (non-interactive `run` that H does not keep open), only if **T** attests at closing time: current `done` report checked, task finished by
     this run (whatever the attempt that merged), no open gate, nothing pending for it (see Message), **nothing in flight**.
   - A `blocked` or `question` run is not closed on criteria: it goes back to `active` (send-back or answer) or H abandons it.

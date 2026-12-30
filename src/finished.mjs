@@ -84,7 +84,7 @@ export function closable(tx, address) {
 }
 
 // A live run in which nobody has written, and that nobody keeps, closes on criteria: what only the yes asks is nothing to it.
-const onCriteria = (tx, session, live, kept) => Boolean(live) && !kept && wrote(tx, session) === 'machine-only';
+export const onCriteria = (tx, session, live, kept) => Boolean(live) && !kept && wrote(tx, session) === 'machine-only';
 
 // What of its work is not on the trunk: null, else as `unready` gives it.
 function offTrunk(tx, { address, repo }) {
@@ -139,9 +139,74 @@ export function covered(tx, address, { inside = false, now } = {}) {
   return yes ? { id: yes.id, why: leftBy(tx, session, inside) } : undefined;
 }
 
+// The notice `may-close`, open: held while `attempt` is a mark, delivered once it is null. The mark is -1 when its own question to a
+// session was read as holding it back, which it does not on criteria, else 0.
+const MAY_CLOSE = "SELECT * FROM notice WHERE kind = 'may-close' AND object = ? AND handled = 0";
+const drop = ({ id }) => (own) => own.run('UPDATE notice SET handled = 1 WHERE id = ?', id);
+const tell = (address, what, next, mark = null) => (own) => notify(own, 'S0', 'may-close', address, what, next, mark);
+
+// Whether `may-close` is about this session: its current report is `done` and read, and it is no talk or framing kept open since.
+function followed(tx, session) {
+  const { address, type, state } = session;
+  const report = state === 'reported' && reportOf(tx, address);
+  if (report?.verdict !== 'done' || !report.acknowledged) return false;
+  const live = liveState(tx, address);
+  return (!live || live === 'done') && (type === 'run' || !keptOpen(tx, address));
+}
+
+// As `onCriteria`, from the registry alone, for a `jorch wait`, which reads no conversation each second.
+const seemsOnCriteria = (tx, session, live, kept) => Boolean(live) && !kept && !session.interactive;
+
+// What holds it back and ends by itself: null, else the mark of its held notice.
+function obstacle(tx, session, open, criteria) {
+  const { address, type } = session;
+  const kept = keptFromAhead(tx, address);
+  const mark = () => (open?.attempt === -1 || !criteria(tx, session, liveState(tx, address), kept) ? -1 : 0);
+  if (openGate(tx, address)) return mark();
+  if (kept) return null;
+  const unread = type !== 'run' && isGone(session);
+  if (!unread && pendingFor(tx, address).length) return mark();
+  return openQuestions(tx, address).length && mark() === -1 ? -1 : null;
+}
+
+// Holds a notice for a session, never two: a delivered one is closed, so that a later obstacle is told like the first.
+function held(address, mark, open) {
+  if (open?.attempt === mark) return [];
+  return [...(open ? [drop(open)] : []), tell(address, `${address} is held back`, 'nothing now', mark)];
+}
+
+// What T writes of each `may-close`, by the state of the registry, whatever has changed it. `criteria`: how it is told whether a
+// live run closes on criteria.
+export function mayClose(tx, now, criteria = seemsOnCriteria) {
+  const yes = aheadOf(tx, now);
+  const sql = `SELECT * FROM session WHERE type IN ('talk', 'framing', 'run') AND (state = 'reported'
+    OR EXISTS (SELECT 1 FROM notice WHERE kind = 'may-close' AND object = address AND handled = 0))`;
+  return tx.all(sql).flatMap((session) => {
+    const { address } = session;
+    const open = tx.get(MAY_CLOSE, address);
+    if (!followed(tx, session)) return open ? [drop(open)] : [];
+    const waits = open && open.attempt !== null;
+    const release = (what) => (waits ? [drop(open), tell(address, what, `jorch close ${address}`)] : []);
+    if (!yes) return release('the yes given ahead is over');
+    const mark = obstacle(tx, session, open, criteria);
+    return mark === null ? release(`${address} is held back no more`) : held(address, mark, open);
+  });
+}
+
+// At once, wherever the orchestrator is told `nothing now`: what holds the session back may end before anybody looks again, and
+// the next look then delivers this notice.
+export function holdBack(tx, address, mark) {
+  const session = sessionToEnd(tx, address);
+  if (!session || !aheadOf(tx) || !followed(tx, session)) return;
+  const writes = held(address, mark, tx.get(MAY_CLOSE, address));
+  if (!writes.length) return;
+  if (tx.write) tx.write(TOOL, 'observed', (own) => holdBack(own, address, mark));
+  else writes.forEach((write) => write(tx));
+}
+
 // What the orchestrator does next of a session that has reported `done`, with a yes ahead in force, or of a run that the human
 // keeps: undefined else, and while only its turn or its background holds it back. `text`: the act, with the reason when something
-// does, `code` and `why` then. `asks`: nothing, the run is to ask its own gate.
+// does, `code` and `why` then. `asks`: nothing, the run is to ask its own gate. `held`: nothing now, with the mark for `holdBack`.
 export function nextAct(tx, address, { inside = false, now } = {}) {
   const session = sessionToEnd(tx, address);
   if (!session || reportOf(tx, address)?.verdict !== 'done') return undefined;
@@ -164,10 +229,12 @@ export function nextAct(tx, address, { inside = false, now } = {}) {
   const own = `nothing: ${address} asks its own closure gate`;
   const all = 'jorch gate ask closure --all --announce, then say it, whatever runs';
   const back = `jorch ack ${address} --send-back <reason>`;
-  const later = (seconds) => `later, in the background: sleep ${seconds} && ${close}`;
+  // Only a yes ahead makes jorch tell, and never of a talk or a framing kept open since its report.
+  const told = yes && !(talk && keptOpen(tx, address));
+  const wait = told ? `nothing now, jorch tells you once ${address} is held back no more` : 'nothing now';
   const act = {
     anomaly: () => `read its anomalies, then jorch ack ${address}, or ${back}`,
-    gate: () => later(600),
+    gate: () => wait,
     wrote: () => (talk
       ? `say it to the human; when they want it closed, ${close}: refused on purpose, it has ${address} ask its own closure gate`
       : own),
@@ -176,13 +243,15 @@ export function nextAct(tx, address, { inside = false, now } = {}) {
       return keptOpen(tx, address) ? `nothing; on their words, jorch gate ask closure --session ${address} --announce` : all;
     },
     trunk: () => (live ? back : talk ? all : own),
-    pending: () => (criteria ? back : later(60)),
+    pending: () => (criteria ? back : wait),
   }[obstacle]();
   const unread = () => `an anomaly of its report is not acknowledged${causesShown(reportOf(tx, address))}`;
   const why = obstacle === 'anomaly' ? unread() : reason;
   const said = yes && !criteria ? `. G${yes.id}, the yes given ahead, leaves it out: ` : ': ';
   // Only a live run is refused for what is not on the trunk: any other closes on a yes, which keeps its worktree.
-  return { code: obstacle === 'trunk' && !live ? 'closure-needed' : code, why, asks: act === own, text: `${act}${said}${why}` };
+  const held = act === wait ? (criteria ? 0 : -1) : undefined;
+  const named = obstacle === 'trunk' && !live ? 'closure-needed' : code;
+  return { code: named, why, asks: act === own, held, text: `${act}${said}${why}` };
 }
 
 // A run that has reported `done` asks its own gate only once told. Why it is to be told, when its next act is that one and nothing

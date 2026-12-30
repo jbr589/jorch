@@ -292,11 +292,15 @@ after the gate, since it is never closed with it:
 | What holds it back | Code | A live run | A reopened run | A talk or a framing |
 | --- | --- | --- | --- | --- |
 | an anomaly not acknowledged | `not-acknowledged` | read, then `jorch ack`, or `--send-back` | the same | the same |
-| a gate of it is open | `gate-open` | `sleep 600 && jorch close`, later | the same | the same |
+| a gate of it is open | `gate-open` | nothing now | the same | the same |
 | written there since the report, or nobody can tell | `closure-needed` | it asks its own gate | the same | say it to the human; `jorch close`, refused on purpose |
 | the human keeps it open | `closure-needed` | it asks its own gate | the same | `gate ask closure --session`, on their words; `--all` once it has reported again |
 | work not on the trunk, or git cannot tell | `in-flight`, else `closure-needed` | `jorch ack --send-back` | it asks its own gate | `gate ask closure --all` |
-| something waits for it, or its question is open | `pending` | `sleep 60 && jorch close`, later | the same | the same |
+| something waits for it, or its question is open | `pending` | nothing now | the same | the same |
+
+`nothing now` starts nothing: with a yes given ahead in force, jorch tells the orchestrator once the session is held back no more,
+by a `may-close` notice, and the act says so. A talk or a framing that the human keeps open since its current report gets none,
+nor does a run that they keep open without that yes.
 
 While the yes of the human to its own closure question stands, the act is `jorch close` and the session is told nothing,
 whatever the rows above say: only the work of a live run that is not on the trunk still holds it back.
@@ -674,6 +678,7 @@ closes it. Nobody closes the notice of another: `jorch ack` refuses with `not-yo
 | `trial-moment` | the run | a new go has changed when its work is tried, or ends a wait that held its merge back. On a change, the `acceptance` of the run that was not answered lapses; a commit answered `Not as it is` stays refused |
 | `trial-bad` | orchestrator | the human has tried a merged work and says it is bad, with their words |
 | `tried` | the run | the human has run `jorch try` of its trial: how the command ended, or why it cannot start, or why it would no longer merge. Asking the acceptance, or a `jorch trial` of another file or commit, closes it, as does one of the same while it has not been tried |
+| `may-close` | orchestrator | under a yes given ahead, a session with a `done` report that is acknowledged, and a plan that is done, was held back by something that ends by itself: a question of it to the human, something that waits for it (but not for a talk or a framing whose harness is gone), or its own question to a session, which holds back no live run that closes on criteria. For a session that the human keeps open, only its question to them counts, and a talk or a framing kept open since its report has none. The text is `<session> is held back no more`, or `the yes given ahead is over`, and `Next:` its `jorch close`, without judging whether it will pass. Until then it is held: `attempt` is 0 or -1, it is neither delivered nor counted late, and its delays start when it is released, as a new notice. Neither the turn nor the background of the session holds it. At most one is open for a session. jorch looks at the state after each command and each look of a `wait`, and writes it at once where it says `nothing now`. It is closed when the session has no current `done` report that is acknowledged, is closed, or becomes a talk or a framing that the human keeps open, and by a `gate-decided` that tells the orchestrator to close that session. A later obstacle closes a delivered one and holds a new one |
 | `gate-lapsed` | the session that asked, the orchestrator for a `go` or a question about the ceiling of the day | an answer came too late, or was taken back before it was read, and decides nothing. Written closed too when the human takes back a yes given ahead, to keep its time |
 | `go-withdrawn` | orchestrator, and the live run | a plan has lost its go. Its `object` is a key, `<plan> in <path of its repository>`; the text that is delivered gives the full name instead when there are several repositories. `jorch gate withdraw <plan>` on a go not given yet writes it too: the command is refused (`no-go`, or `unknown-plan`), and words that the human typed before give no go. A bare name counts for every plan of this name that has no go |
 | `closure-needed` | the session | it must ask the human to close it: `jorch close` was refused, or, for a run, its report or its `jorch ack` left it to its own gate. Never told to a talk or a framing that can be closed |

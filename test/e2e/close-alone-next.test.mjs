@@ -15,7 +15,7 @@ const OWN = 'nothing: S2 asks its own closure gate';
 const BACK = 'jorch ack S2 --send-back <reason>';
 const HUMAN = 'say it to the human; when they want it closed, jorch close S2: refused on purpose, it has S2 ask its own closure gate';
 const READ = `read its anomalies, then jorch ack S2, or ${BACK}`;
-const later = (seconds) => `later, in the background: sleep ${seconds} && jorch close S2`;
+const WAIT = 'nothing now, jorch tells you once S2 is held back no more';
 
 // A session up to its first report, its turn over. `column`: a live run, a run that was reopened, or a talk. `written`: the human
 // has written in a live run before its report, so it does not close on criteria. `ahead: false`: no yes is given ahead.
@@ -95,7 +95,7 @@ const OBSTACLES = {
         VALUES ('S2', 'arbitration', (SELECT repo FROM session WHERE address = 'S2'), 'S2', 'colour', 'Which?', '[]', 1, 'asked')`);
       s.gate = (await s.project.rows('gate')).at(-1).id;
     },
-    code: () => 'gate-open', act: () => later(600), why: (s) => `G${s.gate} waits for the human in S2: ${COLOUR}`,
+    code: () => 'gate-open', act: () => WAIT, why: (s) => `G${s.gate} waits for the human in S2: ${COLOUR}`,
     end: (s) => s.move("UPDATE gate SET state = 'lapsed' WHERE id = ?", s.gate),
   },
   wrote: {
@@ -158,7 +158,7 @@ const OBSTACLES = {
       s.move(`INSERT INTO request (type, sender, addressee, text, repo, deadline)
         VALUES ('question', 'S1', 'S2', 'Why?', (SELECT repo FROM session WHERE address = 'S2'), ?)`, Date.now() + 3_600_000);
     },
-    code: () => 'pending', act: (s) => (s.criteria ? BACK : later(60)),
+    code: () => 'pending', act: (s) => (s.criteria ? BACK : WAIT),
     why: () => 'Q1 waits for your answer: jorch answer 1 --file <text>',
     end: (s) => s.move("UPDATE request SET state = 'withdrawn'"),
   },
@@ -167,7 +167,7 @@ const OBSTACLES = {
       s.move(`INSERT INTO request (type, sender, addressee, text, repo, deadline)
         VALUES ('question', 'S2', 'S1', 'Why?', (SELECT repo FROM session WHERE address = 'S2'), ?)`, Date.now() + 3_600_000);
     },
-    code: () => 'pending', act: () => later(60), why: () => 'your question Q1 is open: wait for its answer, or jorch request --withdraw 1',
+    code: () => 'pending', act: () => WAIT, why: () => 'your question Q1 is open: wait for its answer, or jorch request --withdraw 1',
     end: (s) => s.move("UPDATE request SET state = 'withdrawn'"),
   },
 };
@@ -245,7 +245,7 @@ async function run(s, obstacle) {
     return ok(await s.own.jorch('gate', 'ask', 'closure'));
   }
   if (act.startsWith('nothing; ')) return ok(await O.jorch('gate', 'ask', 'closure', '--session', 'S2', '--announce'));
-  if (act.startsWith('later')) {
+  if (act === WAIT) {
     obstacle.end(s);
     return closes();
   }
@@ -330,7 +330,7 @@ test('under a yes ahead, a turn and a background hold a closure back as before, 
   s.move("UPDATE session SET turn = 1 WHERE address = 'S2'");
   refused(await O.jorch('close', 'S2'), 'turn-running', /S2 has not ended its turn/);
   await OBSTACLES.gate.before(s);
-  refused(await O.jorch('close', 'S2'), 'gate-open', /: later, in the background: sleep 600 && jorch close S2: G\d+ waits/);
+  refused(await O.jorch('close', 'S2'), 'gate-open', /: nothing now, jorch tells you once S2 is held back no more: G\d+ waits/);
   OBSTACLES.gate.end(s);
   s.move(`UPDATE session SET turn = 0, background = '[{"id":"b1"}]' WHERE address = 'S2'`);
   refused(await O.jorch('close', 'S2'), 'in-flight', /: jorch ack S2 --send-back <reason>: background of S2: /);
@@ -448,8 +448,8 @@ for (const ending of ['answered', 'ended by words']) {
       const decided = async () => (await project.rows('notice')).filter((row) => row.kind === 'gate-decided').at(-1);
       if (ending === 'answered') assert.match((await decided()).text, /\nNext: jorch close S2$/);
       else {
-        // Nobody tells the orchestrator: its next try finds the question still open, then ended by their words.
-        refused(await O.jorch('close', 'S2'), 'gate-open', /: later, in the background: sleep 600 && jorch close S2/);
+        // jorch tells the orchestrator once their words have ended the question.
+        refused(await O.jorch('close', 'S2'), 'gate-open', /: nothing now, jorch tells you once S2 is held back no more\. G1, /);
         await S.type('Keep the choice as it is.');
         ok(await S.jorch('decide', '--about', 'S2', '--subject', 'colour', '--words', 'Keep the choice as it is.'));
         await S.endTurn();
@@ -469,7 +469,7 @@ test('the text of a yes given ahead says to do what jorch status says, and a jor
   await OBSTACLES.wrote.after(s);
   await O.type('yes, close them from now on');
   const written = ok(await O.jorch('gate', 'yes', 'closure', '--ahead', '--words', 'yes, close them from now on')).stdout;
-  assert.match(written, /\nNext: nothing to wait for: do what the closure line of jorch status says of each session that has reported, a later included, then what the reports say\. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal tells it\n?$/);
+  assert.match(written, /\nNext: nothing to wait for: do what the closure line of jorch status says of each session that has reported, then what the reports say\. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal tells it\n?$/);
   assert.match(ok(await H('status')).stdout, /closure: refused: closure-needed: nothing: S2 asks its own closure gate\. G\d+,/);
   assert.equal(await s.asked(), 0, 'jorch status only shows');
   refused(await O.jorch('close', 'S2'), 'closure-needed');

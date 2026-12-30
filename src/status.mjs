@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { Refusal, loadAdapters, oneLine, restartCommand, resumeCommand, shownJson, shownLines, tryOr } from './config.mjs';
 import { settle } from './ending.mjs';
-import { wrote } from './finished.mjs';
+import { holdBack, wrote } from './finished.mjs';
 import { aheadOf, planOf } from './gates.mjs';
 import { inFlight } from './git.mjs';
 import { inForce } from './guard.mjs';
@@ -22,9 +22,13 @@ import { idleLine, idleTrials, mergedTrials, momentFor, openTrials, tryCommand, 
 
 const { contextSize, dialogWaits } = await loadAdapters();
 
-// A refusal is what the status says of the closure; anything else is a defect.
+// A refusal is what the status says of the closure; anything else is a defect. One that says `nothing now` holds a notice.
 const closureOf = (registry, address) => Promise.try(checkClosure, registry, address).then(() => `jorch close ${address}`,
-  (error) => (error instanceof Refusal ? `refused: ${error.code}: ${error.message}` : Promise.reject(error)));
+  (error) => {
+    if (!(error instanceof Refusal)) return Promise.reject(error);
+    if (error.held !== undefined) holdBack(registry, address, error.held);
+    return `refused: ${error.code}: ${error.message}`;
+  });
 
 const orchestratorGone = (row, command) =>
   ({ kind: 'orchestrator', about: row.address, text: `the orchestrator is gone: ${command(row)}`, since: null, closes: null });

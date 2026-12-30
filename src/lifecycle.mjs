@@ -6,7 +6,7 @@ import {
 import { costLine } from './cost.mjs';
 import { causesShown, closureChosen, closureSaid, keptOpen, reportOf, yesOf } from './decide.mjs';
 import { archiveClosed, endSession, settle } from './ending.mjs';
-import { closable, covered, nextAct, ownAgainst, ownYes, tellClosure, wrote } from './finished.mjs';
+import { closable, covered, holdBack, nextAct, ownAgainst, ownYes, tellClosure, wrote } from './finished.mjs';
 import { aheadFor, pendingArbitration, planOf } from './gates.mjs';
 import { endsQuestion } from './gates-texts.mjs';
 import { checkNewerGo, withdrawGo } from './gates-withdraw.mjs';
@@ -110,7 +110,8 @@ export function checkClosure(tx, address, human = false, began = Date.now()) {
   if (plan && !gate && !report.acknowledged) refuse('not-acknowledged', unread());
   const open = !early && !gate && tx.get("SELECT * FROM gate WHERE session = ? AND state = 'asked'", address);
   const waits = () => `G${open.id} waits for the human in ${address}: ${endsQuestion(tx, open)}`;
-  if (open) refuse('gate-open', act?.code === 'gate-open' ? act.text : waits());
+  if (open && act?.code === 'gate-open') throw Object.assign(new Refusal(act.code, act.text), { held: act.held });
+  if (open) refuse('gate-open', waits());
   // A turn that began is not over because its harness is dead: a closure may have stopped it before the words were written. When
   // nothing is known since the start of a dead harness, there is none, and what it left running goes with its group.
   const gone = !isAlive(session.process) && !holds(session);
@@ -126,7 +127,7 @@ export function checkClosure(tx, address, human = false, began = Date.now()) {
   // A talk or a framing that is finished has nothing to ask: `quiet`, it is told nothing.
   if (act?.code && !held) {
     const then = act.code === 'closure-needed' && !ready ? `. After a yes: ${out}` : '';
-    throw Object.assign(new Refusal(act.code, `${act.text}${then}`), { quiet: ready, why: act.why });
+    throw Object.assign(new Refusal(act.code, `${act.text}${then}`), { quiet: ready, why: act.why, held: act.held });
   }
   if (plan) orRefuse('in-flight', back, landed);
   // Their command, which nothing else holds back: the yes ahead closes it once nothing waits for it.
@@ -278,6 +279,7 @@ export async function close([address]) {
   } catch (error) {
     const tell = (tx) => tellClosure(tx, address, error.why ?? error.message);
     if (error.code === 'closure-needed' && !error.quiet) registry.write(TOOL, 'closure-needed', tell);
+    if (error.held !== undefined) holdBack(registry, address, error.held);
     throw error;
   }
   await archiveClosed(registry, address);

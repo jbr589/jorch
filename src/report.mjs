@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
 import { endChoices } from './decide.mjs';
-import { covered, leftToAsk, nextAct, tellClosure, wrote } from './finished.mjs';
+import { covered, holdBack, leftToAsk, nextAct, tellClosure, wrote } from './finished.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
 import { LINE, checkOrchestrator, notify, ownWork } from './registry.mjs';
@@ -162,6 +162,7 @@ export function report(registry, actor, file) {
     const filed = currentReport(tx, session);
     const shown = [title, ...anomalies, ...said(slight), ...declared(filed), ...untriedLines(tx, session)];
     notify(tx, 'S0', 'report', session, shown.join('\n'), anomalies.length ? read : ok);
+    if (act?.held !== undefined) holdBack(tx, session, act.held);
     const asks = leftToAsk(tx, session);
     if (asks) tellClosure(tx, session, asks);
     // Nor is a session that the yes covers woken for what was told before.
@@ -175,6 +176,7 @@ function afterAck(tx, address, live) {
   const asks = leftToAsk(tx, address);
   if (asks) tellClosure(tx, address, asks);
   const act = nextAct(tx, address, { inside: true });
+  if (act?.held !== undefined) holdBack(tx, address, act.held);
   if (act) return `Next: ${act.text}`;
   const cover = covered(tx, address, { inside: true });
   const moves = 'Only a send-back, or the human, moves the session on';

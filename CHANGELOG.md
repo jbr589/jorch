@@ -4,6 +4,10 @@
 
 Each entry names its part of the guide, `docs/getting-started.md`.
 
+- **The orchestrator is told when a finished session is held back no more.** With a yes given ahead, a session held back by a
+  question to you, or by something that waits, is no longer tried again in the background every minute or every ten, which cost
+  quota and was lost with the session that started it. jorch says `nothing now`, and tells the orchestrator once with a
+  `may-close` notice. See "A night of handovers".
 - **A minor finding no longer makes a report an `ANOMALY`.** A `done` report whose reviews hold minor findings only is `OK`, and
   their verdicts are shown apart. A report that is an `ANOMALY` says why, when it is filed and when a closure waits for it to be
   read. `jorch gate withdraw G<n>` on a question that it never withdraws is refused with `not-withdrawable`, which says what ends the
@@ -16,7 +20,7 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   which you have written included: each talk, framing or run that has reported `done`, with all its work on the trunk and nothing
   written there since that report. It asks no question, and open points hold nothing back. A yes in force at the update covers the
   runs from then on. It no longer closes a talk or a framing whose work is not all on the trunk, which you are asked about, nor one
-  with something waiting for it, tried again later. For a session that it leaves out, jorch says why and what comes next. `leave S3
+  with something waiting for it, closed once that is over. For a session that it leaves out, jorch says why and what comes next. `leave S3
   open` works for a run too, which then does not close by itself, with or without that yes. See "Close finished talks and framings"
   and "A night of handovers".
 - **A trial can wait.** `acceptance` of a plan may be `after`: its run merges without you, and the trial stays in a list until you

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ceilingOf, dayKey, isCorrection, isUsage } from './ceiling.mjs';
 import { loadAdapters, refuse, runGit, tryOr } from './config.mjs';
 import { addresses, closureChoices, closureSaid, heard, reportOf } from './decide.mjs';
+import { mayClose, onCriteria } from './finished.mjs';
 import { aboutTalks, aheadOf, answeredSince, dayIn, given, isSecret, isUpdate, liveRun, planOf, shown, talks, unclosed, updatesIn } from './gates.mjs';
 import { heldLines } from './gates-about.mjs';
 import { checkRead, momentShown, mustHold, obstacle, record } from './gates-ask.mjs';
@@ -33,6 +34,13 @@ function conclude(tx, gate, decision) {
   const how = aheadOf(tx) ? `jorch close ${session}` : `${session} has reported done and may now be closed: jorch status says how`;
   const then = freed ? how : next;
   notify(tx, reader, 'gate-decided', `G${id}`, `G${id} (${type}, ${session}): "${chosen}"`, then, null, Number(over && !freed));
+  // What tells the orchestrator to close a session leaves nothing for its `may-close` to say. An answer told to the session alone
+  // never does: none of them leaves nothing to carry out, nor orders a closure.
+  const closing = freed ? [session] : next.startsWith('run jorch close') ? addresses(gate.target) : [];
+  const answered = "UPDATE notice SET handled = 1 WHERE kind = 'may-close' AND object = ? AND handled = 0";
+  for (const address of closing) tx.run(answered, address);
+  // The closure line of jorch status may now say `nothing now`: the conversations are read here, which no `jorch wait` does.
+  if (decision === 'ahead') for (const write of mayClose(tx, Date.now(), onCriteria)) write(tx);
   return next;
 }
 
@@ -287,7 +295,7 @@ function apply(tx, gate, decision) {
   }
   if (type === 'acceptance') return acceptance(tx, gate, decision);
   if (decision === 'ahead') {
-    return 'nothing to wait for: do what the closure line of jorch status says of each session that has reported, a later included, '
+    return 'nothing to wait for: do what the closure line of jorch status says of each session that has reported, '
       + 'then what the reports say. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal '
       + 'tells it';
   }

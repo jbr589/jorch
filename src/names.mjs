@@ -21,7 +21,8 @@ export const BLOCKS = Object.fromEntries(
   Object.entries(CLASSES).flatMap(([kind, acts]) => acts.split(/\s+/).map((act) => [act, kind])));
 export const ACTS = Object.keys(BLOCKS);
 export const KINDS = [
-  'report', 'sent-back', 'gate-decided', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked', 'worktree-kept',
+  'report', 'sent-back', 'gate-decided', 'may-close', 'gate-lapsed', 'go-withdrawn', 'closure-needed', 'integration-blocked',
+  'worktree-kept',
   'turn-failed', 'interrupted', 'failed-start', 'late', 'gate-unanswered', 'gate-waiting', 'silent', 'deaf', 'gate-unproven',
   'slot-free', 'request', 'answer', 'request-lapsed', 'request-overdue', 'instruction', 'instruction-again', 'instruction-over',
   'context', 'handover-failed', 'push-blocked', 'trunk-red', 'updated', 'leftovers', 'tried', 'trial-moment', 'trial-bad',

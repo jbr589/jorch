@@ -329,6 +329,10 @@ proof.
   session asks for its closure.
 - A yes given ahead closes a run in which you wrote before its report: what you wrote there and the report does not mention is not
   read again by anybody.
+- A `jorch wait` reads no conversation: of a live run that only its own open question holds back, the orchestrator is told it is
+  over only where jorch already knows that you wrote there, or where a command has said `nothing now` of it.
+- Without a yes given ahead, a run that you keep open and that has a question open is told `nothing now`, and nothing follows:
+  `jorch status` says what comes next.
 - A line of a conversation that cannot be read, cut by the death of the harness for example, or a conversation whose file
   is gone, counts as newer than any agreement: no closure is accepted, and the refusal sends the human to `jorch abandon <Sn>`.
   A plan that is done stays done, and the worktree is kept.

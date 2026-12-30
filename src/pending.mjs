@@ -4,7 +4,7 @@ import {
 } from './config.mjs';
 import { keptOpen } from './decide.mjs';
 import { kept } from './ending.mjs';
-import { closable, covered } from './finished.mjs';
+import { closable, covered, mayClose } from './finished.mjs';
 import { planOf } from './gates.mjs';
 import { judge } from './gates-answer.mjs';
 import { voided } from './gates-withdraw.mjs';
@@ -64,11 +64,14 @@ const HELD = `EXISTS (SELECT 1 FROM handover WHERE incoming = ? AND state <> 'tr
 const relieving = (tx, address, now) => Boolean(tx.get(`SELECT 1 FROM handover WHERE incoming = ?1 AND state = 'given-up'
   OR ?1 IN (incoming, outgoing) AND state = 'open' AND deadline > ?2`, address, now));
 
+// A `may-close` still held: not given, nor late. Its delays start at its release, which writes it anew.
+const UNRELEASED = "(kind = 'may-close' AND attempt IS NOT NULL)";
+
 // Nothing for a session that may no longer act: it could not mark. `all`: what is open, due or not.
 function toDeliver(tx, { session: address, attempt }, now, all, waiting) {
   const session = sessionOf(tx, address);
   if (session?.attempt !== attempt || session.state === 'closed' || !(session.hooks >= HOOKS)) return [];
-  const sql = `SELECT * FROM notice WHERE handled = 0 AND ${MINE} AND NOT ${HELD} ORDER BY id`;
+  const sql = `SELECT * FROM notice WHERE handled = 0 AND ${MINE} AND NOT ${HELD} AND NOT ${UNRELEASED} ORDER BY id`;
   const items = tx.all(sql, address, address, address, address);
   // An answer given in this very window is known there: a `wait` leaves it the time to act on it, a command says what is left.
   const asked = "SELECT decided_at AS at FROM gate WHERE 'G' || id = ? AND session = ?";
@@ -190,6 +193,7 @@ const TO_LAUNCH = `kind = 'gate-decided' AND object IN (SELECT 'G' || gate.id FR
 // delay starts at the last closure of a run, or when `slot-free` named the plan, whichever is later.
 function late(tx, now) {
   const items = tx.all(`SELECT *, ${ADDRESS} AS address, ${TO_LAUNCH} AS launch FROM notice WHERE handled = 0 AND recipient <> 'H'
+    AND NOT ${UNRELEASED}
     AND NOT EXISTS (SELECT 1 FROM handover WHERE incoming = recipient AND state <> 'transferred')`); // it is given nothing yet
   const planFor = ({ object }) => tx.get("SELECT plan AS id FROM gate WHERE 'G' || id = ?", object).id;
   const taken = full(tx, tx.dir); // no plan is read then
@@ -323,7 +327,7 @@ export function prove(registry, ended = null) {
 }
 
 // Each case reads, and returns what T has to write: nothing when nothing is due.
-const CASES = [unseen, overdue, uninformed, late, waiting, quiet, context, over];
+const CASES = [mayClose, unseen, overdue, uninformed, late, waiting, quiet, context, over];
 
 // Writes as T, never as the session that calls: the signals are no sign of its life.
 export function evaluate(registry, now = Date.now()) {
@@ -349,7 +353,7 @@ export function observe(registry) {
 export const CLOSES = `'addressed to ' || CASE recipient WHEN 'H' THEN 'the human' WHEN 'S0' THEN 'the orchestrator' ELSE recipient END
   || iif(handled, ', and is closed', ', who closes it with jorch '
   || iif(kind = 'request', 'answer ' || substr(object, 2), 'ack ' || iif(kind = 'instruction', object, id)) || iif(recipient = 'H', ' in a terminal', '')
-  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free',
+  || iif(kind IN ('late', 'silent', 'deaf', 'interrupted', 'turn-failed', 'gate-unanswered', 'gate-waiting', 'slot-free', 'may-close',
     'request-overdue', 'context', 'handover-failed', 'push-blocked', 'trunk-red'), ', unless its cause ends first', ''))`;
 
 // Closes an item of the caller. `id`: the number of the item, or `I<n>`, an instruction, also named by its item.

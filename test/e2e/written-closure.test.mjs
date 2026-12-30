@@ -411,7 +411,7 @@ test('the yes given ahead in writing closes each finished session, before it or 
     `G3: yes given ahead, until ${FAR}: jorch gate withdraw G3 takes it back.
 It covers finished talks, framings and runs whose work is all on the trunk, and former orchestrators.
 S3 is left out: the last answer about it, G2, is no yes.
-Next: nothing to wait for: do what the closure line of jorch status says of each session that has reported, a later included, then what the reports say. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal tells it
+Next: nothing to wait for: do what the closure line of jorch status says of each session that has reported, then what the reports say. For a run whose line says that it asks its own closure gate, run its jorch close once: the refusal tells it
 `);
   assert.deepEqual((await notices('gate-decided')).at(-1).handled, 1);
   assert.equal(await closureLine('S2'), 'jorch close S2');

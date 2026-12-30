@@ -293,13 +293,13 @@ test('a choice of its own open in a live run: the notice of its OK report says s
   // Nobody has written there: it is not said to be left out.
   const waits = 'G2 waits for the human in S2: it is a choice that S2 has worded: an option picked in its window ends it, or words of '
     + 'the human there, which S2 records with `jorch decide --about S2 --subject colour --words "<their words>"`';
-  const later = `later, in the background: sleep 600 && jorch close S2: ${waits}`;
-  assert.equal(await next(project), later);
+  const wait = `nothing now, jorch tells you once S2 is held back no more: ${waits}`;
+  assert.equal(await next(project), wait);
   await S.endTurn();
   const refusal = await close();
   refused(refusal, 'gate-open');
-  assert.equal(refusal.stderr.split('\n')[0], `refused: gate-open: ${later}`);
-  assert.equal(ok(await O.jorch('ack', 'S2')).stdout.trim().split('\nNext: ')[1], later);
+  assert.equal(refusal.stderr.split('\n')[0], `refused: gate-open: ${wait}`);
+  assert.equal(ok(await O.jorch('ack', 'S2')).stdout.trim().split('\nNext: ')[1], wait);
   assert.deepEqual(await notices('closure-needed'), []);
 });
 
@@ -347,7 +347,7 @@ test('a run whose own closure question is on screen stays, and a later yes ahead
   const asked = JSON.parse(ok(await S.jorch('gate', 'ask', 'closure')).stdout);
   await ahead();
   refused(await close(), 'gate-open', /G2 waits for the human in S2/);
-  assert.match(ok(await O.jorch('ack', 'S2')).stdout, /^Next: later, in the background: sleep 600 && jorch close S2\. G3, the yes given ahead, leaves it out: G2 waits/m);
+  assert.match(ok(await O.jorch('ack', 'S2')).stdout, /^Next: nothing now, jorch tells you once S2 is held back no more\. G3, the yes given ahead, leaves it out: G2 waits/m);
   await S.answer(asked, OWN_KEEP);
   await S.endTurn();
   ok(await O.jorch('status'));
@@ -380,7 +380,7 @@ test('a plan that is not done keeps the run out, and so does a report that is no
   ok(await S.jorch('gate', 'ask', 'closure')); // it asks its own gate, as today
 });
 
-test('what waits for a session holds its closure back, to be tried later, and only while its harness lives', async (t) => {
+test('what waits for a session holds its closure back, nothing to do now, and only while its harness lives', async (t) => {
   const project = await setUp(t);
   const { O, ahead, talk, own, harness, question, close, dies, line } = project;
   await ahead();
@@ -388,14 +388,14 @@ test('what waits for a session holds its closure back, to be tried later, and on
   await own();
   await harness('S2').endTurn();
   question('S1', 'S2');
-  const waits = /: later, in the background: sleep 60 && jorch close S2\. G1, the yes given ahead, leaves it out: Q1 waits for your answer: jorch answer 1 --file <text>$/m;
+  const waits = /: nothing now, jorch tells you once S2 is held back no more\. G1, the yes given ahead, leaves it out: Q1 waits for your answer: jorch answer 1 --file <text>$/m;
   refused(await close(), 'pending', waits);
   assert.doesNotMatch((await close()).stderr, /send-back/);
-  assert.match(await line(), /^refused: pending: later, in the background: sleep 60 && jorch close S2\. G1, the yes given ahead, leaves it out: Q1 waits/);
+  assert.match(await line(), /^refused: pending: nothing now, jorch tells you once S2 is held back no more\. G1, the yes given ahead, leaves it out: Q1 waits/);
   const all = await O.jorch('gate', 'ask', 'closure', '--all');
-  refused(all, 'nothing-to-close', /S2 is left out: later, in the background: sleep 60 && jorch close S2\. G1, the yes given ahead, leaves it out: Q1 waits for your answer/);
+  refused(all, 'nothing-to-close', /S2 is left out: nothing now, jorch tells you once S2 is held back no more\. G1, the yes given ahead, leaves it out: Q1 waits for your answer/);
   assert.match(ok(await O.jorch('ack', 'S2')).stdout,
-    /^Next: later, in the background: sleep 60 && jorch close S2\. G1, the yes given ahead, leaves it out: Q1 waits/m);
+    /^Next: nothing now, jorch tells you once S2 is held back no more\. G1, the yes given ahead, leaves it out: Q1 waits/m);
   await dies('S2');
   ok(await close());
 });
@@ -409,7 +409,7 @@ test('what waits for a run holds it back even when its harness is gone: it is re
   await finishes();
   question('S1', 'S2');
   await dies('S2');
-  refused(await close(), 'pending', /: later, in the background: sleep 60 && jorch close S2\. G1, the yes given ahead, leaves it out: Q1 waits/);
+  refused(await close(), 'pending', /: nothing now, jorch tells you once S2 is held back no more\. G1, the yes given ahead, leaves it out: Q1 waits/);
   // The command of the human is held back too, by what waits for the session.
   refused(await project.H('close', 'S2'), 'pending', /: try again later, G1 closes it then: Q1 waits/);
 });
