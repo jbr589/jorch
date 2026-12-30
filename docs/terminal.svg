@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 478 520" width="478" height="520" role="img" aria-labelledby="title desc">
+  <title id="title">jorch at work in a terminal</title>
+  <desc id="desc">A tmux window with two tabs, S1 JORCH in front and S2 R GREET-BY-NAME at work. In S1, the orchestrator announces the plan G1 greet-by-name as ready, the human types yes, and the orchestrator answers that the plan is running in session S2.</desc>
+  <!-- Drawn from a capture of real sessions, with lines cut and sentences wrapped again. No line was added. -->
+  <rect x="0.5" y="0.5" width="477" height="519" rx="8" fill="#121212" stroke="#6c6c6c"/>
+  <g font-family="monospace" font-size="15">
+    <!-- The tab bar of jorch: one tab for each session. The sign before S1, a triangle, marks the tab in front. -->
+    <path d="M1 9a8 8 0 0 1 8-8h460a8 8 0 0 1 8 8v21h-476z" fill="#1c1c1c"/>
+    <rect x="14" y="5" width="216" height="21" fill="#eeeeee"/>
+    <path d="M15 12l7 5l-7 5z" fill="#000000"/>
+    <text x="23" y="22" textLength="9" fill="#000000" font-weight="bold">✓</text>
+    <text x="41" y="22" textLength="72" fill="#000000" font-weight="bold">S1 JORCH</text>
+    <path d="M234.5 5v21" stroke="#6c6c6c"/>
+    <text x="248" y="22" textLength="9" fill="#bcbcbc">○</text>
+    <text x="266" y="22" textLength="162" fill="#bcbcbc">S2 R GREET-BY-NAME</text>
+    <!-- The window of S1, the orchestrator. -->
+    <text x="14" y="66" textLength="99" fill="#d0d0d0" font-weight="bold">Claude Code</text>
+    <text x="122" y="66" textLength="72" fill="#a8a8a8">v2.1.358</text>
+    <text x="14" y="110" textLength="9" fill="#ffffff">●</text>
+    <text x="32" y="110" textLength="54" fill="#d0d0d0">Ready:</text>
+    <text x="32" y="154" textLength="18" fill="#d0d0d0">G1</text>
+    <text x="59" y="154" textLength="117" fill="#afd7ff">greet-by-name</text>
+    <text x="185" y="154" textLength="234" fill="#d0d0d0">(implement, tier standard,</text>
+    <text x="32" y="176" textLength="360" fill="#d0d0d0">usual effort, no estimate). Trial: none.</text>
+    <text x="32" y="220" textLength="432" fill="#d0d0d0">It adds the name to the greeting. It is the only</text>
+    <text x="32" y="242" textLength="288" fill="#d0d0d0">ready plan, and "yes" starts it.</text>
+    <rect x="8" y="270" width="462" height="22" fill="#303030"/>
+    <text x="14" y="286" textLength="9" fill="#a8a8a8">❯</text>
+    <text x="32" y="286" textLength="27" fill="#ffffff">yes</text>
+    <text x="14" y="330" textLength="9" fill="#ffffff">●</text>
+    <text x="32" y="330" textLength="117" fill="#afd7ff">greet-by-name</text>
+    <text x="158" y="330" textLength="288" fill="#d0d0d0">is launching on G1; you can tell</text>
+    <text x="32" y="352" textLength="126" fill="#d0d0d0">me to stop it.</text>
+    <text x="14" y="396" textLength="9" fill="#ffffff">●</text>
+    <text x="32" y="396" textLength="117" fill="#afd7ff">greet-by-name</text>
+    <text x="158" y="396" textLength="225" fill="#d0d0d0">is running in session S2.</text>
+    <path d="M14 435H374" stroke="#808080"/>
+    <text x="378.5" y="440" textLength="72" fill="#808080">S1 JORCH</text>
+    <path d="M455 435H464" stroke="#808080"/>
+    <text x="14" y="462" textLength="9" fill="#d0d0d0">❯</text>
+    <path d="M14 479H464" stroke="#808080"/>
+    <path d="M33 496l6 5l-6 5z" fill="#ffd700"/>
+    <path d="M42 496l6 5l-6 5z" fill="#ffd700"/>
+    <text x="59" y="506" textLength="108" fill="#ffd700">auto mode on</text>
+    <text x="176" y="506" textLength="180" fill="#a8a8a8">(shift+tab to cycle)</text>
+  </g>
+</svg>

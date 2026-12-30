@@ -9,6 +9,18 @@ jorch manages several coding agents side by side on your repositories, each in i
 each one once its tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts
 the agents, watches them, and keeps track of what is done, what is stuck and what waits for you.
 
+<img src="docs/terminal.svg" width="478" alt="A terminal with two tabs, S1 JORCH in front and S2 R GREET-BY-NAME beside it. In S1, Claude Code says that the plan G1 greet-by-name is ready and that yes starts it. The human has typed yes. Claude Code answers that greet-by-name is launching, then that it is running in session S2.">
+
+Drawn from real sessions, with lines cut: you type `yes` in the first tab, and the work starts in the second.
+
+Claude Code by itself can run agents side by side, each in a worktree, and show which ones need you. jorch adds a queue where no plan
+starts without your go, a merge of code only once jorch itself has run its tests and a second agent has reviewed that very commit, and one
+list, over all your repositories, of the plans, the trials and the questions that wait for you.
+
+jorch is built with jorch: agents write all the code, a human decides, tries and accepts. On 29 December 2026, the human tried a new
+function, which shows how much of an OpenAI quota is used, and accepted it. The next day they had it done again: it is now off by default,
+since it sends the login of OpenCode to an address that OpenAI does not document ([changelog](CHANGELOG.md)).
+
 ## What it needs
 
 - **Linux**, with a systemd user manager and tmux. WSL2 is fine. macOS is not supported, nor Windows without WSL2.
@@ -74,7 +86,9 @@ the orchestrator in a sentence.
 
 The decisions that matter are yours alone: jorch takes the answer given in the dialog of Claude Code, never one that an
 agent relays. A go or a closure you may also write in the window of the orchestrator: jorch then checks that you typed it there. The go of a
-small task is given in its question only, which shows you the whole text.
+small task is given in its question only, which shows you the whole text. An answer that a hook of Claude Code gives is not counted.
+When Claude Code does not say who answered, the answer is counted, and jorch warns you that nothing proves it is yours.
+
 Everything that happens is kept in the **registry**, a small database on your machine. Nothing is sent anywhere, except
 by Claude Code itself, and, for a repository that you set up for it, by [the push of its
 trunk](docs/getting-started.md#the-push-of-the-trunk), by the calls to its forge, and to [OpenCode](docs/opencode.md), another agent: by
@@ -170,18 +184,21 @@ cannot be told, everything is played. So `check` can be green while `check:all` 
 that holds an Anthropic API key. That key pays for its sessions, about 0.30 $ for all the files, never the subscription of the person who runs it.
 Without it, the sessions are not started and the check is red.
 
-`test/host/opencode.test.mjs` is the exception. It starts no Claude Code and needs no key, but `bwrap`, OpenCode with a login, and
+`test/host/opencode.test.mjs` is apart. It starts no Claude Code and needs no key, but `bwrap`, OpenCode with a login, and
 `HOST_CHECK_OPENCODE_MODEL`, the model that it asks, such as `openai/gpt-6-luna`: it is skipped without this variable. It uses your true data
 folder of OpenCode, for the login, and leaves its conversations there. Your OpenCode account pays for its few small questions. Its test of the tab
 also needs tmux and a systemd user manager.
 
-Each other file of `check:host` runs with a temporary home folder of its own, so that the conversations of its sessions never enter your
-`~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.
-When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system. Each file ends with
-what its sessions have cost, at the list prices of the API.
+Each file that opens sessions of Claude Code runs with a temporary home folder of its own, so that the conversations of its sessions never
+enter your `~/.claude`. When a test fails, that home is kept and the output gives its path: the conversations are in `.claude/projects` there.
+When every test of the file passes, it is removed. An interrupted run leaves it in the temporary folder of the system. Each of these files ends
+with what its sessions have cost, at the list prices of the API.
 
 The session sheets are written in `.claude/commands/`, the typed agents in `.claude/agents/`. Each agent names a tier, and the model that
 `setup/model-policy.toml` gives to it: `npm run check` holds the two together.
+
+The work is done in a private repository, and a tool copies it to the public one: about one commit for each merged plan, or for a few together
+when one could not be shown alone. Each is dated at noon of its day.
 
 ## License
 
