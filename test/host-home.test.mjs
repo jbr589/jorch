@@ -27,7 +27,8 @@ async function play(t, body, how = ['--test']) {
   writeFileSync(join(real, '.claude.json'), '{ "oauthAccount": "of the human" }');
   writeFileSync(join(real, '.claude/.credentials.json'), 'the login of the human');
   writeFileSync(key, 'a-false-key\n');
-  writeFileSync(file, `import '${url('./helpers/host.mjs')}';
+  writeFileSync(file, `import '${url('./helpers/repo.mjs')}'; // first, as a host test does: it removes its temporary folder at the end
+import '${url('./helpers/host.mjs')}';
 import { cleanEnv } from '${url('../src/config.mjs')}';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -61,9 +62,16 @@ test('green', () => {});`);
   untouched();
 });
 
-test('a file whose tests all pass removes its home', async (t) => {
-  const { code, stdout, tmp, seen, untouched } = await play(t, "test('green', () => {});");
+test('a file whose tests all pass says what its conversations have cost, then removes its home', async (t) => {
+  const { code, stdout, tmp, seen, untouched } = await play(t, `
+test('green', () => {
+  const folder = join(homedir(), '.claude', 'projects', 'a-project');
+  mkdirSync(folder, { recursive: true });
+  const message = { id: 'm1', model: 'claude-haiku-5-5', usage: { input_tokens: 10_000, output_tokens: 20_000 } };
+  writeFileSync(join(folder, 'conversation.jsonl'), JSON.stringify({ type: 'assistant', message }));
+});`);
   assert.equal(code, 0, stdout);
+  assert.match(stdout, /^cost of this file at list prices: 0\.0110 \$, 1 conversations$/m);
   assert.equal(dirname(seen), tmp, 'not a temporary home');
   assert.ok(!existsSync(seen), 'the home is left');
   untouched();

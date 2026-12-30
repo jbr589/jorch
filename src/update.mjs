@@ -130,7 +130,7 @@ function underWay(tx, dir) {
   const pushes = tryOr(() => readdirSync(join(dir, 'push')), []).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5));
   return [
     ...named('SELECT * FROM session', ({ address }) => `the start of ${address}, or what clears a failed one`),
-    ...named('SELECT task.*, session FROM task JOIN run ON run.id = run', ({ session }) => `a check of ${session}`),
+    ...named('SELECT task.*, session FROM task JOIN run ON run.id = run', ({ session }) => `a check of ${session}, or what OpenCode writes for it`),
     ...named('SELECT integration.*, run.session AS runner FROM integration LEFT JOIN run ON run.id = run',
       ({ session, runner }) => `a merge of ${session ?? runner}`),
     ...removed.map(({ address }) => `the removal of the worktree of ${address}`),

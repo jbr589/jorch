@@ -51,7 +51,7 @@ function jobOf(tx, actor) {
   return run;
 }
 
-// Whether a check or a merge of its run is under way, which the stop of the session would cut.
+// Whether a check, a writing by OpenCode or a merge of its run is under way, which the stop of the session would cut.
 const works = (tx, address) => tx.all(`SELECT task.holder, task.deadline FROM task JOIN run ON run.id = run WHERE session = ?1
   UNION ALL SELECT holder, deadline FROM integration WHERE session = ?1`, address).some(holds);
 
@@ -70,7 +70,7 @@ export async function handover(registry, { session, attempt }, file) {
     if (sessionOf(tx, session).state !== 'active') refuse('reported', `${session} has reported: it has no job to hand over`);
     const [code, why, then] = kept(tx, session) ?? [];
     if (code) refuse(code, `${why}: ${then}`);
-    if (works(tx, session)) refuse('in-progress', `a check or a merge of ${session} is under way: wait for its end`);
+    if (works(tx, session)) refuse('in-progress', `a check, a writing by OpenCode or a merge of ${session} is under way: wait for its end`);
     // The job keeps its attempt number, which this start raises, and its payer. The lease, or the run, stays where it is.
     const { address } = newSession(tx, { repo, name: run ? name : 'JORCH', type, mode, attempt, keyFile });
     const sql = 'INSERT INTO handover (outgoing, outgoing_attempt, incoming, note, deadline) VALUES (?, ?, ?, ?, ?)';
@@ -219,7 +219,7 @@ function question(tx, gate) {
     usage = `  ask it again only if the human still wants it: jorch gate ask usage --day ${day} --to ${to}`;
   }
   const again = isBrief(plan?.path) ? `  ask it only once the human has written in this window, since a question on screen holds back \
-the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && `  announce it again at once: jorch gate ask go, as before, with --announce${gate.trial ? ` --trial ${gate.trial}` : ''}`;
+the reports: ${askGo(tx, plan)}${level}` : gate.type === 'go' && `  announce it again at once: jorch gate ask go, as before, with --announce${level}`;
   return [described(tx, gate), ...options, ...(how || again || usage ? [how || again || usage] : [])].join('\n');
 }
 

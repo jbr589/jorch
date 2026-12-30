@@ -504,6 +504,44 @@ exit 1
   assert.deepEqual(said.mock.calls.map((call) => call.arguments), [['warning: tmux refuses a part of the tab bar: refused here']]);
 });
 
+// A `tmux` of the test that has no session until its `new-session`, which it refuses: another start has made it just before.
+test('two starts at once, and no window yet: the one that comes second to make the session of tmux opens its window there', (t) => {
+  const dir = tempDir(t);
+  const [log, refusal, full] = ['log', 'refusal', 'full'].map((name) => join(dir, name));
+  const script = `#!/bin/sh
+printf '%s\\n' "$*" >> '${log}'
+case "$*" in
+  *' new-window '*) [ -e '${dir}/made' ] && [ ! -e '${full}' ] && exit 0; echo "no room" >&2; exit 1;;
+  *' new-session '*) : > '${dir}/made'; cat '${refusal}' >&2; exit 1;;
+esac
+`;
+  writeFileSync(join(dir, 'tmux'), script, { mode: 0o700 });
+  const { PATH } = process.env;
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  // What a start asks of tmux when its `new-session` is refused with this, and what it answers.
+  const start = (type, said) => {
+    for (const name of ['made', 'log']) rmSync(join(dir, name), { force: true });
+    writeFileSync(refusal, `${said}\n`);
+    let answer;
+    try {
+      answer = tmux.openWindow({ id: 'ab', dir, all: () => [] }, { address: 'S2', name: 'P', type, attempt: 1 }, ['true']);
+    } catch (error) {
+      answer = [error.code, error.message];
+    }
+    const asked = readFileSync(log, 'utf8').trim().split('\n').map((line) => line.split(' ').slice(4, 8).join(' '));
+    return [answer, asked.filter((line) => line.startsWith('new-'))];
+  };
+  const duplicate = 'duplicate session: jorch';
+  for (const [type, window] of [['run', 'new-window -t =jorch: -d'], ['orchestrator', 'new-window -b -t =jorch:0']]) {
+    assert.deepEqual(start(type, duplicate), ['tmux -L jorch-ab attach', [window, 'new-session -s jorch -d', window]], type);
+  }
+  const window = 'new-window -t =jorch: -d';
+  assert.deepEqual(start('run', 'no server'), [['no-window', 'tmux cannot open a window: no server\n'], [window, 'new-session -s jorch -d']]);
+  writeFileSync(full, '');
+  assert.deepEqual(start('run', duplicate), [['no-window', 'tmux cannot open a window: no room\n'], [window, 'new-session -s jorch -d', window]]);
+});
+
 test('a tmux that hangs on a tab is not asked for the tabs of the other sessions', (t) => {
   const dir = tempDir(t);
   const log = join(dir, 'log');

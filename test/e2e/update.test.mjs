@@ -200,7 +200,7 @@ test('what is under way is waited for, each named once, then the update goes; on
   change(`INSERT INTO integration (session, run, state, head, holder, deadline) VALUES ('S2', 1, 'refused', 'x', ?, 5)`, me);
   push({ began: 5, ends: 6 });
   const cases = [
-    ['a check of S2', () => change('UPDATE task SET holder = ?, deadline = ?', me, far), () => free('task')],
+    ['a check of S2, or what OpenCode writes for it', () => change('UPDATE task SET holder = ?, deadline = ?', me, far), () => free('task')],
     ['a merge of S2', () => change("UPDATE integration SET state = 'requested', holder = ?, deadline = ?", me, far), () => free('integration')],
     ['the start of S3, or what clears a failed one', () => change("UPDATE session SET holder = ?, deadline = ? WHERE address = 'S3'", me, far),
       () => change("UPDATE session SET holder = NULL, deadline = NULL WHERE address = 'S3'")],

@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { cleanEnv } from '../../src/config.mjs';
 import { isTrusted } from '../../src/harness/claude-code.mjs';
 import { costOfHome } from './host-cost.mjs';
+import { MACHINE_TMP } from './repo.mjs';
 
 const NAME = 'HOST_CHECK_KEY_FILE'; // not JORCH_: repo.mjs erases those
 const FILE = process.env[NAME] ?? '';
@@ -25,7 +25,8 @@ export const KEY_FILE = FILE; // for the check of `--api-key-file`, which gives 
 // A home of its own for the test file, which `node --test` runs in a process of its own: every harness, started by jorch or by
 // hand, writes its conversations and its trust there, and nothing of the real home is in it. The two settings keep the harness from
 // installing itself and the catalogue of plugins there; `cleanEnv` would drop them from the environment, so they are in this file.
-const home = mkdtempSync(join(tmpdir(), 'jorch-home-'));
+// It is beside the temporary folder of the test file, which is removed before the cost is read.
+const home = mkdtempSync(join(MACHINE_TMP, 'jorch-home-'));
 mkdirSync(join(home, '.claude'));
 writeFileSync(join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
 const quiet = { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' };

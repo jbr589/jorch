@@ -57,11 +57,11 @@ There is no fallback: without systemd or tmux, jorch refuses to start a session.
 
 ## 2. Install jorch
 
-Already done from the README? Go on with [Who pays](#who-pays). jorch is not on npm. Take the version `v0.2.0` from its repository, then
+Already done from the README? Go on with [Who pays](#who-pays). jorch is not on npm. Take the version `v0.3.0` from its repository, then
 link the command:
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/jbr589/jorch.git
+git clone --branch v0.3.0 --depth 1 https://github.com/jbr589/jorch.git
 cd jorch
 npm link
 ```
@@ -74,7 +74,7 @@ jorch version
 jorch status
 ```
 
-The first prints `jorch 0.2.0` and the number of its **schema**, the format of its database. The second answers `no session is open`. It
+The first prints `jorch 0.3.0` and the number of its **schema**, the format of its database. The second answers `no session is open`. It
 also creates the **state folder**, `~/.local/state/jorch`, where jorch keeps its database, called the **registry**, and the working copies
 of the sessions. To put it elsewhere, set `JORCH_STATE_DIR` in every terminal where you use jorch. If you set `XDG_STATE_HOME`, it is the
 folder `jorch` in there. This guide always writes the usual place.
@@ -386,8 +386,8 @@ Several questions that wait, and do not depend on each other, may come together 
 own.
 
 The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
-[estimate](#what-it-takes-estimate-and-cost) the plan has. A plan with 10 points or more in its definition of done is large, and both
-say it too, after the `Trial:` line:
+[estimate](#what-it-takes-estimate-and-cost) the plan has. A plan with 10 points or more in its definition of done is large. The
+announcement says it beside the estimate, as `large, 12 points`, and the question after the `Trial:` line:
 
 ```
 Large plan: 12 points in its definition of done. From 10 on, it may be better cut into several plans.
@@ -577,6 +577,10 @@ Below, after an empty line, the talk says what you accept. The last line says wh
 
 Your yes holds for one commit. A new commit asks for another one, and so does a talk closed then reopened. The talk goes on after a
 landing, and may land again. After its report, it lands only once you have written in its window.
+
+When you no longer want the work, say so in words, in the place of an answer: the question then ends with the `done` report of the talk.
+So does one whose commit the talk has taken out. A question closed without an answer stays, and the talk cannot be closed (`gate-open`):
+write in its window, and it asks you again.
 
 What is code is what no pattern of `notCode` matches in [the project file](#the-project-file). The rest, such as pictures, models or
 texts, needs no review and no test: it lands on your yes alone, and the question says so. So `notCode` also means "no review in a
@@ -2314,8 +2318,8 @@ You can also ask the orchestrator: it shows what the version brings and changes,
 
 What the update does, all or nothing:
 
-- it waits for each start, check, merge, removal of a worktree and push that is under way, and says for which one. After 60 minutes it gives
-  up (`in-progress`), with nothing done: run it again when less is at work;
+- it waits for each start, check, merge, removal of a worktree and push that is under way, and for what OpenCode writes for a plan. It says
+  for which one. After 60 minutes it gives up (`in-progress`), with nothing done: run it again when less is at work;
 - when the registry has to change, it first copies it beside itself, as `registry-<schema>-<date>.db` in the state folder, readable by you
   alone. It prints the path. No copy is ever removed: delete the old ones yourself;
 - it moves the folder of jorch to the commit. git then says `detached HEAD` there: this is normal;
@@ -2371,11 +2375,11 @@ The next update takes a tag or the trunk, as usual. Do not take alone a fix that
 1. End every run, by its closure or by `jorch abandon`: the registry is not upgraded while one is live (`live-run`).
 2. Close each former orchestrator that is still open, with `jorch close <address>`. Then type `/exit` in the window of the
    orchestrator, and of each talk and framing.
-3. In the folder of jorch, take the tag of the new version, here `v0.2.0`. Without `--depth 1` if you cloned without it:
+3. In the folder of jorch, take the tag of the new version, here `v0.3.0`. Without `--depth 1` if you cloned without it:
 
    ```sh
-   git fetch --depth 1 origin tag v0.2.0
-   git switch --detach v0.2.0
+   git fetch --depth 1 origin tag v0.3.0
+   git switch --detach v0.3.0
    ```
 
    Then `npm link` once more: a new version may bring a new command, as this one brings `jorch-heavy`. If you made the link by hand, make

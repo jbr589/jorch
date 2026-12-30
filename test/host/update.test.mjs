@@ -15,6 +15,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { CHECK_DELAY } from '../../src/config.mjs';
 import { isAlive } from '../../src/hold.mjs';
+import { SCHEMA } from '../../src/registry.mjs';
 import { take } from '../../src/reserve.mjs';
 import { sliceAtEnd } from '../helpers/slice.mjs';
 
@@ -26,7 +27,7 @@ test('an idle session goes on through an update with a step of the schema, and i
   const { repo, state, jorch, registry: open } = makeRepo(t, {}, 'dev', cli);
   mkdirSync(join(repo, '.claude'));
   writeFileSync(join(repo, '.claude/settings.json'), hostSettings({ permissions: { deny: ['Bash'] } }));
-  const commit = target('schema 9', [EDITS.step, EDITS.sheet('talk')]);
+  const commit = target('one more step', [EDITS.step, EDITS.sheet('talk')]);
   // The code of the clone starts the session: its hooks and its wait run from there.
   const adapters = await import(pathToFileURL(join(folder, 'src/adapters.mjs')).href);
   const registry = open();
@@ -59,7 +60,7 @@ test('an idle session goes on through an update with a step of the schema, and i
     const { process: harness, listener } = row();
 
     ok(await jorch(['update', commit]));
-    assert.deepEqual(rowsIn(state, 'SELECT schema FROM meta'), [{ schema: 9 }]);
+    assert.deepEqual(rowsIn(state, 'SELECT schema FROM meta'), [{ schema: SCHEMA + 1 }]);
     assert.equal(copiesIn(state).length, 1);
     assert.deepEqual([row().process, row().listener], [harness, listener]);
 

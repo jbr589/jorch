@@ -1,197 +1,125 @@
 # Changes
 
-## [Unreleased]
+Each entry names its part of the guide, `docs/getting-started.md`, unless it names another document.
 
-Each entry names its part of the guide, `docs/getting-started.md`.
+## [0.3.0]
 
-- **The orchestrator is told when a finished session is held back no more.** With a yes given ahead, a session held back by a
-  question to you, or by something that waits, is no longer tried again in the background every minute or every ten, which cost
-  quota and was lost with the session that started it. jorch says `nothing now`, and tells the orchestrator once with a
-  `may-close` notice. See "A night of handovers".
-- **A minor finding no longer makes a report an `ANOMALY`.** A `done` report whose reviews hold minor findings only is `OK`, and
-  their verdicts are shown apart. A report that is an `ANOMALY` says why, when it is filed and when a closure waits for it to be
-  read. `jorch gate withdraw G<n>` on a question that it never withdraws is refused with `not-withdrawable`, which says what ends the
-  question, as does a closure refused with `gate-open`. See "Follow the run" and "When something goes wrong".
-- **OpenCode can look at the pictures that it makes.** Beside its shell, it has the tool `jorch_look`, which shows its model a PNG, JPEG,
-  WebP or GIF file of 5 MiB at most, so that it renders, looks and corrects in one turn. The pictures that are only to be looked at go in the
-  new folder `/pictures` of the box of its commands, which `jorch task write` does not bring back; a `folder` of `opencode.programs` can no
-  longer be it. A picture shown leaves for the provider of the model. See "Show it a picture" in `docs/opencode.md`.
-- **One standing yes closes each finished session, runs too.** The yes given ahead now covers a run, reopened or not, those in
-  which you have written included: each talk, framing or run that has reported `done`, with all its work on the trunk and nothing
-  written there since that report. It asks no question, and open points hold nothing back. A yes in force at the update covers the
-  runs from then on. It no longer closes a talk or a framing whose work is not all on the trunk, which you are asked about, nor one
-  with something waiting for it, closed once that is over. For a session that it leaves out, jorch says why and what comes next. `leave S3
-  open` works for a run too, which then does not close by itself, with or without that yes. See "Close finished talks and framings"
-  and "A night of handovers".
-- **A trial can wait.** `acceptance` of a plan may be `after`: its run merges without you, and the trial stays in a list until you
-  try it on the trunk and say good, bad or drop; the question of a go says when you try, and `--trial` changes it. `jorch try <session>
-  --later`, or your words in the window of the run, put a trial off: the run gives its slot back, and you may have it merge without
-  trying, which the report and the list say. The registry keeps its schema; a program that counts slots itself, such as the console,
-  must count as `jorch status` does. See "Try the work before it is merged".
-- **Three gaps of the search for secrets are closed.** A token cut by the reset of tmux, screen or the Linux console, `ESC[m` followed
-  by SI, is now refused or hidden. In "Failed tests:", a line of a private key is no longer shown. Of an output of more than 64 million
-  characters without any line end, what is before its last white space is kept, and jorch says that it was cut. Of an output that was
-  not read to its end, at the time limit or 2 seconds after the exit of the command, the last word is no longer shown, and jorch says so.
-  A follow-up of `jorch delegate` is refused with `not-scanned` when the `.gitleaks.toml` of the trunk can no longer be used. See "Follow
-  the run" and "Ask another model", and `docs/opencode.md`.
-- **A message queued without its text no longer makes jorch ask you to close a session.** When an agent hands its work back, Claude
-  Code queues a line without its text, and jorch could not tell who wrote it. It now reads it as the machine's when a message that
-  Claude Code signs as the machine's was sent at the same moment. So a run in which nobody has written closes on criteria. See
-  "The end".
-- **A framing writes a first draft at half of its context.** At 100,000 tokens, it stops reading and writes the plan with what is known,
-  and what is not known yet as open points. It also no longer advises a criterion that runs the whole suite to a project with `suite`.
-  See `.claude/commands/frame.md`.
-- **A run knows what to do when the suite is red once merged and no failed test is named.** When the output shows no cause in its work,
-  it reports `blocked`. When the output says what is wrong in the work, it has it corrected. See `.claude/commands/run.md`.
-- **OpenCode can have the programs that a repository needs.** The key `opencode` of `config.json` takes `programs`: a program installed
-  outside the system, such as a snap, is then in the box of its commands, read only, with the NVIDIA card when you ask for it. What
-  `jorch delegate` shows and asks, and the question of a go with a writer, say so in one line. jorch first tries the box with them: a wrong
-  value, or a program that the box does not start with or does not find, is `bad-config`, a program or a card that is not on this machine
-  `no-program`. Without the key, nothing changes. See "Ask another model", and
-  `docs/opencode.md`.
-- **See how much of your OpenAI quota is used, if you ask for it.** It is off by default: add `"quota": true` to the key `opencode` of
-  `config.json` (the `quota` at its top is another setting). Then, when OpenCode asks a model of `openai/`, `jorch eta`, and so
-  `/jorch:status`, shows it under the Claude one, and the question of `jorch delegate` has it as its second line, as what it shows without
-  `--send`: the share of the week and of the 5 hours, and when each is reset. To read it, jorch reads the login that OpenCode keeps,
-  never changes it, and sends its token and the number of the account to `https://chatgpt.com/backend-api/wham/usage`, which OpenAI does
-  not document, at most once every 5 minutes; `jorch eta` so writes `openai-usage.json` in the state folder. Nothing is held back for it.
-  With the line, a first brief from a session has 200 characters less room. Without the key, no login is read and no call is made. See
-  "The OpenAI quota".
-- **You try a work before you are asked about it.** A run that asks for your acceptance now gives you one command, `jorch try <session>`,
-  with what to look at, and runs it on your terminal. The question comes once you have tried, says how and when, and has no
-  recommended answer; a new one, "Not tried yet", merges nothing. `jorch status` and `jorch eta` show a trial that waits. The schema of the
-  registry is number 10, and no way leads back but a copy: a program that reads the registry, such as the console, must know it first.
-  See "Try the work before it is merged".
-- **A brief for OpenCode that is too long for its question is refused at once.** In a session, `jorch delegate` accepted 3,000 characters,
-  then `jorch gate ask` refused the question, which holds 1,990 at most, brief included. `jorch delegate` now refuses such a brief with
-  `brief-too-long`, and says how many characters to take off. A terminal and a follow-up keep 3,000. The sheets also say to publish a page
-  from the scratchpad of the session, and to keep a copy in `$JORCH_OUT`. See "Ask another model".
-- **A talk lands the work that you accept in it.** Once you say that a work made there is to be kept, the talk commits it, has its code
-  reviewed and tested, and asks you one question about one commit: the files, the review, the tests, and whether the trunk leaves. On
-  your yes, `jorch integrate` merges that very commit. Pictures, models and texts, by the `notCode` of `jorch.json`, land on your yes
-  alone: `notCode` now also means "no review in a talk". No brief and no run are needed any more to take over what a talk has made.
-  See "Land what a talk has made".
-- **OpenCode can write the code of a plan.** `jorch gate ask go <plan> --writer <provider/model[#variant]>` asks a go whose question says
-  that OpenCode writes, with which model, and what leaves for its provider. The run then has it do the task with `jorch task write`, which
-  brings its work back as one commit; Claude leads and reviews, and the controls before a merge do not change. `jorch cost` says who wrote,
-  in how many calls, how long and with how many tokens. It needs git 2.41. The schema of the registry is number 9, and no way leads back but
-  a copy: a program that reads the registry, such as the console, must know it first. See "The level of a plan".
-- **Heavy works give way.** Once its turn has come, a command of `jorch-heavy`, and all that a check or a merge runs, has the lowest
-  CPU priority, nice 19. All the sessions together also have a CPU weight of 20 against 100 for an application beside them, such as a
-  browser or a terminal, which gets most of a full processor. Against the shell of the desktop and the sound server, this weight changes
-  nothing. Idle processors are used as before. See "Heavy commands take turns" and "The memory of the sessions".
-- **A conversation that begins with a notice of Claude Code is archived, and its cost is read.** A session that jorch closed could
-  stay in the lists, with `amount unknown`. `jorch close <address>` on a session already closed now repairs both: it archives the
-  conversation, and reads again a cost that could not be read. See "Closed conversations leave the lists" and
-  "What it takes: estimate and cost".
-- **Answer in your own words, and talk.** After words typed in `Type something else`, the session answers in text, and no dialog nor
-  reminder comes back. A choice that a session has worded is settled by your words, unless its yes opens an act: the session records
-  them, and the question is over. The other questions are asked again once the talk is settled. Several questions that wait may come in
-  one dialog. After a handover, the new session goes on with the talk. See "Give the go".
-- **A serious finding holds the merge, and a merge says which tests it has played.** `jorch integrate`, of a run or of a framing, is
-  refused with `serious-findings` when the review of the commit holds a critical or major finding, until it is corrected or you
-  say yes to "Deliver as it is", for that commit alone: the report names that yes. A review whose findings cannot be counted is
-  refused too. Under the range, a run now prints how many tests ran, in which files, and whether the criterion was played again.
-  See "Follow the run".
-- **The question to send code to OpenCode says what a look for secrets found.** `jorch delegate` now runs `gitleaks` on the files of the
-  commit, as git has recorded them, and on the diff of `--since`, and puts one line in what it shows: nothing found, the findings by file,
-  line and rule, or that nothing was scanned, and why. It refuses nothing on a first turn. A follow-up with a new finding is refused. See
-  "Ask another model".
-- **More forms of secrets are known.** A key of OpenRouter, a token of Hugging Face, a token of GitLab with any prefix of its
-  documentation, a client secret of Google OAuth and a header `Authorization: Bearer` with a token are refused where a text is
-  recorded, and hidden by `jorch read`. A placeholder such as `$TOKEN` or `<token>` still passes. See "Read a closed session".
-- **The lists print no control character.** In `jorch status` and `jorch gate list`, a quoted text shows most of them as JSON does
-  (`\u001b`, `\t`). Any left raw, or a mark that reverses a line, is shown as `U+FFFD`. `jorch status --json` writes them
-  escaped. See "See what waits: `jorch status`".
-- **In the repository of jorch, `npm run check` now plays only the tests tied to your change**, and `npm run check:all` plays every test,
-  as `check` did. When you take one fix without the rest, check it with `check:all`. Where npm knows no `check:all`, run `npm ci`, then
-  `npm run check`. See "One fix without the rest".
-- **A conversation that jorch has not started no longer acts for you.** A conversation of Claude Code that you opened by yourself could set
-  an idea aside, withdraw a go, abandon a session, start an orchestrator, update jorch or make a first push. It may now only read, record
-  an idea and bring the orchestrator back with `jorch resume`, without an address. Everything else is refused with `human-only`, or with
-  `no-session` for `jorch delegate --send` and `--forget`, a command typed there with `!` included: type it in a terminal. See "From a
+This version waits for you less, and stops more by itself. You try a work with one command, before its merge or after it, and one standing yes
+closes all that is finished. A talk lands the work that you accept in it, and another agent, OpenCode, can give an opinion or write the code of a
+plan. jorch now holds a merge whose review has a serious finding, asks you before a day uses up your week, and hides the secrets that it knows
+in the output of your commands.
+
+### When you upgrade
+
+- **The way.** From 0.2.0, `jorch update` stops no session, and none has to be resumed. Those that are open get their limits of memory, their
+  temporary folder and `/jorch:status` at their next resume. They read the Claude quota only from then on too: until one is resumed, or a new one
+  started, and has ended a turn, the ceiling of the day holds nothing, and a launch only gives a `warning:`. See "Update jorch" in the guide,
+  `docs/getting-started.md`, and, from 0.1.0, "From a version without the command".
+- **The registry goes from schema 7 to schema 10.** jorch copies it first, and that copy is the only way back: what was done since is then
+  forgotten. See "Going back".
+- **The console first.** A program that reads the registry must know schema 10 before jorch changes it. With jorch-console, install its 0.3.0,
+  then this version.
+- **What 0.2.0 refuses.** The keys `texts` and `suite` of `jorch.json`, and `acceptance: after` in a plan, are errors for an older version. Update
+  jorch wherever the repository is used before you write them, and take them out before you go back.
+- **`notCode` means more.** It said which files need no test. It now also says which ones a talk may land on your yes alone, without a review.
+  Read your list again if it holds programs. See "Land what a talk has made".
+- **A yes given ahead covers runs too,** from the update on if one is in force. See "A night of handovers".
+- **You try before you are asked.** With `acceptance: yes`, the question comes only once you have run `jorch try <session>`, or said in the
+  window of the run that you have tried. See "Try the work before it is merged".
+- **A ceiling of the day** holds the plans that the orchestrator launches, when a subscription pays. `"quota": "none"` in `config.json` takes it
+  out. See "The ceiling of the day".
+- **Limits of memory** hold without any setting: 40% of the memory of the machine for a session, 60% for all, without swap. They need systemd 253:
+  below, a warning says that there are none. `"memory": { "session": "none", "total": "none" }` in `config.json` takes them out. See "The memory
+  of the sessions".
+- **Chrome only when you ask for it,** with `--chrome`, for a talk or a framing. No session takes it from the setting of `/chrome` any more. See
+  "A talk with Chrome".
+- **A conversation that jorch has not started no longer acts for you.** A Claude Code that you open by yourself may read, record an idea and
+  bring the orchestrator back. The rest is refused (`human-only`), a command typed there with `!` included: use a terminal. See "From a
   conversation of Claude Code".
-- **A written yes is read in what you type, and never beside a no.** A text that you paste or quote no longer counts as your words, for a
-  go, a closure, a decision or an instruction. A written go or closure is now refused (`maybe-no`) when your message holds a word of
-  refusal, such as `no`, `not`, `wait` or `pas`: the question shows instead. `yes, but not S3` still closes the others. See "Give the go".
-- **Have your whole suite played on every merge.** A project may name it in `jorch.json`, `suite`: every merge of a run plays it last, on
-  what would be merged, in place of the test files of others. Red, nothing lands. A plan can then keep its criterion to the tests of its
-  change. A version of jorch without this key refuses it: update jorch before you add it. See "Your own project".
-- **No secret kept from the output of your commands.** When a test or a criterion was red, its output went into the registry, the
-  answer and the file of the whole output as it was. A line that looks like it holds a secret is now replaced by the name of its form,
-  as are the lines of a private key, there and in what a failed preparation, `texts` or `heavy.busy` quotes. Green or red does not
-  change. What was kept before stays. See "Follow the run".
-- **A coloured secret is seen.** A secret that directly follows a terminal sequence, such as a colour, or that one cuts, passed the
-  scanner. It is now refused where a text is recorded, and hidden by `jorch read --full`, like the private key whose first or last line
-  holds a sequence. See "Read a closed session".
-- **Correct the ceiling of one day.** Tell the orchestrator "60% tomorrow": it asks you to confirm, with
-  `jorch gate ask usage --day <date> --to <percent>`, for today or up to 7 days ahead. Your figure then takes the place of the computed
-  one on that day; 100 takes the ceiling out. See "Correct the ceiling of one day".
-- **jorch asks you before a day uses up your week.** A ceiling of the day, computed from what is left of your week, now holds the
-  orchestrator back: above it, it asks you, with `jorch gate ask usage`, whether to launch until midnight or to wait until tomorrow.
-  Your own launches, talks, framings, resumes and the sessions at work are never held, and a quota that cannot be read only gives a
-  warning. `"quota": "none"` in `config.json` takes it out. See "The ceiling of the day".
-- **See how much of your Claude quota is used.** `jorch eta`, and so `/jorch:status`, now shows, between the sessions and the queue, the
-  share of the week used, the part of it used today, when it is reset and when it was read, and the window of 5 hours when there is one. The
-  sessions give these figures after their turns, from their next start or resume, without any call of jorch to the network. See "See when
-  it should end".
-- **A text that cannot pass is refused before your go.** A question, a label or a description longer than Claude Code shows, 1,990
-  characters, is now refused with `question-too-long`, which says how many to take off. `jorch brief` refuses such a brief, and one whose
-  tier has no model, before it lands, and `jorch brief --check` says it without landing anything, which a framing now does. A project may
-  name in `jorch.json` a quick command, `texts`, played on a brief and on the documents of a framing: red there and green on the trunk,
-  nothing lands. A version of jorch without this key refuses it: update jorch before you add it. See "A small task" and "Your own
-  project".
-- **Read what was said, closed sessions included.** `jorch read <session>` prints its conversations, with one line for each tool call, and
-  `--full` their inputs and results. In a terminal the text opens in `less`. It starts nothing, spends nothing and writes nothing. `jorch show`
-  on a closed session now names it. See "Read a closed session".
-- **A scout for what is long to read.** The sessions can now start `jorch:scout`, a read-only agent on the cheapest tier, to sort and sum
-  up logs, long reports and large diffs. It judges nothing and no plan can name it. See [Typed agent](docs/concepts/typed-agent.md).
-- **The tab of who waits stands out.** A tab that waits for you, with its `?`, now has an orange background; the tab that you look at, with
-  its `▶`, a white one; the others have grey text, or violet with their `◆`. The sign of a session that works beats, `●` then `○`. The help of
-  the shortcuts is gone from the bar. With many sessions, the tabs get narrower, and the end of the second line counts those that are still
-  not shown, such as `+3`. A window that closes leaves no hole. A tmux server that runs already gets all this when the next session opens.
-  See "Start the orchestrator".
-- **A command that overflows is stopped alone.** Each session, push and tab of OpenCode now has a limit of memory, and all of them together
-  a second one, without swap: 40% of the memory of the machine for one, 60% for all. They hold without any setting, from the next start or
-  resume; `"memory": { "session": "none", "total": "none" }` in `config.json` takes them out. They need systemd 253. See "The memory of the
-  sessions".
-- **See what the sessions leave behind.** `jorch leftovers` lists what closed sessions have left, the other worktrees and branches of your
-  repositories and what fills the temporary folder of the machine, with what a removal would lose. It removes nothing. From each Friday on, the
-  orchestrator shows it to you, if something is worth it. See "What the sessions leave behind".
-- **A closed session leaves no temporary files.** Each session now has a temporary folder of its own, in `$TMPDIR`, which jorch removes
-  when the session is closed: on many machines `/tmp` is in memory. A file to keep goes in `$JORCH_OUT`. What a command writes elsewhere
-  in `/tmp` is not removed. See "Temporary files".
-- **One command brings the orchestrator back, and takes you to it.** `jorch resume` needs no address: it resumes the session that holds
-  the job, or, if that one runs already, only takes you to its window. Typed in a terminal, `jorch start`, `resume`, `reopen`, `talk` and
-  `frame` now end in the window of the session; `Ctrl-b d` leaves it. Piped or run by a script, they do as before. From the tmux of jorch,
-  they and `jorch show` change the tab and nest nothing. See "Start the orchestrator" and "When something goes wrong".
-- **Chrome only when you ask for it.** `jorch talk` and `jorch frame` take `--chrome`, and so does the go of a need that the orchestrator
-  asks. Every other session now starts without Claude in Chrome: a run no longer gets it from the setting of `/chrome`. The schema of the
-  registry changes to 8: a program that reads the registry, such as the console, is updated first. See "A talk with Chrome".
-- **Learn from past sessions.** `jorch lessons` counts the frictions, the findings of reviews and the refusals of a period, past sessions
-  included, and lists each. A talk that you ask to look back groups them by cause with you. Every refused command of jorch is now recorded,
-  but those that the guide names. See "Learn from past sessions".
-- **Go on with a conversation of OpenCode, and watch it.** `--name <NAME>` names a conversation, and `jorch delegate --to <NAME>` sends it what
-  follows, on a fresh copy, with one yes for up to 5 follow-ups. `--window` shows it in a tab, where Enter opens the interface of OpenCode in the
-  same boxes, and `q` closes it. `--forget <NAME>` frees the name. The session sheets say when a session uses it. See "Ask another model".
-- **Hand a task to OpenCode.** `jorch delegate --file <brief>` shows what would leave for another model: a commit of a repository that you have
-  listed, a diff with `--since`, and the brief. With `--send`, from your terminal or from a session once you have said yes to that very question,
-  OpenCode reads a throwaway copy and runs commands there, without network, and its answer is printed. It is a text to read: it never stands for
-  the review of a merge. It needs OpenCode and `bwrap`. See `docs/opencode.md`.
-- **See when each session should end.** `jorch eta` shows one row for each session at work, with its step and a range of clock times, or
-  the time left after your answer, then the queue with what holds each plan. `/jorch:status` shows the same text inside a session, on
-  your tablet too, without a turn. See "See when it should end".
-- **One yes for the same work, and a red that names its tests.** `jorch task check` warns when the merge would refuse the commit for
-  missing tests or a conflict, and the question of an acceptance waits until it would not. That question names the files outside the
-  scope. A red check, or a criterion red once merged, names the failed tests and gives the path of the whole output. See "Try the work
-  before it is merged" and "Follow the run".
-- **Two new entries of a changelog no longer block a merge.** When only files named `CHANGELOG.md` are in conflict, none renamed, and a
-  run has done nothing to them but add entries at the top of one section, jorch puts them there above those of the trunk, and
-  lands: nothing is checked, reviewed or accepted again. No setting is needed. Any other conflict is refused as before. See "Which plans gain".
-- **Large work is said, and hard work asks you.** The go of a plan with 10 points or more in its definition of done says that it is
-  large. A framing says first whether your need is small, medium or large: for a small one it offers a brief, for a large one a cut into
-  several plans. After a second review with a critical or major finding, a run or a framing corrects nothing and asks you: go on,
-  deliver as it is, or cut the plan. See "Give the go", "A first framing" and "Follow the run".
+- **git 2.41** is needed to have OpenCode write the code of a plan. The rest still takes git 2.38.
+- **The share of your OpenAI quota is shown only if you ask for it,** with `"quota": true` in the key `opencode` of `config.json`. The `quota` at
+  the top of that file is the ceiling of the day. See "The OpenAI quota".
+
+### New
+
+- **Try a work with one command.** The run says what to look at, and `jorch try <session>` starts it on your terminal. The question then says how
+  and when you tried, and recommends no answer. `jorch status` and `jorch eta` show what waits to be tried. See "Try the work before it is
+  merged".
+- **A trial can wait.** With `acceptance: after`, a run merges without you, and the trial stays in a list until you say good, bad or drop. A trial
+  before the merge can be put off with `jorch try <session> --later`: the run holds no slot while nothing works there, and you may have it
+  merged untried, which its report says. `--trial` changes the moment for one go. A program that counts the slots by itself has to leave such a
+  run out, or it shows more slots held than there are: jorch-console 0.3.0 does not leave it out, and `jorch status` has the true count. See "Put a
+  trial off" and "Try after the merge".
+- **One standing yes closes each finished session.** Say `close the finished ones yourself`: each talk, framing and run that has reported `done`,
+  with all its work on the trunk and nothing written there since, closes without a question. For one that is left out, jorch says why and what
+  comes next. `leave S3 open` keeps a run too. See "Close finished talks and framings" and "A night of handovers".
+- **A talk lands the work that you accept in it.** It commits what you want to keep, has its code reviewed and tested, and asks you one question
+  about one commit, which your yes merges. No brief and no run are needed any more. See "Land what a talk has made".
+- **OpenCode can write the code of a plan.** The go then says so, with the model and what leaves for its provider. The work comes back as one
+  commit, reviewed and checked as any other. `jorch cost` says who wrote. See "The level of a plan", and `docs/opencode.md`.
+- **Ask another model.** `jorch delegate` gives OpenCode a brief about a commit of a repository that you have listed, and prints its answer. It
+  works on a throwaway copy, where its commands have no network, and a session sends nothing before your yes. The question says what `gitleaks`
+  found in what leaves. You can name a conversation, go on with it and watch it in a tab. OpenCode can look at the pictures that it makes, and
+  use the programs that you give it. It needs OpenCode and `bwrap`. See "Ask another model", and `docs/opencode.md`.
+- **See when each session should end.** `jorch eta` gives a range of clock times for each session at work, the share of your Claude quota that is
+  used, and what holds each plan of the queue. `/jorch:status` shows the same inside a session, on a tablet too, without a turn. See "See when it
+  should end: `jorch eta`".
+- **A day no longer uses up your week unseen.** At the ceiling of the day, computed from what is left of the week, the orchestrator asks you:
+  launch until midnight, or wait. Tell it `60% tomorrow` to set the figure of one day. Your own launches and the sessions at work are never held.
+  See "The ceiling of the day" and "Correct the ceiling of one day".
+- **A serious finding holds the merge.** The work of a run or of a framing whose review has a critical or major finding is refused, until it is
+  corrected or you say yes to deliver it as it is. After a second such review, the session asks you: go on, deliver, or cut the plan. See
+  "Follow the run".
+- **Your whole suite on every merge.** Name it in `jorch.json`, `suite`: it is played last, on what would be merged. Red, nothing lands. See "Your
+  own project".
+- **The tests have names.** A red check names its failed tests and the file of the whole output, and a merge says which tests it has played. See
+  "Follow the run".
+- **What cannot pass is said before your yes.** The question of an acceptance waits until no test is missing and no conflict is left. A brief too
+  long to be shown whole is refused before it lands. A quick command of yours, `texts` in `jorch.json`, can check documents and briefs. The go of
+  a plan with 10 points or more says that it is large. See "A small task", "Your own project" and "Give the go".
+- **Answer in your own words.** After words typed in `Type something else`, the session talks with you, and no dialog comes back until that is
+  settled. Several questions that wait may come in one dialog. See "Give the go".
+- **Read a session, closed or open.** `jorch read <session>` prints what was said, and `--full` what the tools gave too. See "Read a closed session".
+- **One command brings the orchestrator back.** `jorch resume` needs no address. Typed in a terminal, `jorch start`, `resume`, `reopen`, `talk` and
+  `frame` end in the window of the session. See "Start the orchestrator".
+- **The tabs say more.** A letter tells a run (`R`), a framing (`F`) and a talk (`T`). A tab that waits for you is orange beside its `?`, the sign of a
+  session that works beats, and the bar counts the tabs that it cannot show. The mouse of tmux, which changes tabs and scrolls, now also
+  copies: the text that you select goes to the clipboard of your terminal, if the terminal takes it. A program on screen can then replace what
+  is there. See "Start the orchestrator".
+- **What overflows is stopped alone.** A command that goes over the memory of its session is killed, and the session goes on. See "The memory of
+  the sessions".
+- **Heavy works give way** to the agents and to applications such as your browser: they have the lowest CPU priority. See "Heavy commands take
+  turns".
+- **Less is left behind.** Each session has a temporary folder, removed at its closure. A file to keep goes in `$JORCH_OUT`. `jorch leftovers` lists
+  what remains elsewhere, and removes nothing. See "Temporary files" and "What the sessions leave behind".
+- **Learn from past sessions.** `jorch lessons` counts the frictions, the findings and the refusals of a period. See "Learn from past sessions".
+- **New entries of a `CHANGELOG.md`** that two works put at the top of the same section no longer conflict: jorch keeps both. See "Which plans
+  gain".
+- **An agent that reads for less.** A session can send `jorch:scout`, read-only and of the cheapest tier, through long logs and diffs. See
+  `docs/concepts/typed-agent.md`.
+- **No limit on the size of the core any more.** `scripts/core-size.mjs`, which only warned, is gone. A test takes its place, and refuses a circle
+  of imports between the modules of `src/`, so that one can be read without those that use it. Counted in the same way, comments included, the
+  core had 9,507 lines in 0.2.0 and has 16,082 now.
+- **To work on jorch,** `npm run check` plays the tests tied to your change, and `npm run check:all` plays all of them, as `check` did. The sheets and
+  the agents are written by hand in `.claude/`, without a compiler. `docs/events-and-notices.md` is now part of `docs/registry.md`. See "Work on
+  jorch" in the README.
+
+### Fixed
+
+- **Secrets in outputs.** The output of a red test or criterion was kept as it was, with any secret in it. A line of a known form is now replaced
+  by the name of that form. What was kept before stays. More forms are known, such as the tokens of Hugging Face and OpenRouter, and a secret
+  that a colour or another terminal sequence touches or cuts is seen. See "Follow the run".
+- **A yes that was none.** A written go or closure could be read in a text that you had pasted or quoted, or beside a refusal. Only what you type
+  counts now, and a word such as `no` or `wait` brings the question instead. See "Give the go".
+- **A closure asked for nothing.** A line that Claude Code queues without its text, when an agent hands its work back, was taken for yours: the run
+  then asked you to close it. See "The end".
+- **Conversations left in the lists.** One that begins with a notice of Claude Code was neither archived nor counted. `jorch close <address>`
+  repairs a session already closed. See "Closed conversations leave the lists".
+- **Reports.** Minor findings alone no longer make a report an `ANOMALY`, and one that is says why. A question that `jorch gate withdraw` cannot
+  take back says what ends it. See "Follow the run" and "When something goes wrong".
+- **Two starts at once.** With no session open yet, the second of two that started together was refused with `no-window`. Both start now. See
+  "Several plans at once".
+- **Control characters.** `jorch status` and `jorch gate list` no longer let one through from a quoted text. See "See what waits: `jorch status`".
 
 ## [0.2.0]
 
@@ -228,7 +156,7 @@ Each entry names its part of the guide, `docs/getting-started.md`.
   `40 min, 3 $`. The go says them, and you change the level there. A closure prints what the session has cost beside the estimate, and `jorch
   cost` shows the sessions closed last. See "The level of a plan" and "What it takes: estimate and cost".
 - **A tab for each session.** A bar at the top of tmux shows them, the orchestrator first, with a sign: `●` works, `?` waits for you, `✓` has
-  finished. A letter says which is a run (`R`), a framing (`F`) or a talk (`T`). Click on a tab to go to it. See "Start the orchestrator".
+  finished. It says which is a `run`, a `frame` or a `talk`, as `jorch status` does. Click on a tab to go to it. See "Start the orchestrator".
 - **The orchestrator is woken only to act,** and proposes what to launch next. A go that waits for a slot is told once it can start. `jorch
   status` lists the ready plans without a go, and what you decided in each open session that starts no act.
 - **Fewer review rounds.** A run no longer sends its work back for minor findings alone: they are in its report. After a fix of tests,
@@ -276,9 +204,7 @@ When you upgrade:
 - An instruction on one repository no longer holds back a launch in another one.
 - `jorch request MAIN` still asks the orchestrator. While a plan named `JORCH` or `MAIN` runs, that word alone is refused.
 - `jorch gate ask go --type <talk|framing>` now asks `--name <NAME>`.
-- In tmux, the mouse is now for the tabs and to scroll. Text that you select with it goes to the clipboard of your terminal, if the
-  terminal takes it (OSC 52), and a program in the window on screen can then replace what the clipboard holds. See "Start the
-  orchestrator".
+- In tmux, the mouse is now for the tabs: hold `Shift` to select text.
 - To go back, 0.1.0 refuses a plan that has `acceptance: yes`, an `estimate`, a `tier` or an `effort`.
 
 The core, `src/`, has 9,507 lines, comments included, for a mark of 8,038 that only warns.

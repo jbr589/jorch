@@ -324,7 +324,7 @@ test('a check or a merge under way refuses the handover, and holds the transfer 
   const free = (table) => project.move(`UPDATE ${table} SET holder = NULL, deadline = NULL`);
   for (const table of ['task', 'integration']) {
     hold(table);
-    refused(await project.hand(), 'in-progress', /a check or a merge of S2 is under way/);
+    refused(await project.hand(), 'in-progress', /a check, a writing by OpenCode or a merge of S2 is under way/);
     free(table);
   }
   assert.deepEqual([await project.states(), await project.handovers()], [['S1 active', 'S2 active'], []]);

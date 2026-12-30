@@ -1,6 +1,6 @@
 {
   "name": "jorch",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "An orchestrator for coding agents: sessions, order of work and execution queue; the human keeps only the gates.",
   "private": true,
   "type": "module",

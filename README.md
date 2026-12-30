@@ -9,13 +9,13 @@ jorch manages several coding agents side by side on your repositories, each in i
 each one once its tests are green and a second agent has reviewed it. You say what you want and answer the questions; it starts
 the agents, watches them, and keeps track of what is done, what is stuck and what waits for you.
 
-<img src="docs/terminal.svg" width="478" alt="A terminal with two tabs, S1 JORCH in front and S2 R GREET-BY-NAME beside it. In S1, Claude Code says that the plan G1 greet-by-name is ready and that yes starts it. The human has typed yes. Claude Code answers that greet-by-name is launching, then that it is running in session S2.">
+<img src="docs/terminal.svg" width="478" alt="A terminal with two tabs, S1 JORCH in front and S2 R GREET-BY-NAME beside it. In S1, Claude Code says that the plan G1 greet-by-name is ready and that yes starts it. The word yes is typed there. Claude Code answers that greet-by-name is launching, then that it is running in session S2.">
 
-Drawn from real sessions, with lines cut: you type `yes` in the first tab, and the work starts in the second.
+Drawn from real sessions, with lines cut. There a script typed `yes`: you type it in the first tab, and the work starts in the second.
 
-Claude Code by itself can run agents side by side, each in a worktree, and show which ones need you. jorch adds a queue where no plan
-starts without your go, a merge of code only once jorch itself has run its tests and a second agent has reviewed that very commit, and one
-list, over all your repositories, of the plans, the trials and the questions that wait for you.
+Claude Code by itself can run agents side by side, each in a worktree, and show which ones need you, over all your projects. jorch adds a
+queue where no plan starts without your go, a merge of code only once jorch itself has run its tests and a second agent has reviewed that very
+commit, and one list of the plans, the trials and the questions that wait for you in all your repositories.
 
 jorch is built with jorch: agents write all the code, a human decides, tries and accepts. On 29 December 2026, the human tried a new
 function, which shows how much of an OpenAI quota is used, and accepted it. The next day they had it done again: it is now off by default,
@@ -49,13 +49,13 @@ for the session that did it and 0.27 $ for the one that looks after the others. 
 Once the machine [has what it needs](docs/getting-started.md#1-what-the-machine-needs):
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/jbr589/jorch.git
+git clone --branch v0.3.0 --depth 1 https://github.com/jbr589/jorch.git
 cd jorch
 npm link
 ```
 
 git says that you are in a `detached HEAD` state, and may warn that the tag `is not a commit!`: this is normal with a tag.
-`jorch version` then prints a line that starts with `jorch 0.2.0`. If `npm link` ends with `EACCES`, there is
+`jorch version` then prints a line that starts with `jorch 0.3.0`. If `npm link` ends with `EACCES`, there is
 [another way](docs/getting-started.md#if-npm-link-is-refused). Keep this folder:
 the command runs from it.
 
@@ -98,7 +98,8 @@ the setting of OpenCode, and for a model of OpenAI, jorch itself sends the login
 
 ## What it refuses
 
-- To start a plan without your go, or to merge code without a green check, a test that ran and a review of that very commit.
+- To start a plan without your go, or to merge code without a test that ran green and a review of that very commit. The work of a plan also
+  needs a green check.
 - To publish. It pushes nothing until you set it up for a private project, then only the trunk, and never by force: a public push stays your
   act. It asks GitLab or GitHub whether the project is private; with the forge `none`, nothing is asked, and you answer for it. It makes no
   release. Its agents are told never to push; the one request that they open, when you want it, goes from the trunk to the
@@ -198,7 +199,7 @@ The session sheets are written in `.claude/commands/`, the typed agents in `.cla
 `setup/model-policy.toml` gives to it: `npm run check` holds the two together.
 
 The work is done in a private repository, and a tool copies it to the public one: about one commit for each merged plan, or for a few together
-when one could not be shown alone. Each is dated at noon of its day.
+when one could not be shown alone. The first one gathers the first two days of work. Each is dated at noon of its day.
 
 ## License
 

@@ -425,6 +425,19 @@ test('open questions lapse, are shown with their options, and are asked again, h
   refused(await N.jorch('takeover'), 'relieved', /S3 holds the job now/);
 });
 
+test('a lapsed go is to be announced again with the level, or the writer, and the moment that it was asked with', async (t) => {
+  const project = await setUp(t, TWO);
+  const { O, ask } = project;
+  await ask(O, 'go', 'p.md', '--tier', 'deep', '--effort', 'high', '--trial', 'after');
+  await ask(O, 'go', 'q.md');
+  ok(await O.jorch('gate', 'ask', 'go', '--type', 'talk', '--name', 'CHAT', '--need', 'tidy', '--effort', 'low', '--announce'));
+  seed(project.registry(), (tx) => void tx.run("UPDATE gate SET writer = 'acme/small#low' WHERE id = 2")); // as with --writer
+  const { stdout } = await project.relieve('S1', 'S2');
+  const again = 'announce it again at once: jorch gate ask go, as before, with --announce';
+  assert.deepEqual(stdout.split('\n').filter((line) => line.includes('announce it again')).map((line) => line.trim()), [
+    `${again} --tier deep --effort high --trial after`, `${again} --writer 'acme/small#low'`, `${again} --effort low`]);
+});
+
 test('with several repositories, whoever relieves a run is told its plan in full, and a new orchestrator every repository', async (t) => {
   const project = await setUp(t);
   await addWeb(t, project);

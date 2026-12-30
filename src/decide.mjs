@@ -80,13 +80,11 @@ export function consult(tx, { target, subject, plan, revision }, open, again) {
 export const isChoice = ({ type, subject, options }) => type === 'arbitration' && !/^delegate-[0-9a-f]{12}$/.test(subject)
   && JSON.parse(options).every(([, act]) => act === null || act === 'deliver');
 
-// Ends the open choices of a session that are `counted`, but one whose answer waits to be judged. Not `lapse`, whose notice would
+// Ends the open questions of a session that are `counted`, but one whose answer waits to be judged. Not `lapse`, whose notice would
 // have the question asked again. `decided_at` is the end of the wait, which the time still to go is counted from.
-export function endChoices(tx, session, counted) {
+export function endQuestions(tx, session, counted) {
   const open = tx.all("SELECT * FROM gate WHERE session = ? AND state = 'asked' AND tool_use IS NULL", session);
-  for (const { id } of open.filter((gate) => isChoice(gate) && counted(gate))) {
-    tx.run("UPDATE gate SET state = 'lapsed', decided_at = ? WHERE id = ?", Date.now(), id);
-  }
+  for (const { id } of open.filter(counted)) tx.run("UPDATE gate SET state = 'lapsed', decided_at = ? WHERE id = ?", Date.now(), id);
 }
 
 // What tells what the human wrote in a session: the files of its conversation, and the prompts that jorch sent there.
@@ -111,7 +109,7 @@ export async function decide(registry, actor, { about, subject, words }) {
     const { lastInsertRowid } = tx.run(sql, actor.session, plan, revision, target, subject, found.text, words, found.at, repo);
     event.object = `G${lastInsertRowid}`;
     const under = (asked) => asked === subject || subject.startsWith('review-') && asked.startsWith('deliver ');
-    endChoices(tx, actor.session, (gate) => gate.target === target && gate.plan === plan && under(gate.subject));
+    endQuestions(tx, actor.session, (gate) => isChoice(gate) && gate.target === target && gate.plan === plan && under(gate.subject));
     return event.object;
   });
 }

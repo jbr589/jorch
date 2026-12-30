@@ -102,7 +102,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
-  background too: five times at most, without another question.
+  background too: five times at most, without another question. That yes is of the session that asked: refused `no-yes` in a conversation
+  that another one opened, such as the session that you have relieved, open your own under another name, with its own question.
 
 ## 1. The task
 
@@ -370,7 +371,7 @@ stay as they are, and no attempt of the go is used. With little left to do, end 
 | Refusal | What to do |
 | --- | --- |
 | `unacknowledged` | `jorch ack I<n>`, then run it again |
-| `in-progress` | wait for the check or the merge, then run it again |
+| `in-progress` | wait for the check, the merge or what OpenCode writes, then run it again |
 | `instructed` | an instruction forbids a new session: go on. If you cannot, report `blocked` and say that your context is full |
 | `handing-over` | end your turn |
 | `reported`, `no-go`, `plan-done`, `already-decided` | no handover: go on as the reason says |

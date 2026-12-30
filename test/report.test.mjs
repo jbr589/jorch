@@ -936,6 +936,46 @@ test('D3: a talk that reports done after words to its choice is announced for it
   assert.match(stdout, /^S3 IDEA, talk/m, stderr);
 });
 
+// The state of each question about a merge once its session has reported. `head` stands for the head of the worktree.
+test('a done report of a talk ends its question about a merge once answered in words or left behind, and no other', async (t) => {
+  const cases = [
+    // [what it is, session, subject, note, tool_use, verdict, state after the report, type]
+    ['words, on the head', 'S3', 'head', 'no', null, 'done', 'lapsed'],
+    ['words, on another commit', 'S3', 'other', 'no', null, 'done', 'lapsed'],
+    ['no answer, on another commit', 'S3', 'other', null, null, 'done', 'lapsed'],
+    ['no answer, on another commit with a test', 'S3', 'other\ntest/a.test.mjs', null, null, 'done', 'lapsed'],
+    ['no answer, on the head', 'S3', 'head', null, null, 'done', 'asked'],
+    ['no answer, on the head with a test', 'S3', 'head\ntest/a.test.mjs', null, null, 'done', 'asked'],
+    ['not judged, after words', 'S3', 'head', 'why?', 'toolu_1', 'done', 'asked'],
+    ['not judged, on another commit', 'S3', 'other', null, 'toolu_1', 'done', 'asked'],
+    ['of another session', 'S1', 'other', 'no', null, 'done', 'asked'],
+    ['blocked', 'S3', 'other', 'no', null, 'blocked', 'asked'],
+    ['an instruction', 'S3', 'other', 'no', null, 'done', 'asked', 'instruction'],
+    ['a question that jorch words', 'S3', 'secret', null, null, 'done', 'asked', 'arbitration'],
+  ];
+  for (const [name, session, about, note, call, verdict, state, type = 'acceptance'] of cases) {
+    await t.test(name, async (t) => {
+      const made = beside(t, 'talk');
+      const head = made.work({ 'docs/new.txt': 'x\n' });
+      const subject = about.replace('head', head).replace('other', made.git('rev-parse', 'dev'));
+      made.fixture(`INSERT INTO gate (session, type, repo, target, subject, question, options, note, tool_use, answer)
+        VALUES (?1, ?6, ?2, ?1, ?3, 'q', '[["Merge it","accept","m"]]', ?4, ?5, iif(?5 IS NULL, NULL, 'Merge it'))`,
+      session, made.repo, subject, note, call, type);
+      ok(await made.report(verdict === 'done' ? {} : { Verdict: verdict, 'Open points': 'no disk' }));
+      assert.equal(made.one('SELECT state FROM gate').state, state);
+    });
+  }
+});
+
+test('where git cannot tell the head of a talk, its question about a merge stays, and the report is filed', async (t) => {
+  const made = beside(t, 'talk');
+  made.fixture(`INSERT INTO gate (session, type, repo, target, subject, question, options)
+    VALUES ('S3', 'acceptance', ?, 'S3', 'x', 'q', '[]')`, made.repo);
+  rmSync(made.path, { recursive: true });
+  ok(await made.report());
+  assert.equal(made.one('SELECT state FROM gate').state, 'asked');
+});
+
 test('D3, D4: a done report ends no choice without words, of another session or not judged, nor a question of jorch', async (t) => {
   const made = setUp(t);
   await made.merge(WORK);
@@ -953,7 +993,7 @@ test('D3, D4: a done report ends no choice without words, of another session or 
     ['S2', 'arbitration', 'usage', JSON.stringify(USAGE), 'why?', null, 'asked'],
     ['S2', 'arbitration', '', JSON.stringify(TYPES.arbitration.slice(1)), 'why?', null, 'asked'],
     ['S2', 'go', 'need', JSON.stringify(TYPES.go.slice(1)), 'why?', null, 'asked'],
-    ['S2', 'acceptance', 'criteria', own, 'why?', null, 'asked'],
+    ['S2', 'acceptance', 'criteria', own, 'why?', null, 'asked'], // of a run
     ['S2', 'instruction', '', own, 'why?', null, 'asked'],
   ];
   for (const [session, type, subject, choices, note, call] of seeded) {

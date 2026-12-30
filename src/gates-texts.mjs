@@ -242,8 +242,8 @@ export function endsQuestion(tx, gate) {
   }[type] ?? `a question of type ${type}`;
   // Answered and not judged yet: nothing but the reading of the conversation ends it.
   if (call !== null) return `it is ${kind}, which waits in ${session}`;
-  // The orchestrator files no report.
-  const reports = tx.get('SELECT type FROM session WHERE address = ?', session).type !== 'orchestrator';
+  const { type: job } = tx.get('SELECT type FROM session WHERE address = ?', session);
+  const reports = job !== 'orchestrator'; // which files no report
   if (chosen && note !== null) {
     const done = reports ? `, or files its done report` : '';
     return `it is ${kind}, answered in words: it ends when ${session} records them with ${recording(tx, gate)}${done}`;
@@ -251,6 +251,10 @@ export function endsQuestion(tx, gate) {
   if (chosen) {
     const words = `words of the human there, which ${session} records with ${recording(tx, gate)}`;
     return `it is ${kind}: an option picked in its window ends it, or ${words}`;
+  }
+  if (type === 'acceptance' && job === 'talk') {
+    if (note !== null) return `it is ${kind}, answered in words in ${session}: its done report ends it, or an option picked once it is asked again`;
+    return `it is ${kind}, asked in ${session}: its answer ends it. When its window shows it no more, the human writes there, and ${session} asks it again`;
   }
   if (type === 'arbitration') return `it is ${kind}, in ${session}: one of its options ends it`;
   if (own) return `it is ${kind}: its answer ends it, or a new report of ${session}`;

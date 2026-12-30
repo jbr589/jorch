@@ -149,6 +149,8 @@ merge would be: `reported`, `dirty-worktree`, `nothing-to-merge`, `already-merge
 for a plan or a brief. `--file`, `--review` and `--test` are for a talk alone (`not-a-talk`), `--words` for a run alone
 (`not-a-run`). Its `jorch integrate [--review <file>]` is refused
 with `not-accepted` without the yes to that commit. A run and a framing still need `--review`.
+The `done` report of a talk ends that question, `lapsed` and with no notice, when the human has answered it in words or when the first
+line of its `subject` is no more the head. One that nobody has answered about the head stays `asked`, as does an answer not judged yet.
 
 A run shows its work with `jorch trial --file <json>`: `{ "run": [command, arguments...], "look": [one to three points], "note":
 "one line" }`, `note` optional, anything else `bad-trial`. It is refused as the question of its acceptance is. The human runs `jorch
@@ -207,10 +209,10 @@ one is refused with `handing-over`. Once relieved it is never resumed (`relieved
 (`not-orchestrator` for an orchestrator, `given-up` for a run).
 
 A run hands over while its session is `active` and its plan `running`: once it has reported it is refused with `reported`, without
-its go with `no-go`, once its plan is done with `plan-done`, during a check or a merge with `in-progress`, and with
+its go with `no-go`, once its plan is done with `plan-done`, during a check, a writing by OpenCode or a merge with `in-progress`, and with
 `already-decided` once the human has decided what becomes of a run that failed twice. That decision gives an open handover up until
 the transfer; the go withdrawn while the outgoing session lives does so until `stopping`. `outgoing-busy` also holds for a run as
-long as a check, a merge or a background task of it is under way. Until the transfer the incoming session, of type `run`, has
+long as a check, a writing by OpenCode, a merge or a background task of it is under way. Until the transfer the incoming session, of type `run`, has
 neither a `run` nor a `worktree` row, though it is in the worktree of the other.
 
 Then come two acts of the incoming session. `stopping` fills the column of that name and moves the deadline to one minute from then

@@ -87,7 +87,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
-  background too: five times at most, without another question.
+  background too: five times at most, without another question. That yes is of the session that asked: refused `no-yes` in a conversation
+  that another one opened, open your own under another name, with its own question.
 
 ## Looking back on past sessions
 
@@ -126,7 +127,7 @@ When the human wants to learn from past sessions:
     there is something to talk about. Once their words settle it, record them, `jorch decide` with the same `about` and `subject`, which
     ends the question, and go on.
   - Every other question needs one of its options, since `jorch` waits for it: ask it again, with the same command, but only once the
-    talk is settled.
+    talk is settled. Not the one of a merge that they no longer want: see "The end".
 - **No answer**: ask once more, with the same command. Still nothing: say in one line what waits for the human, and end your
   turn.
 
@@ -186,6 +187,10 @@ Tests: <what the last landing played, or n/a>
 ```
 
 Commits made after the last landing stay on your branch: `Open points` names them.
+
+A `done` report ends your question about a merge that the human has answered in words, or whose commit is no more your head. One that they
+have not answered at all stays, and holds your closure back: when they write here again, ask it again, or take that commit out, then
+report again.
 
 `Verdict: blocked` or `question` when you cannot finish: `Open points` then says why, and what you expect.
 

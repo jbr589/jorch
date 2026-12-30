@@ -569,7 +569,15 @@ test('D4: each other question says what it is and what ends it, and one that is 
       VALUES (?, ?, ?, ?, ?, 'q', ?, ?, ?, ?, ?)`, ++id, session, type, target, `${subject}`, given(acts), asks, call, note, state);
     return why(made, id);
   };
+  fixture("INSERT INTO session (address, name, repo, type, state, attempt) VALUES ('S7', 'CHAT', ?, 'talk', 'active', 1)", made.repo);
   const cases = [
+    [{ type: 'acceptance', session: 'S7', target: 'S7' }, 'it is the acceptance of a work, asked in S7: its answer ends it. When its window '
+      + 'shows it no more, the human writes there, and S7 asks it again'],
+    [{ type: 'acceptance', session: 'S7', target: 'S7', subject: 'y', note: 'no' },
+      'it is the acceptance of a work, answered in words in S7: its done report ends it, or an option picked once it is asked again'],
+    [{ type: 'acceptance', session: 'S7', target: 'S7', subject: 'z', note: 'no', call: 't3' },
+      'it is the acceptance of a work, which waits in S7'],
+    [{ type: 'acceptance', subject: 'w', note: 'no' }, 'it is the acceptance of a work, asked in S2: its answer ends it'],
     [{ type: 'arbitration', acts: ['withdraw', 'abandon'] }, 'it is a question that jorch words, in S2: one of its options ends it'],
     [{ type: 'arbitration', subject: 'delegate-0123456789ab', acts: [null, null], note: 'why?' },
       'it is a question that jorch words, in S2: one of its options ends it'],

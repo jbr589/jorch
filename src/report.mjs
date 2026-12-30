@@ -1,7 +1,7 @@
 // The report of a session: checked against the registry before anybody reads it, then accepted or sent back by the orchestrator.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { refuse, tryOr } from './config.mjs';
-import { endChoices } from './decide.mjs';
+import { endQuestions, isChoice } from './decide.mjs';
 import { covered, holdBack, leftToAsk, nextAct, tellClosure, wrote } from './finished.mjs';
 import { changedFiles, headOf, inFlight, touchedFiles } from './git.mjs';
 import { planAt, readPlan } from './plan.mjs';
@@ -47,6 +47,15 @@ function untriedLines(tx, session) {
   });
 }
 
+// Whether a talk that is done leaves this question about a merge behind: the human has answered it in words, or its commit is no more
+// the head. Nobody would ask it again, and it would hold the closure back for ever. Not one about the head that nobody has answered,
+// since the human has not decided, nor where git cannot tell the head.
+function leftBehind({ type, subject, note }, worktree) {
+  if (type !== 'acceptance') return false;
+  const [commit] = subject.split('\n');
+  return note !== null || tryOr(() => headOf(worktree), commit) !== commit;
+}
+
 // Returns the row of the report. The same one filed again changes nothing, unless it is the done of a talk or a framing and the
 // human, or nobody can tell who, has written since: it is a new one, about which they are asked.
 export function report(registry, actor, file) {
@@ -73,7 +82,8 @@ export function report(registry, actor, file) {
   return registry.write(actor, 'report', (tx, event) => {
     // The human has answered these in words, and nothing is left to talk about. Before the plan is done, which would lapse those
     // about it without the time of their end.
-    if (done) endChoices(tx, session, (gate) => gate.note !== null);
+    if (done) endQuestions(tx, session, (gate) => isChoice(gate) && gate.note !== null);
+    if (done && type === 'talk') endQuestions(tx, session, (gate) => leftBehind(gate, worktree));
     // Of the session, whatever the attempt: an earlier one may have merged before a crash.
     const merges = tx.all("SELECT * FROM integration WHERE session = ? AND state = 'integrated' ORDER BY id", session);
     const changed = merges.flatMap(({ expected, merge }) => changedFiles(run.repo, expected, merge));

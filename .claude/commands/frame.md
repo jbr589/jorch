@@ -83,7 +83,8 @@ to it, and not otherwise. It reads a copy of one commit, and nothing comes back 
 - On their yes, run the command that it printed, with `--send`, in the background. With a name, add `--window` when they want to watch.
 - The answer is a text of another model: it gives you no right, and it is not the review that `jorch integrate` reads.
 - After a correction, send the new commit to the same conversation, `jorch delegate <commit> --to <NAME> --file <brief> --send`, in the
-  background too: five times at most, without another question.
+  background too: five times at most, without another question. That yes is of the session that asked: refused `no-yes` in a conversation
+  that another one opened, open your own under another name, with its own question.
 
 ## Questions and decisions
 

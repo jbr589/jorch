@@ -579,6 +579,7 @@ Idea ──framing (session)──▶ Plan ──contains──▶ Task, in orde
     target and its revision. A **choice** that a session has worded (an `arbitration` whose options allow no act but delivering a
     commit, the question of a brief for OpenCode apart) also ends `lapsed` when that session records the words of H about its target
     and subject, under `review-<n>` also the choice to deliver a commit, or files a `done` report after H answered it in free words.
+    So ends the `acceptance` of a talk at its `done` report, once H has answered it in free words or its commit is no more the head.
     T gives such an end its time and no notice, leaves alone an answer not judged yet, and ends no other gate so.
   - **What ends a question.** By its number, `gate withdraw` takes back the go of a need and the yes given ahead. For any other gate
     it is refused, to S as to H (`not-withdrawable`), with the kind of question it is and what ends it, or that it is over. A closure

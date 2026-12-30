@@ -104,8 +104,10 @@ export function openWindow(registry, session, command) {
   const name = windowName(session).replaceAll('#', '##'); // tmux would run the command of a `#(...)`
   const window = ['-d', '-n', name, '-c', '/', '-e', `XDG_RUNTIME_DIR=${bus}`, '--', ...command];
   const main = session.type === 'orchestrator'; // it opens before all the others, which keep their order
-  let result = tmux('new-window', ...(main ? ['-b', '-t', '=jorch:0'] : ['-t', '=jorch:']), ...window);
+  const add = () => tmux('new-window', ...(main ? ['-b', '-t', '=jorch:0'] : ['-t', '=jorch:']), ...window);
+  let result = add();
   if (result.status !== 0) result = tmux('new-session', '-s', 'jorch', ...window);
+  if (result.stderr?.startsWith('duplicate session')) result = add(); // another start has just made it
   if (result.status !== 0) refuse('no-window', `tmux cannot open a window: ${result.stderr || result.error?.message}`);
   showTabs(registry, main, tmux);
   return `tmux -L ${server} attach`;

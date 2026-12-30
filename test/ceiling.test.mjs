@@ -455,8 +455,8 @@ test('nothing of the human, nor a talk, is held; they are warned above the ceili
   assert.deepEqual((await launch(registry, ORCHESTRATOR, 'd')).warnings, []);
   assert.deepEqual((await startSession(registry, ORCHESTRATOR, 'launch', { gate: needsGiven[2] })).warnings, [ABOVE]);
   // A session at work is resumed as ever, by the command and with the real date.
-  await project.harness('S2').die();
   t.mock.timers.reset();
+  await project.dies('S2');
   usage(state, real);
   ok(await project.H('resume', 'S2'));
 });
