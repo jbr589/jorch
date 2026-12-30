@@ -2535,9 +2535,10 @@ test('in the true box, jorch delegate without --send refuses a nested program th
 const OPENAI = 'openai/gpt-6-luna';
 const QUOTA = /^OpenAI quota, read at \d\d:\d\d: 19% of the week used; reset [^.\n]+\. 5 hours: 74% used; reset [^.\n]+$/;
 
-// `talk` with `model` in the setting, a login in the false data folder and a false OpenAI: `run` is a command of the session S2.
-function quotaTalk(t, model = OPENAI) {
-  const made = talk(t, { opencode: { model, repos: ['web'] } });
+// `talk` with `model` in the setting and `more` of its key, a login in the false data folder and a false OpenAI: `run` is a command of
+// the session S2.
+function quotaTalk(t, model = OPENAI, more = { quota: true }) {
+  const made = talk(t, { opencode: { model, repos: ['web'], ...more } });
   database(join(made.home, '.local/share'));
   const soon = Math.floor(Date.now() / 1000) * 1000 + 3_600_000;
   const openai = falseOpenai(made.root, { body: body([74, soon, 18_000], [19, soon, 604_800]) });
@@ -2558,7 +2559,72 @@ test('for a model of openai/, the line of the quota is the second of the questio
   assert.equal(ok(await delegate(['--file', file], terminal)).split('\n')[1], line, 'in a terminal');
   rmSync(usage);
   ok(await run(['--file', file, '--name', 'TRY'])).split('\n')[1].match(QUOTA) ?? assert.fail('with a name');
-  assert.equal(openai.calls().length, 2);
+  assert.deepEqual([openai.calls().length, openai.logins().length], [2, 2]);
+});
+
+// Whatever the model, without the key: what is shown, the question, a follow-up and a terminal.
+test('without "quota": true in opencode, delegate reads no login, asks and shows nothing of the OpenAI quota', async (t) => {
+  for (const [model, more, option] of [
+    [OPENAI, {}, []], [OPENAI, { quota: false }, []], [MODEL, {}, ['--model', OPENAI]], [MODEL, { quota: false }, ['--model', OPENAI]],
+    [OPENAI, {}, ['--model', 'openai/other#high']], ['top', {}, []],
+  ]) {
+    const { run, delegate, terminal, openai, brief, usage, state, choose } = quotaTalk(t, model === 'top' ? OPENAI : model, more);
+    // The `quota` at the top is the ceiling of the day: it turns nothing on.
+    if (model === 'top') writeFileSync(join(state, 'config.json'), JSON.stringify({ quota: true, opencode: { model: OPENAI, repos: ['web'] } }));
+    const said = JSON.stringify([model, more, option]);
+    const first = ['--file', brief('say one'), '--name', 'TRY', ...option];
+    const shown = ok(await run(first));
+    const { path, question } = asked(shown);
+    choose(path, 0);
+    answered(await run([...first, '--send']));
+    const texts = [shown, question, ok(await delegate(['--file', brief('say two'), ...option], terminal)),
+      ok(await run(['--to', 'TRY', '--file', brief('say three')]))];
+    for (const text of texts) assert.doesNotMatch(text, /OpenAI quota/, said);
+    assert.equal(question.split('\n')[1], 'Repository: web', said);
+    assert.deepEqual([openai.logins(), openai.calls()], [[], []], said);
+    assert.equal(existsSync(usage), false, said);
+    assert.equal(existsSync(join(state, 'openai-usage.lock')), false, said);
+  }
+});
+
+test('without "quota": true in opencode, no characters of a brief are reserved for the line of the quota', async (t) => {
+  for (const [model, more, option] of [[OPENAI, {}, []], [MODEL, { quota: false }, ['--model', OPENAI]]]) {
+    const { run, brief, jorch, env, out } = quotaTalk(t, model, more);
+    const holding = (text) => run(['--file', brief(text), ...option]);
+    const room = QUESTION_LIMIT - (asked(ok(await holding('x'))).question.length - 1);
+    const { path, question } = asked(ok(await holding('y'.repeat(room))));
+    assert.equal(question.length, QUESTION_LIMIT);
+    ok(await jorch(['gate', 'ask', 'arbitration', '--file', path], { env: { ...env, ...IN_S2(out) } }));
+    const file = brief('y'.repeat(room + 1));
+    assert.equal(tooLong(await run(['--file', file, ...option])), `the question about ${file} holds ${QUESTION_LIMIT + 1} characters, \
+brief included, ${QUESTION_LIMIT} at most: take 1 character off the brief`);
+  }
+});
+
+test('a quota of opencode that is no boolean is bad-config, which names it, and nothing of the login is read', async (t) => {
+  const { run, delegate, terminal, set, state, openai, usage, file } = quotaTalk(t);
+  for (const quota of ['true', 'false', 1, 0, null, {}, [true]]) {
+    set({ model: OPENAI, repos: ['web'], quota });
+    for (const done of [await run(['--file', file]), await run(['--file', file, '--send']), await delegate(['--file', file], terminal)]) {
+      assert.equal(refusal(done, 'bad-config'),
+        `refused: bad-config: opencode.quota in ${join(state, 'config.json')} must be true or false\n`, JSON.stringify(quota));
+    }
+  }
+  assert.deepEqual([openai.logins(), openai.calls()], [[], []]);
+  assert.equal(existsSync(usage), false);
+});
+
+test('a yes given with the line shown holds once the key is off, for a follow-up too', async (t) => {
+  const { run, choose, set, brief, registry, openai } = quotaTalk(t);
+  const first = ['--file', brief('say one'), '--name', 'TRY'];
+  const { path, question } = asked(ok(await run(first)));
+  assert.match(question.split('\n')[1], QUOTA);
+  choose(path, 0);
+  set({ model: OPENAI, repos: ['web'] });
+  answered(await run([...first, '--send']));
+  answered(await run(['--to', 'TRY', '--file', brief('say two'), '--send']));
+  assert.match(registry.get('SELECT question FROM gate').question.split('\n')[1], QUOTA);
+  assert.equal(openai.calls().length, 1);
 });
 
 test('the model of the command decides, not the one of the setting', async (t) => {

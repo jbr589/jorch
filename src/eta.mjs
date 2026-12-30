@@ -12,7 +12,7 @@ import { isSetting } from './harness/opencode.mjs';
 import { heavyState } from './heavy.mjs';
 import { asks } from './hold.mjs';
 import { looked, observedState } from './observed.mjs';
-import { isOpenai, openaiLine, openaiUsage } from './openai-quota.mjs';
+import { openaiLine, openaiUsage, readsQuota } from './openai-quota.mjs';
 import { momentOf, planAt, readyPlans } from './plan.mjs';
 import { dayStart, midnight } from './quota.mjs';
 import { SCHEMA, openRegistry } from './registry.mjs';
@@ -418,7 +418,7 @@ export function etaText(tx, now, openai) {
 // A wrong setting leaves the OpenAI quota out, and the rest of the text stays.
 function openaiFor(dir) {
   const opencode = tryOr(() => settingsOf(dir).opencode, undefined);
-  return isSetting(opencode) && isOpenai(opencode.model) ? openaiUsage(dir) : undefined;
+  return isSetting(opencode) && readsQuota(opencode, opencode.model) ? openaiUsage(dir) : undefined;
 }
 
 // A registry is read only: not even upgraded, which any other command does.

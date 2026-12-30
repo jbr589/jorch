@@ -1,5 +1,6 @@
 // The share of the OpenAI quota that is used: what `jorch eta` and the question of `jorch delegate` show of it, in one line. OpenCode
-// gives it nowhere: jorch asks the address below, which OpenAI does not document, with the login that OpenCode keeps. It reads that
+// gives it nowhere: jorch asks the address below, which OpenAI does not document, with the login that OpenCode keeps. It does so only
+// when `quota` is true in the key `opencode` of `config.json`. It reads that
 // login, never changes nor renews it, sends it to this address alone and keeps none of it. The figures and the last try are in
 // `openai-usage.json` in the state folder, no part of the registry. Nothing is decided on them.
 import { execFile } from 'node:child_process';
@@ -35,6 +36,8 @@ const REASONS = {
 };
 
 export const isOpenai = (model) => model.startsWith('openai/');
+// Whether the quota is read for a call to `model`. `opencode`: the key of `config.json`, without which nothing is read.
+export const readsQuota = (opencode, model) => opencode?.quota === true && isOpenai(model);
 
 // ---- The login ----
 

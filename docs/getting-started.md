@@ -1324,7 +1324,7 @@ If it stays, on a session that does nothing, type something in its window. Below
 ## See when it should end: `jorch eta`
 
 `jorch status` says in which state things are. `jorch eta` says where the sessions stand and when each should end, then how much of your Claude
-quota is used, with [the one of OpenAI](#the-openai-quota) under it when OpenCode asks a model of OpenAI, then the queue:
+quota is used, with [the one of OpenAI](#the-openai-quota) under it if you have turned it on, then the queue:
 
 ```
 sessions at work, at 14:25
@@ -1358,8 +1358,8 @@ ready, wait for your go: easy-resume, lessons
 - A session that waits for you has no clock time: it says what is left once you have answered. The time it waits for you counts nowhere.
 - **Held by** begins with `waits for you` when only you can end the wait. A plan that is ready and has no go has no rank: only a go
   gives one.
-- The command takes no option and decides nothing. It changes nothing of jorch; with a model of OpenAI for OpenCode, it writes what it
-  has read of [that quota](#the-openai-quota), and may call an address of OpenAI for it.
+- The command takes no option and decides nothing. It changes nothing of jorch; with [the OpenAI quota](#the-openai-quota) turned on and
+  a model of OpenAI for OpenCode, it writes what it has read of it, and may call an address of OpenAI for it.
 
 The paragraph between the sessions and the queue begins with the Claude quota of your subscription, with [the ceiling of the
 day](#the-ceiling-of-the-day). It then says whether the ceiling is passed, and what you have said today: [the ceiling that you have
@@ -1381,18 +1381,32 @@ resume after the update. The `/status` of Claude Code stays what it is.
 
 ### The OpenAI quota
 
-When `model`, in the key `opencode` of `config.json`, is one of `openai/`, a second line says how much of the quota of your OpenAI
-subscription is used:
+jorch can say how much of the quota of your OpenAI subscription is used. **It is off by default**: jorch then reads no login, calls no
+address and shows no line. To turn it on, add `"quota": true` to the key `opencode` of `config.json`, in the state folder, and keep its
+other keys:
+
+```json
+{
+  "opencode": { "model": "openai/gpt-6-luna", "repos": ["greetings"], "quota": true }
+}
+```
+
+The `quota` at the top of `config.json` is another setting, [the ceiling of the day](#the-ceiling-of-the-day) of your Claude quota: it
+turns nothing on here. A `quota` in `opencode` that is not `true` or `false` is `bad-config` for `jorch delegate`, `jorch task write` and
+a go with a writer, and `jorch eta` leaves the line out.
+
+Once it is on, and when `model`, in the same key, is one of `openai/`, `jorch eta` shows it in a second line:
 
 ```
 OpenAI quota, read at 21:07: 19% of the week used; reset Mon 4 Jan at 22:22. 5 hours: 74% used; reset tomorrow at 00:39
 ```
 
-The same line is in [the question of `jorch delegate`](#ask-another-model), when the model that it asks is one of `openai/`.
+With the same setting, the line is in [the question of `jorch delegate`](#ask-another-model) when the model that it asks, by `--model`
+too, is one of `openai/`.
 
 - **OpenCode gives these figures nowhere**, so jorch asks them itself: it reads the login that OpenCode keeps, in its database
-  `opencode/opencode.db` of your data folder (`~/.local/share`, or `XDG_DATA_HOME`), and sends it to
-  `https://chatgpt.com/backend-api/wham/usage`, to this address alone. OpenAI does not document it: it may change or close.
+  `opencode/opencode.db` of your data folder (`~/.local/share`, or `XDG_DATA_HOME`), and sends its token and the number of the account
+  to `https://chatgpt.com/backend-api/wham/usage`, to this address alone. OpenAI does not document it: it may change or close.
 - **The login is read, never changed nor renewed**, and jorch keeps none of it: neither the token nor the number of the account is in a
   file, an output or the arguments of a process. An expired one is not sent: OpenCode renews it at its next call.
 - **Asked once every 5 minutes at most**, after a success or a failure. Two readings made at once, or a state folder that cannot be
@@ -1406,9 +1420,9 @@ The same line is in [the question of `jorch delegate`](#ask-another-model), when
 `jorch delegate` gives a brief about one of your repositories to [OpenCode](https://opencode.ai), another coding agent, and prints its answer: a
 review by another model, a question. It works in a throwaway copy, and nothing but its answer comes back, which gives no right: it never stands for the review of a merge. You
 list the repositories that may leave, and a session sends nothing before your yes. Its question says in one line what `gitleaks` found in the
-files of the commit and in the diff, [not all of what would leave](opencode.md#the-look-for-secrets). For a model of `openai/`, its
-second line says [how much of your OpenAI quota is used](#the-openai-quota): this reads the login of OpenCode and calls an address of
-OpenAI, before your yes, with nothing of the repository. With `--name`, you can send follow-ups
+files of the commit and in the diff, [not all of what would leave](opencode.md#the-look-for-secrets). If you have turned on
+[the OpenAI quota](#the-openai-quota), off by default, its second line says for a model of `openai/` how much of it is used: this reads
+the login of OpenCode and calls an address of OpenAI, before your yes, with nothing of the repository. With `--name`, you can send follow-ups
 to the same conversation with `--to`, and `--window` shows it in a tab. A session uses it when you ask for it, or agree to it. See [Hand a task to OpenCode](opencode.md).
 To have OpenCode write the code of a plan, see [the level of a plan](#the-level-of-a-plan).
 

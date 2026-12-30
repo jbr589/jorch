@@ -366,7 +366,7 @@ async function etaWith(t, opencode, answer = {}) {
   };
   return { ...made, registry, openai, eta };
 }
-const SETTING = { model: 'openai/gpt-6-luna', repos: [] };
+const SETTING = { model: 'openai/gpt-6-luna', repos: [], quota: true };
 
 test('jorch eta asks in a process of its own, with nothing of the login in its arguments, and shows the line under the Claude one', async (t) => {
   const { eta, openai, state } = await etaWith(t, SETTING);
@@ -382,6 +382,7 @@ test('jorch eta asks in a process of its own, with nothing of the login in its a
   assert.match(args[0], /\/src\/runner\/openai-fetch\.mjs$/);
   assert.equal((await eta())[2], quotas);
   assert.equal(openai.calls().length, 1);
+  assert.equal(openai.logins().length, 1);
   assert.ok(existsSync(join(state, 'openai-usage.json')));
 });
 
@@ -401,17 +402,31 @@ test('jorch eta says an answer that the process of the call cannot give', async 
   assert.ok((await eta())[2].endsWith('\nOpenAI quota: unknown: OpenAI refuses the login of OpenCode'));
 });
 
+// `eta` has shown no line, and nothing was read, asked nor written for one.
+async function assertLeftOut(t, config) {
+  const { eta, openai, state } = await etaWith(t, config);
+  const text = (await eta()).join('\n\n');
+  const said = JSON.stringify(config);
+  assert.match(text, /\n\nClaude quota: [^\n]*$/, said);
+  assert.deepEqual([openai.logins(), openai.calls()], [[], []], said);
+  assert.equal(existsSync(join(state, 'openai-usage.json')), false, said);
+  assert.equal(existsSync(join(state, 'openai-usage.lock')), false, said);
+}
+
 test('without the key opencode, with another provider, or with a wrong key, eta reads, asks and shows nothing of it', async (t) => {
-  const none = [undefined, { model: 'acme/openai', repos: [] }, { model: 'openai-compatible/x', repos: [] }, { model: 'openai/gpt' },
-    { model: 'openai/gpt', repos: [7] }, null, '{'];
-  for (const opencode of none) {
-    const { eta, openai, state } = await etaWith(t, opencode);
-    const text = (await eta()).join('\n\n');
-    assert.match(text, /\n\nClaude quota: [^\n]*$/, JSON.stringify(opencode));
-    assert.deepEqual(openai.calls(), []);
-    assert.equal(existsSync(join(state, 'openai-usage.json')), false);
-    assert.equal(existsSync(join(state, 'openai-usage.lock')), false);
-  }
+  const none = [undefined, { ...SETTING, model: 'acme/openai' }, { ...SETTING, model: 'openai-compatible/x' }, { model: 'openai/gpt', quota: true },
+    { ...SETTING, repos: [7] }, null, '{'];
+  for (const opencode of none) await assertLeftOut(t, opencode);
+});
+
+test('without "quota": true in opencode, eta reads no login, asks and shows nothing of the OpenAI quota', async (t) => {
+  const { quota, ...off } = SETTING;
+  // The `quota` at the top is the ceiling of the day: it turns nothing on.
+  for (const opencode of [off, { ...off, quota: false }, JSON.stringify({ quota: true, opencode: off })]) await assertLeftOut(t, opencode);
+});
+
+test('a quota of opencode that is no boolean leaves the OpenAI line out of eta', async (t) => {
+  for (const quota of ['true', 1, null, {}, [true]]) await assertLeftOut(t, { ...SETTING, quota });
 });
 
 test('etaText asks nothing: it shows the reading that it is given, or none', async (t) => {

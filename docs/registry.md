@@ -431,10 +431,10 @@ The human writes `config.json` in the state folder. It is read at each use, and 
 | Key | Content |
 | --- | --- |
 | `slots` | how many runs may live at once: a whole number above 0, 3 without it |
-| `quota` | `"none"` takes out [the ceiling of the day](getting-started.md#the-ceiling-of-the-day); absent, it holds. Any other value holds nothing back: a launch then prints a `warning:` line |
+| `quota` | `"none"` takes out [the ceiling of the day](getting-started.md#the-ceiling-of-the-day); absent, it holds. Any other value holds nothing back: a launch then prints a `warning:` line. The `quota` of `opencode`, below, is another setting |
 | `heavy` | the [heavy works](getting-started.md#heavy-commands-take-turns): `{ "places", "busy" }`. `places` is how many may be at work at once, a whole number above 0, 1 without it. `busy` is a command, a list of words, that prints something and ends with 0 when another program works on the machine. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
 | `memory` | the [limits of memory](getting-started.md#the-memory-of-the-sessions): `{ "session", "total" }`, each a percentage of the machine from `1%` to `100%`, a size in `G` or `M`, or `none`; 40% and 60% without it. Read at each start and resume. A wrong one is named by a `warning:` line, counts as left out, and holds nothing back |
-| `opencode` | what may be sent to [OpenCode](opencode.md#the-setting), by `jorch delegate` and by [`jorch task write`](opencode.md#let-opencode-write-the-code-of-a-plan): `{ "model", "repos", "programs" }`. `model` is the one that `jorch delegate` asks unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. `programs`, optional, gives by name the [programs](opencode.md#the-programs-of-a-repository) that the box of its commands has, `{ "run", "folder", "graphics", "repos" }`, `folder` and `graphics` optional. Without the key nothing leaves. When the model is one of `openai/`, jorch reads the login of OpenCode to ask [the OpenAI quota](getting-started.md#the-openai-quota) |
+| `opencode` | what may be sent to [OpenCode](opencode.md#the-setting), by `jorch delegate` and by [`jorch task write`](opencode.md#let-opencode-write-the-code-of-a-plan): `{ "model", "repos", "programs", "quota" }`. `model` is the one that `jorch delegate` asks unless the command names another, `<provider>/<model>[#<variant>]`; `repos` lists, by name, the repositories that may leave. `programs`, optional, gives by name the [programs](opencode.md#the-programs-of-a-repository) that the box of its commands has, `{ "run", "folder", "graphics", "repos" }`, `folder` and `graphics` optional. Without the key nothing leaves. `quota`, optional, `true` or `false`, `false` without it: with `true`, and for a model of `openai/`, jorch reads the login of OpenCode and sends it to OpenAI to ask [the OpenAI quota](getting-started.md#the-openai-quota) |
 | `push` | for each repository whose trunk jorch pushes, by its name: `{ "remote", "address", "forge" }`. `address` is the one that `git remote get-url --push <remote>` prints, `forge` is `gitlab`, `github` or `none`. Where git keeps a credential in it, it is left out here. A wrong one holds the push back, and no launch |
 
 `push` is here and not in `jorch.json`: a plan could then change where the code goes.
@@ -463,7 +463,8 @@ of each session that jorch starts runs after a turn, never by hand. Two that wri
 `usage.lock`, and the file is written apart then renamed.
 
 `openai-usage.json`, beside it, holds the last figures of [the OpenAI quota](getting-started.md#the-openai-quota) and the last try to
-read them, mode 600. It is no part of the registry, and holds nothing of the login.
+read them, mode 600. It is written only with `"quota": true` in `opencode`, which is off by default. It is no part of the registry, and
+holds nothing of the login.
 
 ```json
 { "tried": 1798573038431, "why": "expired",

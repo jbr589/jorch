@@ -16,7 +16,7 @@ import { consult } from './decide.mjs';
 import { atCommit, changedFiles, commitOf, list } from './git.mjs';
 import { LOOKS, commandsOf, isSetting, programLine, programOf, tryPrograms, withOpencode } from './harness/opencode.mjs';
 import { identity, isAlive } from './hold.mjs';
-import { LONGEST_LINE, isOpenai, isOpenaiLine, openaiLine, openaiUsage } from './openai-quota.mjs';
+import { LONGEST_LINE, isOpenai, isOpenaiLine, openaiLine, openaiUsage, readsQuota } from './openai-quota.mjs';
 import { checkTrunk, projectOf, repoFor } from './repo.mjs';
 import { wrap } from './runner/scope.mjs';
 import { openWindow, paneOf } from './runner/tmux.mjs';
@@ -38,9 +38,11 @@ const OPTIONS = [
 // The model by default, for a repository that the human lets leave.
 export function modelFor(dir, label) {
   const { opencode } = settingsOf(dir);
-  const { model, repos } = Object(opencode);
+  const { model, repos, quota = false } = Object(opencode);
   const form = '{ "model": "<provider/model#variant>", "repos": ["<name>"] }';
-  if (opencode !== undefined && !isSetting(opencode)) refuse('bad-config', `opencode in ${join(dir, 'config.json')} must be ${form}`);
+  const file = join(dir, 'config.json');
+  if (opencode !== undefined && !isSetting(opencode)) refuse('bad-config', `opencode in ${file} must be ${form}`);
+  if (typeof quota !== 'boolean') refuse('bad-config', `opencode.quota in ${file} must be true or false`);
   return repos?.includes(label) ? model : refuse('not-listed', `config.json does not list ${label} under "opencode": nothing of it leaves`);
 }
 
@@ -159,9 +161,10 @@ brief and commit, in the same repository, with the same model, without another q
   const digest = createHash('sha256').update(JSON.stringify(Object.values(what))).digest('hex');
   const subject = `delegate-${digest.slice(0, 12)}`;
   const question = `${ASKS}\n${text}`;
+  const hasQuota = readsQuota(settingsOf(registry.dir).opencode, what.model);
   // With `--send`, the question has been asked already: a brief that was accepted before must still leave.
-  if (isAsked) await checkAsked(registry, actor, file, subject, question, !send && isOpenai(what.model));
-  return { ...what, programs, repo, trunk, files, secrets, text, subject, question };
+  if (isAsked) await checkAsked(registry, actor, file, subject, question, !send && hasQuota);
+  return { ...what, programs, repo, trunk, files, secrets, text, subject, question, hasQuota };
 }
 
 // Refused here, not by `jorch gate ask` once the brief is accepted: the question as it would show it, measured as it measures it.
@@ -434,12 +437,12 @@ export async function delegate(registry, actor, asked) {
     refuse('name-taken', `a conversation is named ${called} already: go on with --to ${called}, or give another name`);
   }
   const what = await leaving(registry, actor, asked, held);
-  const { label, commit, base, model, repo, trunk, text, subject, question } = what;
+  const { label, commit, base, model, repo, trunk, text, subject, question, hasQuota } = what;
   const words = ['jorch delegate', commit, ...(to === undefined ? [] : ['--to', to]), '--file', shellQuote(resolve(asked.file)),
     ...(base ? ['--since', base] : []), ...(to === undefined ? ['--model', shellQuote(model), '--repo', label] : []),
     ...(called === undefined ? [] : ['--name', called])];
   if (!asked.send) {
-    const quota = isOpenai(model) ? `${openaiLine(await openaiUsage(dir), Date.now())}\n` : '';
+    const quota = hasQuota ? `${openaiLine(await openaiUsage(dir), Date.now())}\n` : '';
     const shown = `Nothing is sent. This would leave:\n${quota}${text}\n\n`;
     if (!actor.session || to !== undefined) return `${shown}To send it: ${words.join(' ')} --send`;
     const file = join(process.env.JORCH_OUT ?? refuse('no-folder', 'JORCH_OUT is not set: the question has no place'), `${subject}.json`);

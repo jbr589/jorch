@@ -31,14 +31,15 @@ export const body = (primary, secondary) => {
   return JSON.stringify({ rate_limit: { primary_window: window(primary), secondary_window: window(secondary) } });
 };
 
-// The environment of a command of jorch that gets `answer` from the address, and what it has asked.
+// The environment of a command of jorch that gets `answer` from the address, what it has asked and the logins that it has looked for.
 export function falseOpenai(root, answer) {
-  const [file, log] = [join(root, 'openai.json'), join(root, 'openai.log')];
-  const set = (more) => writeFileSync(file, JSON.stringify({ log, ...more }));
+  const [file, log, logins] = ['openai.json', 'openai.log', 'openai.logins'].map((name) => join(root, name));
+  const set = (more) => writeFileSync(file, JSON.stringify({ log, logins, ...more }));
   set(answer);
   return {
     set,
     env: { NODE_OPTIONS: PRELOAD, FALSE_OPENAI: file },
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []),
+    logins: () => (existsSync(logins) ? readFileSync(logins, 'utf8').trim().split('\n') : []),
   };
 }

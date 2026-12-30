@@ -1011,11 +1011,13 @@ in its scope, acknowledged or not.
   their turns; T keeps the last reading beside the registry, not in it. A session paid with an API key gives none and takes none away. None, a file that cannot be
   read, a week reset since, or turns ended well after the reading are said in place of what is not known. With it comes the ceiling of
   the day (see Queue), corrected by H if so, whether it is passed, and what H has said of the day.
-- Under it, when the model that H has set for OpenCode is one of OpenAI, the share of the OpenAI quota that is used: of the week and of
-  the window of 5 hours. Before the text is made, T asks them at one address of OpenAI (`https://chatgpt.com/backend-api/wham/usage`),
-  with the login that OpenCode keeps in its database, which T reads, never changes nor renews, and keeps nowhere. T keeps the figures and
+- Under it, only when H has asked for it (`"quota": true` in the key `opencode` of `config.json`, off by default, and not the `quota` of
+  the ceiling of the day) and the model that H has set for OpenCode is one of OpenAI, the share of the OpenAI quota that is used: of the
+  week and of the window of 5 hours. Before the text is made, T asks them at one address of OpenAI
+  (`https://chatgpt.com/backend-api/wham/usage`), to which it sends the token and the account of the login that OpenCode keeps in its
+  database, which T reads, never changes nor renews, and keeps nowhere. T keeps the figures and
   the last try beside the registry, and asks at most once every 5 minutes. When they cannot be read, the line says why. The same line is
-  in the question of a brief for a model of OpenAI. It informs: no ceiling, nothing held back, and a figure that moves does not undo the
+  in the question of a brief for a model of OpenAI, when H has asked for it. It informs: no ceiling, nothing held back, and a figure that moves does not undo the
   yes of H to that question.
 - The estimate of a plan stays one figure (K1): the range is **computed** at each call, from the sessions of the past or from that
   estimate, and never written. A session that waits for H has no clock time, only what is left after their answer, and the time spent
