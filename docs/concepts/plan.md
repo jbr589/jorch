@@ -11,6 +11,9 @@ The steps are called [tasks](task.md), and they are done one after the other. Th
 plan can also name **prerequisites**, other plans that it builds on. Each plan has a size: small, medium or large. A
 single small job is simply a small plan with one task.
 
+Not built yet: plans of several tasks, and the sizes medium and large. Today every plan is small and has one task, and a
+larger piece of work is several plans that wait for one another. Each has its own go.
+
 For such a job you need no session to prepare the plan. You say it in a sentence to the [orchestrator](orchestrator.md),
 which writes a **brief**, a plan of one task and about fifteen lines, and jorch adds it to the shared code. You read it
 whole in the question that asks for your go, and only that question gives it.

@@ -91,6 +91,7 @@ None of these merges work twice. Four of them can lose work: they say so.
   it. The orchestrator is told that it is kept, and `git worktree remove -f -f <path>` removes it.
 - A plan delivered without jorch, whose file has an `id` and says `status: ready`, is listed as ready, and a plan that requires it
   never starts. Any other word than `ready` takes it off the list.
+- A run whose trial is put off frees its slot, and takes one again as soon as it works: more runs than slots may then be at work.
 
 **Conversation**
 
@@ -215,8 +216,9 @@ proof.
 
 **Acceptance**
 
-- The yes is about a commit. What the human tries is what the session starts from its worktree: jorch does not see whether it is
-  that commit that runs, nor what files ignored by git add to it.
+- The yes is about a commit. `jorch try` plays the command of a run in its worktree, at that commit: jorch does not see what
+  files ignored by git add to it. In a talk, or when the human says that they have tried, it does not see what ran either.
+- After the merge, `jorch try` plays the command on the tip of the trunk, with what was merged since.
 - In a talk, a `suite` that is red, a secret or a conflict born after the yes costs another yes: what is corrected is another commit.
 - A talk reviews and tests what no pattern of `notCode` matches. jorch cannot tell a script that only draws a picture from other code:
   to have it land without a review, its folder goes into `notCode`, by a plan, and its files need no test either.

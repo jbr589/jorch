@@ -153,8 +153,8 @@ OpenAI quota, read at 21:07: 19% of the week used; reset Mon 4 Jan at 22:22. 5 h
 
 To read it, jorch takes the login that OpenCode keeps, never changes it, and sends its token and the number of the account to
 `https://chatgpt.com/backend-api/wham/usage`, an address of OpenAI that nothing documents. `--send` reads nothing. See
-[the OpenAI quota](getting-started.md#the-openai-quota) in the guide, which `jorch eta` shows too. `jorch gate ask go --writer` and
-`jorch task write` spend this quota without showing it.
+[the OpenAI quota](getting-started.md#the-openai-quota) in the guide, which `jorch eta` shows too. `jorch task write` spends this
+quota without showing it, and `jorch gate ask go --writer` does not show it either.
 
 ## The look for secrets
 

@@ -31,9 +31,12 @@ A small bakery takes orders on its website. You want customers to be able to pic
 8. The orchestrator reads the report, and the session is closed. The next task, adding the time to the order form, starts
    in a new one.
 
+Not built yet: a plan with several tasks. Today the pickup time and the order form are two plans, each with its go, and the
+second waits for the first.
+
 ## Who does what
 
-- **You** say what you want, answer gates, set priorities and can drop a piece of work.
+- **You** say what you want, answer gates and can drop a piece of work.
 - **Sessions** do the work. They write plans, change code, ask you questions and report.
 - **The orchestrator** is one of the sessions. It looks after the queue, starts sessions and reads their reports.
 - **jorch**, the tool itself, checks each step and writes down what happened.
@@ -42,8 +45,8 @@ A small bakery takes orders on its website. You want customers to be able to pic
 
 The **state** is what exists and where each thing stands. It lives in two places.
 
-- The **repository** is the folder of project files, with the history of their changes. It holds what is written: ideas,
-  plans, the goals of epics (groups of plans) and which strength of model each role gets.
+- The **repository** is the folder of project files, with the history of their changes. It holds what is written: ideas
+  and plans.
 - The **registry** is a small database on your machine. It holds what moves: which sessions exist, what waits in the
   queue, which questions are open.
 
@@ -63,7 +66,7 @@ Read them in this order.
 10. [Instruction](instruction.md): a limit you set for several sessions at once.
 11. [Handover](handover.md): a fresh session taking over a job.
 12. [Idea](idea.md): a wish written down for later.
-13. [Epic](epic.md): several plans with one goal.
+13. [Epic](epic.md): several plans with one goal, not built yet.
 14. [Typed agent](typed-agent.md): an agent with a set role.
 15. [Cost](cost.md): what the work uses up.
 16. [Guards](guards.md): protections that hold everywhere.
@@ -74,5 +77,5 @@ These pages explain. The rules, such as who decides each step and on what condit
 jorch, called [the model](../spec/model.md). If a page and the model disagree, **the model wins**.
 
 The pages describe the whole model, including parts that do not exist yet. What the present version does not do is in
-[the README](../../README.md#what-it-refuses), and the order in which the rest gets built in
+[the README](../../README.md#known-limits), and the order in which the rest gets built in
 [the increments](../spec/increments.md).

@@ -46,7 +46,7 @@ The work is now part of the trunk.
 ### `pushed`
 
 The trunk holding the work has been sent to a server, a machine that keeps a shared copy of the project, and is seen
-there. Sending it is called a **push**: jorch does it where you have set it up, and elsewhere you do.
+there: the present version says so of the trunk, not of each work. Sending it is called a **push**: jorch does it where you have set it up, and elsewhere you do.
 
 ### `reverted`
 

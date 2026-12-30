@@ -4,6 +4,8 @@ An epic is a goal that takes several plans to reach.
 
 ## What it is for
 
+Not built yet: the present version knows no epic, and this page says what is meant.
+
 Some goals are too big for one [plan](plan.md). An epic names the goal and keeps the pieces in sight, so that you can
 tell how far along the whole is.
 

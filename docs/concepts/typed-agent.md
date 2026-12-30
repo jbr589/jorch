@@ -11,14 +11,14 @@ So each agent has a **role**:
 
 - implement: write the code
 - test: write and run tests
-- edit: make small, safe changes
+- edit: write and correct documentation
 - review: look for faults in work it did not write
 - scout: read in volume, sort and sum up, changing nothing
 
 A plan gives its task to `implement`, `test` or `edit` only. A `scout`, like the reviewer, is started by a session and commits
 nothing.
 
-Each role is matched to a **tier**, a level of model strength. The match is kept in one place in the project. Plans name
+Each role is matched to a **tier**, a level of model strength. The match is kept in one place, in jorch itself. Plans name
 roles and never a particular model, so they stay valid when models change.
 
 A task can ask for another tier than the usual one, or for more **effort**, the time a model spends thinking. You see it

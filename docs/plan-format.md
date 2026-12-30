@@ -102,9 +102,10 @@ the plan says, never what a former `go` said. That level ends with that `go`. A 
 with that model. A plan never says it: only a `go` does, and one without `--writer` gives the work back to Claude. A run at work has it from
 its next call.
 
-The line under the level gives the estimate: `Estimate: 40 min, 3 $.`, or `Estimate: none given.`
+The line under the level gives the estimate: `Estimate: 40 min, 3 $.`, or `Estimate: none given.` The next one, `Trial:`, says when the
+human tries the work.
 
-With 10 points or more in the definition of done, the next line says that the plan is large, and nothing is refused: `Large plan: 12
+With 10 points or more in the definition of done, the line after it says that the plan is large, and nothing is refused: `Large plan: 12
 points in its definition of done. From 10 on, it may be better cut into several plans.` This is not the key `size`: `size: S` still
 means one task, and is not the class, small, medium or large, that a framing gives a need.
 

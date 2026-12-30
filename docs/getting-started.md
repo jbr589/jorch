@@ -16,8 +16,8 @@ The other words are explained when they come. Each one also has its page in the 
 **What will it cost, and how long will it take?** Two sessions work in this example, plus the agents that they start. On 24 December 2026, on
 a new machine, it took 2 minutes from the go to the end and cost 0.74 $ at API prices: 0.27 $ for the orchestrator, and 0.47 $ for the run
 and its agents. This is about the smallest change there is. One small real change, two days before, took 15 minutes and cost 2.33 $. The two
-sessions of the example ran on the model that Claude Code took by default there, Opus 5.6. The agent that writes a change always runs on
-Sonnet, the one that reviews it on Opus.
+sessions of the example ran on the model that Claude Code took by default there, Opus 5.6. The agent that wrote the change ran on
+Sonnet, the one that reviewed it on Opus.
 
 With a subscription, it counts in your usage instead. Once a session is closed, jorch says [what it has cost](#what-it-takes-estimate-and-cost).
 While it lives, `/usage`, typed in its window, shows its own; a run in which you type may then wait for your answer to close, unless
@@ -387,7 +387,7 @@ own.
 
 The announcement and the question also say who writes the work, at which [level](#the-level-of-a-plan), and what
 [estimate](#what-it-takes-estimate-and-cost) the plan has. A plan with 10 points or more in its definition of done is large, and both
-say it too, after the estimate:
+say it too, after the `Trial:` line:
 
 ```
 Large plan: 12 points in its definition of done. From 10 on, it may be better cut into several plans.
@@ -598,7 +598,7 @@ The question shows only once the merge would take that commit. When something is
 | `rules-file`, `plan-held`, `plan-in-talk` | it would change `jorch.json` or the rules of the sessions, or a plan or a brief: a talk never lands these |
 | `not-accepted` | at the merge only: you have not said yes to this commit |
 
-After your yes, the merge can still be refused: a red test or a red `suite`, a secret, a conflict born meanwhile. Once corrected, the
+After your yes, the merge can still be refused: a red test, `suite` or `texts`, a secret, a conflict born meanwhile. Once corrected, the
 commit is another one, and you are asked again.
 
 ### A talk with Chrome
@@ -896,7 +896,7 @@ Write `jorch.json` at the root, as in the example. All its keys are required, bu
 | `test.match` | which files are tests |
 | `notCode` | which files need no test: documentation, plans. In a [talk](#land-what-a-talk-has-made), they need no review either |
 | `documents` | which files a framing may merge: documentation and plans, never scripts or tests |
-| `texts` | a quick command that checks texts, `["node", "scripts/check-content.mjs"]` for example. It is played on a [brief](#a-small-task) and on the documents of a framing before they are merged |
+| `texts` | a quick command that checks texts, `["node", "scripts/check-content.mjs"]` for example. Before a merge, it is played on a [brief](#a-small-task), on the documents of a framing and, without a `suite`, on what a talk lands without code |
 | `suite` | the command that runs your whole test suite, `["npm", "test"]` for example. It is played on every merge of a run or of a talk |
 
 - The commands are lists of words, run without a shell, on a fresh checkout. **What git ignores is not there**, a `.env` for example, and
@@ -1239,9 +1239,9 @@ Away from the machine, or not in the mood? Type `jorch try S2 --later "I am on t
 optional, or say so in the window of the run. The terminal runs nothing and does not wake the run. It also takes back a
 **Merge it, I try it later** that has not landed yet, a merge under way included, since your last word is to wait. It does not take
 back an **Accept it**: the command is then refused and the merge goes on, unless the run has shown the trial again since. It is
-refused `already-merged` once the work is on the trunk, `no-trial` when the trial comes after the merge, and `unknown` when git
-cannot tell. In the window, the run puts the
-trial off at once, with your words as the reason, and asks you one question:
+refused `already-tried` once you have tried the work, `already-merged` once it is on the trunk, `no-trial` when the trial comes
+after the merge, and `unknown` when git cannot tell. In the window, the run puts the trial off at once, with your words as the
+reason, and asks you one question:
 
 ```
 The trial of plan greet-by-name is put off: "I am on the tablet". What of commit 73bf3aedd696 of S2? Nobody has tried it.
@@ -1291,7 +1291,12 @@ S4 framing GROUPS: reported
   closure: refused: closure-needed: S4 waits for the yes of the human: jorch gate ask closure --all --announce, or the human runs jorch close S4
 ```
 
-A talk, a framing or a run may also have a line `decided there: G2 cut "Ce découpage"`: the answers that you gave there and that
+Then comes each open session, with its type between its address and its name, `run`, `framing` or `talk`, none for the orchestrator,
+and with what forbids its closure. `waiting` means that a question or a permission is open in its window, or that a trial waits for you:
+`jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
+If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
+
+A talk, a framing or a run may also have a line `decided there: G2 cut "This cut"`: the answers that you gave there and that
 start nothing, such as a choice of design or a no, and your yes to "Deliver as it is", which allows a merge. The orchestrator is not told of them. `jorch gate list` shows every decision.
 
 A go or a closure that was announced and not answered waits for nobody. It has a line of its own, further down, such as
@@ -1303,11 +1308,11 @@ reason if you gave one:
 
 ```
 to try when you want: jorch try S2 (greet-by-name), merged on <date>, not tried
-to try when you want: jorch try S3 (farewells), not merged, put off on <date>: "I am on the tablet"
+to try when you want: jorch try S3 (farewell), not merged, put off on <date>: "I am on the tablet"
 ```
 
 A trial that comes after the merge shows nowhere until the merge has landed. After the slots, `without a slot, their trial is put
-off: S3 (farewells)` names the runs that hold none meanwhile. See [Try the work before it is merged](#try-the-work-before-it-is-merged).
+off: S3 (farewell)` names the runs that hold none meanwhile. See [Try the work before it is merged](#try-the-work-before-it-is-merged).
 
 A plan that is ready and has no go has a line too, after these: `ready, no go: farewells:bye-by-name (plans/bye-by-name.md)`, with its
 name and its file on the trunk, for every repository. It is ready when its file on the trunk says `status: ready`, its prerequisites are
@@ -1315,11 +1320,6 @@ done, and jorch has it neither `queued`, `running`, `done` nor `abandoned`. A [b
 such line. A repository whose trunk cannot be read adds no such line.
 
 With [the push](#the-push-of-the-trunk) set up, one line for each of these repositories says what has not left, and what the CI says.
-
-Then comes each open session, with its type between its address and its name, `run`, `framing` or `talk`, none for the orchestrator,
-and with what forbids its closure. `waiting` means that a question or a permission is open in its window, or that a trial waits for you:
-`jorch show S1` opens it. `no wait` means that jorch cannot wake that session. For a few seconds after a start or a resume, this is normal.
-If it stays, on a session that does nothing, type something in its window. Below come the slots, and the plans that have their go and wait.
 
 ## See when it should end: `jorch eta`
 
@@ -1454,7 +1454,7 @@ when it ends. Confirmed, it is an **instruction**. It only adds refusals: it nev
 | `launch` | every start and resume of a session |
 | `integration` | every merge into the trunk, ideas and briefs included |
 | `push` | every push of the trunk by jorch: nothing leaves while it stands |
-| `all` | all of the above, and the start of a task |
+| `all` | all of the above, the start of a task and its writing by OpenCode |
 | `none` | nothing: it is only to be read |
 
 The orchestrator can always be started, and what you do yourself is never refused: you are reminded. Each session in the scope gets the
@@ -2261,10 +2261,10 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | you changed your mind | `jorch gate withdraw greet-by-name`: nothing more is started or merged. For the go of a need, `jorch gate withdraw G<n>` |
 | `ambiguous-name`, `ambiguous-addressee` | a plan is named like a question (`G1`), like a session (`S2`), `JORCH` or `MAIN`: the reason says what to type instead |
 
-`jorch try`, `jorch start`, `jorch talk`, `jorch frame`, `jorch update`, the first `jorch push`, `jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the
-`jorch resume` of the orchestrator are yours: run them in a terminal of your own. jorch refuses them to a session, except to carry
-out what you have decided in a question, which never goes for `jorch try`. To a [conversation of Claude Code](#from-a-conversation-of-claude-code) that it has not
-started, it refuses more, but allows `jorch resume` without an address.
+`jorch try`, `jorch start`, `jorch talk`, `jorch frame`, `jorch update`, `jorch repo add`, `jorch repo move`, the first `jorch push`,
+`jorch gate withdraw`, `jorch idea --drop`, `jorch reopen`, `jorch abandon` and the `jorch resume` of the orchestrator are yours: run them in a terminal
+of your own. jorch refuses them to a session, except `jorch update` and `jorch abandon`, to carry out what you have decided in a
+question. To a [conversation of Claude Code](#from-a-conversation-of-claude-code) that it has not started, it refuses more.
 
 An abandoned run keeps its worktree and its branch, merged or not. `jorch abandon` prints the path. Once you no longer need them
 (after a handover, the branch has the address of the first session):
@@ -2278,13 +2278,13 @@ git branch -D S2
 
 ## Limits worth knowing
 
-What jorch does not do is in the [README](../README.md#what-it-refuses). These are smaller, and can surprise:
+What jorch does not do is in the [README](../README.md#known-limits). These are smaller, and can surprise:
 
 - A file that git ignores is deleted with the working copy of a closed run, without a word. A changed file that a
   mark (`assume-unchanged`, `skip-worktree`) or a setting of git hides from your `git status` is not: jorch names it, and waits.
   [Two exceptions](coverage.md#known-limits) go without a word too: a change of mode where `core.fileMode` is `false`, and what a `clean`
   filter takes out.
-- An agent that starts a heavy command without `jorch-heavy` takes no turn: it is told to use it, and nothing forces it. Nor does the CI
+- An agent that starts a heavy command without `jorch-heavy` takes no turn. Nor does the CI
   wait: one of its jobs may begin beside a heavy work.
 - Two changes that are green alone and wrong together are seen only by the tests that run at the merge.
 - After a task that failed twice, a new go on the same text gives that run no third try: abandon it, and launch the plan again.
