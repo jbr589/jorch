@@ -24,7 +24,7 @@ function record(place, act, detail) {
     const registry = openRegistry({ dir });
     try {
       registry.write(TOOL, act, (tx, event) => {
-        event.detail = { session, command, waited: place.waited, ...detail };
+        event.detail = { session, command, waited: place.facts.waited, ...detail };
       });
     } finally {
       registry.close();
@@ -62,12 +62,12 @@ async function main() {
     return 128 + constants.signals[received];
   }
   const began = Date.now();
-  record(place, 'heavy', {});
+  record(place, 'heavy', place.facts);
   const { code, why } = await play(place, (act) => { halt = act; });
-  const lasted = Date.now() - began;
+  const [lasted, cpu] = [Date.now() - began, place.cpu()];
   await place.leave();
   if (why) say(why);
-  record(place, 'heavy-ended', { lasted, code });
+  record(place, 'heavy-ended', { lasted, code, cpu });
   return code;
 }
 

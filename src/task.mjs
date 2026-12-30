@@ -122,7 +122,8 @@ async function play(registry, actor, { run, head, criterion, prepare, taken }, p
   registry.write(actor, 'task-checked', (tx, event) => {
     place.check();
     finish(tx, 'task', taken);
-    Object.assign(event, { object: head, detail: result.error ? { error: result.error.message } : result });
+    const said = result.error ? { error: result.error.message } : result;
+    Object.assign(event, { object: head, detail: { ...said, cpu: place.cpu() } });
     if (result.error) return; // nothing was judged: the same commit can be checked again
     const { state, results } = taskOf(tx, run);
     const { tries, ...kept } = result;
@@ -155,7 +156,7 @@ export async function check(registry, actor) {
       if (known) return { result: known };
       if (!['running', 'done'].includes(task.state)) refuse('task-not-running', `it is "${task.state}": jorch task start first`);
       if (!hasWork(run, head, task)) refuse('no-commit', 'nothing new to judge: commit, or jorch task failed <reason>');
-      turn(tx);
+      turn(tx, event);
       return { taken: take(tx, 'task', run.id, CHECK_DELAY) };
     });
     return { run, head, criterion, prepare, ...found };

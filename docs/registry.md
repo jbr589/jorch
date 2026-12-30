@@ -107,16 +107,16 @@ refused.
 | `gate-answer` | the question tool has returned; `detail` says what came of each gate, and an answer is only judged once the conversation says who gave it. Also a go or a closure given in writing by `jorch gate yes`, and what `jorch gate keep` keeps open, whose `detail.words` are the words quoted |
 | `decide` | a session records a decision that the human wrote freely. It ends, as `lapsed` with its `decided_at` and no notice, the choice that this session has open about the same target and subject, and under `review-<n>` the one to deliver a commit |
 | `task-start` | a try of the task begins |
-| `task-check` | a check is asked on a commit |
-| `task-checked` | its result, or the error that prevented it |
+| `task-check` | a check is asked on a commit; `detail` is what is known of its [turn](#the-turn-of-a-heavy-work), `null` when it took none |
+| `task-checked` | its result, or the error that prevented it, and `cpu` |
 | `task-failed` | a try is given up without a commit |
 | `task-write` | a call of OpenCode begins |
 | `task-written` | it has ended. `detail`: `writer`, `try`, `call` (`first`, `correction` or `after-cut`), `conversation`, `minutes`, `outcome` (`written`, `cut` or `nothing`), `reason`, `commit`, null when none was made, `files`, their number, and the totals of the conversation, `read`, `written`, `cached` tokens and `usd`, null when they cannot be read. The `outcome` is `refused`, with `writer`, `try`, `call` and `reason` alone, when nothing was sent, and `over`, with `writer` and `try`, when the human has had Claude finish |
-| `integrate` | an integration is asked |
-| `prepared` | the merge is recorded, then a second time once its tests are green |
+| `integrate` | an integration is asked; `detail` is what is known of its [turn](#the-turn-of-a-heavy-work), `null` when it took none |
+| `prepared` | the merge is recorded, then a second time once its tests are green. `detail`: `expected`, `merge` and `cpu`, as for the two below |
 | `integrated` | the merge is landed on the trunk |
 | `merge-found` | the merge was found already on the trunk, and is recorded |
-| `integration-refused` | the integration stops; `detail.code` says why. A merge that has lost its place among the heavy works leaves no such event |
+| `integration-refused` | the integration stops; `detail.code` says why, beside `cpu`. A merge that has lost its place among the heavy works leaves no such event |
 | `refused` | a command of `jorch` ended refused; `actor` is `T`, the object the session that ran it, `null` for the human, and `detail` is `{ verb, code, reason }`. `reason` is the line that was printed, cut to 300 characters, and left out when it looks like it holds a secret. Not for `push --due`, `hook`, `wait`, `export`, `version`, `update`, `eta`, `usage`, `lessons`, `leftovers`, `read` nor `jorch-heavy`, nor on a registry of a former schema. Only `jorch lessons` shows it |
 | `push` | every check has passed, and the trunk of the repository, the object, is about to be sent; `detail` gives the commits `from`, null when the branch is not there, and `to` |
 | `pushed` | its remote is seen to hold the commit `detail.to`; `detail.from` is what it was seen to hold before |
@@ -138,10 +138,27 @@ refused.
 | `idea-drop` | the human sets one or several ideas aside, by one commit that writes `state: abandoned` in the head of each file; `detail.ideas` lists them |
 | `brief` | the orchestrator, or the human, adds a [brief](plan-format.md#briefs) to the trunk, or writes it over, by one commit that touches this file alone. The object is its file; the same text again leaves no event |
 | `cost` | what a closed session has cost was read; `detail.kept` is false when nothing was written, since the session was reopened, or read by another command, meanwhile |
-| `heavy` | a command of `jorch-heavy` has its turn and starts; `detail` is `{ session, command, waited }`: the `session` that started it, `null` for the human, and how long it `waited`, in milliseconds |
-| `heavy-ended` | that command is over; `detail` has the same, with how long it `lasted` and the `code` that `jorch-heavy` ends with. A `jorch-heavy` that is killed leaves no such event |
+| `heavy` | a command of `jorch-heavy` has its turn and starts; `detail` is the `session` that started it, `null` for the human, its `command`, and what is known of its [turn](#the-turn-of-a-heavy-work) |
+| `heavy-ended` | that command is over; `detail` has the same `session`, `command` and `waited`, with how long it `lasted`, the `code` that `jorch-heavy` ends with, and `cpu`. A `jorch-heavy` that is killed leaves no such event |
 | `update` | another commit of jorch is installed; the object is its full id. `detail` gives the commits `from` and `to`, and `schemas`: the schema of the registry before, then after |
 | `sign` | a command of a session that changes nothing else records its sign of life, when the former one is old |
+
+### The turn of a heavy work
+
+For a later analysis: nothing in jorch reads these figures. One that cannot be read is left out, without a word, and the events before
+0.3.0 have `waited` alone, on `heavy` and `heavy-ended`.
+
+| Field | What it is |
+| --- | --- |
+| `waited` | how long the work waited for its turn, in milliseconds |
+| `held` | the same time by cause, those at zero left out: `place` (another work goes first), `memory` (what `heavy.free` asks), `program` (`heavy.busy`), `other` (the time to look, or to stop what a killed work has left) |
+| `beside` | how many other works had a place as this one took its own |
+| `free` | the memory that could still be taken then, in bytes, as `heavy.free` counts it |
+| `load` | the load of the machine then, over one minute |
+| `cpu` | at the end: the processor time used since the turn, in milliseconds, by the whole group (cgroup) of the caller. In a session, its agents and its other commands count too |
+
+A command or a check inside a heavy command, or a work that goes without a turn, has neither `held` nor `beside`. A merge inside a heavy
+command can wait for another merge: it has both, and `beside` leaves out the command that it is in.
 
 In a talk, `jorch gate ask acceptance --file <text> [--review <file>] [--test <file>]...` asks to merge its head, and is refused as the
 merge would be: `reported`, `dirty-worktree`, `nothing-to-merge`, `already-merged`, `trunk-checked-out`, `merge-conflict`, `no-tests`

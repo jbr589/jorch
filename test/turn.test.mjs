@@ -242,6 +242,50 @@ esac`);
   assert.equal(made.registry.get("SELECT count(*) AS n FROM event WHERE act = 'integrate'").n, 1);
 });
 
+test('a check and a merge say in their own events how long they have waited, why, and the processor time used since', async (t) => {
+  const made = await runs(t, ['a']);
+  const stat = join(made.root, 'cpu.stat');
+  writeFileSync(stat, 'usage_usec 5000000\n');
+  ok(await made.heavy('true')); // `heavy.db` is there
+  const env = { JORCH_CPU_STAT: stat };
+  const details = (act) => made.registry.all('SELECT detail FROM event WHERE act = ? ORDER BY id', act).map(({ detail }) => JSON.parse(detail));
+  // Both wait behind the check of another run, and the processor time grows once their command has begun.
+  const waited = async (start, kind) => {
+    writeFileSync(stat, 'usage_usec 5000000\n');
+    writeFileSync(join(made.state, `hold-${kind}`), '');
+    made.holds('S9');
+    const running = start();
+    await made.waits(running);
+    made.gives('S9');
+    await until(`the ${kind} at work`, () => made.log().at(-1)?.startsWith(`begin ${kind} `));
+    writeFileSync(stat, 'usage_usec 8000000\n');
+    rmSync(join(made.state, `hold-${kind}`));
+    return running;
+  };
+  const isStart = ({ held, waited: time, beside, load, free }) =>
+    assert.ok(held.place > 0 && held.place <= time && beside === 0 && load >= 0 && free > 0, JSON.stringify(held));
+  const head = made.commit(work('S2'), 'S2');
+  ok(await waited(() => made.check('S2', env), 'criterion'));
+  isStart(details('task-check').at(-1));
+  assert.deepEqual(details('task-checked').at(-1), { green: true, cpu: 3000 });
+  ok(await made.check('S2', env)); // known already: it takes no turn, so it says nothing of one
+  assert.equal(details('task-check').at(-1), null);
+  made.review(head, 'S2');
+  ok(await waited(() => made.merge('S2', env), 'tests'));
+  isStart(details('integrate').at(-1));
+  assert.deepEqual([...details('prepared'), ...details('integrated')].map(({ cpu }) => cpu), [0, 3000, 3000]);
+});
+
+test('a merge that is refused says its processor time beside its code', async (t) => {
+  const made = await runs(t, ['a']);
+  const stat = join(made.root, 'cpu.stat');
+  writeFileSync(stat, 'usage_usec 5000000\n');
+  made.review(made.commit(work('S2'), 'S2'), 'S2');
+  refused(await made.merge('S2', { JORCH_CPU_STAT: stat }), 'not-checked');
+  const { detail } = made.registry.get("SELECT detail FROM event WHERE act = 'integration-refused'");
+  assert.deepEqual(JSON.parse(detail), { code: 'not-checked', cpu: 0 });
+});
+
 test('a refusal after the wait gives the place back, and records nothing', async (t) => {
   const made = await runs(t, ['a']);
   made.write({ 'src/loose.mjs': '' });

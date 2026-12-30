@@ -437,7 +437,8 @@ test('red beside another live run: played once more, and the second result count
   assert.equal(judged(), 3);
   assert.deepEqual([results()[flaky], results()[alone].green], [{ green: true }, false]);
   const detail = () => JSON.parse(registry.get("SELECT detail FROM event WHERE act = 'task-checked' ORDER BY id DESC").detail);
-  assert.deepEqual(detail(), { green: true, tries: 2 });
+  const { cpu, ...said } = detail(); // left out where the system does not tell it
+  assert.deepEqual(said, { green: true, tries: 2 });
   assert.deepEqual([row().failures, row().checked], [1, flaky]);
 
   fixture("UPDATE task SET state = 'running', failures = 0");

@@ -502,7 +502,7 @@ test('a check that needed no turn, and needs one once it reads again to take its
   const made = machine(t);
   const registry = { dir: made.state, all: () => [] }; // no check is under way
   let read = 0;
-  const act = (turn) => (read++, turn(registry), 'taken');
+  const act = (turn) => (read++, turn(registry, {}), 'taken');
   const work = async (found, place) => [found, place !== null, made.rows().length];
   assert.deepEqual(await inTurn(registry, 'task', 'S2', () => true, act, work), ['taken', true, 1]);
   assert.deepEqual([read, made.rows()], [2, []]);
@@ -836,14 +836,130 @@ test('the start and the end of a command are two events, whoever calls', async (
   assert.equal((await b).code, 4);
   const [start, end] = events(made).filter(({ session }) => session === 'S7');
   const { waited, lasted } = end;
-  assert.deepEqual([start, end], [
+  const { held, beside, free, load, ...rest } = start;
+  assert.deepEqual([rest, end], [
     { actor: 'T', act: 'heavy', session: 'S7', command: "sh -c 'exit 4'", waited },
-    { actor: 'T', act: 'heavy-ended', session: 'S7', command: "sh -c 'exit 4'", waited, lasted, code: 4 },
+    { actor: 'T', act: 'heavy-ended', session: 'S7', command: "sh -c 'exit 4'", waited, lasted, code: 4, ...('cpu' in end && { cpu: end.cpu }) },
   ]);
+  assert.ok(held.place > 0 && beside === 0 && free > 0 && load >= 0, JSON.stringify(start));
   assert.ok(waited > 0 && Number.isInteger(lasted));
   assert.deepEqual(events(made).filter(({ session }) => session === null).map(({ act, code }) => [act, code]), [['heavy', undefined], ['heavy-ended', 0]]);
   ok(await made.heavy('true', { JORCH_SESSION: 'of something else' }));
   assert.equal(events(made).at(-1).session, null);
+});
+
+// The start of the last command, and the sum of the causes of its wait.
+const lastStart = (made) => {
+  const start = events(made).filter(({ act }) => act === 'heavy').at(-1);
+  return { ...start, sum: Object.values(start.held ?? {}).reduce((one, other) => one + other, 0) };
+};
+const near = (one, other) => assert.ok(Math.abs(one - other) < 100, `${one} and ${other}`);
+
+test('the start says how long each cause has held the command back, and how many others work beside it', async (t) => {
+  const made = memoried(t, 2);
+  for (const name of ['a', 'b']) made.hold(name);
+  const a = made.heavy(...made.work('a'), made.env);
+  await made.began('a');
+  made.begunAgo(MINUTE);
+  const b = made.heavy(...made.work('b'), made.env);
+  await made.began('b');
+  assert.equal(lastStart(made).beside, 1);
+  const c = made.heavy('true', made.env);
+  await made.says(c, HUMAN);
+  await pause(500); // held by the place, for longer than the start of a process takes
+  made.available(KB);
+  made.free('b');
+  ok(await b);
+  await made.says(c, SHORT('1.0'));
+  await pause(500);
+  made.available(9 * KB);
+  ok(await c);
+  const { held, beside, free, waited, sum } = lastStart(made);
+  assert.ok(held.place >= 400 && held.memory >= 400, JSON.stringify(held));
+  assert.ok(!('program' in held), JSON.stringify(held));
+  assert.deepEqual([beside, free], [1, 9 * KB * 1024]);
+  near(sum, waited);
+  made.free('a');
+  ok(await a);
+});
+
+test('the time that another program holds a command back is said apart', async (t) => {
+  const made = machine(t);
+  const busy = made.at('busy');
+  writeFileSync(join(made.state, 'config.json'), JSON.stringify({ heavy: { busy: ['sh', '-c', `[ ! -e '${busy}' ] || echo yes`] } }));
+  writeFileSync(busy, '');
+  const running = made.heavy('true');
+  await made.says(running, PROGRAM);
+  rmSync(busy);
+  ok(await running); // it asks again after 10 seconds
+  const { held, waited, sum } = lastStart(made);
+  assert.ok(held.program > 5000 && !held.place && !held.memory, JSON.stringify(held));
+  near(sum, waited);
+});
+
+test('the end says the processor time that the group has used since the turn, and what cannot be read is left out in silence', async (t) => {
+  const made = memoried(t);
+  const stat = made.at('cpu.stat');
+  const count = (ms) => `usage_usec ${ms * 1000}\nuser_usec 5\n`;
+  writeFileSync(stat, count(7000));
+  const env = { ...made.env, JORCH_CPU_STAT: stat };
+  ok(await made.heavy('sh', '-c', `printf '${count(9500).replaceAll('\n', '\\n')}' > '${stat}'`, env));
+  assert.equal(events(made).at(-1).cpu, 2500);
+  const last = async (...words) => {
+    const { code, stderr } = await made.heavy(...words, env);
+    assert.deepEqual([code, stderr], [0, '']);
+    return events(made).at(-1);
+  };
+  assert.ok(!('cpu' in await last('rm', stat)));
+  writeFileSync(made.meminfo, 'odd\n');
+  assert.ok(!('cpu' in await last('true')));
+  assert.ok(!('free' in lastStart(made)));
+});
+
+test('a command inside a heavy one has waited for nobody: it names no cause, and counts none beside', async (t) => {
+  const made = machine(t);
+  ok(await made.heavy(process.execPath, HEAVY, 'true'));
+  const [outer, inner] = events(made).filter(({ act }) => act === 'heavy');
+  assert.equal(outer.beside, 0);
+  assert.deepEqual(['held' in inner, 'beside' in inner, inner.load >= 0], [false, false, true]);
+});
+
+test('a merge inside a heavy command does not count that command beside it, and counts another one', async (t) => {
+  const made = machine(t, { heavy: { places: 3 } });
+  const outer = await takePlace(made.state, { kind: 'command' });
+  here(t, outer.mark);
+  const factsOf = async () => {
+    const merge = await takePlace(made.state, { kind: 'merge' });
+    await merge.leave();
+    return merge.facts;
+  };
+  assert.equal((await factsOf()).beside, 0);
+  made.change(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline)
+    VALUES ('other', ?1, 'command', 0, ?2, ?2, ?2, ?3)`, identity(), Date.now(), Date.now() + 60 * MINUTE);
+  assert.equal((await factsOf()).beside, 1);
+  made.change("DELETE FROM work WHERE place = 'other'");
+  await outer.leave();
+});
+
+test('the time to stop what a killed command has left is of no other work, whatever the stock', async (t) => {
+  for (const places of [1, 2]) {
+    await t.test(`a stock of ${places}`, async (t) => {
+      const made = machine(t, { heavy: { places } });
+      ok(await made.heavy('true')); // makes the file
+      // Its group is there until the 20th SIGKILL.
+      const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+      stopAtEnd(t, () => void child.kill('SIGKILL'));
+      await until('its group', () => groupLives(child.pid));
+      slowToDie(t, 20, { isSlow: (target) => Math.abs(target) === child.pid });
+      made.change(`INSERT INTO work (place, process, kind, inside, since, seen, at, deadline, groups)
+        VALUES ('killed', ?1, 'command', 0, ?2, ?2, ?2, ?3, ?4)`,
+      JSON.stringify({ pid: 2 ** 30, starttime: 1, boot_id: 'x' }), Date.now(), Date.now() + 60 * MINUTE, JSON.stringify([groupOf(child.pid)]));
+      const place = await takePlace(made.state, { kind: 'command' });
+      const { held } = place.facts;
+      await place.leave();
+      assert.ok(held.other > 100 && !(held.place > 50), JSON.stringify(held));
+    });
+  }
 });
 
 test('a registry that cannot be written changes neither the turn nor the code, and one line says so', async (t) => {

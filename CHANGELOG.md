@@ -91,6 +91,9 @@ in the output of your commands.
 - **A heavy work can wait for free memory.** With `"free": "8G"` in `heavy`, beside `"places": 4`, a heavy work goes beside another one only
   when that much memory is free, and not within 20 seconds of the last start. The first one never waits, and nobody passes one that waits. See
   "Heavy commands take turns".
+- **Why a heavy work waited is kept.** The events of the commands of `jorch-heavy`, of the checks and of the merges now say how long each cause
+  has held them back, the free memory and the load as they began, and the processor time that they used. Nothing shows it yet: it is there for
+  a later analysis. See "The turn of a heavy work" in `docs/registry.md`.
 - **Heavy works give way** to the agents and to applications such as your browser: they have the lowest CPU priority. See "Heavy commands take
   turns".
 - **Less is left behind.** Each session has a temporary folder, removed at its closure. A file to keep goes in `$JORCH_OUT`. `jorch leftovers` lists

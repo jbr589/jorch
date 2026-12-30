@@ -89,7 +89,8 @@ The criterion was not played again: the merge holds the files that the check has
   assert.ok(event.every(({ at, id }, index) => at === 'TIME' && id === index + 1));
   const line = ({ actor, attempt, act, object, detail }) => [actor, attempt, act, object, detail].filter((one) => one !== null).join(' ');
   // T notes a session seen idle without its wait, and erases the note: when a command falls there is a matter of timing.
-  assert.deepEqual(event.map(line).filter((one) => one !== 'T observed'), EVENTS);
+  assert.deepEqual(event.map(unmeasured).map(line).filter((one) => one !== 'T observed'), EVENTS);
+  for (const { detail } of event.filter(({ act }) => ['task-check', 'integrate'].includes(act))) assert.ok(JSON.parse(detail).waited >= 0);
 });
 
 const session = {
@@ -167,7 +168,14 @@ Trial: none.`,
     { ...notice, id: 2, kind: 'report', object: 'S2', text: 'S2 reports done (report 1, OK)\nNext: jorch close S2' },
   ],
 };
-// Who, under which attempt number, did what, to what.
+// An event without what jorch measured of its turn, which is never the same twice, or is missing.
+const MEASURES = ['waited', 'held', 'beside', 'free', 'load', 'cpu'];
+function unmeasured({ detail, ...event }) {
+  if (!detail?.startsWith('{')) return { ...event, detail };
+  const kept = Object.entries(JSON.parse(detail)).filter(([key]) => !MEASURES.includes(key));
+  return { ...event, detail: kept.length ? JSON.stringify(Object.fromEntries(kept)) : null };
+}
+// Who, under which attempt number, did what, to what, without these measures.
 const EVENTS = [
   ...['H start S1', 'T opening S1', 'S1 1 claim', 'S1 1 SessionStart S1 {"source":"startup","conversation":"TALK-S1"}', 'S1 1 UserPromptSubmit S1'],
   ...['S1 1 gate-ask G1', 'S1 1 PostToolUse S1', 'S1 1 gate-answer G1 [{"gate":"G1","answered":"Give the go (Recommended)"}]', 'S1 1 Stop S1'],

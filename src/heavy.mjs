@@ -3,14 +3,14 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
-import { constants, getPriority, setPriority } from 'node:os';
+import { constants, getPriority, loadavg, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as pause } from 'node:timers/promises';
 import { CHECK_DELAY, HEAVY_DELAY, INTEGRATION_DELAY, cleanEnv, heavyOf, oneLine, refuse, tryOr } from './config.mjs';
 import { discardLeftovers, execute, playIn, quotable, stopGiven, stopGroup, stopProcess } from './git.mjs';
 import { holds, identity, isAlive } from './hold.mjs';
-import { freeMemory, oomKills } from './runner/scope.mjs';
+import { cpuUsed, freeMemory, oomKills } from './runner/scope.mjs';
 import { hidden } from './secrets.mjs';
 
 export const MARK = 'JORCH_HEAVY'; // in the environment of what a command starts: the name of its place
@@ -198,7 +198,7 @@ async function stopWork(dir, row, groups) {
   await discardLeftovers(dir, row.process); // the commands of a check or a merge, this one or one that the command had called
 }
 
-// The place that a work takes once its turn has come: { waited, recorded, mark, check, started, ended, leave }, or null when `over()`
+// The place that a work takes once its turn has come: { facts, recorded, mark, check, cpu, started, ended, leave }, or null when `over()`
 // says, while it waits, that it needs none any more. `past.yes` is the first yes that `heavy.busy` gave to an earlier round. Nothing is
 // refused: where `heavy.db` cannot be opened, or stays locked, the work goes without a turn, and says so.
 export async function takePlace(dir, { kind, session = null, command = null, over = () => false, past = {} }) {
@@ -212,7 +212,7 @@ export async function takePlace(dir, { kind, session = null, command = null, ove
     const at = (name) => db.get('SELECT * FROM work WHERE place = ?', name);
     const container = await patient(() => (process.env[MARK] ?? '').split(' ').map(at).find((row) => row && isAlive(row.process)), over);
     if (container && kind !== 'merge') return placeOf(dir, db, own, past, container);
-    await waitForTurn(dir, db, Object.assign(own, { inside: Number(Boolean(container)) }), over, past);
+    await waitForTurn(dir, db, Object.assign(own, { inside: Number(Boolean(container)), within: container?.place }), over, past);
   } catch (error) {
     if (db) tryOr(() => db.run('DELETE FROM work WHERE place = ?', own.place), null);
     if (db) db.close();
@@ -223,13 +223,22 @@ export async function takePlace(dir, { kind, session = null, command = null, ove
   return placeOf(dir, db, own, past);
 }
 
-// Resolves once `own` has its place in the file.
+// Resolves once `own` has its place in the file, with what is kept of its wait in `own.turn`: `held`, the milliseconds by cause, and
+// `beside`, how many other works had a place as it took its own, the heavy command that it is in left out.
 async function waitForTurn(dir, db, own, over, past) {
   const write = (act) => patient(() => db.write(act), over);
   const enter = () => db.run(`INSERT INTO work (place, process, session, kind, command, inside, since, seen, yes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, own.place, own.process, own.session, own.kind, own.command, own.inside, own.since, Date.now(),
   past.yes ?? null);
   let [told, beat, answer, toldMemory] = ['', 0, null, false];
+  const held = {};
+  let [cause, from] = ['other', own.since];
+  // The time since the last call goes to the cause found then.
+  const holdBy = (next) => {
+    const now = Date.now();
+    held[cause] = (held[cause] ?? 0) + now - from;
+    [cause, from] = [next, now];
+  };
   const tell = (text) => {
     if (text !== told) say(text);
     told = text;
@@ -252,20 +261,23 @@ async function waitForTurn(dir, db, own, over, past) {
       if (!me) return { behind: null }; // somebody has emptied the file: it enters again
       // From inside a heavy command, that command is left to those outside.
       const broken = rows.filter((row) => row.place !== own.place && isBroken(row, now) && (!own.inside || row.kind === 'merge'));
-      return { ...standing(dir, rows, me, found, now), broken, yes: me.yes };
+      const beside = rows.filter((row) => row.at !== null && !row.inside && ![own.place, own.within].includes(row.place)).length;
+      return { ...standing(dir, rows, me, found, now), broken, beside, yes: me.yes };
     };
     const { first, go, last, behind, short, broken, yes } = await patient(look, over);
+    holdBy(behind ? 'place' : short ? 'memory' : 'other');
     // Of the same check or merge, called twice, the second one is refused as soon as the first has its reservation: it waits for nothing,
     // unless the first one waits too. First of the line, that one goes at once, but for the other program or for what does not end.
     const isTwin = behind && own.kind !== 'command' && own.kind === behind.kind && own.session === behind.session;
-    const from = behind?.at ?? (behind?.yes === null ? behind.since : 0);
-    if (behind && !(isTwin && Date.now() - from < 60_000)) tell(`waiting for ${nameOf(behind)}`);
+    const began = behind?.at ?? (behind?.yes === null ? behind.since : 0);
+    if (behind && !(isTwin && Date.now() - began < 60_000)) tell(`waiting for ${nameOf(behind)}`);
     if (short && !toldMemory) { // once: what is free changes at each look
       tell(lackOf(short));
       toldMemory = true;
     }
     if (behind === null) beat = 0;
     if (!broken || !(go || (first && broken.length))) continue;
+    if (broken.length) holdBy('other');
     try {
       // What a work killed or past its limit has left is seen gone before anything begins. Marked first: its own process may still look.
       for (const { place } of broken) {
@@ -286,6 +298,7 @@ async function waitForTurn(dir, db, own, over, past) {
     }
     const late = yes !== null && Date.now() - yes >= BUSY_DELAY;
     if (last && busy && !late) {
+      holdBy('program');
       if (answer === null) {
         answer = await isProgramBusy(dir, busy);
         setTimeout(() => { answer = null; }, ASKED).unref();
@@ -303,9 +316,11 @@ async function waitForTurn(dir, db, own, over, past) {
       const at = Date.now();
       const sql = 'UPDATE work SET at = ?, seen = ?, deadline = ? WHERE place = ?';
       db.run(sql, at, at, at + LIMITS[own.kind], own.place);
-      return true;
+      return now;
     });
     if (!taken) continue;
+    holdBy(null);
+    own.turn = { held: Object.fromEntries(Object.entries(held).filter(([, time]) => time > 0)), beside: taken.beside };
     if (last && busy && late) say('30 minutes have passed since the first yes of heavy.busy: going beside the other program, if it still works');
     return;
   }
@@ -315,7 +330,9 @@ async function waitForTurn(dir, db, own, over, past) {
 // back, and ends its own group and nothing else.
 function placeOf(dir, db, own, past, container = null) {
   const name = container ? container.place : own.place;
-  const waited = Date.now() - own.since;
+  // For the events alone, to be analysed later: what cannot be read is left out, and says nothing.
+  const facts = { waited: Date.now() - own.since, ...own.turn, free: tryOr(() => freeMemory(dir), undefined), load: loadavg()[0] };
+  const used = cpuUsed();
   const groups = new Set();
   const kills = oomKills();
   // Of the processes of its group, while it had its place. A count that cannot be read says nothing.
@@ -328,12 +345,17 @@ function placeOf(dir, db, own, past, container = null) {
   const isLost = () => db !== null && tryOr(() => db.get('SELECT 1 FROM work WHERE place = ? AND lost = 0', name) === undefined, false);
   const change = (sql, group) => db && tryOr(() => db.run(sql, group, name), null);
   const place = {
-    waited,
+    facts,
     recorded: !container || container.place !== null, // the registry of a checkout is nobody's either
     // What its command is given, beside the mark of a work that it is in, in another state folder for instance.
     mark: container ? {} : { [MARK]: [process.env[MARK], name].filter(Boolean).join(' ') },
     check() {
       if (isLost()) refuse('reservation-lost', 'past its limit, this work has lost its turn to another one: run the same command again');
+    },
+    // The processor time that the group of the caller has used since the turn, in milliseconds.
+    cpu() {
+      const now = cpuUsed();
+      return used === undefined || now === undefined ? undefined : now - used;
     },
     // Called for each command: its group is in the row before anything else is done, and one that began too late is stopped.
     started(group) {
@@ -373,8 +395,9 @@ function placeOf(dir, db, own, past, container = null) {
 }
 
 // `work(act(turn), place)` once the turn of a check or of the merge of a run has come: the place is given back when it ends, whatever its
-// end. `act` takes the reservation in a transaction where it calls `turn(tx)`: without a place, that leaves nothing, and the turn is waited
-// for. `known()`: the answer is there, and needs none. Nor does a call whose own session has the same one at work: `take` refuses it.
+// end. `act` takes the reservation in a transaction where it calls `turn(tx, event)`: without a place, that leaves nothing, and the turn is
+// waited for; with one, the event says what is known of that turn. `known()`: the answer is there, and needs none. Nor does a call whose
+// own session has the same one at work: `take` refuses it.
 // Once its place is lost, the work ends with `reservation-lost`, whatever else it says.
 export async function inTurn(registry, table, session, known, act, work, past) {
   const rows = { task: 'task JOIN run ON run.id = run', integration: 'integration' }[table];
@@ -383,7 +406,10 @@ export async function inTurn(registry, table, session, known, act, work, past) {
   const lost = Symbol('no turn');
   for (let free = known(); ; free = false) {
     const place = free ? null : await takePlace(registry.dir, { kind, session, over: () => isUnderWay(registry), past });
-    const turn = (tx) => { if (!place && !isUnderWay(tx)) throw lost; };
+    const turn = (tx, event) => {
+      if (!place && !isUnderWay(tx)) throw lost;
+      if (place) event.detail = place.facts;
+    };
     try {
       return await work(act(turn), place);
     } catch (error) {

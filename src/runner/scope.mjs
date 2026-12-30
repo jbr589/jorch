@@ -77,14 +77,23 @@ export const wrap = (registry, name, command, more = []) => [
   ...command,
 ];
 
+// The folder of the group of the caller.
+const ownGroup = () => join(CGROUPS, /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))[1]);
+
 // How many processes of the group of the caller the system has killed for lack of memory; null when it cannot be told. The file of
 // events can be named by `JORCH_MEMORY_EVENTS`, for a test.
 export function oomKills(env = process.env) {
   return tryOr(() => {
-    const own = () => join(CGROUPS, /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))[1], 'memory.events');
-    const count = /^oom_kill (\d+)$/m.exec(readFileSync(env.JORCH_MEMORY_EVENTS ?? own(), 'utf8'))?.[1];
+    const file = env.JORCH_MEMORY_EVENTS ?? join(ownGroup(), 'memory.events');
+    const count = /^oom_kill (\d+)$/m.exec(readFileSync(file, 'utf8'))?.[1];
     return count === undefined ? null : Number(count);
   }, null);
+}
+
+// The processor time that the group of the caller has used since it began, in milliseconds, all its processes together; undefined when it
+// cannot be told. `JORCH_CPU_STAT` names the file, for a test.
+export function cpuUsed(env = process.env) {
+  return tryOr(() => Math.round(numberIn(env.JORCH_CPU_STAT ?? join(ownGroup(), 'cpu.stat'), /^usage_usec (\d+)$/m) / 1000), undefined);
 }
 
 // The id of the registry in `dir`, which names its slice; null where there is none yet. Read in the file alone, since the callers have

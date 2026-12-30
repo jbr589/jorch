@@ -214,7 +214,7 @@ async function work(registry, actor, row, now, review, place) {
       place?.check();
       if (state === 'integrated') finish(tx, 'integration', row);
       const { expected, merge, evidence } = Object.assign(row, values);
-      [event.object, event.detail] = [actor.session, { expected, merge }];
+      [event.object, event.detail] = [actor.session, { expected, merge, cpu: place?.cpu() }];
       const sql = 'UPDATE integration SET state = ?, expected = ?, "merge" = ?, evidence = ? WHERE id = ?';
       tx.run(sql, state, expected, merge, evidence, row.id);
       move?.(tx);
@@ -296,7 +296,7 @@ async function work(registry, actor, row, now, review, place) {
 function end(registry, row, session, { code, message }, place) {
   registry.write(TOOL, 'integration-refused', (tx, event) => {
     place?.check();
-    [event.object, event.detail] = [session, { code }];
+    [event.object, event.detail] = [session, { code, cpu: place?.cpu() }];
     if (code === 'reservation-lost' || !isMine(tx, 'integration', row)) return; // another call goes on with it
     finish(tx, 'integration', row);
     const sql = "UPDATE integration SET state = 'refused', evidence = ? WHERE id = ?";
@@ -341,7 +341,7 @@ export async function integrate(registry, actor, review) {
         const answer = answered(tx, now.head);
         if (answer) return answer;
         if (run.type) goOn(tx, run);
-        if (!run.type || run.type === 'talk') turn(tx);
+        if (!run.type || run.type === 'talk') turn(tx, event);
         const sql = 'INSERT INTO integration (session, run, head) VALUES (?, ?, ?)';
         const id = open(tx)?.id ?? tx.run(sql, actor.session, run.id ?? null, now.head).lastInsertRowid;
         return take(tx, 'integration', id, INTEGRATION_DELAY);
