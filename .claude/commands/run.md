@@ -26,6 +26,10 @@ If your first message says that you are reopened, your run is over: go to the la
   run it without `jorch-heavy` to go faster. One quick test file is not heavy: run it directly. Never a server, which has no end, nor
   `jorch task check` or `jorch integrate`, which take their turn by themselves. When `jorch-heavy` is not found, run the command
   directly, and say so in your report.
+- Play your breaks with `jorch-mutate <list>`, in place of a script of your own: a JSON file
+  `{"command": ["node", "--test"], "mutations": [{"name", "file", "old", "new", "tests"}]}` played several at once in copies, which takes
+  its turn by itself, so run it in the background. `command` runs the tests of the repository, the words of `tests` added to it; it is
+  `node --test` when left out. When `jorch-mutate` is not found, do as before, and say so in your report.
 - A command killed without a reason (137, `SIGKILL`, `Killed`), or one that jorch says was killed for lack of memory, has most likely
   gone over the memory of the session: do not play it again as it is, make it smaller or give it a finite input, remove the large files
   that it has left in `$TMPDIR`, and say it in your report.

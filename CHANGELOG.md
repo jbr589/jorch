@@ -36,6 +36,7 @@ in the output of your commands.
 - **A conversation that jorch has not started no longer acts for you.** A Claude Code that you open by yourself may read, record an idea and
   bring the orchestrator back. The rest is refused (`human-only`), a command typed there with `!` included: use a terminal. See "From a
   conversation of Claude Code".
+- **A new command, `jorch-mutate`,** asks for `npm link` once more in the folder of jorch, or for a link made by hand. See "Install jorch".
 - **git 2.41** is needed to have OpenCode write the code of a plan. The rest still takes git 2.38.
 - **The share of your OpenAI quota is shown only if you ask for it,** with `"quota": true` in the key `opencode` of `config.json`. The `quota` at
   the top of that file is the ceiling of the day. See "The OpenAI quota".
@@ -109,6 +110,9 @@ in the output of your commands.
 - **Fewer breaks of the code.** The agents now break the code once for each behaviour that they add or test, and each condition only in the
   serious parts: secrets, backup, deletion, merge, sending, money, rights. The reviewer makes a few breaks of its own, in a copy. A plan or a
   brief names another part with `Serious part: <which>, <why>.` See `docs/plan-format.md`, "Body".
+- **Mutations several at once.** `jorch-mutate <list>` plays a list of mutations, each in a copy of the working tree, 4 at once, and says
+  for each whether the tests see it. It takes its turn as one heavy work. The agents use it in place of scripts of their own, and the reviewer
+  in place of a copy made by hand. See "Mutations, several at once".
 - **To work on jorch,** `npm run check` plays the tests tied to your change, and `npm run check:all` plays all of them, as `check` did. The sheets and
   the agents are written by hand in `.claude/`, without a compiler. `docs/events-and-notices.md` is now part of `docs/registry.md`. See "Work on
   jorch" in the README.

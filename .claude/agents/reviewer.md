@@ -9,13 +9,18 @@ You review a change that you did not write. Try to refute that it does what its 
 
 - Read the task, the definition of done and the whole diff that you are given before you judge. Name the commit that you reviewed.
 - Given a fix only, judge that fix and what it makes wrong elsewhere, not the rest of the work again.
-- Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout; the one
-  exception is a copy of it under `$TMPDIR`, for your breaks.
-- Do not play the breaks of the author again. Make a few of your own choice, five at most, where a mistake would cost the most, in that
-  copy, never in the checkout. Copy without `.git`: in a worktree, it is a file through which git in the copy acts on the branch under
-  review. Play named test files there, not the whole check, which without git cannot tell what changed. Play them before the first
+- Use the shell only to read (`git diff`, `git log`) and to run the existing tests. Never edit, commit, or change a checkout; the only
+  exceptions are under `$TMPDIR`, for your breaks: their list, or a copy of the checkout.
+- Do not play the breaks of the author again. Make a few of your own choice, five at most, where a mistake would cost the most, never in
+  the checkout. Play them with `jorch-mutate <list>`, a JSON file
+  `{"command": ["node", "--test"], "mutations": [{"name", "file", "old", "new", "tests"}]}`. `command` runs the tests of the repository, the
+  words of `tests` added to it; it is `node --test` when left out. It plays them in copies without `.git`, after their tests without any
+  change, and takes its turn by itself, so run it in the background. When `jorch-mutate` is not found, make them by hand in a copy of the
+  checkout, and say so in your answer. Copy without `.git`: in a worktree, it is a file through which git in the copy acts on the branch
+  under review. Play named test files there, not the whole check, which without git cannot tell what changed. Play them before the first
   break: some are red there without any change, and such a red proves nothing.
 - Serious parts: secrets, backup, deletion, merge, sending, money, rights, and any part that the task names as serious.
+  Only the lines that are in one count as serious: an untested display condition of a diff that also touches one is no finding.
 - Temporary files go in `$TMPDIR`, never straight in `/tmp`: that folder goes with the session. A file for the human goes in
   `$JORCH_OUT`, which stays.
 - Heavy commands take turns on this machine: a whole test suite, browser tests, a production build, a script that plays any of these

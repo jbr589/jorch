@@ -79,7 +79,8 @@ also creates the **state folder**, `~/.local/state/jorch`, where jorch keeps its
 of the sessions. To put it elsewhere, set `JORCH_STATE_DIR` in every terminal where you use jorch. If you set `XDG_STATE_HOME`, it is the
 folder `jorch` in there. This guide always writes the usual place.
 
-`npm link` also installs `jorch-heavy`, for the commands that [take turns](#heavy-commands-take-turns).
+`npm link` also installs `jorch-heavy`, for the commands that [take turns](#heavy-commands-take-turns), and `jorch-mutate`, for
+[mutations](#mutations-several-at-once).
 
 ### If `npm link` is refused
 
@@ -89,6 +90,7 @@ folder `jorch` in there. This guide always writes the usual place.
 mkdir -p ~/.local/bin
 ln -s "$PWD/src/cli.mjs" ~/.local/bin/jorch
 ln -s "$PWD/src/heavy-cli.mjs" ~/.local/bin/jorch-heavy
+ln -s "$PWD/src/mutate-cli.mjs" ~/.local/bin/jorch-mutate
 ```
 
 Then open a new terminal. If `jorch` is still not found there, add `export PATH="$HOME/.local/bin:$PATH"` at the end of `~/.bashrc`, and
@@ -824,7 +826,7 @@ Its limits:
 
 - Refusals are recorded from this version on. Before, only those of integrations are there, with their code alone, and `jorch lessons` says
   so.
-- None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch wait`, `export`, `version`, `update`, `eta`, `usage`,
+- None is recorded for a push that jorch starts by itself, nor for `jorch-heavy`, `jorch-mutate`, `jorch wait`, `export`, `version`, `update`, `eta`, `usage`,
   `lessons`, `leftovers`, `read` or a hook, nor while the registry still waits for its upgrade.
 - A session that is still open and has not reported is not counted yet.
 - A review written over by a later one of the same name is lost, and so are all of them without the output folders, `out/` in the state
@@ -1770,6 +1772,87 @@ which do not hold a program installed as a snap.
 Nothing forces an agent to use this command, and what it starts without it is not held back. When the file `heavy.db` of the state folder
 cannot be opened, or when another process keeps it locked for 30 seconds, a heavy work goes without a turn, and a `warning:` line says so.
 
+### Mutations, several at once
+
+To see that the tests notice a mistake, one breaks the code on purpose: a **mutation**. It is **seen** when a test turns red.
+`jorch-mutate` plays a list of mutations several at once, in copies of your files. The agents use it. So can you, on any repository:
+
+```sh
+jorch-mutate mutations.json
+```
+
+```json
+{ "command": ["node", "--test"],
+  "mutations": [
+    { "name": "no limit", "file": "src/page.mjs", "old": "size > 100", "new": "false", "tests": ["test/page.test.mjs"] } ] }
+```
+
+Each mutation has a `name`, a `file`, the text to change (`old`), the new one (`new`) and its `tests`, a list of words that follow the
+`command`. Without `command`, it is `node --test`. The command runs without a shell: for one, write `["sh", "-c", "...", "sh"]`. Paths are
+relative, to the folder where you call it.
+
+**The copies.** Each worker has its own copy of the working tree, the folder that holds `.git`, or without one the folder where you are. It
+has the tree as it is: changes not committed, new files and ignored ones, such as `node_modules`, with `.git` left out, so tests that need
+the repository itself fail there. Your tree is only read, even when `jorch-mutate` is killed. The copies go in `$TMPDIR`, or in the folder
+that `--where <folder>` names, and are removed at the end, after `Ctrl-C` and after `SIGTERM`. A call that is killed outright leaves them,
+and so does one behind `jorch-heavy` that is stopped, since `jorch-heavy` ends a work with `SIGKILL`: the next call removes them, from
+`$TMPDIR` and from its own `--where`.
+
+What a test that fails leaves in its copy would make the next one fail too. So after a run that does not end with 0, the copy of that worker
+is made again before its next run, from one more copy, made at the start, that no test runs in: it shows your tree as it was then, even if
+you have changed it since. There is thus one copy more than workers, and what the earlier runs had built in a copy made again is built
+again. What a test leaves outside its copy, in your home folder or a database, stays.
+
+The folder of the copies must be outside any git repository: when it, or a folder above it, once links are resolved, holds a `.git`,
+nothing is copied. Else git in a copy would find that repository, and a test could change it. So that git finds yours in no other way, the
+tests are not given `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_SHALLOW_FILE` nor
+`GIT_CONFIG`, as a git hook sets some of them.
+
+- A copy can still lead back to your files by an absolute path, as a Python `.venv` whose `.pth` names the tree does. A mutation is then
+  "not seen" wrongly.
+- Where `/tmp` is in memory, the copies count there. On a filesystem that can, a copy takes no room until it changes (reflink).
+- Some tests refuse to run under `/tmp`, such as those of the box of OpenCode: name another folder with `--where`, outside any repository.
+- A mutated file, and a file put back, are dated after the present second, so that a build by date, such as `make`, builds them again. It may
+  warn that the date is in the future.
+- A copy adds about 30 characters to the paths, and a Unix socket takes 107 at most: tests that make one in their temporary folder may need a
+  shorter folder.
+
+**What it says.** It first plays the tests of the list without any change, each set of them as many times at once as its mutations will
+play it. When one fails, it mutates nothing, says which one and ends with 1. Tests that fail only when played at once, such as on a fixed
+port or one database, would give a false "seen": `--jobs 1` plays them alone. This check cannot see everything, two sets of tests that
+share a port or a collision that comes only sometimes: for such tests, use `--jobs 1` too. Then it prints each verdict as it comes:
+
+- `seen: <name>`: the command ended with another code than 0, for any reason, a syntax error too;
+- `not seen: <name>`: it ended with 0;
+- `not played: <name>: <why>`: the text is not there exactly once, the tests went over their time limit, 15 minutes unless
+  `--timeout <seconds>` says otherwise, they were killed (a signal, or code 137, most often for lack of memory), or the file is not in the
+  copy.
+
+A last line counts them. It ends with 0 only when all are seen, with 1 otherwise, with 2 for a wrong list or option or a folder of the
+copies in a repository, with 3 for a word that holds a secret, and with 128 and the number of the signal when one has stopped it.
+
+**How many at once.** 4, or `--jobs <n>`, never more than half of the cores (1 at least), and never more than mutations. Each one is a whole run of its
+tests, with its memory.
+
+**Its turn.** It is one [heavy work](#heavy-commands-take-turns): it waits for its turn by itself, and the others wait for it. Behind
+`jorch-heavy`, it takes no second place. It gives way as the other heavy works do, and is killed after 60 minutes, with code 124 when it
+had no `jorch-heavy` around it: the verdicts already printed stay. Its command is what the list says: a permission rule for it lets
+anything run, as one for `jorch-heavy`.
+
+**Memory.** Measured on 12 mutations of `src/status.mjs` of jorch with `test/status.test.mjs`, on a machine of 20 cores that was busy with
+other work, by adding up the memory (PSS) of `jorch-mutate` and all its processes every 0.1 s, plus the size of the copies, which were in
+memory:
+
+| At once | Time | Memory of the processes | Copies | Highest of the two together |
+| --- | --- | --- | --- | --- |
+| 1 | 259 s | 130 MB | 17 MB | 147 MB |
+| 4 | 85 s | 386 MB | 42 MB | 428 MB |
+| 6 | 62 s | 561 MB | 63 MB | 620 MB |
+
+The verdicts were the same. The tree counted here is small, 8 MB: each copy costs what your tree weighs, `node_modules` included, and each
+run costs what your tests take, so a large test suite takes much more. With 300 MB more of ignored files, 20,000 of them, the copies took
+1.6 GB with 4 at once, and each copy made again added about 3 s to its mutation.
+
 ### The memory of the sessions
 
 A command that overflows can take the whole machine, the desktop first. So the group of each session, of each push and of each tab of
@@ -2271,6 +2354,7 @@ A refusal is one line, `refused: <code>: <reason>`. What you asked was not done,
 | `reservation-lost` | a check or a merge has lost its place to another one, after 2 minutes past its limit, as when it was stopped by `Ctrl-Z` or when the machine slept: run the same command again |
 | `warning: ... heavy.db cannot be used` | the work goes on, without a turn. If it stays, look at the right to write in the state folder and at the free space, or remove `heavy.db`, and the files whose name begins the same, when nothing heavy runs |
 | `jorch-heavy` is not found | in the folder of jorch, `npm link` once more, or the second link [made by hand](#if-npm-link-is-refused) |
+| `jorch-mutate` is not found | the same, for `jorch-mutate`. Until then, the agents break the code by hand, and say so |
 | `live-run` | the folder of jorch is newer than the registry, as after an update that was cut: `jorch update HEAD` finishes it, and ends no run |
 | `newer-registry`, `newer-run` | jorch was perhaps updated while the command ran: run it again. If it stays, the version of the folder of jorch, or the one given to `jorch update`, is older than the registry or than a live run. `newer-run`: end the runs that the newer one started, then `jorch update <tag>` again, and put no copy of the registry back. `newer-registry`: see [Going back](#going-back) |
 | `old-hooks` | that session was started before a version that needs new hooks: close its window, then run the command that the reason gives |
@@ -2416,8 +2500,8 @@ The next update takes a tag or the trunk, as usual. Do not take alone a fix that
    git switch --detach v0.3.0
    ```
 
-   Then `npm link` once more: a new version may bring a new command, as this one brings `jorch-heavy`. If you made the link by hand, make
-   the second one [the same way](#if-npm-link-is-refused).
+   Then `npm link` once more: a new version may bring a new command, as this one brings `jorch-heavy` and
+   `jorch-mutate`. If you made the link by hand, make the new ones [the same way](#if-npm-link-is-refused).
 
 4. Bring the orchestrator back, with its address. It keeps its conversation and its payer. This first command upgrades the registry, and
    leaves the copy of before in the state folder:
@@ -2460,7 +2544,7 @@ two commands for [an abandoned run](#when-something-goes-wrong).
    rm -r ~/.local/state/jorch
    ```
 
-   If you made the links yourself: `rm ~/.local/bin/jorch ~/.local/bin/jorch-heavy`.
+   If you made the links yourself: `rm ~/.local/bin/jorch ~/.local/bin/jorch-heavy ~/.local/bin/jorch-mutate`.
 3. In each repository where you used it, let git forget these copies, then look at the branches of the sessions that were not merged. They
    are named `S1`, `S2` and so on:
 

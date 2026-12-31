@@ -16,7 +16,8 @@
   },
   "bin": {
     "jorch": "src/cli.mjs",
-    "jorch-heavy": "src/heavy-cli.mjs"
+    "jorch-heavy": "src/heavy-cli.mjs",
+    "jorch-mutate": "src/mutate-cli.mjs"
   },
   "scripts": {
     "check": "node scripts/check.mjs",
