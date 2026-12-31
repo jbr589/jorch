@@ -572,6 +572,8 @@ const hides = (path, why) => `error: ${path} is not shown: ${why}`;
 const NONE = 'it is no PNG, JPEG, WebP nor GIF picture';
 const CUT = 'this picture is cut short: it may still be being written';
 const LARGE = 'it holds more than 5 MiB: make a smaller picture';
+// Some builds of GNU `head` name themselves in their errors by the path that they are called by.
+const bareHead = (said) => said.replaceAll('is not shown: /usr/bin/head: ', 'is not shown: head: ');
 // The smallest of each kind that is whole. The JPEG holds a segment with a whole small picture of its own.
 const EXIF = '\xff\xe1\x00\x06\xff\xd8\xff\xd9';
 const SCAN = '\xff\xda\x00\x02\x11';
@@ -630,7 +632,7 @@ test('anything else gives look an error in words, and the turn goes on', async (
   const { delegate, brief, assertClean } = setUp(t, { files: { ...cut, ...other, 'dir/in': 'x' } });
   const lines = [...Object.keys(cut), ...Object.keys(other), 'none', 'dir'].map((name) => `see ${name}`);
   const said = answered(await delegate(['--file', brief([...lines, 'see', 'say after'].join('\n')), '--send']));
-  assert.deepEqual(said.split('\n'), [...Object.keys(cut).map((name) => hides(name, CUT)), ...Object.keys(other).map((name) => hides(name, NONE)),
+  assert.deepEqual(bareHead(said).split('\n'), [...Object.keys(cut).map((name) => hides(name, CUT)), ...Object.keys(other).map((name) => hides(name, NONE)),
     hides('none', "head: cannot open 'none' for reading: No such file or directory"), hides('dir', "head: error reading 'dir': Is a directory"), 'error: look takes a "path", a string', 'after']);
   assertClean();
 });
@@ -2454,7 +2456,7 @@ test('in the true box, look shows what the second box has and no more: a link to
   const lines = [`$ ls -A /pictures; ln -s '${kept}' link; ln -s /review/in.png /pictures/in`, 'see link', `see ${kept}`, 'see /pictures/in'];
   const said = answered(await delegate(['--file', brief(lines.join('\n')), '--send']));
   const lost = (path) => hides(path, `head: cannot open '${path}' for reading: No such file or directory`);
-  assert.deepEqual(said.split('\n'), ['[0]', lost('link'), lost(kept), shows('image/png', PICTURES['image/png'])]);
+  assert.deepEqual(bareHead(said).split('\n'), ['[0]', lost('link'), lost(kept), shows('image/png', PICTURES['image/png'])]);
   assertClean();
 });
 

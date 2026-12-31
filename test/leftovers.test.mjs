@@ -86,7 +86,8 @@ function block(text, start) {
 const END = 'As it is now. jorch removes none of it.';
 const UNREAD = 'would be lost cannot be told: a folder or a file of it cannot be read';
 // Root reads and enters everything.
-const AS_USER = { skip: process.getuid() === 0 && 'root ignores the permissions' };
+const ROOT = process.getuid() === 0;
+const AS_USER = { skip: ROOT && 'root ignores the permissions' };
 
 // Takes every right on a path until the end of the test, before its folders are removed.
 function close(t, path, mode = 0) {
@@ -394,15 +395,18 @@ test('D6: what cannot be read of a size or of the temporary folder is said, and 
     chmodSync(folder, 0);
     stopAtEnd(t, () => chmodSync(folder, 0o700));
   }
-  const text = await list();
-  assert.match(text, /^S2 \(app\): worktree \S+, at least <size>; branch S2$/m);
-  assert.match(text, new RegExp(`^<size>  entry, changed on .*\\npart of ${tmp} cannot be read: its sizes are short$`, 'm'));
+  // Root reads the closed folders all the same: only what follows from them is left out.
+  if (!ROOT) {
+    const text = await list();
+    assert.match(text, /^S2 \(app\): worktree \S+, at least <size>; branch S2$/m);
+    assert.match(text, new RegExp(`^<size>  entry, changed on .*\\npart of ${tmp} cannot be read: its sizes are short$`, 'm'));
+  }
   const bin = join(root, 'bin');
   write(bin, 'du', '#!/bin/sh\nkill -9 $$\n');
   chmodSync(join(bin, 'du'), 0o700);
   const without = await list({ PATH: `${bin}:${process.env.PATH}` });
   assert.match(without, /^S2 \(app\): worktree \S+, size unknown; branch S2$/m);
-  assert.deepEqual(block(without, 'S2 '), [`  would be lost: ignored files: build/; what else ${UNREAD}`]);
+  if (!ROOT) assert.deepEqual(block(without, 'S2 '), [`  would be lost: ignored files: build/; what else ${UNREAD}`]);
   assert.match(without, new RegExp(`^temporary folder ${tmp} cannot be read$`, 'm'));
   const missing = await list({ TMPDIR: join(root, 'none') });
   assert.match(missing, new RegExp(`^temporary folder ${join(root, 'none')} cannot be read$`, 'm'));
@@ -458,17 +462,20 @@ test('D6: a repository whose folder is gone takes one line, and the rest is list
   execFileSync('git', ['clone', '-q', '--branch', 'dev', join(root, 'repo'), broken], { env: cleanEnv(), stdio: 'pipe' });
   addRepo(broken, 'ddd');
   write(broken, '.git/packed-refs', 'no ref at all\n');
-  write(root, 'closed/repo/x');
-  addRepo(join(root, 'closed', 'repo'), 'eee');
-  chmodSync(join(root, 'closed'), 0);
-  stopAtEnd(t, () => chmodSync(join(root, 'closed'), 0o700));
+  // Root enters every folder: it has no repository of this kind.
+  if (!ROOT) {
+    write(root, 'closed/repo/x');
+    addRepo(join(root, 'closed', 'repo'), 'eee');
+    chmodSync(join(root, 'closed'), 0);
+    stopAtEnd(t, () => chmodSync(join(root, 'closed'), 0o700));
+  }
   const text = await list();
   assert.deepEqual(text.split('\n').filter((line) => /^(aaa|bbb|ccc|ddd|eee):/.test(line)), [
     `aaa: not read, its folder ${gone} is gone`,
     `bbb: not read, there is no repository in ${other}`,
     `ccc: not read, another repository stands in ${join(root, 'twin')}`,
     `ddd: not read, ${broken} cannot be read`,
-    `eee: not read, its folder ${join(root, 'closed', 'repo')} cannot be entered`,
+    ...(ROOT ? [] : [`eee: not read, its folder ${join(root, 'closed', 'repo')} cannot be entered`]),
   ]);
   assert.ok(!text.includes('S2 '), text);
   assert.deepEqual(block(text, `S3 (aaa): worktree ${path('S3')}, <size>`), [

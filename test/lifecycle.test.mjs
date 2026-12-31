@@ -2162,11 +2162,15 @@ test('a folder that cannot be removed, or a link in its place: closed all the sa
   await talks(project, 'ONE', 'TWO');
   const warnings = (result) => ok(result).stderr.split('\n').filter((line) => line.startsWith('warning:'));
   fill('S2');
-  chmodSync(parent, 0o500);
-  const [kept, ...more] = warnings(await project.H('abandon', 'S2'));
-  assert.ok(kept.startsWith(`warning: the temporary folder of S2 is not removed, ${of('S2')}: `), kept);
-  assert.deepEqual([more, await stored(project), there()], [[], 'closed', ['S1', 'S2', 'S3']]);
-  chmodSync(parent, 0o700);
+  // Root removes from a folder without the right of writing: it abandons S2 with no warning, and only the link is left to see.
+  if (process.getuid() === 0) assert.deepEqual(warnings(await project.H('abandon', 'S2')), []);
+  else {
+    chmodSync(parent, 0o500);
+    const [kept, ...more] = warnings(await project.H('abandon', 'S2'));
+    assert.ok(kept.startsWith(`warning: the temporary folder of S2 is not removed, ${of('S2')}: `), kept);
+    assert.deepEqual([more, await stored(project), there()], [[], 'closed', ['S1', 'S2', 'S3']]);
+    chmodSync(parent, 0o700);
+  }
 
   const target = join(project.root, 'target');
   mkdirSync(target);

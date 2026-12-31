@@ -15,6 +15,8 @@ import { write } from '../src/write.mjs';
 import { MODEL, setUp } from './fixtures/opencode/set-up.mjs';
 
 process.env.HOME = join(tmpdir(), 'no-home'); // of the human who runs this, nothing is read
+// Root reads and enters everything.
+const ROOT = process.getuid() === 0;
 const GIT = 'git -c user.name=test -c user.email=test';
 
 // A repository, a run on the branch `run1` in a worktree of its own, whose head holds what `make(at)` puts there.
@@ -324,12 +326,13 @@ test('a pipe, a file that cannot be read or too large, and a name that git refus
     put('to-pipe', 'x\n');
     put('to-secret', 'x\n');
   });
+  // Root reads a file without any right: it makes none.
   const done = await run.write([
-    '$ rm to-pipe; mkfifo to-pipe pipe; chmod 000 to-secret; echo x > secret; chmod 000 secret',
+    `$ rm to-pipe; mkfifo to-pipe pipe${ROOT ? '' : '; chmod 000 to-secret; echo x > secret; chmod 000 secret'}`,
     '$ truncate -s 20971521 large; truncate -s 20971520 largest; mkdir .GIT sub; echo x > .GIT/x; echo x > "git~1"; echo ok > sub/ok',
     '$ ln -s a.txt .gitmodules',
   ]);
-  assert.deepEqual(done.left, ['.GIT/x', '.gitmodules', 'git~1', 'large', 'pipe', 'secret', 'to-pipe', 'to-secret']);
+  assert.deepEqual(done.left, ['.GIT/x', '.gitmodules', 'git~1', 'large', 'pipe', ...(ROOT ? ['to-pipe'] : ['secret', 'to-pipe', 'to-secret'])]);
   assert.deepEqual(done.files, ['largest', 'sub/ok']);
   assert.equal(run.text(done.commit, 'to-pipe'), 'x');
   run.assertClean();
@@ -342,7 +345,7 @@ test('a folder that OpenCode has closed is opened again, and its files do not pa
   run.assertClean();
 });
 
-test('a folder that stays closed is named, and nothing in it is taken for deleted', async (t) => {
+test('a folder that stays closed is named, and nothing in it is taken for deleted', { skip: ROOT && 'root ignores the permissions' }, async (t) => {
   for (const [mode, folder] of [['000', 'closed'], ['600', 'closed'], ['000', '.']]) {
     const run = setUpRun(t, ({ put }) => put('closed/f', 'f\n'));
     // A `find` which gives no right back before the walk, then does, for the removal of the copy.
