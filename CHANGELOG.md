@@ -110,9 +110,9 @@ in the output of your commands.
 - **Fewer breaks of the code.** The agents now break the code once for each behaviour that they add or test, and each condition only in the
   serious parts: secrets, backup, deletion, merge, sending, money, rights. The reviewer makes a few breaks of its own, in a copy. A plan or a
   brief names another part with `Serious part: <which>, <why>.` See `docs/plan-format.md`, "Body".
-- **Mutations several at once.** `jorch-mutate <list>` plays a list of mutations, each in a copy of the working tree, 4 at once, and says
-  for each whether the tests see it. It takes its turn as one heavy work. The agents use it in place of scripts of their own, and the reviewer
-  in place of a copy made by hand. See "Mutations, several at once".
+- **Mutations several at once.** `jorch-mutate <list>` plays a list of mutations in copies of the working tree, 4 at once, and says for
+  each whether the tests see it. Each run of the tests starts from a copy that no run has used. It takes its turn as one heavy work.
+  The agents use it in place of scripts of their own, and the reviewer in place of a copy made by hand. See "Mutations, several at once".
 - **To work on jorch,** `npm run check` plays the tests tied to your change, and `npm run check:all` plays all of them, as `check` did. The sheets and
   the agents are written by hand in `.claude/`, without a compiler. `docs/events-and-notices.md` is now part of `docs/registry.md`. See "Work on
   jorch" in the README.

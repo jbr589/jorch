@@ -51,8 +51,20 @@ test('each mutation is seen, not seen or not played with its reason, and it ends
 
 test('a file that cannot be read is not played, with its reason', { skip: process.getuid() === 0 && 'root reads any file' }, async (t) => {
   const made = project(t, { 'a.txt': '1\n', 'closed.txt': '1\n' });
-  const list = made.list([one('closed', { file: 'closed.txt' })], sh('chmod 0 closed.txt'));
-  const { code, stdout } = await made.mutate([list]);
+  // Closed just as it is read: a tree with a closed file cannot be copied, and what a run does to a copy does not last.
+  const hook = join(made.root, 'closes.mjs');
+  writeFileSync(hook, `import fs from 'node:fs/promises';
+import { chmodSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const real = fs.readFile;
+fs.readFile = async (file, ...rest) => {
+  if (String(file).endsWith('closed.txt')) chmodSync(file, 0);
+  return real(file, ...rest);
+};
+syncBuiltinESMExports();
+`);
+  const list = made.list([one('closed', { file: 'closed.txt' })], HOLDS_ONE);
+  const { code, stdout } = await made.mutate([list], { env: { NODE_OPTIONS: `--import=${hook}` } });
   assert.equal(code, 1);
   assert.match(verdicts(stdout).join('\n'), /^not played: closed: EACCES: [^\n]*closed\.txt'$/);
 });
@@ -173,26 +185,25 @@ test('each writing of the file has a second of its own, so that a cache by date 
   assert.ok(second > first + 1 && third > second + 1, `the writing back has one between them: ${made.log()}`);
 });
 
-// Builds `.out` from `.src` when it is newer, as make does, and is red unless both have "one". It builds just after a second begins,
-// so that the file is written next within that second; with the mutated source, two seconds later.
+// Builds `a.out` from `a.src` when it is newer, as make does, and is red unless it has "one".
 const BUILD = `import { readFileSync, statSync, writeFileSync } from 'node:fs';
-const late = readFileSync('a.src', 'utf8').includes('two') ? 2000 : 0;
-await new Promise((done) => setTimeout(done, late + 1020 - (Date.now() % 1000)));
-const date = (file) => statSync(file, { bigint: true, throwIfNoEntry: false })?.mtimeNs ?? -1n;
-for (const name of ['a', 'b']) {
-  if (date(name + '.src') > date(name + '.out')) writeFileSync(name + '.out', readFileSync(name + '.src'));
-}
-process.exit(['a', 'b'].every((name) => readFileSync(name + '.out', 'utf8').includes('one')) ? 0 : 1);
+const date = (file) => statSync(file, { bigint: true }).mtimeNs;
+if (date('a.src') > date('a.out')) writeFileSync('a.out', readFileSync('a.src'));
+process.exit(readFileSync('a.out', 'utf8').includes('one') ? 0 : 1);
 `;
 
-test('a file written or put back is newer than what was built before, so a build by date builds it again', async (t) => {
-  const made = project(t, { 'build.mjs': BUILD, 'a.src': 'one\n', 'b.src': 'one\n' });
-  const list = made.list([
-    one('broken', { file: 'a.src', old: 'one', new: 'two' }),
-    one('harmless', { file: 'b.src', old: 'one', new: 'one ' }),
-  ], ['node', 'build.mjs']);
-  const { stdout } = await made.mutate([list, '--jobs', '1']);
-  assert.deepEqual(verdicts(stdout), ['seen: broken', 'not seen: harmless']);
+test('a mutated file is newer than what the tree had built, so a build by date builds it again', async (t) => {
+  const made = project(t, { 'build.mjs': BUILD, 'a.src': 'one\n', 'a.out': 'one\n' });
+  // The clock stands still, and the tree was built in that very second: only a date after it is newer. A second ahead of the real
+  // one, so that a file left with the date of its writing is older too.
+  const second = Math.floor(Date.now() / 1000) + 1000;
+  utimesSync(join(made.tree, 'a.src'), second - 10, second - 10);
+  utimesSync(join(made.tree, 'a.out'), second + 0.5, second + 0.5);
+  const clock = join(made.root, 'clock.mjs');
+  writeFileSync(clock, `Date.now = () => ${second * 1000 + 900};\n`);
+  const list = made.list([one('broken', { file: 'a.src', old: 'one', new: 'two' })], ['node', 'build.mjs']);
+  const { stdout } = await made.mutate([list, '--jobs', '1'], { env: { NODE_OPTIONS: `--import=${clock}` } });
+  assert.deepEqual(verdicts(stdout), ['seen: broken']);
 });
 
 // A repository with a line that is not committed, and an ignored folder `tmp` for the copies.
@@ -594,11 +605,34 @@ test('after a mutation that is seen, the next one of the worker starts from a cl
   assert.deepEqual([made.log(), made.copies()], [['0', '0-copy', '0-log', 'start'], []]);
 });
 
-test('a run that ends with 0 leaves the copy as it is', async (t) => {
+test('every run starts from a copy that no run has used, the first without any change included, and no copy is made twice', async (t) => {
   const made = project(t);
-  const list = made.list([harmless('a'), harmless('b')], sh(`echo run >> runs; wc -l < runs >> '${made.root}/log'`));
-  await made.mutate([list, '--jobs', '1']);
-  assert.deepEqual(made.log(), ['1', '2', '3']);
+  const hook = join(made.root, 'copies.mjs');
+  // The tree has one file: each line `copy` is one copy of it.
+  writeFileSync(hook, `import fs from 'node:fs/promises';
+import { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const real = fs.copyFile;
+fs.copyFile = async (...args) => {
+  appendFileSync(${JSON.stringify(join(made.root, 'log'))}, 'copy\\n');
+  return real(...args);
+};
+syncBuiltinESMExports();
+`);
+  // The second mutation is not played: the copy made for it serves the third one.
+  const list = made.list([harmless('a'), one('absent', { old: 'zzz' }), harmless('b')],
+    sh(`echo run >> runs; echo "run $(wc -l < runs)" >> '${made.root}/log'`));
+  await made.mutate([list, '--jobs', '1'], { env: { NODE_OPTIONS: `--import=${hook}` } });
+  // The start and the copy of the worker, then one copy after each run that another one follows.
+  assert.deepEqual(made.log(), ['copy', 'copy', 'run 1', 'copy', 'run 1', 'copy', 'run 1']);
+});
+
+test('what a mutation that is not seen leaves in the copy is not there for the next one', async (t) => {
+  const made = project(t);
+  // Only the first mutation leaves the file, and each run that finds it is red.
+  const script = '[ ! -e left ] || exit 1; ! grep -q 3 a.txt || touch left';
+  const { stdout } = await made.mutate([made.list([one('leaves', { new: '3' }), harmless()], sh(script)), '--jobs', '1']);
+  assert.deepEqual(verdicts(stdout), ['not seen: leaves', 'not seen: harmless']);
 });
 
 test('a copy made again shows the tree as it was at the start, not as the caller has changed it since', async (t) => {
@@ -648,16 +682,74 @@ test('each test file played by itself after a failure starts from a clean copy',
   assert.equal(lines(stdout)[0], 'the tests fail without any change, so nothing is mutated: red');
 });
 
+// Notes how each removal by `rm` ends; `first` is played in place of the first one.
+function removals(made, first = '') {
+  const file = join(made.root, 'removals.mjs');
+  writeFileSync(file, `import fs from 'node:fs/promises';
+import { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const real = fs.rm;
+const note = (word) => appendFileSync(${JSON.stringify(join(made.root, 'log'))}, word + '\\n');
+let count = 0;
+fs.rm = async (...args) => {
+  if (++count === 1) { ${first} }
+  return real(...args).then(() => note('removed'), (error) => { note(error.code); throw error; });
+};
+syncBuiltinESMExports();
+`);
+  return { NODE_OPTIONS: `--import=${file}` };
+}
+
+// `rm` fails at once on a locked folder, with other deletions still under way: it must meet none, as a second try would cross them.
+test('the folders of a copy are unlocked before it is removed, those that the tests lock deep in it too', async (t) => {
+  const made = project(t, { 'a.txt': '1\n', 'ro/in': '1\n' });
+  chmodSync(join(made.tree, 'ro'), 0o555);
+  stopAtEnd(t, () => chmodSync(join(made.tree, 'ro'), 0o755));
+  const locks = 'mkdir -p x/shut x/kept && touch x/shut/f x/kept/f && chmod 0 x/shut && chmod 500 x/kept x; grep -q 1 a.txt';
+  const { stdout, stderr } = await made.mutate([made.list([harmless('a'), harmless('b')], sh(locks)), '--jobs', '1'],
+    { env: removals(made) });
+  assert.deepEqual([verdicts(stdout), stderr, made.copies()], [['not seen: a', 'not seen: b'], '', []]);
+  assert.deepEqual(made.log(), ['removed', 'removed']);
+});
+
+test('a removal that fails is said and not tried again at once, but before the next mutation', async (t) => {
+  const made = project(t);
+  const env = removals(made, "note('failed'); throw new Error('busy');");
+  const { stdout } = await made.mutate([made.list([harmless('a'), harmless('b')], HOLDS_ONE), '--jobs', '1'], { env });
+  assert.deepEqual(verdicts(stdout), ['not played: a: the copy cannot be made again: busy', 'not seen: b']);
+  assert.deepEqual(made.log(), ['failed', 'removed']);
+});
+
+test('a copy that is not there, after a failure to make it, is made before the next mutation', async (t) => {
+  const made = project(t);
+  const hook = join(made.root, 'fails.mjs');
+  // The second time that the folder of the copy is made is the first copy made again, before `a`.
+  writeFileSync(hook, `import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+const real = fs.mkdir;
+let count = 0;
+fs.mkdir = async (path, ...rest) => {
+  if (String(path).endsWith('0-copy') && ++count === 2) throw new Error('no room');
+  return real(path, ...rest);
+};
+syncBuiltinESMExports();
+`);
+  const { stdout } = await made.mutate([made.list([harmless('a'), harmless('b')], HOLDS_ONE), '--jobs', '1'],
+    { env: { NODE_OPTIONS: `--import=${hook}` } });
+  assert.deepEqual(verdicts(stdout), ['not played: a: the copy cannot be made again: no room', 'not seen: b']);
+});
+
 test('a copy that cannot be made again is said, and made again before the next mutation', async (t) => {
   const made = project(t, { 'a.txt': '1\n', b: '' });
   const hook = join(made.root, 'fails.mjs');
-  // The start and the copy of the worker take two files each: the sixth file copied is the second one of the copy made again.
+  // The start and the copy of the worker take two files each, and so does the copy made again before `real`: the eighth file copied
+  // is the second one of the copy made again before `a`.
   writeFileSync(hook, `import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 const real = fs.copyFile;
 let count = 0;
 fs.copyFile = async (...args) => {
-  if (++count === 6) throw new Error('no room');
+  if (++count === 8) throw new Error('no room');
   return real(...args);
 };
 syncBuiltinESMExports();
@@ -670,8 +762,9 @@ syncBuiltinESMExports();
 test('stopped while a copy is made again, it copies no more, runs no more tests and removes the copies', async (t) => {
   const made = project(t, { 'a.txt': '1\n', b: '', c: '' });
   const list = made.list([one('a'), one('b')], sh(`echo tests >> '${made.root}/log'; grep -q 1 a.txt`));
-  // Three files to the start, three to the copy of the worker: the seventh is the first one of the copy made again.
-  const { code, stdout } = await made.mutate([list, '--jobs', '1'], { env: signalAt(made, 'copyFile', 6) });
+  // Three files to the start, three to the copy of the worker, three to the copy made again before `a`: the tenth is the first one
+  // of the copy made again before `b`.
+  const { code, stdout } = await made.mutate([list, '--jobs', '1'], { env: signalAt(made, 'copyFile', 9) });
   assert.deepEqual([code, verdicts(stdout), made.copies()], [143, ['seen: a'], []]);
   assert.deepEqual(made.log(), ['tests', 'tests', 'copyFile 19']);
   // The same while the unchanged tests are played again after a failure: nothing is said to fail.

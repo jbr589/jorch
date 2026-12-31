@@ -115,7 +115,7 @@ export function makeTop(where) {
 const STOPPED = Symbol('stopped');
 
 // A copy of `from` at `to`: all but `.git` and the copies of a call, which `--where` may put in the tree. A link is copied as it is
-// written, and a pipe or a socket is left out. A folder that cannot be written in stays so: `remove` sees to it.
+// written, and a pipe or a socket is left out. A folder that cannot be written in stays so: whoever removes the copy unlocks it.
 async function copyTree(from, to, halted) {
   if (halted()) throw STOPPED;
   const found = await lstat(from);
@@ -178,6 +178,7 @@ export function mutations({ list, tree, inside, top, jobs, timeout, place, say, 
       if (halted) throw STOPPED;
       const env = { ...process.env, ...place.mark, TMPDIR: worker.tmp, PWD: cwd };
       for (const name of TO_THE_CALLER) delete env[name];
+      worker.used = true; // before the tests start: whatever comes of them, this copy has served
       const result = await new Promise((done) => {
         const child = spawn(program, words, { cwd, env, stdio: ['ignore', out, out], detached: true });
         child.on('error', (error) => done({ why: `the tests cannot start: ${oneLine(error.message)}` }));
@@ -193,7 +194,6 @@ export function mutations({ list, tree, inside, top, jobs, timeout, place, say, 
       });
       // A test run that is killed tells nothing of the change.
       if (result.signal || result.code === 137) result.why = `the tests were killed (${result.signal ?? 'exit code 137'})`;
-      worker.dirty = result.code !== 0;
       return result;
     } finally {
       clearTimeout(timer);
@@ -206,13 +206,16 @@ export function mutations({ list, tree, inside, top, jobs, timeout, place, say, 
     }
   }
 
-  // What a run that did not end with 0 has left in a copy would fail the next one: the copy is made again before it, from the tree as
-  // it was at the start.
+  // What a run has left in a copy, even one that ends with 0, could turn the next one red: a copy that has served is made again
+  // before it, from the tree as it was at the start. The mark stays until the copy is made, so that one that fails is made later.
   async function renew(worker) {
-    if (!worker.dirty) return;
+    if (!worker.used) return;
     try {
-      await rm(worker.copy, { recursive: true, force: true }).catch(() => remove(worker.copy, warn));
+      // Unlocked first: `rm` fails at once on a locked folder, with other deletions still under way, which no second try may cross.
+      tryOr(() => unlock(worker.copy), null); // the copy may not be there: what else is wrong, `rm` says
+      await rm(worker.copy, { recursive: true, force: true });
       await copyTree(start, worker.copy, () => halted);
+      worker.used = false;
     } catch (error) {
       if (error === STOPPED) throw error;
       throw new Error(`the copy cannot be made again: ${oneLine(error.message)}`);
@@ -276,7 +279,7 @@ export function mutations({ list, tree, inside, top, jobs, timeout, place, say, 
     const bytes = await readFile(real);
     const at = occurrences(bytes, Buffer.from(old));
     if (at.length !== 1) return ['not played', `the text is ${at.length} times in ${file}, not exactly once`];
-    // Each writing has a second of its own, after the present one: what was built before it is older, and is built again, and a
+    // Each writing has a second of its own, after the present one: what the tree had built is older, and is built again, and a
     // cache that goes by date and size never takes one content for another. The file keeps its mode, even one that cannot be written.
     const write = async (content) => {
       worker.stamp = Math.max(worker.stamp, Math.floor(Date.now() / 1000)) + 1;

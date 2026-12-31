@@ -1798,10 +1798,11 @@ that `--where <folder>` names, and are removed at the end, after `Ctrl-C` and af
 and so does one behind `jorch-heavy` that is stopped, since `jorch-heavy` ends a work with `SIGKILL`: the next call removes them, from
 `$TMPDIR` and from its own `--where`.
 
-What a test that fails leaves in its copy would make the next one fail too. So after a run that does not end with 0, the copy of that worker
-is made again before its next run, from one more copy, made at the start, that no test runs in: it shows your tree as it was then, even if
-you have changed it since. There is thus one copy more than workers, and what the earlier runs had built in a copy made again is built
-again. What a test leaves outside its copy, in your home folder or a database, stays.
+What a run leaves in its copy, even a run that ends with 0, could make the next one fail, and give a false "seen". So each run starts from a
+copy that no run has used: before the next run of a worker, its copy is made again, from one more copy, made at the start, that no test runs
+in: it shows your tree as it was then, even if you have changed it since. There is thus one copy more than workers. Each run but the first of
+a worker costs one more copy of your tree, and finds nothing that an earlier run has built: what your tests build beyond what your tree had
+at the start is built again each time. What a test leaves outside its copy, in your home folder or a database, stays.
 
 The folder of the copies must be outside any git repository: when it, or a folder above it, once links are resolved, holds a `.git`,
 nothing is copied. Else git in a copy would find that repository, and a test could change it. So that git finds yours in no other way, the
@@ -1812,8 +1813,8 @@ tests are not given `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DI
   "not seen" wrongly.
 - Where `/tmp` is in memory, the copies count there. On a filesystem that can, a copy takes no room until it changes (reflink).
 - Some tests refuse to run under `/tmp`, such as those of the box of OpenCode: name another folder with `--where`, outside any repository.
-- A mutated file, and a file put back, are dated after the present second, so that a build by date, such as `make`, builds them again. It may
-  warn that the date is in the future.
+- A mutated file is dated after the present second, so that a build by date, such as `make`, builds it again, even one that your tree had
+  already built. It may warn that the date is in the future.
 - A copy adds about 30 characters to the paths, and a Unix socket takes 107 at most: tests that make one in their temporary folder may need a
   shorter folder.
 
@@ -1851,7 +1852,8 @@ memory:
 
 The verdicts were the same. The tree counted here is small, 8 MB: each copy costs what your tree weighs, `node_modules` included, and each
 run costs what your tests take, so a large test suite takes much more. With 300 MB more of ignored files, 20,000 of them, the copies took
-1.6 GB with 4 at once, and each copy made again added about 3 s to its mutation.
+1.6 GB with 4 at once, and each copy made again added about 3 s to its mutation. The table dates from before the copy was made again for each
+run: each run but the first of a worker now adds the time of one copy, which grows with the tree.
 
 ### The memory of the sessions
 
